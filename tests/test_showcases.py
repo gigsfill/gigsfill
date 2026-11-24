@@ -2674,7 +2674,7 @@ def test_the_reply_page_exists_and_asks_the_server(db):
     assert "renderYes" in page and "renderNo" in page
     # Each screen by its OWN label, not a count: `>= 2` passed with one of
     # the three deleted, which is how a mutant survived this file.
-    for screen, label in (("yes", "Actually, not this time"),
+    for screen, label in (("yes", "Actually, Not This Time"),
                           ("no", "Wait &mdash; yes"),
                           ("answered", "Change my answer")):
         assert label in page, (
@@ -3160,7 +3160,8 @@ def test_the_pitch_confirm_dialog_gates_on_readiness_and_pay():
                    "an artist dashboard is left alone",
                    # the sign-in path (2026-11-24)
                    "no venue_id: it asks what venues this account has",
-                   "and opens the night on the only one",
+                   "it does not ask for the night on the broken URL",
+                   "and draws no dialog on the wiped page",
                    "two venues: it never guesses which",
                    "no venue at all: it says so rather than failing silently",
                    # the terms carried over from the reply page
@@ -4583,3 +4584,387 @@ def test_the_artist_is_mailed_the_figure_through_the_real_endpoint(
     assert "275" in blob, (
         "the email carries no pay figure -- mailed from the pre-terms "
         "pitch row:\n%s" % blob[:800])
+
+
+# ── the pitch email's buttons, and the pay the venue is shown ────────────
+#
+# 2026-11-24, the owner, reading the email he received: *"the buttons suck
+# on this email, let's make them look nicer"*, *"add parentheseis (These
+# are replies, not ticket sales..."*, *"add '...until you have agreed on
+# the details'"* -- and on the reply screen: *"For Pay, default enter their
+# default pay, right now you have suggested text of 350"*, *"captialize
+# the words: Confirm — tell them yes / Actually, not this time"*, *"Change
+# 'Fill these in...' to 'Fill in the details below'"*.
+
+def test_the_reply_buttons_stack_instead_of_crowding(db):
+    """They were two cells side by side with an 8px spacer and
+    `white-space:nowrap` on both labels, which on a phone squeezed two
+    long labels onto one line.
+
+    Stacked, full width, one row each. The assertions are about the
+    email-client rules, not the look: a background on an inline `<a>` is
+    ignored by Outlook, so the colour has to be on the `<td>`; the
+    padding has to be on a `display:block` anchor so the whole cell is
+    the hit target; and the spacer row needs a zero font-size or clients
+    that collapse empty cells eat it.
+    """
+    from backend.services import venue_pitch as vp
+    html = vp.reply_buttons("https://gigsfill.com/app/showcase-reply.html?t=T")
+
+    assert html.count("<tr>") == 3, (
+        "expected a row each plus a spacer, got:\n%s" % html)
+    assert "nowrap" not in html, (
+        "nowrap forces both labels onto one line on a phone")
+    # The colour is on the cell, where Outlook will honour it.
+    assert 'bgcolor="#059669"' in html and "background:#059669" in html
+    # ...and the whole cell is clickable.
+    assert html.count("display:block;padding:") == 2, html
+    # The spacer cannot be collapsed away.
+    assert "font-size:0;line-height:0" in html
+    # YES carries the weight; the decline is available, not equally loud.
+    assert "font-size:17px;font-weight:700" in html
+    assert "font-size:15px;font-weight:600" in html
+    assert "border:1px solid #d1d5db" in html
+
+
+def test_both_answers_are_still_one_click_from_the_email(db):
+    """The restyle must not cost either link: a venue that cannot decline
+    from the email has only the YES, which is not a question."""
+    from backend.services import venue_pitch as vp
+    html = vp.reply_buttons("https://gigsfill.com/app/showcase-reply.html?t=T")
+    assert "?t=T&r=yes" in html
+    assert "?t=T&r=no" in html
+    assert html.count("target=\"_blank\"") == 2
+
+
+def test_the_email_says_agreed_on_the_details(db):
+    from backend.services import venue_pitch as vp
+    html = vp.reply_buttons("https://x/?t=T")
+    assert "agreed on the details" in html
+    assert "agreed the details" not in html.replace("agreed on the details", "")
+
+
+def test_the_headcount_caveat_is_parenthetical(db, artists):
+    from backend.services import venue_pitch as vp
+    html = vp.render_pitch(
+        "Cannons",
+        {"target_date": "2026-12-03", "city": "Ventura", "state": "CA"},
+        {"yes": {"replies": 2, "heads": 2}, "maybe": {"replies": 0, "heads": 0},
+         "no": {"replies": 0}},
+        "Can you take this?", "https://x/?t=T")
+    assert "(These are replies, not ticket sales" in html
+    assert "intend to come.)" in html
+
+
+def test_the_pay_field_offers_the_venues_own_default(db, artists):
+    """*"For Pay, default enter their default pay."* Only VENUES carry a
+    pay on file in this codebase -- artists have none -- so that is the
+    venue's own Default Pay, which is also the only sensible default on a
+    form the venue is filling in."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    vid, email, _u = _ready_venue(db)
+    db.execute(text("UPDATE venues SET default_pay_dollars = 400 WHERE id = :v"),
+               {"v": vid})
+    db.commit()
+    p = _pitched(db, a, venue_email=email)
+    view = sc.public_pitch_reply_view(token=p["token"], request=None, db=db)
+    assert view["default_pay"][""] == 400.0, view["default_pay"]
+
+
+def test_a_rate_card_prices_the_line_up_the_venue_picks(db, artists):
+    """A card prices Solo differently from Full Band, and the line-up is
+    chosen on this very screen -- so the default is keyed by it."""
+    from backend.routes import showcases as sc
+    from backend.services import gig_pay as gp
+    a = artists[0]
+    vid, email, _u = _ready_venue(db)
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.execute(text("UPDATE venues SET default_pay_dollars = 300 WHERE id = :v"),
+               {"v": vid})
+    db.commit()
+    # `cells` is an iterable of (artist_type, lineup_or_None, cents).
+    gp.set_rate_card(db, vid, [("Live Band", "Solo", 20000),
+                               ("Live Band", "Full Band", 50000)])
+    db.commit()
+    p = _pitched(db, a, venue_email=email)
+    view = sc.public_pitch_reply_view(token=p["token"], request=None, db=db)
+    assert view["default_pay"]["Solo"] == 200.0, view["default_pay"]
+    assert view["default_pay"]["Full Band"] == 500.0, view["default_pay"]
+    # ...and the flat Default Pay is still the fallback for no preference.
+    assert view["default_pay"][""] == 300.0, view["default_pay"]
+
+
+def test_a_venue_with_no_account_is_offered_no_figure(db, artists):
+    """The common case on a cold pitch. A guessed number on a form about
+    money is worse than a blank one -- which is why the "350" placeholder
+    is gone rather than replaced by another invented figure."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    p = _pitched(db, a, venue_email="stranger@nowhere.example")
+    view = sc.public_pitch_reply_view(token=p["token"], request=None, db=db)
+    assert view["default_pay"] == {}, view["default_pay"]
+
+
+def test_a_switched_off_rate_card_cannot_price_this(db, artists):
+    """Read through `gig_pay.rate_card`, never from `venue_default_fees`
+    directly: that one gate is what keeps a card a venue turned off from
+    pricing anything."""
+    from backend.routes import showcases as sc
+    from backend.services import gig_pay as gp
+    import backend.services.gig_pay as _gp_mod
+    a = artists[0]
+    vid, email, _u = _ready_venue(db)
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+    gp.set_rate_card(db, vid, [("Live Band", "Solo", 20000)])
+    db.commit()
+    p = _pitched(db, a, venue_email=email)
+    # The one gate, stubbed as "off", stands in for however
+    # `rate_card_enabled` is wired at the time.
+    import pytest as _pt
+    orig = _gp_mod.rate_card
+    try:
+        _gp_mod.rate_card = lambda *x, **k: {}
+        view = sc.public_pitch_reply_view(token=p["token"], request=None, db=db)
+    finally:
+        _gp_mod.rate_card = orig
+    assert "Solo" not in view["default_pay"], view["default_pay"]
+
+
+# ── an agreed night is findable without the link ─────────────────────────
+#
+# 2026-11-24, the owner, having signed in from a pitch email and picked
+# his venue: *"i chose Venue Demo, it took me to the calendar and that's
+# it. so, i don't see the gig, or anything."*
+#
+# A pitch is addressed to an EMAIL. Until Confirm nothing tied the agreed
+# night to a venue, so the `?pitch=` link was the only route to it -- one
+# dismissed dialog, or one browser that ate it, and the night was
+# unreachable with the artist waiting on an offer that could no longer be
+# sent. `proposal()` now claims the pitch for the venue that opens it, and
+# the calendar reads a standing list.
+
+def test_opening_a_pitch_claims_it_for_that_venue(db, artists):
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    vid, email, _u = _ready_venue(db)
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+    _row, p = _said_yes(db, a, vid, email)
+
+    assert sb.pending_for_venue(db, vid) == [], "nothing is pending before it opens"
+    sb.proposal(db, vid, p["reply_token"])
+    got = sb.pending_for_venue(db, vid)
+    assert len(got) == 1, got
+    assert got[0]["artist_name"] == a["name"]
+    assert got[0]["token"] == p["reply_token"]
+    assert "venue_id=%d" % vid in got[0]["url"]
+    assert "pitch=%s" % p["reply_token"] in got[0]["url"]
+
+
+def test_the_night_carries_the_figure_into_the_banner(db, artists):
+    from backend.services import showcase_booking as sb
+    from backend.services import venue_pitch as vp
+    a = artists[0]
+    vid, email, _u = _ready_venue(db)
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+    _row, p = _said_yes(db, a, vid, email)
+    vp.agree_terms(db, p, pay=200, start_time="19:00", end_time="22:00")
+    sb.proposal(db, vid, p["reply_token"])
+    got = sb.pending_for_venue(db, vid)[0]
+    assert float(got["agreed_pay"]) == 200.0
+    assert got["start_time"] == "19:00"
+    assert got["date"] == "2027-02-22"
+
+
+def test_another_venue_never_sees_it(db, artists):
+    """Scoped to `claimed_venue_id`, because a pitch is addressed to an
+    email and an email is not an identity -- the owner's own three venues
+    share one account."""
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    v1, email, _u = _ready_venue(db)
+    v2, _e2, _u2 = _ready_venue(db)
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+    _row, p = _said_yes(db, a, v1, email)
+    sb.proposal(db, v1, p["reply_token"])
+    assert len(sb.pending_for_venue(db, v1)) == 1
+    assert sb.pending_for_venue(db, v2) == [], (
+        "a venue that never opened this pitch is offered the night")
+
+
+def test_the_first_venue_to_open_it_keeps_it(db, artists):
+    """First-wins: two venues cannot both be sent one token, so a second
+    claim is the same account opening it from elsewhere -- and moving the
+    night would take it off the calendar already being used for it."""
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    v1, email, _u = _ready_venue(db)
+    v2, _e2, _u2 = _ready_venue(db)
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+    _row, p = _said_yes(db, a, v1, email)
+    sb.proposal(db, v1, p["reply_token"])
+    sb.proposal(db, v2, p["reply_token"])
+    assert len(sb.pending_for_venue(db, v1)) == 1, "the first venue lost it"
+    assert sb.pending_for_venue(db, v2) == []
+
+
+def test_once_it_is_on_the_calendar_it_leaves_the_banner(db, artists,
+                                                         monkeypatch):
+    """Otherwise the banner nags about a night that is already posted."""
+    from backend.services import showcase_booking as sb
+    from backend.services import venue_lineup as vl
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    _row, p = _said_yes(db, a, vid, email)
+    sb.proposal(db, vid, p["reply_token"])
+    assert len(sb.pending_for_venue(db, vid)) == 1
+
+    monkeypatch.setattr(vl, "invite_to_slot", lambda *x, **k: True)
+    sb.confirm(db, vid, p["reply_token"], vuser, pay=350)
+    assert sb.pending_for_venue(db, vid) == [], (
+        "the night is on the calendar and still being advertised as pending")
+
+
+def test_a_declined_pitch_is_never_pending(db, artists):
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    vid, email, _u = _ready_venue(db)
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+    _row, p = _said_yes(db, a, vid, email)
+    sb.proposal(db, vid, p["reply_token"])
+    db.execute(text("UPDATE showcase_venue_pitches SET reply = 'no' WHERE id = :i"),
+               {"i": p["id"]})
+    db.commit()
+    assert sb.pending_for_venue(db, vid) == []
+
+
+def test_the_pending_endpoint_is_access_gated(db, artists):
+    from backend.routes import showcases as sc
+    a = artists[0]
+    vid, email, _u = _ready_venue(db)
+    _row, _p = _said_yes(db, a, vid, email)
+    with pytest.raises(HTTPException) as e:
+        sc.venue_pending_pitches(venue_id=vid, user=a["user"], db=db)
+    assert e.value.status_code in (403, 404), e.value.status_code
+
+
+# ── a booking inbox that is not a login address ──────────────────────────
+#
+# 2026-11-24, the owner: *"i used a new email to send the gig pitch to the
+# venue...so maybe that was the issue...but we should account for that."*
+#
+# It was the issue, and it is the normal case: a venue's booking inbox is
+# routinely not the address its GigsFill account was opened with
+# (bookings@ versus somebody's own mailbox). So the email lookup missed
+# and every pitch to that address took the long way round through
+# sign-in, every time.
+
+def test_a_claimed_booking_address_is_remembered(db, artists):
+    """Taken from the VENUE's own prior action, not inferred: the claim is
+    written when somebody authenticated as that venue opened a pitch sent
+    to this address and chose that venue for it."""
+    from backend.routes import showcases as sc
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    vid, _login_email, _u = _ready_venue(db)
+    booking = "bookings-%s@theroom.example" % uuid.uuid4().hex[:6]
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+
+    # Before anyone claims it, that inbox reaches no GigsFill venue.
+    assert sc._venue_for_email(db, booking) is None
+
+    _row, p = _said_yes(db, a, vid, booking)
+    sb.proposal(db, vid, p["reply_token"])     # the venue opens it
+
+    got = sc._venue_for_email(db, booking)
+    assert got and got["id"] == vid, got
+
+
+def test_an_unclaimed_cold_pitch_is_still_a_stranger(db, artists):
+    """The positive control, and the thing that keeps this from being an
+    identity guess: a pitch nobody has claimed must resolve to nothing."""
+    from backend.routes import showcases as sc
+    a = artists[0]
+    vid, _e, _u = _ready_venue(db)
+    booking = "cold-%s@elsewhere.example" % uuid.uuid4().hex[:6]
+    _row, _p = _said_yes(db, a, vid, booking)       # sent, never opened
+    assert sc._venue_for_email(db, booking) is None
+
+
+def test_the_login_address_still_wins(db, artists):
+    """Order matters: the account's own address is the stronger answer, so
+    a stale claim can never shadow it."""
+    from backend.routes import showcases as sc
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    v1, login_email, _u = _ready_venue(db)
+    v2, _e2, _u2 = _ready_venue(db)
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+    # A pitch to v1's LOGIN address, claimed by the other venue.
+    _row, p = _said_yes(db, a, v1, login_email)
+    sb.proposal(db, v2, p["reply_token"])
+    got = sc._venue_for_email(db, login_email)
+    assert got and got["id"] == v1, (
+        "a claim shadowed the account that owns this address: %r" % got)
+
+
+def test_a_tombstoned_venue_is_not_remembered(db, artists):
+    from backend.routes import showcases as sc
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    vid, _e, _u = _ready_venue(db)
+    booking = "gone-%s@theroom.example" % uuid.uuid4().hex[:6]
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+    _row, p = _said_yes(db, a, vid, booking)
+    sb.proposal(db, vid, p["reply_token"])
+    db.execute(text("UPDATE venues SET deleted_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :v"), {"v": vid})
+    db.commit()
+    assert sc._venue_for_email(db, booking) is None
+
+
+def test_the_next_pitch_to_that_inbox_skips_the_sign_in(db, artists,
+                                                        monkeypatch):
+    """What the owner actually gets out of it: the SECOND pitch to the same
+    booking inbox lands the venue straight on its own calendar."""
+    from backend.routes import showcases as sc
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    vid, _e, _u = _ready_venue(db)
+    booking = "bk-%s@theroom.example" % uuid.uuid4().hex[:6]
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band' WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+
+    _row1, p1 = _said_yes(db, a, vid, booking, date="2027-03-03")
+    sb.proposal(db, vid, p1["reply_token"])        # claimed by the venue
+
+    # A second, separate pitch to the same inbox.
+    _row2, p2 = _said_yes(db, a, vid, booking, date="2027-04-04")
+    monkeypatch.setattr(
+        "backend.services.venue_pitch.notify_artist_of_reply",
+        lambda *args, **kw: True)
+    view = sc.public_pitch_reply(
+        token=p2["reply_token"], request=None,
+        payload={"reply": "yes", "pay": "300"}, db=db)
+    assert view["next"]["kind"] == "venue", view["next"]
+    assert "venue_id=%d" % vid in view["next"]["url"]

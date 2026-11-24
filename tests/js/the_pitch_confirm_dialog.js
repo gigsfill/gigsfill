@@ -129,9 +129,19 @@ const confirmBtn = (btns) => btns.find((b) => /Confirm|Finish setup/.test(b.text
     check('no venue_id: it asks what venues this account has',
           seen.gets.some((u) => u.indexOf('/api/my/venues') !== -1),
           JSON.stringify(seen.gets));
-    check('and opens the night on the only one',
-          seen.gets.some((u) => u.indexOf('/api/venues/7/showcase-pitch/') === 0),
+    /* One venue is unambiguous, so it REDIRECTS to the real URL rather
+       than carrying on here: `venue.create-gigs.js` has already replaced
+       the body with "Missing venue_id parameter" by this point, and
+       anything drawn here lands on that wiped page -- the owner's *"quick
+       flash of 'No venue-id'"* (2026-11-24).
+       jsdom has no navigation and seals `window.location`, so what is
+       checkable is that it does NOT draw: no pitch request, no modal. */
+    check('it does not ask for the night on the broken URL',
+          !seen.gets.some((u) => u.indexOf('/showcase-pitch/') !== -1),
           JSON.stringify(seen.gets));
+    check('and draws no dialog on the wiped page',
+          seen.modals.length === 0,
+          JSON.stringify(seen.modals.map((m) => m.title)));
   }
   {
     /* Several venues is ambiguous, and guessing which one a night belongs

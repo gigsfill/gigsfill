@@ -242,38 +242,73 @@ def _signature(artist_name, contact):
     return "<br>".join(lines)
 
 
-def reply_buttons(reply_url):
-    """YES / NO, in an email-client-safe table.
+# The font stack every button and label in this email shares. Named once
+# because a button that falls back to Times while the paragraph above it
+# renders in system sans is most of what makes an email look homemade.
+_FONT = ("-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,"
+         "Helvetica,Arial,sans-serif")
 
-    One <td> per button, with a fixed-width spacer cell between them, for
-    the reason `showcase_rsvp_links.answer_buttons` gives: Outlook eats
-    the whitespace between inline-blocks and the buttons end up touching.
+
+def reply_buttons(reply_url):
+    """YES / NO, stacked full width, in an email-client-safe table.
+
+    2026-11-24, the owner: *"the buttons suck on this email, let's make
+    them look nicer."* They were two cells side by side with an 8px
+    spacer, which on a phone squeezed two `white-space:nowrap` labels
+    into one line and, in the owner's own client, put a visible gap
+    between them that read as a layout accident.
+
+    Stacked instead, one row each, full width, with the YES carrying the
+    visual weight: it is the answer the email is asking for, and a
+    decline needs to be available rather than equally loud. Full-width
+    rows are also the only arrangement that behaves the same in Outlook,
+    Gmail and on a phone -- no `white-space:nowrap`, so a long act name
+    wraps inside the button instead of forcing a horizontal scroll.
+
+    Email-client rules this obeys: the colour is on the `<td>` (Outlook
+    ignores a background on an inline `<a>`), the padding is on the `<a>`
+    with `display:block` so the whole cell is the hit target, and the
+    spacer row has `font-size:0;line-height:0` so clients that collapse
+    empty cells do not eat it.
 
     Both are plain links to a PAGE. Neither records anything, because a
     link scanner that prefetches a GET would otherwise answer on the
     venue's behalf -- and a decline has a note box to fill in anyway.
     """
     sep = "&" if "?" in str(reply_url or "") else "?"
-    cells = []
-    for i, (answer, label, color) in enumerate(
-            (("yes", "YES &mdash; Let&rsquo;s Book It", "#059669"),
-             ("no", "No, Sorry, Not This Time", "#6b7280"))):
-        if i:
-            cells.append('<td style="width:8px;font-size:0;line-height:0;">&nbsp;</td>')
-        cells.append(
-            f'<td style="background:{color};border-radius:6px;" align="center">'
-            f'<a href="{_esc(reply_url)}{sep}r={answer}" target="_blank" '
-            f'style="display:block;padding:13px 16px;color:#ffffff;'
-            f'text-decoration:none;font-size:14px;font-weight:600;'
-            f"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;"
-            f'white-space:nowrap;">{label}</a></td>')
+    href_yes = f"{_esc(reply_url)}{sep}r=yes"
+    href_no = f"{_esc(reply_url)}{sep}r=no"
     return (
         '<table role="presentation" cellspacing="0" cellpadding="0" border="0" '
-        'style="margin:0 0 10px 0;"><tbody><tr>' + "".join(cells) +
-        '</tr></tbody></table>'
-        '<p style="margin:0 0 4px 0;font-size:13px;line-height:1.6;color:#6b7280;">'
-        'Either answer goes straight back to the band. Nothing is booked until '
-        'you have agreed the details.</p>')
+        'width="100%" style="margin:0 0 12px 0;"><tbody>'
+
+        # YES -- the answer being asked for.
+        '<tr><td bgcolor="#059669" align="center" '
+        'style="background:#059669;border-radius:8px;">'
+        f'<a href="{href_yes}" target="_blank" '
+        'style="display:block;padding:16px 22px;color:#ffffff;'
+        'text-decoration:none;font-size:17px;font-weight:700;'
+        f'font-family:{_FONT};letter-spacing:0.01em;">'
+        'YES &mdash; Let&rsquo;s Book It</a></td></tr>'
+
+        '<tr><td height="10" style="height:10px;font-size:0;line-height:0;">'
+        '&nbsp;</td></tr>'
+
+        # NO -- available, not equally loud.
+        '<tr><td bgcolor="#ffffff" align="center" '
+        'style="background:#ffffff;border-radius:8px;'
+        'border:1px solid #d1d5db;">'
+        f'<a href="{href_no}" target="_blank" '
+        'style="display:block;padding:14px 22px;color:#4b5563;'
+        'text-decoration:none;font-size:15px;font-weight:600;'
+        f'font-family:{_FONT};">'
+        'No, Sorry, Not This Time</a></td></tr>'
+
+        '</tbody></table>'
+        '<p style="margin:0 0 4px 0;font-size:13px;line-height:1.6;'
+        f'color:#6b7280;font-family:{_FONT};">'
+        'Either answer goes straight back to the band. Nothing is booked '
+        'until you have agreed on the details.</p>')
 
 
 def render_pitch(artist_name, showcase, tally, message, reply_url,
@@ -310,7 +345,7 @@ def render_pitch(artist_name, showcase, tally, message, reply_url,
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background:#f3f0ff;border-left:3px solid #8b5cf6;border-radius:0 6px 6px 0;margin:0 0 18px 0;">
 <tbody><tr><td style="padding:14px 18px;font-size:15px;line-height:1.7;color:#4c1d95;">
 {headcount_line(tally)}
-<span style="display:block;margin-top:6px;font-size:13px;color:#6b21a8;">These are replies, not ticket sales &mdash; people telling us they intend to come.</span>
+<span style="display:block;margin-top:6px;font-size:13px;color:#6b21a8;">(These are replies, not ticket sales &mdash; people telling us they intend to come.)</span>
 </td></tr></tbody></table>
 {reply_buttons(reply_url)}
 <p style="margin:22px 0 0 0;font-size:14px;line-height:1.7;color:#4b5563;">

@@ -3030,6 +3030,20 @@
      of every active hold + can act on exhausted ones. -->
 <div id="venueHoldOffersBanner"></div>
 
+<!-- ── NIGHTS A VENUE SAID YES TO, NOT YET ON THE CALENDAR (2026-11-24) ──
+     The owner, after signing in from a pitch email: *"i chose Venue Demo,
+     it took me to the calendar and that's it. so, i don't see the gig, or
+     anything."*
+
+     A pitch is addressed to an EMAIL, so until Confirm nothing tied the
+     agreed night to a venue and the `?pitch=` link was the only route to
+     it -- one dismissed dialog and it was unreachable, with the artist
+     waiting. `proposal()` now records `claimed_venue_id` on the first
+     open, and this reads
+     `/api/venues/{id}/showcase-pitches/pending` on every load.
+     Populated by venue-create-gigs-init.js. -->
+<div id="pitchPendingBanner"></div>
+
 <!-- ── UNPUBLISHED-DRAFTS BANNER (2026-11-20) ────────────────────────────
      The owner, asking for it unprompted: *"also think about alerting venue
      user if they forget they put gigs draft and never published"*.
@@ -4796,7 +4810,7 @@
 </footer>
 
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
-<script src="/app/static/js/venue-create-gigs-init.js?v=31"></script>
+<script src="/app/static/js/venue-create-gigs-init.js?v=32"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/gig-hover-card.js?v=27"></script>

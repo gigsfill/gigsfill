@@ -3257,6 +3257,21 @@ def setup_database():
     # `agreed_pay` is REAL and NULLABLE on purpose: NULL is "not
     # answered", 0 is a charity night, a figure is a figure. See
     # `pay_has_three_states` -- `float(x or 0)` collapses the first two.
+    # 2026-11-24: WHICH venue opened this pitch.
+    #
+    # A pitch is addressed to an EMAIL, and the venue that answers it may
+    # have no GigsFill account at all -- or an account under a different
+    # address, which is the case the owner hit. So until Confirm there was
+    # nothing tying the agreed night to a venue, and the only route to it
+    # was the `?pitch=` link: *"i chose Venue Demo, it took me to the
+    # calendar and that's it. so, i don't see the gig, or anything."*
+    #
+    # Written the first time `proposal()` resolves for a venue, so the
+    # night is findable from that venue's calendar afterwards even if the
+    # dialog is dismissed, the link is lost, or the browser eats it.
+    _add_columns(c2, "showcase_venue_pitches", ["claimed_venue_id INTEGER"])
+    c2.execute("CREATE INDEX IF NOT EXISTS idx_venue_pitch_claimed "
+               "ON showcase_venue_pitches(claimed_venue_id)")
     _add_columns(c2, "showcase_venue_pitches", [
         "agreed_pay REAL",
         "agreed_start_time TEXT",     # venue-local naive, like gigs.start_time

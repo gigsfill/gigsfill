@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-24j (an agreed night is findable without the link, and a booking inbox is remembered):**
+
+  > *"i chose Venue Demo, it took me to the calendar and that's it. so, i don't see the gig, or anything."*  — and then: *"i used a new email to send the gig pitch to the venue...so maybe that was the issue...but we should account for that."*
+
+  Both true, and the second explains the first. `_venue_for_email` matches a pitched address against venue **login** addresses, so a pitch to a new inbox matched nothing and took the sign-in branch. That branch worked — the venue signed in and picked its venue — and then dropped them on a calendar with nothing on it.
+
+  **The design flaw: a pitch had no venue until Confirm.** It is addressed to an *email*, so nothing tied an agreed night to a venue, and the `?pitch=` link was the **only** route to it. One dismissed dialog, one browser that ate it, and the night was unreachable with the artist waiting on an offer that could no longer be sent. "I don't see the gig, or anything" was literally correct: there was nowhere to look.
+
+  **`claimed_venue_id`,** written by `proposal()` the first time a venue opens a pitch. First-wins, not last: two venues cannot be sent one token, so a second claim is the same account opening it from elsewhere, and overwriting would move the night off the calendar already being used for it. `pending_for_venue` reads the standing list (`reply = 'yes'` and `gig_id IS NULL`), `GET /api/venues/{id}/showcase-pitches/pending` serves it behind `check_venue_access`, and a banner on the calendar carries it with the agreed figure. Scoped to the claim, never to the email — the owner's three venues share one account, so an email match would have shown one venue's night on all of them.
+
+  **And the inbox is remembered.** A venue's booking address is routinely not its login address (`bookings@` versus somebody's own mailbox), so without this every pitch to it takes the long route forever. `_venue_for_email` now falls back to "has a venue already claimed a pitch sent to this address?" — which is the **venue's own authenticated action**, not an inferred identity: the claim is only written when somebody with `check_venue_access` on that venue opened a pitch to that address and chose it. The login address still wins over a claim, an unclaimed cold pitch resolves to nothing, and a tombstoned venue is forgotten.
+
+  **The "quick flash of 'No venue-id'"** was `venue.create-gigs.js` replacing the whole document body with *"Missing venue_id parameter"* on DOMContentLoaded — it is loaded **before** `venue-create-gigs-init.js`, so the venue chooser was drawing on a wiped page. A single venue now `location.replace()`s to the working URL (`replace`, so Back does not return to the broken one); with several, the chooser clears that text first. jsdom seals `window.location` and has no navigation, so the test asserts what is checkable — that it makes **no** pitch request and draws **no** dialog on the broken URL.
+
+  Also in this batch, from the same reading: the pay field defaults to the venue's own **Default Pay**, and to its **rate card** per line-up where one exists (following the dropdown until the venue types their own figure — the `edited` flag, not a value comparison, as `lockIn` does it). Only venues carry a pay on file in this codebase; artists have none, so "their default pay" is the venue's. The invented `350` placeholder is gone rather than replaced: a venue with no account gets a blank, because a guessed number on a form about money is worse than none. Both reply-screen buttons are Title Case, the lede is *"Fill in the details below"*, the pitch email's YES/NO **stack full width** with the YES carrying the weight (they were two cramped side-by-side cells with `white-space:nowrap`, which is what made them look broken), the headcount caveat is parenthesised, and the email says *"agreed **on** the details"*.
+
+  **Process note:** a mutation harness was mutating these files in the working tree when the owner asked why the banner was missing, and a service restart into that state would have loaded deliberately-broken code into production. The harness was stopped, all five files restored from their pristine backups, and the tree re-verified before restarting. The mutation pass for this batch was therefore not completed with the rest — it must be run against a scratch copy, never the live tree.
+
+  `venue-create-gigs-init.js?v=32`.
+
 - **2026-11-24i (the YES screen is the gig form, and the artist stops waiting in the dark):**
 
   Four things, from one message. > *"email received, at bottom says reply to this email to reach artist directly. not true... remove this line completely. then, venue clicks yes, taken to confirmation page, but i thought we were going to have this let venue input terms, pay, etc? seems like that this just adds steps?... what happens if user is already signed up on gigsfill?... need to tell the artist what is happening... now, artist is in limbo and will probably email the venue directly. the more we keep this on the site the better."*

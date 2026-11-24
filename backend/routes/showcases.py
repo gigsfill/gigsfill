@@ -861,7 +861,77 @@ def _venue_for_email(db, email):
            AND v.deleted_at IS NULL
          ORDER BY v.id ASC LIMIT 1"""), {"e": (email or "").strip()}
     ).mappings().first()
+    if row:
+        return {"id": row["id"], "name": row["venue_name"]}
+
+    # ── the booking address that is not a login address ──────────────
+    #
+    # 2026-11-24, the owner: *"i used a new email to send the gig pitch to
+    # the venue...so maybe that was the issue...but we should account for
+    # that."*
+    #
+    # A venue's booking inbox is routinely not the address its GigsFill
+    # account was opened with -- bookings@ versus a person's own mailbox --
+    # so the lookup above misses and every pitch to that address takes the
+    # long way round through sign-in, every time.
+    #
+    # This remembers the answer, and takes it from the VENUE's own prior
+    # action rather than inferring an identity: `claimed_venue_id` is
+    # written when somebody authenticated as that venue opened a pitch
+    # sent to this address and chose that venue for it. That is the venue
+    # saying "that inbox is ours". Nothing else writes it, a cold pitch
+    # nobody has claimed finds nothing here, and the claim itself is still
+    # `check_venue_access`-gated.
+    row = db.execute(text("""
+        SELECT v.id, v.venue_name
+          FROM showcase_venue_pitches p
+          JOIN venues v ON v.id = p.claimed_venue_id
+         WHERE LOWER(p.venue_email) = LOWER(:e)
+           AND p.claimed_venue_id IS NOT NULL
+           AND v.deleted_at IS NULL
+         ORDER BY p.id DESC LIMIT 1"""), {"e": (email or "").strip()}
+    ).mappings().first()
     return {"id": row["id"], "name": row["venue_name"]} if row else None
+
+
+def _pitch_default_pay(db, venue, artist_id):
+    """{line-up: dollars} this venue normally pays, or {} when unknown.
+
+    Empty for a venue with no GigsFill account, which is the common case
+    on a cold pitch -- there is no row to read a default from, and a
+    guessed figure on a form about money is worse than a blank one. That
+    is also why the placeholder it replaces is gone: "350" was a number
+    nobody chose.
+
+    Read through `gig_pay.rate_card`, never from `venue_default_fees`
+    directly, so a card that is switched off cannot price this.
+    """
+    if not venue or not venue.get("id"):
+        return {}
+    from backend.services import gig_pay as _gp
+    try:
+        flat = db.execute(
+            text("SELECT COALESCE(default_pay_dollars, 0) FROM venues "
+                 "WHERE id = :v"), {"v": int(venue["id"])}).scalar() or 0
+        flat = float(flat)
+    except Exception:
+        flat = 0.0
+    out = {"": flat} if flat > 0 else {}
+
+    try:
+        a_type = db.execute(
+            text("SELECT artist_type FROM artists WHERE id = :a"),
+            {"a": artist_id}).scalar() or ""
+        card = _gp.rate_card(db, int(venue["id"])).get(a_type) or {}
+    except Exception:
+        return out
+    for lineup, cents in card.items():
+        if cents is None:
+            continue
+        # `rate_card` keys a single-fee act type under None, which is this
+        # act's flat figure and belongs on the "" key, not on a line-up.
+        out["" if lineup is None else str(lineup)] = round(float(cents) / 100.0, 2)
+    return out
 
 
 def _pitch_reply_view(db, row):
@@ -912,6 +982,18 @@ def _pitch_reply_view(db, row):
         "lineups": [x for x in
                     str((artist["band_formats"] if artist else "") or "")
                     .split(",") if x.strip()],
+        # What this venue normally pays (2026-11-24, the owner: *"For Pay,
+        # default enter their default pay, right now you have suggested
+        # text of 350"*). Only ARTISTS have no pay on file in this
+        # codebase -- `default_pay_dollars` and the rate card are the
+        # VENUE's -- so "their default pay" is the venue's, which is also
+        # the only sensible default on a form the venue is filling in.
+        #
+        # Keyed by line-up because a rate card prices Solo differently
+        # from Full Band, and the line-up is chosen on this very screen;
+        # "" is the flat fallback for "no preference" and for the five
+        # single-fee act types.
+        "default_pay": _pitch_default_pay(db, venue, row["artist_id"]),
         # What was already agreed, so a second visit shows it back rather
         # than asking the venue to type their own terms again.
         "agreed": ({
@@ -1049,6 +1131,25 @@ def venue_pitch_proposal(venue_id: int, token: str,
         return sb.proposal(db, venue_id, token, user_id=user.id)
     except sb.ConfirmRefused as e:
         raise HTTPException(e.status, e.message)
+
+
+@router.get("/api/venues/{venue_id}/showcase-pitches/pending")
+def venue_pending_pitches(venue_id: int, user=Depends(get_current_user),
+                          db=Depends(get_db)):
+    """Nights this venue said yes to and has not put on its calendar.
+
+    2026-11-24, the owner: *"i chose Venue Demo, it took me to the
+    calendar and that's it. so, i don't see the gig, or anything."*
+
+    The `?pitch=` link was the only route to an agreed night, so one
+    dismissed dialog -- or one browser that ate it -- left the venue with
+    nothing to click and the artist waiting. This is the standing route:
+    the calendar banner reads it on every load.
+    """
+    from backend.services import showcase_booking as sb
+    from backend.utils import check_venue_access
+    check_venue_access(db, venue_id, user.id)
+    return {"pending": sb.pending_for_venue(db, venue_id)}
 
 
 @router.post("/api/venues/{venue_id}/showcase-pitch/{token}/confirm")

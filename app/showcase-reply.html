@@ -205,9 +205,29 @@
       + ".</p></div>";
   }
 
+  /* What this venue normally pays, for the line-up on screen.
+   *
+   * 2026-11-24, the owner: *"For Pay, default enter their default pay,
+   * right now you have suggested text of 350."* Only VENUES carry a pay
+   * on file in this codebase, so that is the venue's own Default Pay --
+   * and its rate card when it has one, which prices Solo differently
+   * from Full Band. A venue with no GigsFill account has neither, and
+   * then the field is simply blank: a guessed number on a form about
+   * money is worse than no number, which is why the 350 placeholder is
+   * gone rather than replaced. */
+  function defaultPayFor(lineup) {
+    var m = data.default_pay || {};
+    var v = m[lineup || ""];
+    if (v === undefined || v === null) v = m[""];
+    if (v === undefined || v === null) return "";
+    return String(v % 1 === 0 ? Math.round(v) : v);
+  }
+
   function gigForm() {
     var ag = data.agreed || {};
-    var pay = (ag.pay === 0 || ag.pay) ? String(ag.pay) : "";
+    var pre = (ag.band_formats || "");
+    var pay = (ag.pay === 0 || ag.pay) ? String(ag.pay)
+                                       : defaultPayFor(pre);
     var st = ag.start_time || data.start_time || "";
     var et = ag.end_time || data.end_time || "";
     return '<div class="pr-form">'
@@ -215,8 +235,13 @@
       + "What does the night pay?</label>"
       + '<div class="pr-pay"><span>$</span>'
       + '<input id="prPay" type="number" min="0" step="1" inputmode="decimal"'
-      + ' placeholder="350" value="' + esc(pay) + '"></div>'
-      + '<p class="pr-sub">The figure ' + who() + " has to accept. "
+      + ' value="' + esc(pay) + '"></div>'
+      + '<p class="pr-sub">'
+      + (pay !== "" && !(ag.pay === 0 || ag.pay)
+          ? "Your usual rate for this line-up, already filled in. Change it "
+            + "if this night is different. "
+          : "")
+      + "The figure " + who() + " has to accept. "
       + "Enter 0 if the night is unpaid.</p></div>"
       + '<div class="pr-two">'
       +   '<div class="pr-f"><label class="pr-label" for="prStart">Start</label>'
@@ -236,21 +261,22 @@
         + esc(msg) + "</p>";
     }
     var btn = document.getElementById("prGo");
-    if (btn) { btn.disabled = false; btn.textContent = "Confirm \u2014 tell them yes"; }
+    if (btn) { btn.disabled = false; btn.textContent = "Confirm \u2014 Tell Them Yes"; }
     return false;
   }
 
   function renderYes() {
     card.innerHTML = '<div class="pr-eyebrow">Replying to ' + who() + "</div>"
       + "<h1>Yes &mdash; let's book " + who() + "</h1>"
-      + '<p class="pr-lede">Fill these in and ' + who() + " hears straight away, "
-      + "with the terms. The night goes onto their calendar now, and becomes a "
-      + "GigsFill booking once your venue is set up and they accept the slot.</p>"
+      + '<p class="pr-lede">Fill in the details below and ' + who()
+      + " hears straight away, with the terms. The night goes onto their "
+      + "calendar now, and becomes a GigsFill booking once your venue is set "
+      + "up and they accept the slot.</p>"
       + facts() + headcount()
       + gigForm()
       + '<div id="prErr"></div>'
-      + '<button class="pr-btn pr-btn-yes" id="prGo">Confirm &mdash; tell them yes</button>'
-      + '<div class="pr-switch"><button id="prFlip">Actually, not this time</button></div>';
+      + '<button class="pr-btn pr-btn-yes" id="prGo">Confirm &mdash; Tell Them Yes</button>'
+      + '<div class="pr-switch"><button id="prFlip">Actually, Not This Time</button></div>';
     document.getElementById("prGo").onclick = function () {
       var pay = (document.getElementById("prPay") || {}).value;
       if (String(pay == null ? "" : pay).trim() === "") {
@@ -264,6 +290,22 @@
         band_formats: sel ? sel.value : ""
       });
     };
+    /* The pay follows the line-up while it is still OURS to set. Once the
+       venue types their own figure we stop rewriting it -- the same flag,
+       not a value comparison, that `lockIn` uses for the announcement
+       text: somebody who deletes a digit has edited the field even if
+       what is left happens to equal the default. */
+    var payEdited = false;
+    var payBox = document.getElementById("prPay");
+    if (payBox) payBox.addEventListener("input", function () { payEdited = true; });
+    var sel = document.getElementById("prLineup");
+    if (sel && payBox) {
+      sel.addEventListener("change", function () {
+        if (payEdited) return;
+        var next = defaultPayFor(sel.value);
+        if (next !== "") payBox.value = next;
+      });
+    }
     document.getElementById("prFlip").onclick = function () { intent = "no"; renderNo(); };
   }
   /* ── the no screen ──────────────────────────────────────────────── */
@@ -390,7 +432,7 @@
     }).catch(function (e) {
       if (btn) {
         btn.disabled = false;
-        btn.textContent = reply === "yes" ? "Confirm — tell them yes" : "Send my reply";
+        btn.textContent = reply === "yes" ? "Confirm — Tell Them Yes" : "Send My Reply";
       }
       var msg = (e && e.message) || "That didn't send. Try again in a moment.";
       /* Into the form's own error slot when there is one, so a refused

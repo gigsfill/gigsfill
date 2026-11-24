@@ -156,6 +156,17 @@ def proposal(db, venue_id, token, user_id=None):
     if not act:
         raise ConfirmRefused(409, "That act's profile is no longer on GigsFill.")
 
+    # The venue that opened this pitch now OWNS the route back to it.
+    #
+    # 2026-11-24, the owner: *"i chose Venue Demo, it took me to the
+    # calendar and that's it. so, i don't see the gig, or anything."* A
+    # pitch is addressed to an email, so until Confirm nothing tied the
+    # agreed night to a venue and the `?pitch=` link was the only way in
+    # -- one dismissed dialog and the night was unreachable. Recorded
+    # here, on the first successful open, so `pending_for_venue` can put
+    # it on that venue's calendar afterwards.
+    _claim_for_venue(db, pitch, venue_id)
+
     ready = readiness(db, venue_id)
     return {
         "token": token,
@@ -189,6 +200,71 @@ def proposal(db, venue_id, token, user_id=None):
         "ready": ready,
         "all_ready": all(r["done"] for r in ready),
     }
+
+
+def _claim_for_venue(db, pitch, venue_id):
+    """Record which venue opened this pitch. First one wins.
+
+    First-wins rather than last: two venues cannot both be sent the same
+    token (it is minted per pitch, and a pitch has one address), so a
+    second claim means the same account opened it from somewhere else --
+    and overwriting would move the night off the calendar the venue has
+    already been using for it.
+    """
+    if pitch.get("claimed_venue_id"):
+        return
+    try:
+        db.execute(
+            text("""UPDATE showcase_venue_pitches
+                       SET claimed_venue_id = :v
+                     WHERE id = :i AND claimed_venue_id IS NULL"""),
+            {"v": int(venue_id), "i": pitch["id"]})
+        db.commit()
+    except Exception as err:
+        # Never fatal: this is a convenience route back, and failing it
+        # must not stop the venue confirming the night in front of them.
+        logger.warning("[Showcase] could not claim pitch %s for venue %s: %s",
+                       pitch.get("id"), venue_id, err)
+
+
+def pending_for_venue(db, venue_id):
+    """Nights this venue said yes to and has not put on the calendar yet.
+
+    What the calendar banner reads. Scoped to `claimed_venue_id`, so it
+    lists only pitches this venue has actually opened -- a pitch is
+    addressed to an email and an email is not an identity.
+    """
+    rows = db.execute(
+        text("""SELECT p.id, p.reply_token, p.agreed_pay, p.agreed_at,
+                       p.venue_name, p.replied_at,
+                       s.id AS showcase_id, s.target_date, s.start_time,
+                       s.end_time, s.city, s.state, s.gig_id,
+                       a.name AS artist_name, a.id AS artist_id
+                  FROM showcase_venue_pitches p
+                  JOIN artist_showcases s ON s.id = p.showcase_id
+                  JOIN artists a ON a.id = p.artist_id
+                 WHERE p.claimed_venue_id = :v
+                   AND p.reply = 'yes'
+                   AND s.gig_id IS NULL
+                   AND a.deleted_at IS NULL
+                 ORDER BY s.target_date ASC, p.id ASC"""),
+        {"v": int(venue_id)}).mappings().all()
+    out = []
+    for r in rows:
+        out.append({
+            "token": r["reply_token"],
+            "artist_name": r["artist_name"],
+            "artist_id": r["artist_id"],
+            "showcase_id": r["showcase_id"],
+            "date": (r["target_date"] or "")[:10],
+            "start_time": r["start_time"] or "",
+            "end_time": r["end_time"] or "",
+            "town": ", ".join(x for x in (r["city"], r["state"]) if x),
+            "agreed_pay": r["agreed_pay"],
+            "url": ("/app/venue-create-gigs.html?venue_id=%d&pitch=%s"
+                    % (int(venue_id), r["reply_token"])),
+        })
+    return out
 
 
 def _lineup_for(db, artist_id, agreed_band_formats):

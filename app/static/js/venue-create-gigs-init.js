@@ -1434,10 +1434,28 @@ window._checkAndMarkArtistReviewed = async function(btn, artistId) {
       mine = (r && r.venues) || (Array.isArray(r) ? r : []) || [];
     } catch (e) { mine = []; }
     if (mine.length === 1) {
-      venueId = mine[0].id;
-      return true;
+      /* REDIRECT, rather than carry on here.
+       *
+       * `venue.create-gigs.js` replaces the whole body with "Missing
+       * venue_id parameter" on DOMContentLoaded, and it is loaded before
+       * this file, so anything rendered here lands on a wiped page --
+       * which is the *"quick flash of 'No venue-id'"* the owner saw.
+       * Going to the real URL also means the calendar actually loads, and
+       * the dialog opens on a page that works. `replace`, not `assign`,
+       * so Back does not return to the broken URL. */
+      window.location.replace(
+        "/app/venue-create-gigs.html?venue_id=" + encodeURIComponent(mine[0].id)
+        + "&pitch=" + encodeURIComponent(token));
+      return false;
     }
     dropParam();
+    /* The body is already wiped by the time we get here, so put something
+       legible back before drawing on it. */
+    try {
+      if (/Missing venue_id/.test(document.body.textContent || "")) {
+        document.body.innerHTML = "";
+      }
+    } catch (e) { /* nothing to clean */ }
     if (!mine.length) {
       if (window.showErrorModal) {
         window.showErrorModal("No venue on this account",
@@ -1496,5 +1514,109 @@ window._checkAndMarkArtistReviewed = async function(btn, artistId) {
     });
   } else {
     setTimeout(go, 400);
+  }
+})();
+
+/* ── nights this venue said yes to, not yet on the calendar ────────────
+ *
+ * 2026-11-24, the owner, having signed in from a pitch email and chosen
+ * his venue: *"it took me to the calendar and that's it. so, i don't see
+ * the gig, or anything."*
+ *
+ * The `?pitch=` dialog was the ONLY route to an agreed night: a pitch is
+ * addressed to an email, so until Confirm nothing tied it to a venue.
+ * One dismissed dialog -- or one browser that ate it -- and the night was
+ * unreachable, with the artist waiting on an offer that could no longer
+ * be sent.
+ *
+ * So the dialog is no longer the only door. `proposal()` records
+ * `claimed_venue_id` the first time a venue opens a pitch, and this reads
+ * the standing list on every calendar load. It is deliberately NOT a
+ * poller: nothing changes it except this venue's own Confirm, which
+ * reloads the page anyway.
+ */
+(function () {
+  "use strict";
+  const venueId = new URLSearchParams(window.location.search).get("venue_id");
+  const host = document.getElementById("pitchPendingBanner");
+  if (!venueId || !host) return;
+
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function fmtDate(d) {
+    if (!d) return "";
+    try {
+      return new Date(d + "T00:00:00").toLocaleDateString(undefined, {
+        weekday: "short", month: "short", day: "numeric", year: "numeric" });
+    } catch (e) { return d; }
+  }
+  function fmt12(t) {
+    const m = /^(\d{1,2}):(\d{2})/.exec(String(t || ""));
+    if (!m) return "";
+    const h = +m[1], ap = h < 12 ? "AM" : "PM", h12 = (h % 12) || 12;
+    return m[2] === "00" ? h12 + " " + ap : h12 + ":" + m[2] + " " + ap;
+  }
+  function money(v) {
+    if (v === null || v === undefined || v === "") return "";
+    const n = Number(v);
+    if (!isFinite(n)) return "";
+    return "$" + (n % 1 === 0 ? String(Math.round(n)) : n.toFixed(2));
+  }
+
+  function render(list) {
+    if (!list.length) { host.innerHTML = ""; return; }
+    host.innerHTML =
+      '<div style="background:rgba(16,185,129,0.10);border-left:3px solid '
+      + '#10b981;border-radius:0 10px 10px 0;padding:14px 16px;margin:0 0 16px;">'
+      + '<div style="font-weight:700;font-size:0.9rem;color:#6ee7b7;'
+      + 'margin-bottom:9px;">You said yes to '
+      + (list.length === 1 ? "this night" : "these " + list.length + " nights")
+      + " — put "
+      + (list.length === 1 ? "it" : "them")
+      + " on your calendar and the act gets the offer</div>"
+      + list.map(function (p) {
+          const when = [fmtDate(p.date),
+                        [fmt12(p.start_time), fmt12(p.end_time)]
+                          .filter(Boolean).join(" – ")]
+                       .filter(Boolean).join(" · ");
+          const pay = money(p.agreed_pay);
+          return '<div style="display:flex;gap:10px;align-items:center;'
+            + 'flex-wrap:wrap;padding:7px 0;">'
+            + '<div style="flex:1 1 auto;min-width:0;">'
+            +   '<div style="font-size:0.9rem;color:#f3f4f6;font-weight:600;">'
+            +     esc(p.artist_name) + "</div>"
+            +   '<div style="font-size:0.8rem;color:#cbd5e1;">' + esc(when)
+            +     (p.town ? " · " + esc(p.town) : "")
+            +     (pay ? ' · <span style="color:#6ee7b7;">' + esc(pay)
+                         + " agreed</span>" : "")
+            +   "</div>"
+            + "</div>"
+            + '<a href="' + esc(p.url) + '" style="flex:0 0 auto;'
+            + 'background:rgba(16,185,129,0.2);border:1px solid '
+            + 'rgba(16,185,129,0.5);color:#6ee7b7;border-radius:8px;'
+            + 'padding:8px 14px;font-size:0.84rem;font-weight:600;'
+            + 'text-decoration:none;">Put it on the calendar</a>'
+            + "</div>";
+        }).join("")
+      + "</div>";
+  }
+
+  async function load() {
+    try {
+      const r = await window.apiGetSafe(
+        "/api/venues/" + encodeURIComponent(venueId) + "/showcase-pitches/pending");
+      render((r && r.pending) || []);
+    } catch (e) {
+      /* Silent: this is an extra route to something the venue can also
+         reach from the email. A failed banner must not shout. */
+      host.innerHTML = "";
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", load);
+  } else {
+    load();
   }
 })();
