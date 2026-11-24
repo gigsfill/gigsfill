@@ -3160,6 +3160,8 @@ def test_the_pitch_confirm_dialog_gates_on_readiness_and_pay():
                    "an artist dashboard is left alone",
                    # the sign-in path (2026-11-24)
                    "no venue_id: it asks what venues this account has",
+                   "it REDIRECTS to the working URL",
+                   "and does NOT redirect anywhere",
                    "it does not ask for the night on the broken URL",
                    "and draws no dialog on the wiped page",
                    "two venues: it never guesses which",
@@ -4515,6 +4517,12 @@ def test_the_yes_screen_is_the_gig_form_in_the_browser():
     for needed in ("there is a pay field",
                    "and the times, editable",
                    "prefilled with what the act asked for",
+                   "it opens with the owner's wording",
+                   "the flat default is filled in",
+                   "picking Duo shows the Duo rate",
+                   "their own figure survives a line-up change",
+                   "0 shows as 0",
+                   "and still no placeholder",
                    "only Solo and Duo are offered",
                    "Full Band is not on the list",
                    "an act with no line-ups gets no picker",
@@ -4968,3 +4976,194 @@ def test_the_next_pitch_to_that_inbox_skips_the_sign_in(db, artists,
         payload={"reply": "yes", "pay": "300"}, db=db)
     assert view["next"]["kind"] == "venue", view["next"]
     assert "venue_id=%d" % vid in view["next"]["url"]
+
+
+def test_the_pending_night_banner_does_the_work_in_one_click():
+    """Drives the real banner block in jsdom.
+
+    The owner: *"clicking made the page refresh, but no gig on the
+    calendar. So, question is, this button I would think should add the
+    gig with all the details correctly into the venue calendar."*
+
+    It was a link to the Confirm dialog, which by then re-asked nothing --
+    the venue typed the pay, times and line-up on the reply page before
+    saying yes -- and which the journal showed fetching `200 OK` and then
+    never rendering, twice, on a browser this cannot reproduce. The button
+    posts the confirm itself.
+    """
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    script = os.path.join(ROOT_DIR, "tests", "js",
+                          "the_pending_night_banner.js")
+    res = subprocess.run(["node", script], capture_output=True, text=True,
+                         timeout=120, cwd=ROOT_DIR)
+    assert res.returncode == 0, res.stdout + res.stderr
+    for needed in ("it asked for the pending list",
+                   "and the figure already agreed",
+                   "there is a button, not a link",
+                   "labelled as the owner asked",
+                   "it posted the confirm",
+                   "to this venue and this pitch",
+                   "sending no pay, so the agreed figure stands",
+                   "and no Confirm dialog in the way",
+                   "the reason is surfaced",
+                   "the button comes back",
+                   "the banner is empty",
+                   "no error modal",
+                   "each carrying its own pitch"):
+        assert needed in res.stdout, (
+            "the suite no longer covers %r:\n%s" % (needed, res.stdout))
+    assert "ALL PASS" in res.stdout, res.stdout
+
+
+def test_everything_about_artists_is_on_the_my_artists_tab():
+    """Drives the real page and the real roster code in jsdom.
+
+    2026-11-24, the owner, having hunted for the button: *"where is the
+    Invite Artists button on the Venue page? I see it in the upper right
+    corner drop down menu, but i thought we had it listed on the My
+    Artists tab page too?"* -- then *"should we combine this page with the
+    Invite Artists tab under Settings? so anthing dealing with Artists are
+    on one page"*, and, once both sections were there, *"lose the Invite
+    Artist button in the top section, no need to have it twice."*
+
+    It had never been on that page: the two live entry points were the
+    user dropdown and Settings -> Invite Artists, buried under a tab
+    called "Settings". What IS on My Artists is a per-artist "Invite as
+    Preferred Artist" -- a different job with a nearly identical name,
+    which is most of why it felt like it should be here.
+
+    The move keeps every element id, which is what lets
+    `venue-email-center.js:loadInvitedArtists` work untouched; only its
+    trigger moved onto `switchTab('artists')`.
+    """
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    script = os.path.join(ROOT_DIR, "tests", "js", "artists_live_on_one_tab.js")
+    res = subprocess.run(["node", script], capture_output=True, text=True,
+                         timeout=120, cwd=ROOT_DIR)
+    assert res.returncode == 0, res.stdout + res.stderr
+    for needed in ("one on the page, not two",
+                   "none in the roster header",
+                   "the one that stays is beside the invited list",
+                   "the roster rendered rows at all",
+                   "only ten of the twenty-five are on screen",
+                   "it names how many are hidden",
+                   "expanding shows the rest",
+                   "boundary: ten is not \"more\"",
+                   "the invited list is in the artists tab",
+                   "and not in the Settings tab any more",
+                   "its counters came with it",
+                   "and so is its sub-tab button",
+                   "the other Settings sub-tabs are untouched",
+                   "every other tab panel still exists",
+                   "switchTab(\"artists\") asks for the invited list",
+                   "and another tab does not"):
+        assert needed in res.stdout, (
+            "the suite no longer covers %r:\n%s" % (needed, res.stdout))
+    assert "ALL PASS" in res.stdout, res.stdout
+
+
+# ── a venue's TEAM hears about a preferred request, not just the owner ───
+#
+# 2026-11-24, found while checking a real demo: Wolfe Canyon is owned by
+# the founder's account with the venue's own manager on it as a `member`.
+# Fridays Past asked to be preferred; the manager got the EMAIL and had
+# ZERO notifications, because this one path wrote a single row for
+# `v.user_id` while the email beside it -- and six other notifications in
+# the same file -- fan out through `get_all_entity_users`.
+#
+# The bell was empty for the one person who had to answer.
+
+class _Tasks:
+    """Stands in for FastAPI's BackgroundTasks.
+
+    Collected, not run: `_send_request_emails` opens its own session and
+    sends real mail. The emails already fan out correctly through
+    `get_all_entity_users` -- it is the NOTIFICATION rows these tests are
+    about, and they are written inline before the task is queued.
+    """
+    def __init__(self):
+        self.queued = []
+
+    def add_task(self, fn, *a, **kw):
+        self.queued.append(fn)
+
+
+def _pa_request(artist_id):
+    """A real Request: this endpoint reads `artist_id` off the QUERY
+    STRING, not the body, so a None stand-in gets an AttributeError."""
+    from starlette.requests import Request
+    return Request({"type": "http", "method": "POST", "path": "/",
+                    "headers": [], "client": ("203.0.113.9", 0),
+                    "query_string": ("artist_id=%d" % artist_id).encode()})
+
+
+def _venue_with_a_manager(db):
+    """A venue owned by one account with a second user on the team."""
+    own = "owner-%s@room.example" % uuid.uuid4().hex[:6]
+    mgr = "manager-%s@room.example" % uuid.uuid4().hex[:6]
+    db.execute(text("INSERT INTO users (first_name, email, password) "
+                    "VALUES ('Owner', :e, 'x')"), {"e": own})
+    ouid = db.execute(text("SELECT id FROM users ORDER BY id DESC LIMIT 1")).scalar()
+    db.execute(text("INSERT INTO users (first_name, email, password) "
+                    "VALUES ('Manager', :e, 'x')"), {"e": mgr})
+    muid = db.execute(text("SELECT id FROM users ORDER BY id DESC LIMIT 1")).scalar()
+    db.execute(text("INSERT INTO venues (user_id, venue_name, city, state) "
+                    "VALUES (:u, 'The Room', 'Shawnee', 'KS')"), {"u": ouid})
+    vid = db.execute(text("SELECT id FROM venues ORDER BY id DESC LIMIT 1")).scalar()
+    db.execute(text("""INSERT INTO entity_users
+                         (entity_type, entity_id, user_id, role, added_by_user_id)
+                       VALUES ('venue', :v, :u, 'member', :o)"""),
+               {"v": vid, "u": muid, "o": ouid})
+    db.commit()
+    return {"venue_id": vid, "owner_uid": ouid, "manager_uid": muid}
+
+
+def test_a_preferred_request_notifies_the_whole_venue_team(db, artists):
+    from backend.routes import preferred_artists as pa
+    a = artists[0]
+    v = _venue_with_a_manager(db)
+    pa.request_preferred_artist(
+        venue_id=v["venue_id"], request=_pa_request(a["artist_id"]),
+        background_tasks=_Tasks(),
+        data={"artist_id": a["artist_id"], "request_note": "We'd love in."},
+        user=a["user"], db=db)
+
+    got = [r["user_id"] for r in db.execute(
+        text("""SELECT user_id FROM notifications
+                 WHERE notification_type = 'preferred_request'
+                   AND venue_id = :v
+                   AND title = 'New Preferred Artist Request'"""),
+        {"v": v["venue_id"]}).mappings()]
+    assert v["owner_uid"] in got, got
+    assert v["manager_uid"] in got, (
+        "the venue's manager got no notification, so the bell is empty for "
+        "the person who has to answer: %r" % got)
+
+
+def test_the_request_note_rides_along_to_each_of_them(db, artists):
+    """A venue deciding on a cold request needs the artist's case. It was
+    already in the single row; it has to survive the fan-out."""
+    from backend.routes import preferred_artists as pa
+    a = artists[0]
+    v = _venue_with_a_manager(db)
+    pa.request_preferred_artist(
+        venue_id=v["venue_id"], request=_pa_request(a["artist_id"]),
+        background_tasks=_Tasks(),
+        data={"artist_id": a["artist_id"],
+              "request_note": "We pack the room on Fridays."},
+        user=a["user"], db=db)
+    # Scoped by TITLE: the artist's own "you requested..." confirmation
+    # carries the same `notification_type` and the same `venue_id`, so a
+    # filter on those alone counts three and the fan-out looks wrong.
+    msgs = [r["message"] for r in db.execute(
+        text("""SELECT message FROM notifications
+                 WHERE notification_type = 'preferred_request'
+                   AND venue_id = :v
+                   AND title = 'New Preferred Artist Request'"""),
+        {"v": v["venue_id"]}).mappings()]
+    assert len(msgs) == 2, msgs
+    for m in msgs:
+        assert "We pack the room on Fridays." in m, m
+        assert a["name"] in m, m

@@ -36,7 +36,20 @@ class MyArtists {
     this.collapsedGigs = new Set(); // Track collapsed gig sections
     this.gigPages = {}; // Track current page per artist: { artistId: pageNumber }
     this.GIGS_PER_PAGE = 10;
+    /* How many roster rows show before "Show N more" (2026-11-24). The
+       Invited Artists section now sits under this list, and a venue with
+       forty preferred acts would never have seen it. */
+    this.PAGE = 10;
+    this.showAll = false;
     this.init();
+  }
+
+  /* Expand / collapse the roster. Re-renders rather than toggling a
+     class, because the row markup is built per artist by `renderArtist`
+     and there is nothing in the DOM to un-hide. */
+  toggleShowAll() {
+    this.showAll = !this.showAll;
+    this.render();
   }
 
   async init() {
@@ -574,6 +587,14 @@ class MyArtists {
     const filteredArtists = this.filterArtists();
     const isActive = (filter) => this.activeFilters.has(filter);
 
+    /* Ten rows by default (2026-11-24). Not an inner scroller: the owner
+       asked to *"show 10 artists, then have the page scrolling"*, and a
+       fixed-height box inside a scrolling page is the thing that hid this
+       roster's own length. */
+    const _shown = this.showAll ? filteredArtists
+                                : filteredArtists.slice(0, this.PAGE);
+    const _more = this.showAll ? 0 : Math.max(0, filteredArtists.length - _shown.length);
+
     container.innerHTML = `
       <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 0.75rem; flex-wrap: wrap;">
         <h2 style="margin: 0; font-size: 1rem; white-space: nowrap;">My Artists</h2>
@@ -628,12 +649,40 @@ class MyArtists {
           </div>` : ''}
 
         </div>
+
+        <!-- NO Invite Artists button here (2026-11-24).
+             It was added to this row on request, and removed the same day
+             once both sections landed on one page: *"lose the Invite
+             Artist button in the top section, no need to have it twice."*
+             The one that stays is in the Invited Artists section below --
+             beside the list it affects, which is where it belongs. The
+             user dropdown still carries one as well. -->
       </div>
 
       <div style="display: flex; flex-direction: column; gap: 6px;">
         ${this.activeFilters.size === 0 ? '<p style="text-align: left; color: var(--text-muted); padding: 1rem;">No artist filters selected</p>' : filteredArtists.length === 0 ? '<p style="text-align: left; color: var(--text-muted); padding: 1rem;">No artists match your filters</p>' : ''}
-        ${this.activeFilters.size > 0 ? filteredArtists.map(a => this.renderArtist(a)).join('') : ''}
+        ${this.activeFilters.size > 0 ? _shown.map(a => this.renderArtist(a)).join('') : ''}
       </div>
+      ${_more > 0 ? `
+        <!-- Ten rows, then the rest behind one click. The owner asked for
+             this so the Invited Artists section below is reachable without
+             scrolling past a whole roster. The cap is on the FILTERED
+             list, so a filter narrows what is counted here too. -->
+        <button type="button" onclick="myArtists.toggleShowAll()"
+          style="margin-top: 10px; background: rgba(255,255,255,0.04);
+                 border: 1px solid var(--border); color: var(--text-gray);
+                 border-radius: 8px; padding: 8px 14px; font: inherit;
+                 font-size: 0.8rem; cursor: pointer; width: 100%;">
+          Show ${_more} more ${_more === 1 ? 'artist' : 'artists'}
+        </button>` : ''}
+      ${this.showAll && filteredArtists.length > this.PAGE ? `
+        <button type="button" onclick="myArtists.toggleShowAll()"
+          style="margin-top: 10px; background: rgba(255,255,255,0.04);
+                 border: 1px solid var(--border); color: var(--text-gray);
+                 border-radius: 8px; padding: 8px 14px; font: inherit;
+                 font-size: 0.8rem; cursor: pointer; width: 100%;">
+          Show fewer
+        </button>` : ''}
     `;
 
     /* The pay-override box gets the same constraint as every other money

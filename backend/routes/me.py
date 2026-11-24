@@ -3,6 +3,7 @@ from backend.db import get_db
 from backend.routes.auth import get_current_user
 from backend.models import Artist, Venue
 from sqlalchemy import text
+from backend.services import notification_service as _nsvc_me
 from backend.services.email_dispatch import format_email_date
 from backend.utils import utcnow_naive  # required at module scope; delete_account references it inline
 from backend.rate_limiter import limiter
@@ -1519,13 +1520,14 @@ def accept_preferred_via_token(token: str, data: dict = Body(default={}), user=D
         ), {"vid": vid}).mappings().first()
         if venue_info:
             try:
-                create_notification(
-                    db,
-                    user_id=venue_info["user_id"],
-                    notification_type="preferred_request",
-                    title="New Preferred-Artist Request",
-                    message=f"{artist_name} requested preferred status (via your invite).",
-                    venue_id=vid,
+                # EVERY user on the venue (2026-11-24): an artist
+                # accepting an invite is a decision somebody has to act
+                # on, and this wrote one row for `venues.user_id`.
+                _nsvc_me.notify_venue_team(
+                    db, vid,
+                    "preferred_request",
+                    "New Preferred-Artist Request",
+                    f"{artist_name} requested preferred status (via your invite).",
                     artist_id=artist_id,
                 )
             except Exception:

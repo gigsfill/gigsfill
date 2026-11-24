@@ -1822,12 +1822,40 @@ def process_review_requests(cursor, smtp_config):
                         "review_buttons": _rl_mod.rate_buttons_html(
                             [(n, u) for _k, n, u in _pending]),
                     }
-                    es.send_notification_email(
-                        user_email=_venue_email,
-                        user_id=_venue_user_id,
-                        notification_type="venue_review_request",
-                        variables=_vars
-                    )
+                    # EVERY user on the venue (2026-11-24). The review
+                    # ask went to `venues.user_id` alone, so at a venue
+                    # whose manager is an `entity_users` member the
+                    # person who actually watched the show was never
+                    # asked what they thought of the act.
+                    #
+                    # This scheduler runs on a raw cursor, not an ORM
+                    # session, so the fan-out opens its own session --
+                    # and falls back to the single address rather than
+                    # mailing nobody if that fails.
+                    _review_people = []
+                    try:
+                        from backend.db import SessionLocal as _SL_rv
+                        from backend.utils import get_all_entity_users as _gaeu_rv
+                        _rvdb = _SL_rv()
+                        try:
+                            _review_people = [
+                                u for u in _gaeu_rv(_rvdb, 'venue', _venue_id)
+                                if u.get("email")]
+                        finally:
+                            _rvdb.close()
+                    except Exception as _rve:
+                        logger.warning(f"[REVIEW] venue fan-out failed for "
+                                       f"gig {_gid}: {_rve}")
+                    if not _review_people and _venue_email:
+                        _review_people = [{"email": _venue_email,
+                                           "user_id": _venue_user_id}]
+                    for _rp in _review_people:
+                        es.send_notification_email(
+                            user_email=_rp["email"],
+                            user_id=_rp["user_id"],
+                            notification_type="venue_review_request",
+                            variables=_vars
+                        )
                     _rl_mod.record_asked(cursor, _gid, _venue_id,
                                          [k for k, _n, _u in _pending])
                     logger.info(f"Venue review request sent to {_venue_email} for gig {_gid} "

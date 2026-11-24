@@ -122,6 +122,79 @@ async function click(w, id) {
     check('it still shows the headcount', /14 people have/.test(body(w)));
   }
 
+  console.log('\n-- the lede says what to do --');
+  {
+    /* 2026-11-24: *"Change 'Fill these in...' to 'Fill in the details
+       below'"*. A mutation pass caught that nothing asserted this. */
+    const { w } = await open({ r: 'yes' });
+    check('it opens with the owner\'s wording',
+          /Fill in the details below/.test(body(w)), body(w).slice(0, 180));
+    check('and not the old wording', !/Fill these in/.test(body(w)));
+  }
+
+  console.log('\n-- the pay is the venue\'s own default, not an invented one --');
+  {
+    /* *"For Pay, default enter their default pay, right now you have
+       suggested text of 350."* Only venues carry a pay on file, so the
+       default is the venue's -- and its rate card per line-up when it has
+       one. Four mutants survived the first pass here: nothing drove the
+       prefill in the browser at all. */
+    const { w } = await open({ r: 'yes', view: {
+      default_pay: { '': 300, 'Solo': 200, 'Duo': 450 } } });
+    check('no invented placeholder',
+          !/placeholder="350"/.test(body(w)), body(w).slice(0, 400));
+    check('the flat default is filled in', $(w, 'prPay').value === '300',
+          $(w, 'prPay').value);
+  }
+
+  console.log('\n-- and it follows the line-up the venue picks --');
+  {
+    const { w } = await open({ r: 'yes', view: {
+      default_pay: { '': 300, 'Solo': 200, 'Duo': 450 } } });
+    const sel = $(w, 'prLineup');
+    sel.value = 'Duo';
+    sel.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    check('picking Duo shows the Duo rate', $(w, 'prPay').value === '450',
+          $(w, 'prPay').value);
+    sel.value = 'Solo';
+    sel.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    check('and Solo shows the Solo rate', $(w, 'prPay').value === '200',
+          $(w, 'prPay').value);
+  }
+
+  console.log('\n-- once the venue types, we stop rewriting it --');
+  {
+    const { w } = await open({ r: 'yes', view: {
+      default_pay: { '': 300, 'Solo': 200, 'Duo': 450 } } });
+    $(w, 'prPay').value = '375';
+    $(w, 'prPay').dispatchEvent(new w.Event('input', { bubbles: true }));
+    const sel = $(w, 'prLineup');
+    sel.value = 'Duo';
+    sel.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    check('their own figure survives a line-up change',
+          $(w, 'prPay').value === '375', $(w, 'prPay').value);
+  }
+
+  console.log('\n-- a default of 0 is a figure, not a blank --');
+  {
+    /* A charity night is an answer. `||` would turn it into "" which
+       means "nobody has said" -- a different answer entirely. */
+    const { w } = await open({ r: 'yes', view: { default_pay: { '': 0 } } });
+    check('0 shows as 0', $(w, 'prPay').value === '0',
+          JSON.stringify($(w, 'prPay').value));
+  }
+
+  console.log('\n-- a venue with no account gets no figure at all --');
+  {
+    const { w } = await open({ r: 'yes', view: { default_pay: {} } });
+    check('the field is empty', $(w, 'prPay').value === '',
+          JSON.stringify($(w, 'prPay').value));
+    check('and still no placeholder', !/placeholder="350"/.test(body(w)));
+  }
+
   console.log('\n-- the line-ups are the act\'s own, and nothing else --');
   {
     const { w } = await open({ r: 'yes' });

@@ -284,11 +284,29 @@ def _notify_cancelled_gigs_for_artist(db, artist_id: int) -> None:
                 slot_times_str = compute_slot_times(db, gig['id'], artist_id=artist_id) or ""
             except Exception:
                 slot_times_str = ""
-            if gig.get("venue_email"):
+            # EVERY user on the venue (2026-11-24). A cancelled gig is
+            # the loudest thing that happens to a calendar, and this
+            # mailed `venues.user_id` alone -- so a venue whose manager
+            # is an `entity_users` member learned about it from the
+            # empty date.
+            _venue_people = []
+            try:
+                from backend.utils import get_all_entity_users as _gaeu_ed
+                _venue_people = [
+                    u for u in _gaeu_ed(db, 'venue', gig["venue_id"])
+                    if u.get("email")]
+            except Exception as _fe:
+                logger.warning("[EntityDelete] venue fan-out failed for gig "
+                               "%s: %s", gig.get("id"), _fe)
+            if not _venue_people and gig.get("venue_email"):
+                # Fall back to the one address rather than mailing nobody.
+                _venue_people = [{"email": gig["venue_email"],
+                                  "user_id": gig["venue_user_id"]}]
+            for _vp in _venue_people:
                 try:
                     email_service.send_notification_email(
-                        user_email=gig["venue_email"],
-                        user_id=gig["venue_user_id"],
+                        user_email=_vp["email"],
+                        user_id=_vp["user_id"],
                         notification_type='venue_gig_cancelled',
                         variables={
                             'user_name':    gig['venue_name'],

@@ -8,6 +8,7 @@ Handles:
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text, bindparam
+from backend.services import notification_service as _nsvc_sc
 from backend.db import get_db
 from backend.routes.auth import get_current_user
 from datetime import datetime, timedelta
@@ -1590,6 +1591,19 @@ def cancel_gig_payment(data: dict, user=Depends(get_current_user), db=Depends(ge
                 VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
             {"uid": gig_row["venue_user_id"], "msg": f"You recorded cancellation of payment to {artist_name} for {gig_label}. No charge was scheduled.", "gid": gig_id, "vid": venue_id, "aid": artist_id}
         )
+        # ...and the SAME news to the rest of the venue's team, in
+        # the third person (2026-11-24). The row above is a receipt
+        # addressed to whoever acted; this is for everybody else on
+        # the venue, who are "all one in the same" and must see a
+        # payment change on their own calendar.
+        try:
+            _nsvc_sc.notify_venue_team(
+                db, venue_id, 'payment_update', 'Payment Updated',
+                f"Payment to {artist_name} for {gig_label} was cancelled. No charge was scheduled.",
+                gig_id=gig_id, artist_id=artist_id,
+                exclude_user_id=gig_row["venue_user_id"])
+        except Exception as _tne:
+            logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
         db.execute(
             text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
                 VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
@@ -1748,6 +1762,19 @@ def cancel_gig_payment(data: dict, user=Depends(get_current_user), db=Depends(ge
          "msg": f"You cancelled payment to {artist_name} for {gig_label}. Platform fee of ${venue_fee_cents/100:.2f} has been charged.",
          "gid": gig_id, "vid": venue_id, "aid": txn.get("aid")}
     )
+    # ...and the SAME news to the rest of the venue's team, in
+    # the third person (2026-11-24). The row above is a receipt
+    # addressed to whoever acted; this is for everybody else on
+    # the venue, who are "all one in the same" and must see a
+    # payment change on their own calendar.
+    try:
+        _nsvc_sc.notify_venue_team(
+            db, venue_id, 'payment_update', 'Payment Updated',
+            f"Payment to {artist_name} for {gig_label} was cancelled. Platform fee of ${venue_fee_cents/100:.2f} has been charged.",
+            gig_id=gig_id, artist_id=txn.get("aid"),
+            exclude_user_id=txn["venue_user_id"])
+    except Exception as _tne:
+        logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
     
     # Artist notification
     db.execute(
@@ -2094,6 +2121,19 @@ def cancel_slot_payment(data: dict, user=Depends(get_current_user), db=Depends(g
          "msg": f"You cancelled payment to {artist_name} (Slot {slot['slot_number']}) for {gig_label}. Platform fee of ${venue_fee_cents/100:.2f} charged.",
          "gid": slot["gig_id"], "vid": venue_id, "aid": slot["artist_id"]}
     )
+    # ...and the SAME news to the rest of the venue's team, in
+    # the third person (2026-11-24). The row above is a receipt
+    # addressed to whoever acted; this is for everybody else on
+    # the venue, who are "all one in the same" and must see a
+    # payment change on their own calendar.
+    try:
+        _nsvc_sc.notify_venue_team(
+            db, venue_id, 'payment_update', 'Payment Updated',
+            f"Payment to {artist_name} (Slot {slot['slot_number']}) for {gig_label} was cancelled. Platform fee of ${venue_fee_cents/100:.2f} charged.",
+            gig_id=slot["gig_id"], artist_id=slot["artist_id"],
+            exclude_user_id=slot["venue_user_id"])
+    except Exception as _tne:
+        logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
     if slot.get("artist_user_id"):
         db.execute(
             text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
@@ -2357,6 +2397,19 @@ def reinstate_slot_payment(data: dict, user=Depends(get_current_user), db=Depend
          "msg": f"You reinstated payment to {artist_name} (Slot {slot['slot_number']}) for {gig_label}.{refund_note}",
          "gid": slot["gig_id"], "vid": venue_id, "aid": slot["artist_id"]}
     )
+    # ...and the SAME news to the rest of the venue's team, in
+    # the third person (2026-11-24). The row above is a receipt
+    # addressed to whoever acted; this is for everybody else on
+    # the venue, who are "all one in the same" and must see a
+    # payment change on their own calendar.
+    try:
+        _nsvc_sc.notify_venue_team(
+            db, venue_id, 'payment_update', 'Payment Updated',
+            f"Payment to {artist_name} (Slot {slot['slot_number']}) for {gig_label} was reinstated.{refund_note}",
+            gig_id=slot["gig_id"], artist_id=slot["artist_id"],
+            exclude_user_id=slot["venue_user_id"])
+    except Exception as _tne:
+        logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
     if slot.get("artist_user_id"):
         db.execute(
             text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
@@ -2632,6 +2685,19 @@ def reinstate_gig_payment(data: dict, user=Depends(get_current_user), db=Depends
          "msg": f"Payment of {artist_payout} to {artist_name} for {gig_label} has been processed.",
          "gid": txn["gig_id"], "vid": venue_id, "aid": txn.get("aid")}
     )
+    # ...and the SAME news to the rest of the venue's team, in
+    # the third person (2026-11-24). The row above is a receipt
+    # addressed to whoever acted; this is for everybody else on
+    # the venue, who are "all one in the same" and must see a
+    # payment change on their own calendar.
+    try:
+        _nsvc_sc.notify_venue_team(
+            db, venue_id, 'payment_update', 'Payment Updated',
+            f"Payment of {artist_payout} to {artist_name} for {gig_label} has been processed.",
+            gig_id=txn["gig_id"], artist_id=txn.get("aid"),
+            exclude_user_id=txn["venue_user_id"])
+    except Exception as _tne:
+        logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
     
     db.execute(
         text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)

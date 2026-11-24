@@ -98,11 +98,23 @@ def test_each_pane_can_confirm_its_own_save():
     page = PAGE.read_text()
     assert page.count('class="gf-save-indicator"') >= 2, (
         "only one save indicator, so one of the panes confirms nothing")
+    # 2026-11-24: `ec-inviteartists` is no longer one of these panes.
+    # Invited Artists moved onto the My Artists tab, at the owner's
+    # request -- *"so anthing dealing with Artists are on one page"* --
+    # so the list is read from the PAGE rather than restated here. A
+    # hard-coded pane that no longer exists raised ValueError from
+    # `page.index`, which reads as a broken test rather than a moved
+    # section.
+    import re as _re
+    panes = _re.findall(r'id="(ec-[a-z]+)"', page)
+    assert "ec-inviteartists" not in panes, (
+        "Invited Artists is back under Settings; it belongs on My Artists")
     for pane in ("ec-preferences", "ec-notifications"):
+        assert pane in panes, (pane, panes)
         i = page.index(f'id="{pane}"')
-        j = min([page.index(f'id="ec-{n}"') for n in
-                 ("preferences", "notifications", "sendemail", "inviteartists")
-                 if page.index(f'id="ec-{n}"') > i] or [len(page)])
+        later = [page.index(f'id="{p}"') for p in panes
+                 if page.index(f'id="{p}"') > i]
+        j = min(later) if later else len(page)
         assert "gf-save-indicator" in page[i:j], (
             f"{pane} has no save confirmation of its own")
 

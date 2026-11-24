@@ -181,6 +181,17 @@ function switchTab(tabName, button) {
   if (_btn) _btn.classList.add('active');
   _content.classList.add('active');
   
+  /* Invited Artists moved onto this tab (2026-11-24), so its loader
+     moved with it. The DOM ids are unchanged -- this is the same
+     `loadInvitedArtists` that Settings -> Invite Artists used to call --
+     because moving markup and rewriting its loader in one change is how
+     a list comes to render into nothing. */
+  if (tabName === 'artists' && typeof loadInvitedArtists === 'function') {
+    const _vid = window.venueId
+      || new URLSearchParams(window.location.search).get('venue_id');
+    if (_vid) loadInvitedArtists(_vid);
+  }
+
   // If switching to Calendar tab, always collapse Search Artists
   if (tabName === 'calendar') {
     const section = document.getElementById('searchArtistsSection');
@@ -284,11 +295,6 @@ function switchEmailSubTab(subTab, button) {
     }
   }
   
-  // Load invited artists when switching to that tab
-  if (subTab === 'inviteartists') {
-    const vid = window.venueId || new URLSearchParams(window.location.search).get('venue_id');
-    if (vid) loadInvitedArtists(vid);
-  }
 }
 
 // Email Notification Settings
@@ -1592,14 +1598,64 @@ window._checkAndMarkArtistReviewed = async function(btn, artistId) {
                          + " agreed</span>" : "")
             +   "</div>"
             + "</div>"
-            + '<a href="' + esc(p.url) + '" style="flex:0 0 auto;'
+            + '<button type="button" class="pitch-go" data-token="'
+            + esc(p.token) + '" style="flex:0 0 auto;'
             + 'background:rgba(16,185,129,0.2);border:1px solid '
             + 'rgba(16,185,129,0.5);color:#6ee7b7;border-radius:8px;'
             + 'padding:8px 14px;font-size:0.84rem;font-weight:600;'
-            + 'text-decoration:none;">Put it on the calendar</a>'
+            + 'font:inherit;font-size:0.84rem;font-weight:600;cursor:pointer;">'
+            + "Put This Gig on the Calendar</button>"
             + "</div>";
         }).join("")
       + "</div>";
+  }
+
+  /* ONE CLICK, no dialog.
+   *
+   * 2026-11-24, the owner: *"i see the 'put it on the calendar' button...
+   * clicking made the page refresh, but no gig on the calendar. So,
+   * question is, this button I would think should add the gig with all
+   * the details correctly into the venue calendar."*
+   *
+   * It used to be a link to `?pitch=<token>`, which opened the Confirm
+   * dialog -- and that dialog is now redundant: the venue typed the pay,
+   * the times and the line-up on the reply page before saying yes, so
+   * Confirm re-asked nothing. Worse, it was also the failure: the journal
+   * shows the proposal fetched 200 OK and the modal never appeared, twice,
+   * on a browser this cannot reproduce. So the button does the work
+   * itself. Fewer moving parts, and the thing that was broken is gone
+   * rather than debugged.
+   *
+   * The pay is omitted deliberately: `confirm()` falls back to
+   * `agreed_pay`, which is the figure the venue already agreed and the
+   * one shown on this row. */
+  function wire() {
+    Array.prototype.forEach.call(
+      host.querySelectorAll(".pitch-go"), function (btn) {
+        btn.addEventListener("click", async function () {
+          const tok = btn.getAttribute("data-token") || "";
+          if (!tok) return;
+          btn.disabled = true;
+          btn.textContent = "Putting it on\u2026";
+          try {
+            await window.apiPostSafe(
+              "/api/venues/" + encodeURIComponent(venueId)
+              + "/showcase-pitch/" + encodeURIComponent(tok) + "/confirm", {});
+            /* A full reload, not a redraw: the night has to appear on the
+               calendar, the banner has to lose the row, and the gig
+               bubbles have to recolour. One reload does all three and
+               cannot leave them disagreeing. */
+            window.location.reload();
+          } catch (e) {
+            btn.disabled = false;
+            btn.textContent = "Put This Gig on the Calendar";
+            if (window.showErrorModal) {
+              window.showErrorModal("Could not put it on the calendar",
+                (e && e.message) || "Try again in a moment.");
+            }
+          }
+        });
+      });
   }
 
   async function load() {
@@ -1607,6 +1663,7 @@ window._checkAndMarkArtistReviewed = async function(btn, artistId) {
       const r = await window.apiGetSafe(
         "/api/venues/" + encodeURIComponent(venueId) + "/showcase-pitches/pending");
       render((r && r.pending) || []);
+      wire();
     } catch (e) {
       /* Silent: this is an extra route to something the venue can also
          reach from the email. A failed banner must not shout. */

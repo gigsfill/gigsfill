@@ -30,7 +30,16 @@
 // v15 (2026-08-27): SKIP_WAITING message handler so a fresh SW
 // can be promoted the moment sw-register.js asks — no more
 // waiting for every controlled tab to close.
-const CACHE_NAME = 'gigsfill-v15';
+// v16 (2026-11-24): cache-name bump, which is the only reliable way to
+// evict what an already-controlled tab is holding. The owner reported a
+// removed button three times over; the server was serving exactly one
+// (verified: the page HTML has one occurrence, every loaded script has
+// none, HTML goes out `cache-control: no-cache` and this worker is
+// network-first for both HTML and JS), so what he was looking at was a
+// tab his browser had never re-fetched. Changing CACHE_NAME makes the
+// activate handler delete every older cache, and sw-register.js then
+// reloads the tab once on `controllerchange`.
+const CACHE_NAME = 'gigsfill-v16';
 
 // App shell — core files needed to launch
 const APP_SHELL = [

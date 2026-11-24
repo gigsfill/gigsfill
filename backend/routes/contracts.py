@@ -8,6 +8,7 @@ Three contract types:
   - auto_generated: System generates contract from venue/gig data + boilerplate
 """
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
+from backend.services import notification_service as _nsvc
 import logging
 from sqlalchemy import text
 from datetime import datetime
@@ -1415,11 +1416,15 @@ def sign_contract(contract_id: int, data: dict, request: Request, user=Depends(g
                 except Exception:
                     gig_date_fmt = gig_data["date"][:10] if gig_data.get("date") else ""
             msg_venue = f"{artist_data['name']} has signed the contract for a gig on {gig_date_fmt}." if gig_date_fmt else f"{artist_data['name']} has signed the contract for a gig."
-            db.execute(text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-                VALUES (:uid, 'contract_countersign_needed', :t, :m, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
-                {"uid": venue_data["user_id"], "t": "Contract Signed",
-                 "m": msg_venue,
-                 "gid": contract["gig_id"], "vid": contract["venue_id"], "aid": contract["artist_id"]})
+            # EVERY user on the venue (2026-11-24). Countersigning is a
+            # BLOCKING action, and this went to `venues.user_id` alone --
+            # so where a venue's manager is an `entity_users` member, the
+            # person who had to countersign was the one not told.
+            # `notify_venue_team` writes the same columns this INSERT did.
+            _nsvc.notify_venue_team(
+                db, contract["venue_id"], 'contract_countersign_needed',
+                "Contract Signed", msg_venue,
+                gig_id=contract["gig_id"], artist_id=contract["artist_id"])
     except Exception:
         pass
     
@@ -2231,13 +2236,13 @@ async def upload_signed_pdf(
                 venue_name = venue_data["venue_name"]
                 artist_name = artist_data["name"]
                 gig_label = gig_data["title"] or str(gig_data["date"])[:10] if gig_data else str(contract["gig_id"])
-                db.execute(
-                    text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-                        VALUES (:uid, 'contract_countersign_needed', :title, :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
-                    {"uid": venue_data["user_id"], "title": "Contract Uploaded — Countersign Needed",
-                     "msg": f"{artist_name} has signed and uploaded the contract for {gig_label}. Please countersign within 48 hours.",
-                     "gid": contract["gig_id"], "vid": gig["venue_id"], "aid": contract["artist_id"]}
-                )
+                # EVERY user on the venue -- countersigning is blocking.
+                _nsvc.notify_venue_team(
+                    db, gig["venue_id"], 'contract_countersign_needed',
+                    "Contract Uploaded — Countersign Needed",
+                    f"{artist_name} has signed and uploaded the contract for "
+                    f"{gig_label}. Please countersign within 48 hours.",
+                    gig_id=contract["gig_id"], artist_id=contract["artist_id"])
                 if artist_data.get("user_id"):
                     db.execute(
                         text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
@@ -3757,11 +3762,15 @@ def _cleanup_expired_holds_impl(db):
                      "m": f"Your hold on {gig_label} at {venue_data['venue_name'] if venue_data else 'venue'} has expired. The gig is now open for other artists.",
                      "gid": gig_id, "vid": gig["venue_id"], "aid": held_aid})
             if venue_data:
-                db.execute(text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-                    VALUES (:uid, 'contract_expired', :t, :m, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
-                    {"uid": venue_data["user_id"], "t": "Contract Hold Expired",
-                     "m": f"The contract hold for {gig_label} by {artist_data['name'] if artist_data else 'artist'} has expired. The gig is now open.",
-                     "gid": gig_id, "vid": gig["venue_id"], "aid": held_aid})
+                # EVERY user on the venue: the date is open again and
+                # whoever is filling the calendar needs to know.
+                _nsvc.notify_venue_team(
+                    db, gig["venue_id"], 'contract_expired',
+                    "Contract Hold Expired",
+                    f"The contract hold for {gig_label} by "
+                    f"{artist_data['name'] if artist_data else 'artist'} has "
+                    f"expired. The gig is now open.",
+                    gig_id=gig_id, artist_id=held_aid)
             db.commit()
         except Exception as _ne:
             logger.warning(f"[HOLD_EXPIRED] notification insert skip gig {gig_id}: {_ne}")

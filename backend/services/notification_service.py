@@ -28,6 +28,56 @@ def format_time_12hr(time_str):
         return time_str
 
 
+def notify_venue_team(db, venue_id: int, notification_type: str, title: str,
+                      message: str, gig_id: int = None, artist_id: int = None,
+                      cancellation_reason: str = None,
+                      exclude_user_id: int = None):
+    """One notification per user on the venue, not just its owner.
+
+    2026-11-24, the owner: *"make sure all users of a Venue see
+    everything, they are all one in the same. just double check! all
+    emails, all site notifications, everything."*
+
+    Found live: Wolfe Canyon is owned by the founder's account with the
+    venue's own manager on it as a `member`. An artist asked to be
+    preferred; she got the email and had ZERO notifications, because that
+    path wrote one row for `venues.user_id`. An audit then found twelve
+    more -- including both "Booking Approval Needed" notices and both
+    "Countersign Needed" ones, which are **blocking actions**: the person
+    who had to act was the person not told.
+
+    A helper rather than twelve copies of the loop, for the reason
+    CLAUDE.md gives about the access gates: a local copy of a rule is
+    correct exactly until the real one is tightened. `get_all_entity_users`
+    already returns the owner alongside the team, so this never needs a
+    separate owner row.
+
+    Returns the number of rows written. Never raises for a venue with no
+    users -- that is a tombstoned venue, and a notification nobody can
+    read is not worth an exception in a booking path.
+    """
+    from backend.utils import get_all_entity_users
+    n = 0
+    for u in get_all_entity_users(db, 'venue', venue_id):
+        # `exclude_user_id` is for the money paths, where the row that
+        # already exists is a RECEIPT addressed to whoever acted -- "You
+        # cancelled payment to...". Fanning that sentence out would tell
+        # the rest of the team they did something they did not, so those
+        # sites keep the receipt and add this in the third person for
+        # everybody else.
+        if exclude_user_id is not None and int(u["user_id"]) == int(exclude_user_id):
+            continue
+        create_notification(
+            db, u["user_id"], notification_type, title, message,
+            gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
+            cancellation_reason=cancellation_reason)
+        n += 1
+    if not n:
+        logger.warning("[Notify] venue %s has no users; %r told nobody",
+                       venue_id, notification_type)
+    return n
+
+
 def create_notification(db, user_id: int, notification_type: str, title: str,
                        message: str, gig_id: int = None, venue_id: int = None,
                        artist_id: int = None, cancellation_reason: str = None):

@@ -8,6 +8,36 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-24k (every artist thing on one tab; and a venue's team is one venue):**
+
+  Two things, from one question. > *"where is the Invite Artists button on the Venue page? I see it in the upper right corner drop down menu, but i thought we had it listed on the My Artists tab page too?"*
+
+  **It had never been there.** The two live entry points were the user dropdown and **Settings → Invite Artists** — buried under a tab called "Settings". What *is* on My Artists is a per-artist **"Invite as Preferred Artist"**, a different job with a nearly identical name: that one adds somebody already on GigsFill to this venue's roster, while Invite Artists emails people who are not on GigsFill at all. Most of why it felt like it should be there.
+
+  **My Artists is now the one artist page**, at the owner's direction — *"so anthing dealing with Artists are on one page"*. Two sections: the roster, **capped at ten rows** with a "Show N more" toggle so the section below is reachable without scrolling past forty acts, then **Invited Artists**, moved whole out of Settings with its counters and table. **Every element id was kept**, which is what lets `venue-email-center.js:loadInvitedArtists` work untouched; only its trigger moved, onto `switchTab('artists')`. Settings keeps three sub-tabs. A `+ Invite Artists` button was added to the roster header on request and removed the same day — *"lose the Invite Artist button in the top section, no need to have it twice"* — so the one that stays is beside the list it affects, and the test asserts the **count**, not the presence.
+
+  ──
+
+  **Then: a venue's users are one venue.** > *"yes make sure all users of a Venue see everything, they are all one in the same. just double check! all emails, all site notifications, everything."*
+
+  What prompted it: Wolfe Canyon is owned by the founder's account with the venue's own manager on it as an `entity_users` **member**. An artist asked to be preferred; she got the **email** — that path already fanned out — and had **zero** in-app notifications, because `request_preferred_artist` wrote one row for `venues.user_id`.
+
+  An audit of every notification and email sender in `backend/` found **twelve more**, and **four are blocking actions**: both "⏳ Booking Approval Needed" notices (`book_gig`, `book_slot`) and both "Countersign Needed" ones (`sign_contract`, `upload_signed_pdf`). **The person who had to act was the person not told.** The rest: `_cleanup_expired_holds`, four Stripe payment paths, `scheduler.process_review_requests` (the review-ask **email**), `me.accept_preferred_via_token`, and `entity_delete._notify_cancelled_gigs_for_artist` (a **cancelled gig**, by email).
+
+  **One helper, not thirteen copies:** `notification_service.notify_venue_team()`, for the reason CLAUDE.md gives about the access gates — a local copy of a rule is correct exactly until the real one is tightened. It writes the same columns the raw INSERTs did, so it was a drop-in at every site.
+
+  **The money paths are different on purpose.** Their existing row is a RECEIPT — *"**You** cancelled payment to…"* — and fanning that sentence out would tell the rest of the team they did something they did not. Those five keep the receipt and add a third-person notice for everybody else, via `exclude_user_id`.
+
+  **Two senders stay single-recipient:** `entity_users.reinvite_user` and `_invite_user_to_entity`. They mail one person an invitation link; fanning them out would send the whole venue somebody else's invite.
+
+  **The rule is now enforced, not just applied.** `tests/test_a_venue_team_is_one_venue.py` scans every sender in `backend/` and fails if a venue-directed one goes to the owner alone, with a **positive control** (the scan must find ≥12 senders, or an empty result reads as "all clear") and a check that its own exemptions still match real functions — an exemption for a renamed function silently covers nothing, or covers whatever later takes that name. Mutation-checked 5/5.
+
+  **`test_venue_settings_tabs.py` needed correcting, not the code:** it enumerated four Settings panes including `ec-inviteartists`, and `page.index` on a pane that no longer exists raises `ValueError`, which reads as a broken test rather than a moved section. It now reads the pane list **from the page** and asserts `ec-inviteartists` is absent, pinning the move.
+
+  **Service worker `CACHE_NAME` → `gigsfill-v16`.** The owner reported the removed button three times; the server was serving exactly one (page HTML: one occurrence; every loaded script: none; HTML `cache-control: no-cache`; the worker network-first for both HTML and JS), so it was a tab his browser had never re-fetched. A cache-name bump is the only reliable way to evict what an already-controlled tab holds: `activate` deletes older caches and `sw-register.js` reloads once on `controllerchange`.
+
+  `my-artists.js?v=16`, `venue-create-gigs-init.js?v=34`, `sw.js` v16. 4098 passed.
+
 - **2026-11-24j (an agreed night is findable without the link, and a booking inbox is remembered):**
 
   > *"i chose Venue Demo, it took me to the calendar and that's it. so, i don't see the gig, or anything."*  — and then: *"i used a new email to send the gig pitch to the venue...so maybe that was the issue...but we should account for that."*

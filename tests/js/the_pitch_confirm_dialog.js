@@ -15,7 +15,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { JSDOM } = require('jsdom');
+const { JSDOM, VirtualConsole } = require('jsdom');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const SRC = fs.readFileSync(
@@ -69,9 +69,20 @@ function proposal(over) {
 async function open(opts) {
   opts = opts || {};
   const qs = opts.search === undefined ? '?venue_id=7&pitch=TOK' : opts.search;
+  /* jsdom seals `window.location` -- it cannot be stubbed -- but it DOES
+     report a navigation attempt as a jsdomError ("Not implemented:
+     navigation to another Document"). Capturing that is the only way to
+     tell "it redirected" from "it did nothing", and a mutation pass
+     found that distinction mattered: replacing the redirect with a no-op
+     left the previous assertions (no pitch request, no dialog) passing. */
+  const vc = new VirtualConsole();
+  const navigations = [];
+  vc.on('jsdomError', (e) => {
+    if (/navigation/i.test(String((e && e.message) || ''))) navigations.push(1);
+  });
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'https://gigsfill.com/app/venue-create-gigs.html' + qs,
-    runScripts: 'outside-only',
+    runScripts: 'outside-only', virtualConsole: vc,
   });
   const w = dom.window;
   const seen = { gets: [], posts: [], modals: [], success: 0, errors: [] };
@@ -107,6 +118,7 @@ async function open(opts) {
   w.eval(BLOCK);
   /* the block waits ~400ms before asking, so it does not fight first paint */
   for (let i = 0; i < 60; i++) await new Promise((r) => setTimeout(r, 10));
+  seen.navigated = navigations.length > 0;
   return { w, seen, btns };
 }
 
@@ -136,6 +148,9 @@ const confirmBtn = (btns) => btns.find((b) => /Confirm|Finish setup/.test(b.text
        flash of 'No venue-id'"* (2026-11-24).
        jsdom has no navigation and seals `window.location`, so what is
        checkable is that it does NOT draw: no pitch request, no modal. */
+    check('it REDIRECTS to the working URL',
+          seen.navigated === true,
+          'no navigation was attempted');
     check('it does not ask for the night on the broken URL',
           !seen.gets.some((u) => u.indexOf('/showcase-pitch/') !== -1),
           JSON.stringify(seen.gets));
@@ -156,6 +171,8 @@ const confirmBtn = (btns) => btns.find((b) => /Confirm|Finish setup/.test(b.text
     check('it asks instead',
           seen.modals.some((m) => /Which venue/.test(m.title)),
           JSON.stringify(seen.modals.map((m) => m.title)));
+    check('and does NOT redirect anywhere', seen.navigated === false,
+          'it navigated with several venues to choose from');
     check('offering each one with the token',
           seen.modals.some((m) => /venue_id=7&pitch=TOK/.test(m.html)
                                && /venue_id=9&pitch=TOK/.test(m.html)),

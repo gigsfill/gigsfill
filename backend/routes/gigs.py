@@ -15,7 +15,7 @@ from backend.utils import utcnow_naive as _utcnow_naive, to_admin_bool, tokens_m
 from backend.services.gig_cleanup import cleanup_gig_records, delete_gig_completely, cleanup_hold_records
 from backend.services.notification_service import (
     format_time_12hr, notify_gig_booked, notify_gig_cancelled,
-    notify_all_entity_users_cancelled, create_notification
+    notify_all_entity_users_cancelled, create_notification, notify_venue_team
 )
 from backend.services.email_dispatch import (
     send_booking_emails, send_cancellation_emails, format_email_date,
@@ -3770,14 +3770,18 @@ def book_gig(
         if gig_details:
             # In-app notification to venue
             try:
-                create_notification(
+                # EVERY user on the venue (2026-11-24). This is a
+                # BLOCKING action -- somebody has to approve -- and it
+                # went to `venues.user_id` alone, so on a venue whose
+                # manager is an `entity_users` member the person who had
+                # to act was the one not told.
+                notify_venue_team(
                     db,
-                    gig_details["venue_user_id"],
+                    gig['venue_id'],
                     "booking_approval_request",
                     "⏳ Booking Approval Needed",
                     f"{gig_details['artist_name']} is requesting approval to book this gig.",
                     gig_id=gig_id,
-                    venue_id=gig['venue_id'],
                     artist_id=artist_id
                 )
                 db.commit()
@@ -6736,14 +6740,14 @@ def book_slot(
         db.commit()  # Commit after email func so approval_token flush is included
         if gig_details_approval:
             try:
-                create_notification(
+                # EVERY user on the venue -- see book_gig above.
+                notify_venue_team(
                     db,
-                    gig_details_approval["venue_user_id"],
+                    gig['venue_id'],
                     "booking_approval_request",
                     "⏳ Booking Approval Needed",
                     f"{gig_details_approval['artist_name']} is requesting approval to book this slot.",
                     gig_id=gig_id,
-                    venue_id=gig['venue_id'],
                     artist_id=artist_id
                 )
                 db.commit()

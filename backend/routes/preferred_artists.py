@@ -102,31 +102,46 @@ def request_preferred_artist(
     # Create notification for venue
     if venue_info:
         from datetime import datetime
-        db.execute(
-            text("""
-                INSERT INTO notifications
-                    (user_id, notification_type, title, message, venue_id,
-                     artist_id, entity_type, entity_id, is_read, created_at)
-                VALUES
-                    (:user_id, :type, :title, :message, :venue_id,
-                     :artist_id, 'venue', :venue_id, FALSE, :created_at)
-            """),
-            {
-                "user_id": venue_info["user_id"],
-                "type": "preferred_request",
-                "title": "New Preferred Artist Request",
-                # The note is the whole point — a venue deciding on a cold
-                # request needs the artist's case, not just their name.
-                "message": (
-                    f"{artist_name} has requested to become a preferred artist "
-                    f"at {venue_info['venue_name']}."
-                    + (f"\n\n\u201c{request_note}\u201d" if request_note else "")
-                ),
-                "venue_id": venue_id,
-                "artist_id": artist_id,
-                "created_at": utcnow_naive()
-            }
-        )
+        # EVERY user on the venue, not just the owner (2026-11-24).
+        #
+        # The EMAIL for this request already fans out through
+        # `get_all_entity_users` (see `_send_request_emails` below), and so
+        # do six other notifications in this file -- including the mirror
+        # case at line ~960, where an artist answering an invitation
+        # notifies the whole venue team. This one path, an artist ASKING a
+        # venue, wrote a single row for `v.user_id`.
+        #
+        # Found live: Wolfe Canyon is owned by the founder's account with
+        # the venue's own manager on it as a `member`. She got the email at
+        # 19:44:39 and had ZERO notifications, so the bell was empty for
+        # the one person who had to answer -- and the decision looked like
+        # it belonged to somebody else.
+        for _vu in get_all_entity_users(db, 'venue', venue_id):
+            db.execute(
+                text("""
+                    INSERT INTO notifications
+                        (user_id, notification_type, title, message, venue_id,
+                         artist_id, entity_type, entity_id, is_read, created_at)
+                    VALUES
+                        (:user_id, :type, :title, :message, :venue_id,
+                         :artist_id, 'venue', :venue_id, FALSE, :created_at)
+                """),
+                {
+                    "user_id": _vu["user_id"],
+                    "type": "preferred_request",
+                    "title": "New Preferred Artist Request",
+                    # The note is the whole point -- a venue deciding on a
+                    # cold request needs the artist's case, not the name.
+                    "message": (
+                        f"{artist_name} has requested to become a preferred "
+                        f"artist at {venue_info['venue_name']}."
+                        + (f"\n\n\u201c{request_note}\u201d" if request_note else "")
+                    ),
+                    "venue_id": venue_id,
+                    "artist_id": artist_id,
+                    "created_at": utcnow_naive()
+                }
+            )
         
         # v73: Also notify the artist that their request was sent.
         #

@@ -3147,8 +3147,74 @@
 
 <!-- TAB 3: MY ARTISTS -->
 <div class="tab-content" id="artists-tab">
+<!-- 2026-11-24, the owner: *"should we combine this page with the Invite
+     Artists tab under Settings? so anthing dealing with Artists are on one
+     page, 'My Artists' tab? this makes the most sense. Maybe have 2
+     sections on this page, the first is My Artists that we have now, show
+     10 artists, then have the page scrolling...then below this in a new
+     section have the current 'Invite Artists' page."*
+
+     So this tab is now the one place artists are dealt with: the roster
+     first (capped at ten rows so the section below is reachable without
+     scrolling past a long list), then Invited Artists, moved here whole
+     from Settings -> Invite Artists. The element ids are unchanged, which
+     is what lets `venue-email-center.js:loadInvitedArtists` keep working
+     untouched; only its TRIGGER moved, to `switchTab('artists')`. -->
 <section class="panel">
 <div id="myArtists"></div>
+</section>
+
+<!-- ── INVITED ARTISTS (moved from Settings -> Invite Artists, 11-24) ──
+     "Invite Artists" emails people who are NOT on GigsFill yet. That is a
+     different job from My Artists' per-artist "Invite as Preferred
+     Artist", which adds somebody already here to this venue's roster --
+     two confusingly similar names, which is why the owner expected to
+     find this button on this page in the first place. -->
+<section class="panel" style="margin-top:18px;">
+  <div class="content-card" id="invitedArtistsSection" style="background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px;">
+      <h2 class="section-header gradient-title" style="font-size:1rem;font-weight:700;margin:0;text-transform:uppercase;letter-spacing:0.08em;">Invited Artists</h2>
+      <button onclick="openInviteArtistsModal(event)" style="display:inline-flex;align-items:center;gap:6px;background:var(--cyan);color:#fff;border:none;padding:7px 16px;border-radius:6px;font-size:0.8rem;font-weight:600;cursor:pointer;">+ Invite Artists</button>
+    </div>
+    
+    <p style="color:#9ca3af;font-size:0.85rem;margin:0 0 8px;line-height:1.5;">
+      Invite artists you work with to join GigsFill. When they sign up they can request to become a preferred artist at this venue. Track who has signed up and send reminders to those who haven't.
+    </p>
+    <p hidden data-aff-only style="color:#6b7280;font-size:0.78rem;margin:0 0 20px;line-height:1.5;">
+      Looking for emails you sent via <strong>Recommend GigsFill</strong>? Those are tracked on your
+      <a href="/app/user-profile.html#affiliates-tab" style="color:var(--cyan);text-decoration:underline;">Affiliate Dashboard</a>
+      (Recommend GigsFill is per-user and earns you affiliate credit once a recommended venue starts booking — signing up alone doesn't accrue anything — separate from per-venue Invite Artists).
+    </p>
+    
+    <div style="display:flex;gap:16px;margin-bottom:16px;flex-wrap:wrap;">
+      <div style="background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:8px;padding:12px 20px;text-align:center;flex:1;min-width:80px;">
+        <div style="font-size:1.5rem;font-weight:700;color:var(--text);" id="invTotalCount">0</div>
+        <div style="font-size:0.7rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-gray);margin-top:2px;">Total Invited</div>
+      </div>
+      <div style="background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:8px;padding:12px 20px;text-align:center;flex:1;min-width:80px;">
+        <div style="font-size:1.5rem;font-weight:700;color:#f59e0b;" id="invPendingCount">0</div>
+        <div style="font-size:0.7rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-gray);margin-top:2px;">Pending</div>
+      </div>
+      <div style="background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:8px;padding:12px 20px;text-align:center;flex:1;min-width:80px;">
+        <div style="font-size:1.5rem;font-weight:700;color:#22c55e;" id="invSignedUpCount">0</div>
+        <div style="font-size:0.7rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-gray);margin-top:2px;">Signed Up</div>
+      </div>
+    </div>
+    
+    <!-- 2026-09-16: added Artist column to the LEFT of Email. Populates
+         once the invitee signs up and creates an artist row; blank
+         until then. `.inv-row` CSS grid mirrors this template. -->
+    <div style="display:grid;grid-template-columns:1.2fr 1.5fr 1fr 1fr 1.2fr;gap:20px;padding:8px 12px;background:rgba(6,182,212,0.1);border:1px solid rgba(6,182,212,0.3);border-radius:6px;margin-bottom:6px;">
+      <div style="font-size:0.75rem;font-weight:600;color:var(--text-gray);text-transform:uppercase;letter-spacing:0.05em;">Artist</div>
+      <div style="font-size:0.75rem;font-weight:600;color:var(--text-gray);text-transform:uppercase;letter-spacing:0.05em;">Email</div>
+      <div style="font-size:0.75rem;font-weight:600;color:var(--text-gray);text-transform:uppercase;letter-spacing:0.05em;">Status</div>
+      <div style="font-size:0.75rem;font-weight:600;color:var(--text-gray);text-transform:uppercase;letter-spacing:0.05em;">Invited</div>
+      <div style="font-size:0.75rem;font-weight:600;color:var(--text-gray);text-transform:uppercase;letter-spacing:0.05em;">Action</div>
+    </div>
+    <div id="invitedArtistsList">
+      <div style="text-align:center;padding:30px;color:var(--text-gray);font-size:0.85rem;">No artists invited yet. Click <strong>+ Invite Artists</strong> above to get started!</div>
+    </div>
+  </div>
 </section>
 </div>
 
@@ -3177,7 +3243,6 @@
     <button class="ec-subtab active" onclick="switchEmailSubTab('preferences', this)">Preferences</button>
     <button class="ec-subtab" onclick="switchEmailSubTab('notifications', this)">Email Notifications</button>
     <button class="ec-subtab" onclick="switchEmailSubTab('sendemail', this)">Send Email</button>
-    <button class="ec-subtab" onclick="switchEmailSubTab('inviteartists', this)">Invite Artists</button>
   </div>
 
   <!-- SUB-TAB 1: Email Notifications -->
@@ -3600,53 +3665,6 @@
 
   </div>
 
-  <!-- SUB-TAB 3: Invite Artists -->
-  <div class="ec-subtab-content" id="ec-inviteartists">
-    <div class="content-card" id="invitedArtistsSection" style="background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px;">
-        <h2 class="section-header gradient-title" style="font-size:1rem;font-weight:700;margin:0;text-transform:uppercase;letter-spacing:0.08em;">Invited Artists</h2>
-        <button onclick="openInviteArtistsModal(event)" style="display:inline-flex;align-items:center;gap:6px;background:var(--cyan);color:#fff;border:none;padding:7px 16px;border-radius:6px;font-size:0.8rem;font-weight:600;cursor:pointer;">+ Invite Artists</button>
-      </div>
-      
-      <p style="color:#9ca3af;font-size:0.85rem;margin:0 0 8px;line-height:1.5;">
-        Invite artists you work with to join GigsFill. When they sign up they can request to become a preferred artist at this venue. Track who has signed up and send reminders to those who haven't.
-      </p>
-      <p hidden data-aff-only style="color:#6b7280;font-size:0.78rem;margin:0 0 20px;line-height:1.5;">
-        Looking for emails you sent via <strong>Recommend GigsFill</strong>? Those are tracked on your
-        <a href="/app/user-profile.html#affiliates-tab" style="color:var(--cyan);text-decoration:underline;">Affiliate Dashboard</a>
-        (Recommend GigsFill is per-user and earns you affiliate credit once a recommended venue starts booking — signing up alone doesn't accrue anything — separate from per-venue Invite Artists).
-      </p>
-      
-      <div style="display:flex;gap:16px;margin-bottom:16px;flex-wrap:wrap;">
-        <div style="background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:8px;padding:12px 20px;text-align:center;flex:1;min-width:80px;">
-          <div style="font-size:1.5rem;font-weight:700;color:var(--text);" id="invTotalCount">0</div>
-          <div style="font-size:0.7rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-gray);margin-top:2px;">Total Invited</div>
-        </div>
-        <div style="background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:8px;padding:12px 20px;text-align:center;flex:1;min-width:80px;">
-          <div style="font-size:1.5rem;font-weight:700;color:#f59e0b;" id="invPendingCount">0</div>
-          <div style="font-size:0.7rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-gray);margin-top:2px;">Pending</div>
-        </div>
-        <div style="background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:8px;padding:12px 20px;text-align:center;flex:1;min-width:80px;">
-          <div style="font-size:1.5rem;font-weight:700;color:#22c55e;" id="invSignedUpCount">0</div>
-          <div style="font-size:0.7rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-gray);margin-top:2px;">Signed Up</div>
-        </div>
-      </div>
-      
-      <!-- 2026-09-16: added Artist column to the LEFT of Email. Populates
-           once the invitee signs up and creates an artist row; blank
-           until then. `.inv-row` CSS grid mirrors this template. -->
-      <div style="display:grid;grid-template-columns:1.2fr 1.5fr 1fr 1fr 1.2fr;gap:20px;padding:8px 12px;background:rgba(6,182,212,0.1);border:1px solid rgba(6,182,212,0.3);border-radius:6px;margin-bottom:6px;">
-        <div style="font-size:0.75rem;font-weight:600;color:var(--text-gray);text-transform:uppercase;letter-spacing:0.05em;">Artist</div>
-        <div style="font-size:0.75rem;font-weight:600;color:var(--text-gray);text-transform:uppercase;letter-spacing:0.05em;">Email</div>
-        <div style="font-size:0.75rem;font-weight:600;color:var(--text-gray);text-transform:uppercase;letter-spacing:0.05em;">Status</div>
-        <div style="font-size:0.75rem;font-weight:600;color:var(--text-gray);text-transform:uppercase;letter-spacing:0.05em;">Invited</div>
-        <div style="font-size:0.75rem;font-weight:600;color:var(--text-gray);text-transform:uppercase;letter-spacing:0.05em;">Action</div>
-      </div>
-      <div id="invitedArtistsList">
-        <div style="text-align:center;padding:30px;color:var(--text-gray);font-size:0.85rem;">No artists invited yet. Click <strong>+ Invite Artists</strong> above to get started!</div>
-      </div>
-    </div>
-  </div>
 
 </section>
 </div>
@@ -4798,7 +4816,7 @@
 
 <script src="/app/static/js/activity-center.js?v=110"></script>
 
-<script src="/app/static/js/my-artists.js?v=15"></script>
+<script src="/app/static/js/my-artists.js?v=16"></script>
 <!-- The Analytics tab for both sides, shared (2026-11-21). -->
 <script src="/app/static/js/profile-analytics.js?v=1"></script>
 <script src="/app/static/js/preferred-note.js?v=2"></script>
@@ -4810,7 +4828,7 @@
 </footer>
 
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
-<script src="/app/static/js/venue-create-gigs-init.js?v=32"></script>
+<script src="/app/static/js/venue-create-gigs-init.js?v=34"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js"></script>
 <script src="/app/static/js/gig-hover-card.js?v=27"></script>
