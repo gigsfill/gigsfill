@@ -291,10 +291,12 @@ def get_my_venues(user=Depends(get_current_user), db=Depends(get_db)):
     cursor = conn.cursor()
 
     # Jul 2026: exclude tombstoned venues — see get_my_artists rationale.
+    from backend.services import booking_mode as _bm_my
     cursor.execute("""
         SELECT DISTINCT v.id, v.venue_name, v.city, v.state,
                CASE WHEN v.user_id = ? THEN 'owner' ELSE 'member' END as role,
-               COALESCE(v.display_order, 999) as display_order
+               COALESCE(v.display_order, 999) as display_order,
+               """ + _bm_my.venue_books_sql("v") + """ AS venue_books
         FROM venues v
         LEFT JOIN entity_users eu ON eu.entity_type = 'venue' AND eu.entity_id = v.id AND eu.user_id = ?
         WHERE (v.user_id = ? OR eu.user_id = ?)
@@ -313,6 +315,11 @@ def get_my_venues(user=Depends(get_current_user), db=Depends(get_db)):
         "state": v["state"],
         "role": v["role"],
         "display_order": v["display_order"],
+        # Which process this venue runs. The Invite Artists dialog's
+        # starting note says what changes for the artist, and that is a
+        # different sentence per mode -- so the dialog needs this per
+        # venue, since it invites from several at once.
+        "venue_books": bool(v["venue_books"]),
     } for v in venues]
 
     return JSONResponse(
@@ -866,8 +873,57 @@ def _invite_parse_emails(raw):
     return valid, invalid
 
 
-def _invite_render_email(invitee_email, inviter_first_name, venues, message, signup_url, decline_url, login_url, is_existing_user):
-    """Render the invite email HTML body. `venues` is a list of dicts with venue_name + optional city/state."""
+def _invite_modes(db, venues):
+    """How each invited venue books, and who pays its artists.
+
+    Returns `(books, pays)`, each one of 'hand' / 'open' / 'mixed' for
+    booking and 'direct' / 'gigsfill' / 'mixed' for payment. ONE email
+    covers every venue ticked in the dialog, so a send that spans both
+    answers gets 'mixed' and the copy claims neither -- the only thing
+    true of the whole send.
+
+    Read through `booking_mode` and `billing_mode` rather than off the
+    rows, because both rules live there: a venue saved as 'Venue_Books'
+    is hand-booking to `normalize()` and not to a bare `=`, and a free
+    trial is not a column at all.
+
+    Falls back to 'mixed' whenever it cannot tell. That is the direction
+    that promises nothing, which is what an email to someone else's
+    artists should do when we are unsure.
+    """
+    if db is None or not venues:
+        return "mixed", "mixed"
+    try:
+        from backend.services import booking_mode as _bm
+        from backend.services import billing_mode as _blm
+        hand, open_, direct, through = 0, 0, 0, 0
+        for v in venues:
+            vid = v.get("id") or v.get("venue_id")
+            if not vid:
+                return "mixed", "mixed"
+            if _bm.venue_books(db, int(vid)):
+                hand += 1
+            else:
+                open_ += 1
+            if _blm.current_mode(db, int(vid)) == _blm.FULL_SERVICE:
+                through += 1
+            else:
+                direct += 1
+    except Exception as err:
+        _inv_logger.warning("invite copy fell back to mode-neutral: %s", err)
+        return "mixed", "mixed"
+    books = "mixed" if (hand and open_) else ("hand" if hand else "open")
+    pays = "mixed" if (direct and through) else ("direct" if direct else "gigsfill")
+    return books, pays
+
+
+def _invite_render_email(invitee_email, inviter_first_name, venues, message, signup_url, decline_url, login_url, is_existing_user, db=None):
+    """Render the invite email HTML body. `venues` is a list of dicts with venue_name + optional city/state.
+
+    `db` is what lets the pitch match the venue -- see `_invite_modes`.
+    Left optional, and mode-neutral without it, so a caller that forgets
+    sends a true email rather than a wrong one.
+    """
     import html as _html
     inviter_safe = _html.escape(inviter_first_name or "A venue")
     # Build the "Venue 1, Venue 2, and Venue 3" string
@@ -917,6 +973,66 @@ def _invite_render_email(invitee_email, inviter_first_name, venues, message, sig
     _pt = '<tr><td style="padding:0 0 12px;" valign="top">'
     _h  = '<div style="font-weight:600;color:#111827;font-size:14px;">'
     _b  = '<div style="font-size:14px;color:#4b5563;line-height:1.55;">'
+
+    _books, _pays = _invite_modes(db, venues)
+
+    # Items 1 and 2 are the venue's booking process described to its own
+    # acts. At a hand-booking venue "book the ones you can play" is the
+    # one thing they cannot do, so this is not a tone change -- it is the
+    # difference between describing the product they are getting and
+    # describing a different one.
+    if _books == "hand":
+        _booking_items = (
+            _pt + _h + '1. Their dates, in one place</div>'
+            + _b + 'See every date they are filling and mark the ones you can play, '
+                   'instead of waiting to hear what is left.</div></td></tr>'
+            + _pt + _h + '2. They build the line-up and tell you</div>'
+            + _b + 'You fill in your availability; the venue curates the calendar and '
+                   'lets you know which dates you are playing, if any. No phone tag, '
+                   'no chasing an answer.</div></td></tr>'
+        )
+    elif _books == "open":
+        _booking_items = (
+            _pt + _h + '1. Their open dates, in one place</div>'
+            + _b + 'See every gig they need covered and book the ones you can play automatically, '
+                   'instead of waiting to hear what is left.</div></td></tr>'
+            + _pt + _h + '2. Book without waiting on a reply</div>'
+            + _b + 'As a preferred artist you can book their open gigs directly. No phone tag, '
+                   'no waiting to hear back.</div></td></tr>'
+        )
+    else:
+        _booking_items = (
+            _pt + _h + '1. Their dates, in one place</div>'
+            + _b + 'See every date they are filling and tell them which ones you can play, '
+                   'instead of waiting to hear what is left.</div></td></tr>'
+            + _pt + _h + '2. No more phone tag</div>'
+            + _b + 'Each date says whether you can take it yourself or whether the venue '
+                   'builds the line-up and lets you know.</div></td></tr>'
+        )
+
+    # Item 5 is a promise about money. `billing_mode.disclosure` already
+    # says this to artists in the app and in their gig emails; this is the
+    # same sentence, so an act cannot be told two different things about
+    # who pays them.
+    if _pays == "direct":
+        _pay_item = (
+            _pt + _h + '5. The venue pays you, and the figure is up front</div>'
+            + _b + 'They pay you directly &mdash; GigsFill is not processing the payment. '
+                   'What each date pays is on the gig before you accept it.</div></td></tr>'
+        )
+    elif _pays == "gigsfill":
+        _pay_item = (
+            _pt + _h + '5. Paid the day after the show</div>'
+            + _b + 'The payment goes out automatically the day after you play. No invoicing, no '
+                   'waiting on a check.</div></td></tr>'
+        )
+    else:
+        _pay_item = (
+            _pt + _h + '5. What it pays, before you say yes</div>'
+            + _b + 'Every date shows its pay up front, and says who pays it: some venues pay '
+                   'through GigsFill the day after the show, others pay you directly.'
+                   '</div></td></tr>'
+        )
     main_text = (
         f'<p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#4b5563;">{lead}</p>'
         f'<p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#4b5563;">'
@@ -926,21 +1042,14 @@ def _invite_render_email(invitee_email, inviter_first_name, venues, message, sig
         '<p style="margin:0 0 12px;font-size:13px;font-weight:700;letter-spacing:0.04em;'
         'text-transform:uppercase;color:#065f46;">What it does for you</p>'
         '<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin:0 0 24px;">'
-        + _pt + _h + '1. Their open dates, in one place</div>'
-        + _b + 'See every gig they need covered and book the ones you can play automatically, '
-               'instead of waiting to hear what is left.</div></td></tr>'
-        + _pt + _h + '2. Book without waiting on a reply</div>'
-        + _b + 'As a preferred artist you can book their open gigs directly. No phone tag, '
-               'no waiting to hear back.</div></td></tr>'
+        + _booking_items
         + _pt + _h + '3. Know the room before you say yes</div>'
         + _b + 'Stage, sound, lighting, load-in, what time you can get in, the bar and food tab, '
                'and what the gig pays, before you commit.</div></td></tr>'
         + _pt + _h + '4. Everything in writing</div>'
         + _b + 'If a venue requires contracts, both sides sign online, so the terms you agreed are '
                'the terms on the gig.</div></td></tr>'
-        + _pt + _h + '5. Paid the day after the show</div>'
-        + _b + 'The payment goes out automatically the day after you play. No invoicing, no '
-               'waiting on a check.</div></td></tr>'
+        + _pay_item
         + '<tr><td style="padding:0;" valign="top">' + _h + '6. One profile, one calendar</div>'
         + _b + 'Your public profile page showcases your music, videos and set list. An availability '
                'tracker lets every group member mark the days they cannot play, making it '
@@ -1110,7 +1219,7 @@ def invite_artists_multi_venue(data: dict, user=Depends(get_current_user), db=De
         # this iteration if SMTP raises).
         subject, body_html = _invite_render_email(
             email, first_name, target_venues_info, message,
-            signup_url, decline_url, login_url, is_existing,
+            signup_url, decline_url, login_url, is_existing, db=db,
         )
         bounce_reason = None
         # 2026-11-15: transport-aware. This path sends through
@@ -1729,7 +1838,7 @@ def resend_invitation(token: str, user=Depends(get_current_user), db=Depends(get
 
     subject, body_html = _invite_render_email(
         invited_email, first_name, venues_info, rows[0].get("message"),
-        signup_url, decline_url, login_url, is_existing,
+        signup_url, decline_url, login_url, is_existing, db=db,
     )
 
     bounce_reason = None

@@ -23,6 +23,7 @@ fee, so that sentence was backwards for the first real venue on the
 platform.
 """
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -565,19 +566,54 @@ def test_the_email_center_empty_state_is_sized_where_it_is_used():
 
 
 def test_the_invite_note_tells_artists_what_changes_and_where_to_get_help():
-    """The owner's wording, 2026-11-16. Copy, so asserted as copy — but on
-    the two things it must not lose: that the artist books the dates
-    themselves, and that support exists, because an act who stalls on signup
-    otherwise asks the venue."""
+    """The owner's wording, 2026-11-16 and 2026-11-24. Copy, so asserted as
+    copy — but on the things it must not lose.
+
+    One note per booking process since 11-24: at a `venue_books` venue the
+    acts do not book anything, so "auto-book" there would announce the
+    wrong product to the whole room. Both must still name support, because
+    an act who stalls on signup otherwise asks the venue.
+
+    Which note actually reaches the box is behaviour, not text, and is
+    pinned in tests/test_the_invite_note_matches_the_process.py.
+    """
     js = open(os.path.join(ROOT, "app", "static", "js", "user-dropdown.js")).read()
-    note = js[js.index("var INVITE_DEFAULT_NOTE"):]
-    note = note[:note.index(";")]
-    assert "auto-book" in note
-    assert "GigsFill support" in note
-    assert "grab the ones you want" not in note, "superseded wording"
-    # And it is what the invite modal actually prefills — a default nobody
+
+    def _note(name):
+        """The note as it will READ, not as it is typed.
+
+        These are written as concatenated string literals, so a phrase can
+        straddle a join -- "reach out to GigsFill " + "support, they can
+        help you" -- and a substring test against the source would miss
+        exactly the clause this test is here to protect.
+        """
+        out = js[js.index("var %s =" % name):]
+        out = out[:out.index(";")]
+        return "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', out))
+
+    artist_books = _note("INVITE_DEFAULT_NOTE_ARTIST_BOOKS")
+    assert "auto-book" in artist_books
+    assert "GigsFill support" in artist_books
+    assert "grab the ones you want" not in artist_books, "superseded wording"
+
+    venue_books = _note("INVITE_DEFAULT_NOTE_VENUE_BOOKS")
+    assert "auto-book" not in venue_books, (
+        "the hand-booking note promises auto-booking, which is the one "
+        "thing that venue's acts cannot do")
+    assert "fill in your availability" in venue_books
+    assert "curate the calendar" in venue_books
+    assert "GigsFill support" in venue_books
+
+    mixed = _note("INVITE_DEFAULT_NOTE_MIXED")
+    assert "auto-book" not in mixed and "curate" not in mixed, (
+        "a note covering both processes claims one of them")
+    assert "GigsFill support" in mixed
+
+    # And the invite modal really consults the picker — a default nobody
     # sees is not a default.
-    assert "document.getElementById('invMessage').value = INVITE_DEFAULT_NOTE;" in js
+    assert "_invApplyDefaultNote();" in js
+    assert "INVITE_DEFAULT_NOTE;" not in js, (
+        "a reference to the single pre-11-24 note survives")
 
 
 def test_the_checklist_does_not_nag_the_page_it_sent_you_to():

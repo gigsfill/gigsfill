@@ -791,6 +791,7 @@ function injectGlobalModals() {
           <label for="invMessage" style="margin-top:12px;">Add a personal note to your artists <span style="font-weight:400;text-transform:none;color:#6b7280;">(optional)</span></label>
           <div style="color:#6b7280;font-size:0.74rem;margin:-4px 0 6px;line-height:1.45;">The invite email is written for you. This appears near the end, quoted, with your name under it.</div>
           <textarea id="invMessage" rows="3" placeholder="A line in your own words — why you moved your bookings here, what it means for them." maxlength="1000" style="font-size:0.85rem;"></textarea>
+          <div id="invNoteModeHint" style="display:none;color:#f59e0b;font-size:0.74rem;margin:6px 0 0;line-height:1.45;"></div>
 
           <div class="gf-modal-actions">
             <button class="gf-btn gf-btn-ghost" onclick="closeInviteArtistsModal()">Cancel</button>
@@ -1007,12 +1008,85 @@ function recommendDefaultNote() {
 // announcement, says "auto-book" because booking themselves is the actual
 // change, and names support — an act who stalls on signup otherwise asks
 // the venue, which is the opposite of streamlining anything.
-var INVITE_DEFAULT_NOTE =
+//
+// 2026-11-24: there are two processes, so there are two notes. At a
+// `venue_books` venue "auto-book the dates that work for you" is the one
+// thing that does NOT happen — the acts fill in availability and the venue
+// curates the calendar — so that text would announce the wrong product to
+// the room on day one. The owner's wording for that case, verbatim.
+var INVITE_DEFAULT_NOTE_ARTIST_BOOKS =
   "Hey everyone, we are moving our bookings over to GigsFill. It will make " +
   "it easier for you to see our open dates and auto-book the dates that " +
   "work for you, streamlining the entire booking process. If you have any " +
   "problems setting up your account, reach out to GigsFill support, they " +
   "can help you. Thanks!";
+
+var INVITE_DEFAULT_NOTE_VENUE_BOOKS =
+  "Hey everyone, we are moving our bookings over to GigsFill. It will make " +
+  "it easier for you to see all of our dates and fill in your availability. " +
+  "We will then curate the calendar and let you know what dates you are " +
+  "playing, if any. If you have any problems setting up your account, " +
+  "reach out to GigsFill support, they can help you. Thanks!";
+
+// Both processes in one send. Every sentence about who books is false for
+// half of it, so this one says nothing about the mechanism and keeps only
+// what is true either way — and what the 11-16 wording was built around:
+// what changes for the artist, and that support exists.
+var INVITE_DEFAULT_NOTE_MIXED =
+  "Hey everyone, we are moving our bookings over to GigsFill. It will make " +
+  "it easier for you to see all of our open dates and get on the calendar. " +
+  "If you have any problems setting up your account, reach out to GigsFill " +
+  "support, they can help you. Thanks!";
+
+// id -> true when that venue hand-books. Filled when the list loads.
+var _invVenueBooks = {};
+// The last note this dialog generated. A box still holding it is a box
+// nobody has written in, and the only one safe to overwrite.
+var _invGeneratedNote = '';
+
+function inviteDefaultNote(handBooked) {
+  var hands = 0, others = 0;
+  for (var i = 0; i < handBooked.length; i++) {
+    if (handBooked[i]) hands++; else others++;
+  }
+  if (hands && others) return INVITE_DEFAULT_NOTE_MIXED;
+  if (hands) return INVITE_DEFAULT_NOTE_VENUE_BOOKS;
+  return INVITE_DEFAULT_NOTE_ARTIST_BOOKS;
+}
+
+// The modes of the venues currently ticked, in list order.
+function _invTickedModes() {
+  return Array.prototype.map.call(
+    document.querySelectorAll('#invVenuesList input.inv-venue-cb:checked'),
+    function (cb) { return !!_invVenueBooks[parseInt(cb.value, 10) || 0]; });
+}
+
+function _invApplyDefaultNote() {
+  var box = document.getElementById('invMessage');
+  if (!box) return;
+  var modes = _invTickedModes();
+  // Nothing ticked is not an answer about process — leave the words alone.
+  // Send already refuses an empty selection.
+  if (!modes.length) return;
+  var note = inviteDefaultNote(modes);
+  var hint = document.getElementById('invNoteModeHint');
+  if (hint) {
+    var mixed = note === INVITE_DEFAULT_NOTE_MIXED;
+    hint.style.display = mixed ? 'block' : 'none';
+    hint.textContent = mixed
+      ? ('Some of the venues you picked have artists book themselves and '
+         + 'others have you curate the calendar, so this note leaves out '
+         + 'who books. Invite from one kind at a time to get wording that '
+         + 'says it.')
+      : '';
+  }
+  // Only replace a box nobody has written in.
+  var cur = box.value || '';
+  if (cur === '' || cur === _invGeneratedNote) {
+    box.value = note;
+    _invGeneratedNote = note;
+  }
+}
 
 function openRecommendModal(event) {
   if (event) event.preventDefault();
@@ -1200,6 +1274,10 @@ function _updateInviteVenueCount() {
   const total = document.querySelectorAll('#invVenuesList input[type="checkbox"]').length;
   const sel = document.querySelectorAll('#invVenuesList input[type="checkbox"]:checked').length;
   el.textContent = '(' + sel + ' of ' + total + ' selected)';
+  // Every way the selection changes comes through here — a row's
+  // onchange, Select all, Select none — so the note is re-derived in one
+  // place rather than wired to three.
+  _invApplyDefaultNote();
 }
 
 function openInviteArtistsModal(event) {
@@ -1211,7 +1289,13 @@ function openInviteArtistsModal(event) {
 
   // Reset rest of the form
   document.getElementById('invEmails').value = '';
-  document.getElementById('invMessage').value = INVITE_DEFAULT_NOTE;
+  // Left blank until the venue list lands, because the note depends on
+  // which processes are ticked and a paragraph that rewrites itself a
+  // moment later reads as a glitch. Every path out of that fetch fills
+  // it: a blank box was tried and dropped — most sent nothing.
+  document.getElementById('invMessage').value = '';
+  _invVenueBooks = {};
+  _invGeneratedNote = '';
   document.getElementById('invStatus').textContent = '';
   document.getElementById('invSubmitBtn').disabled = false;
   document.getElementById('invSubmitBtn').textContent = 'Send Invitations';
@@ -1234,15 +1318,29 @@ function openInviteArtistsModal(event) {
         const vid = parseInt(v.id, 10) || 0;
         const name = escapeHtml(v.venue_name || v.name || 'Venue');
         const loc = (v.city || v.state) ? ' <span style="color:#6b7280;font-size:0.75rem;">' + escapeHtml([v.city, v.state].filter(Boolean).join(', ')) + '</span>' : '';
+        // Which process this room runs, beside its name: it is why the
+        // starting note below changes as venues are ticked, and without
+        // it that rewrite looks arbitrary.
+        const hand = !!v.venue_books;
+        _invVenueBooks[vid] = hand;
+        const mode = ' <span style="color:#6b7280;font-size:0.72rem;">\u00b7 ' +
+          (hand ? 'you curate' : 'artists book') + '</span>';
         return '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:4px 0;font-size:0.85rem;color:#e5e7eb;font-weight:400;text-transform:none;letter-spacing:0;">' +
           '<input type="checkbox" class="inv-venue-cb" value="' + vid + '" checked onchange="_updateInviteVenueCount()" style="accent-color:#06b6d4;width:14px;height:14px;cursor:pointer;">' +
-          '<span><strong style="color:#fff;">' + name + '</strong>' + loc + '</span>' +
+          '<span><strong style="color:#fff;">' + name + '</strong>' + loc + mode + '</span>' +
           '</label>';
       }).join('');
       _updateInviteVenueCount();
     })
     .catch(err => {
       list.innerHTML = '<div style="color:#ef4444;font-size:0.8rem;">' + escapeHtml(err.message || 'Could not load your venues.') + '</div>';
+      // No modes, so no claim about who books — but not an empty box
+      // either, which is the failure this default exists to prevent.
+      const box = document.getElementById('invMessage');
+      if (box && (box.value || '') === '') {
+        box.value = INVITE_DEFAULT_NOTE_MIXED;
+        _invGeneratedNote = INVITE_DEFAULT_NOTE_MIXED;
+      }
     });
 }
 
