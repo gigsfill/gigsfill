@@ -2469,6 +2469,9 @@ def test_a_yes_from_a_gigsfill_venue_points_at_that_venue(db, artists, monkeypat
     assert out["venue"] and out["venue"]["id"] == vid
     assert out["next"]["kind"] == "venue"
     assert f"venue_id={vid}" in out["next"]["url"]
+    # And which night -- without the token the venue lands on their
+    # calendar with no idea what they just agreed to.
+    assert "pitch=" + p["reply_token"] in out["next"]["url"], out["next"]["url"]
 
 
 def test_a_team_member_counts_as_the_venue(db, artists, monkeypatch):
@@ -2771,3 +2774,498 @@ def test_email_my_list_can_add_people_without_leaving():
         assert needed in res.stdout, (
             "the suite no longer covers %r:\n%s" % (needed, res.stdout))
     assert "ALL PASS" in res.stdout, res.stdout
+
+
+# ── a venue's YES becomes a real night ───────────────────────────────────
+#
+# 2026-11-24, the owner: *"If the Venue is existing on gigsfill, easy,
+# link it up, create the gig on their calendar automatically, link the
+# artist to it, etc, close the loop"* -- and, for a venue that is not:
+# *"Probably full sign up, because we can't allow a booked gig with the
+# venue not fully signed up with payment setup, etc."*
+#
+# It is an OFFER, not a booking. The night is agreed; the PAY is not --
+# the pitch email carries no figure and the venue types it here for the
+# first time, so the act has to accept it. That is the owner's own
+# precedent from Send Offers.
+
+
+def _ready_venue(db, email=None, live=1, card=True, tax=True):
+    """A venue that can be offered a night, or one missing a prerequisite."""
+    email = email or ("booker-%s@theroom.example" % uuid.uuid4().hex[:8])
+    db.execute(text("INSERT INTO users (first_name, email, password) "
+                    "VALUES ('V', :e, 'x')"), {"e": email})
+    uid = db.execute(text("SELECT id FROM users ORDER BY id DESC LIMIT 1")).scalar()
+    db.execute(text("INSERT INTO venues (user_id, venue_name, city, state, "
+                    "booking_mode, is_live) "
+                    "VALUES (:u, 'The Room', 'Shawnee', 'KS', 'venue_books', :l)"),
+               {"u": uid, "l": live})
+    vid = db.execute(text("SELECT id FROM venues ORDER BY id DESC LIMIT 1")).scalar()
+    if card:
+        db.execute(text("""INSERT INTO entity_payment_settings
+                             (entity_type, entity_id, stripe_payment_method_id)
+                           VALUES ('venue', :v, 'pm_test_123')"""), {"v": vid})
+    if tax:
+        db.execute(text("INSERT INTO venue_tax_settings (venue_id, require_w9) "
+                        "VALUES (:v, 0)"), {"v": vid})
+    db.commit()
+    return vid, email, FakeUser(uid)
+
+
+def _said_yes(db, artist, vid, email, date="2027-02-22", act_type="Live Band"):
+    """A pitch to that venue's address, answered yes.
+
+    The act is given an `artist_type` because `_artist_matches_slot`
+    needs one on BOTH sides -- an act that has never said what kind of
+    act it is cannot be offered a slot anywhere in the product, which is
+    its own test below.
+    """
+    from backend.routes import showcases as sc
+    if act_type is not None:
+        db.execute(text("UPDATE artists SET artist_type = :t WHERE id = :i"),
+                   {"t": act_type, "i": artist["artist_id"]})
+        db.commit()
+    row = mk(db, artist["user"], target_date=date,
+             start_time="19:00", end_time="22:00")
+    p, _sent = _pitch(db, artist, row["id"], email=email)
+    db.execute(text("UPDATE showcase_venue_pitches SET reply = 'yes', "
+                    "replied_at = CURRENT_TIMESTAMP WHERE id = :i"),
+               {"i": p["id"]})
+    db.commit()
+    return row, dict(db.execute(text(
+        "SELECT * FROM showcase_venue_pitches WHERE id = :i"),
+        {"i": p["id"]}).mappings().first())
+
+
+def test_the_three_prerequisites_are_reported_not_just_enforced(db, artists):
+    """The owner named payment setup. There are three: a new venue is
+    created `is_live = 0`, and the 11-24 gate refuses to mail an act about
+    a hidden venue's night -- so a venue that did payments and tax and
+    never flipped the switch would press Confirm and be told no by a gate
+    three files away."""
+    from backend.services import showcase_booking as sb
+    vid, _e, _u = _ready_venue(db)
+    keys = [r["key"] for r in sb.readiness(db, vid)]
+    assert keys == ["payments", "tax_settings", "is_live"], keys
+    assert all(r["done"] for r in sb.readiness(db, vid))
+    # Each one says where to go and why it matters.
+    for r in sb.readiness(db, vid):
+        assert r["url"] and r["why"] and r["title"], r
+
+
+def test_each_missing_prerequisite_is_named(db, artists):
+    from backend.services import showcase_booking as sb
+    for kwargs, missing in (({"card": False}, "payments"),
+                            ({"tax": False}, "tax_settings"),
+                            ({"live": 0}, "is_live")):
+        vid, _e, _u = _ready_venue(db, **kwargs)
+        bad = [r["key"] for r in sb.readiness(db, vid) if not r["done"]]
+        assert bad == [missing], (kwargs, bad)
+
+
+def test_the_proposal_is_the_night_the_act_asked_for(db, artists):
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    vid, email, _u = _ready_venue(db)
+    db.execute(text("UPDATE artists SET artist_type = 'Live Band', "
+                    "band_formats = 'Trio' WHERE id = :i"), {"i": a["artist_id"]})
+    db.commit()
+    _row, p = _said_yes(db, a, vid, email)
+    out = sb.proposal(db, vid, p["reply_token"])
+    assert out["artist_name"] == a["name"]
+    assert out["date"] == "2027-02-22"
+    assert out["start_time"] == "19:00" and out["end_time"] == "22:00"
+    assert out["all_ready"] is True
+    assert out["lineup"]["artist_type"] == "Live Band"
+    assert out["gig_id"] is None
+    # Pay is deliberately absent: the pitch email never carried one.
+    assert "pay" not in out
+
+
+def test_confirm_creates_the_night_and_offers_it(db, artists, monkeypatch):
+    from backend.services import showcase_booking as sb
+    from backend.services import venue_lineup as vl
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    row, p = _said_yes(db, a, vid, email)
+
+    offered = {}
+    monkeypatch.setattr(vl, "invite_to_slot",
+                        lambda db, venue_id, gig_id, artist_id, slot_id:
+                        offered.update(venue=venue_id, gig=gig_id,
+                                       artist=artist_id, slot=slot_id) or True)
+    out = sb.confirm(db, vid, p["reply_token"], vuser, pay=350)
+    assert out["ok"] is True and out["gig_id"]
+
+    gig = db.execute(text("SELECT * FROM gigs WHERE id = :g"),
+                     {"g": out["gig_id"]}).mappings().first()
+    assert gig["venue_id"] == vid
+    assert str(gig["date"])[:10] == "2027-02-22"
+    assert int(gig["is_draft"] or 0) == 0, "a draft cannot be offered to anyone"
+
+    slot = db.execute(text("SELECT * FROM gig_slots WHERE gig_id = :g"),
+                      {"g": out["gig_id"]}).mappings().first()
+    assert float(slot["pay"]) == 350.0
+
+    # The act is OFFERED it, not booked onto it: the pay is new
+    # information and they have to accept it.
+    assert slot["artist_id"] in (None, 0, ""), (
+        "the act was booked without ever seeing the pay")
+    assert offered["artist"] == a["artist_id"]
+    assert offered["gig"] == out["gig_id"]
+    assert offered["slot"] == slot["id"]
+
+
+def test_confirm_approves_the_act_on_the_roster(db, artists, monkeypatch):
+    """`invite_to_slot` is scoped to the approved roster on purpose. An
+    act that pitched a cold room is not on it -- and clicking YES on their
+    pitch IS the approval."""
+    from backend.services import showcase_booking as sb
+    from backend.services import venue_lineup as vl
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    _row, p = _said_yes(db, a, vid, email)
+    monkeypatch.setattr(vl, "invite_to_slot", lambda *_a, **_k: True)
+    sb.confirm(db, vid, p["reply_token"], vuser, pay=200)
+    st = db.execute(text("SELECT status FROM preferred_artists "
+                         " WHERE venue_id = :v AND artist_id = :a"),
+                    {"v": vid, "a": a["artist_id"]}).scalar()
+    assert st == "approved", st
+
+
+def test_a_pending_roster_row_is_upgraded_not_duplicated(db, artists, monkeypatch):
+    """UNIQUE(venue_id, artist_id) would turn a second INSERT into a 500."""
+    from backend.services import showcase_booking as sb
+    from backend.services import venue_lineup as vl
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    db.execute(text("INSERT INTO preferred_artists (venue_id, artist_id, status) "
+                    "VALUES (:v, :a, 'pending')"),
+               {"v": vid, "a": a["artist_id"]})
+    db.commit()
+    _row, p = _said_yes(db, a, vid, email)
+    monkeypatch.setattr(vl, "invite_to_slot", lambda *_a, **_k: True)
+    sb.confirm(db, vid, p["reply_token"], vuser, pay=200)
+    rows = db.execute(text("SELECT status FROM preferred_artists "
+                           " WHERE venue_id = :v AND artist_id = :a"),
+                      {"v": vid, "a": a["artist_id"]}).fetchall()
+    assert len(rows) == 1 and rows[0][0] == "approved", rows
+
+
+def test_the_night_does_not_solicit_the_rest_of_the_roster(db, artists,
+                                                           monkeypatch):
+    """At an `artist_books` venue, posting it normally emails the whole
+    roster -- and a regular could book it out from under the act who
+    brought the venue in."""
+    from backend.routes import gigs as gigs_routes
+    from backend.services import showcase_booking as sb
+    from backend.services import venue_lineup as vl
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    db.execute(text("UPDATE venues SET booking_mode = 'artist_books' "
+                    "WHERE id = :v"), {"v": vid})
+    db.commit()
+    _row, p = _said_yes(db, a, vid, email)
+    blasts = []
+    monkeypatch.setattr(gigs_routes, "fire_catchup_blasts",
+                        lambda gid, vid_: blasts.append((gid, vid_)))
+    monkeypatch.setattr(vl, "invite_to_slot", lambda *_a, **_k: True)
+    sb.confirm(db, vid, p["reply_token"], vuser, pay=250)
+    assert blasts == [], blasts
+
+
+def test_the_showcase_is_linked_to_the_real_night(db, artists, monkeypatch):
+    """`artist_showcases.gig_id` and `venue_id` have existed since the
+    table did and nothing filled them -- a showcase never became a
+    GigsFill gig until now. This is what lets "We Got A Venue" announce
+    something real."""
+    from backend.services import showcase_booking as sb
+    from backend.services import venue_lineup as vl
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    row, p = _said_yes(db, a, vid, email)
+    monkeypatch.setattr(vl, "invite_to_slot", lambda *_a, **_k: True)
+    out = sb.confirm(db, vid, p["reply_token"], vuser, pay=300)
+    sc_row = db.execute(text("SELECT gig_id, venue_id, venue_name "
+                             "FROM artist_showcases WHERE id = :i"),
+                        {"i": row["id"]}).mappings().first()
+    assert sc_row["gig_id"] == out["gig_id"]
+    assert sc_row["venue_id"] == vid
+    assert sc_row["venue_name"] == "The Room"
+
+
+def test_a_blank_pay_is_refused_because_zero_means_charity(db, artists):
+    """`create_gig` defaults a slot's pay to 0, and 0 is not "unset":
+    NULL is TBD, 0 is a benefit night, a figure is a figure."""
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    _row, p = _said_yes(db, a, vid, email)
+    # The MESSAGE, not just the status. Without the blank check,
+    # `float("")` raises and the next guard still answers 400 -- but with
+    # "That pay figure is not a number", which for an empty field tells
+    # the venue nothing about what to do. A mutant survived on exactly
+    # that difference.
+    for blank in (None, "", "   "):
+        with pytest.raises(sb.ConfirmRefused) as e:
+            sb.confirm(db, vid, p["reply_token"], vuser, pay=blank)
+        assert e.value.status == 400, (blank, e.value.status)
+        assert "pays" in e.value.message, (blank, e.value.message)
+        assert "0" in e.value.message, (
+            "it does not say an unpaid night is allowed: %r" % e.value.message)
+    with pytest.raises(sb.ConfirmRefused) as e:
+        sb.confirm(db, vid, p["reply_token"], vuser, pay="lots")
+    assert e.value.status == 400
+    assert "not a number" in e.value.message, e.value.message
+    with pytest.raises(sb.ConfirmRefused):
+        sb.confirm(db, vid, p["reply_token"], vuser, pay=-5)
+    # Nothing was created by any of those.
+    assert db.execute(text("SELECT COUNT(*) FROM gigs WHERE venue_id = :v"),
+                      {"v": vid}).scalar() == 0
+
+
+def test_an_explicit_zero_is_allowed(db, artists, monkeypatch):
+    """A benefit night is real. It just has to be typed."""
+    from backend.services import showcase_booking as sb
+    from backend.services import venue_lineup as vl
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    _row, p = _said_yes(db, a, vid, email)
+    monkeypatch.setattr(vl, "invite_to_slot", lambda *_a, **_k: True)
+    out = sb.confirm(db, vid, p["reply_token"], vuser, pay=0)
+    assert out["ok"] is True
+
+
+def test_a_venue_that_is_not_ready_cannot_offer_anything(db, artists):
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    for kwargs, word in (({"card": False}, "Payments"),
+                         ({"tax": False}, "Tax"),
+                         ({"live": 0}, "live")):
+        vid, email, vuser = _ready_venue(db, **kwargs)
+        _row, p = _said_yes(db, a, vid, email)
+        with pytest.raises(sb.ConfirmRefused) as e:
+            sb.confirm(db, vid, p["reply_token"], vuser, pay=100)
+        assert e.value.status == 409
+        assert word.lower() in e.value.message.lower(), (word, e.value.message)
+        assert db.execute(text("SELECT COUNT(*) FROM gigs WHERE venue_id = :v"),
+                          {"v": vid}).scalar() == 0, (
+            "a night was created for a venue that cannot offer it")
+
+
+def test_a_pitch_that_was_not_accepted_cannot_be_confirmed(db, artists):
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    row = mk(db, a["user"])
+    p, _sent = _pitch(db, a, row["id"], email=email)
+    with pytest.raises(sb.ConfirmRefused) as e:
+        sb.confirm(db, vid, p["reply_token"], vuser, pay=100)
+    assert e.value.status == 409
+    assert "not been accepted" in e.value.message
+
+
+def test_confirming_twice_does_not_make_two_nights(db, artists, monkeypatch):
+    from backend.services import showcase_booking as sb
+    from backend.services import venue_lineup as vl
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    _row, p = _said_yes(db, a, vid, email)
+    monkeypatch.setattr(vl, "invite_to_slot", lambda *_a, **_k: True)
+    sb.confirm(db, vid, p["reply_token"], vuser, pay=100)
+    with pytest.raises(sb.ConfirmRefused) as e:
+        sb.confirm(db, vid, p["reply_token"], vuser, pay=100)
+    assert e.value.status == 409
+    assert "already on your calendar" in e.value.message
+    assert db.execute(text("SELECT COUNT(*) FROM gigs WHERE venue_id = :v"),
+                      {"v": vid}).scalar() == 1
+
+
+def test_an_offer_that_fails_does_not_invite_a_second_night(db, artists,
+                                                            monkeypatch):
+    """The night exists and only the offer failed. Saying "try again"
+    would put a second night on the calendar."""
+    from backend.services import showcase_booking as sb
+    from backend.services import venue_lineup as vl
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    row, p = _said_yes(db, a, vid, email)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("transport down")
+    monkeypatch.setattr(vl, "invite_to_slot", boom)
+    with pytest.raises(sb.ConfirmRefused) as e:
+        sb.confirm(db, vid, p["reply_token"], vuser, pay=100)
+    assert e.value.status == 409
+    assert "Offer Slot" in e.value.message, e.value.message
+    # The night is there, and the showcase points at it, so the venue is
+    # not told to create it again.
+    assert db.execute(text("SELECT COUNT(*) FROM gigs WHERE venue_id = :v"),
+                      {"v": vid}).scalar() == 1
+    assert db.execute(text("SELECT gig_id FROM artist_showcases WHERE id = :i"),
+                      {"i": row["id"]}).scalar() is not None
+
+
+def test_a_cancelled_showcase_cannot_be_confirmed(db, artists):
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    row, p = _said_yes(db, a, vid, email)
+    db.execute(text("UPDATE artist_showcases SET status = 'cancelled' "
+                    "WHERE id = :i"), {"i": row["id"]})
+    db.commit()
+    with pytest.raises(sb.ConfirmRefused) as e:
+        sb.confirm(db, vid, p["reply_token"], vuser, pay=100)
+    assert e.value.status == 409
+
+
+def test_an_unknown_token_cannot_create_anything(db, artists):
+    from backend.services import showcase_booking as sb
+    vid, _e, vuser = _ready_venue(db)
+    for bad in ("", "nope", "x" * 90):
+        with pytest.raises(sb.ConfirmRefused) as e:
+            sb.confirm(db, vid, bad, vuser, pay=100)
+        assert e.value.status == 404, bad
+
+
+def test_the_pitch_confirm_dialog_gates_on_readiness_and_pay():
+    """Drives the real `?pitch=` block from venue-create-gigs-init.js.
+
+    Both rules are invisible to a grep: Confirm is unpressable until the
+    three prerequisites are met (the third, being LIVE, is the one that
+    would otherwise fail against a gate three files away AFTER the venue
+    typed a figure), and a blank pay never reaches the server, because
+    `create_gig` would turn it into 0 -- a charity night, not "unset".
+    """
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    script = os.path.join(ROOT_DIR, "tests", "js", "the_pitch_confirm_dialog.js")
+    res = subprocess.run(["node", script], capture_output=True, text=True,
+                         timeout=120, cwd=ROOT_DIR)
+    assert res.returncode == 0, res.stdout + res.stderr
+    for needed in ("with both, it asks the server once",
+                   "it is empty, because the act has never seen a figure",
+                   "it says the act accepts, not that it is booked",
+                   "nothing was posted",
+                   "an explicit 0 is sent",
+                   "the pay field is disabled",
+                   "and it cannot be pressed",
+                   "it says so",
+                   "a refused confirm surfaces the real reason",
+                   "a refresh cannot re-open it",
+                   # the signup carry-through, and that it is validated
+                   "the token is validated before use",
+                   "an injected query is refused",
+                   "it is only appended to a venue dashboard",
+                   "an artist dashboard is left alone"):
+        assert needed in res.stdout, (
+            "the suite no longer covers %r:\n%s" % (needed, res.stdout))
+    assert "ALL PASS" in res.stdout, res.stdout
+
+
+def test_confirm_really_sets_the_hold_that_locks_other_artists_out(db, artists,
+                                                                   monkeypatch):
+    """The whole composition, with the REAL `invite_to_slot`.
+
+    Every other confirm test stubs the offer, which means none of them
+    proves the thing that actually protects the act who brought the venue
+    in. `book_slot` refuses any other artist with WAITLIST_LOCKED while
+    `gigs.hold_status` is active -- so the night being published with no
+    blast is only safe if confirm genuinely leaves a hold behind. That is
+    a composition of two services and is exactly what a stub hides.
+
+    Only the transport is replaced, the way tests/test_venue_lineup.py
+    does it.
+    """
+    import backend.services.gig_hold as gh
+    from backend.services import showcase_booking as sb
+    sent = []
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: sent.append(k))
+
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    _row, p = _said_yes(db, a, vid, email)
+    out = sb.confirm(db, vid, p["reply_token"], vuser, pay=400)
+
+    # The act was emailed an offer, once.
+    assert len(sent) == 1, sent
+    assert sent[0]["artist_id"] == a["artist_id"]
+    assert sent[0]["gig_id"] == out["gig_id"]
+    assert sent[0]["is_reminder"] is False
+
+    # The hold is what makes `book_slot` refuse everybody else.
+    gig = db.execute(text("SELECT hold_status FROM gigs WHERE id = :g"),
+                     {"g": out["gig_id"]}).mappings().first()
+    assert gig["hold_status"] == "active", dict(gig)
+
+    # It is an ordinary hold row, owned by the existing machinery.
+    row = db.execute(text("SELECT source, finalized_at, offer_token, "
+                          "picked_slot_id FROM gig_waitlist "
+                          " WHERE gig_id = :g AND artist_id = :a"),
+                     {"g": out["gig_id"], "a": a["artist_id"]}).mappings().first()
+    assert row and row["source"] == "hold"
+    assert row["finalized_at"] and row["offer_token"]
+    assert row["picked_slot_id"] == out["slot_id"]
+
+    # And still nothing is booked: the act has not accepted the pay.
+    slot = db.execute(text("SELECT status, artist_id FROM gig_slots WHERE id = :s"),
+                      {"s": out["slot_id"]}).mappings().first()
+    assert slot["status"] == "open" and slot["artist_id"] is None, dict(slot)
+
+
+def test_an_act_with_no_type_is_refused_before_a_night_is_created(db, artists):
+    """`gig_hold._artist_matches_slot` needs an `artist_type` on BOTH
+    sides, so an act that never said what kind of act it is cannot be
+    offered a slot anywhere -- and this path cannot answer that for them.
+
+    Found by running the real `invite_to_slot` instead of a stub: the
+    night was created and the offer then refused, leaving a stray gig on
+    the venue's calendar. The check is before the write now.
+    """
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    _row, p = _said_yes(db, a, vid, email, act_type=None)
+    db.execute(text("UPDATE artists SET artist_type = NULL WHERE id = :i"),
+               {"i": a["artist_id"]})
+    db.commit()
+    with pytest.raises(sb.ConfirmRefused) as e:
+        sb.confirm(db, vid, p["reply_token"], vuser, pay=300)
+    assert e.value.status == 409
+    assert "what kind of act" in e.value.message, e.value.message
+    assert a["name"] in e.value.message, e.value.message
+    # Nothing was created, and the act was not quietly put on the roster.
+    assert db.execute(text("SELECT COUNT(*) FROM gigs WHERE venue_id = :v"),
+                      {"v": vid}).scalar() == 0, (
+        "a night was left on the calendar for an act that cannot be offered it")
+    assert db.execute(text("SELECT COUNT(*) FROM preferred_artists "
+                           " WHERE venue_id = :v"), {"v": vid}).scalar() == 0
+
+
+def test_a_broken_match_lookup_refuses_rather_than_guessing(db, artists,
+                                                            monkeypatch):
+    """This check falls CLOSED, unlike the visibility gates.
+
+    A gate that hides things falls open because a lookup failure must not
+    silence the platform. This one is the other way round: failing open
+    creates a night on a venue's calendar that cannot then be offered to
+    anybody -- the exact outcome it exists to prevent. Nothing is lost by
+    refusing, because the pitch link keeps working.
+    """
+    import backend.services.gig_hold as gh
+    from backend.services import showcase_booking as sb
+    a = artists[0]
+    vid, email, vuser = _ready_venue(db)
+    _row, p = _said_yes(db, a, vid, email)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("matcher exploded")
+    monkeypatch.setattr(gh, "_artist_matches_slot", boom)
+
+    with pytest.raises(sb.ConfirmRefused) as e:
+        sb.confirm(db, vid, p["reply_token"], vuser, pay=250)
+    assert e.value.status == 409
+    assert db.execute(text("SELECT COUNT(*) FROM gigs WHERE venue_id = :v"),
+                      {"v": vid}).scalar() == 0, (
+        "a night was created although the match could not be established")

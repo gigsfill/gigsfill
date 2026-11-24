@@ -1588,8 +1588,14 @@ def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Dep
 
         # 2026-11-20: body lifted to `fire_catchup_blasts` so publish can
         # reuse it. A draft fires nothing -- that is the point of a draft.
+        # 2026-11-24: `skip_blast` is the showcase-pitch path. That night
+        # was agreed with ONE act before it existed, so soliciting the
+        # roster would let a regular book it out from under the act who
+        # brought the venue in. Same mechanism as `skip_catchup`, which
+        # recurring children set for a different reason.
+        _no_blast = _gv_truthy(data.get("skip_blast"))
         try:
-            if skip_catchup or _is_draft_req:
+            if skip_catchup or _is_draft_req or _no_blast:
                 raise StopIteration  # skip the thread entirely
             fire_catchup_blasts(gig_id, venue_id)
         except StopIteration:

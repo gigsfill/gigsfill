@@ -1247,3 +1247,192 @@ window._checkAndMarkArtistReviewed = async function(btn, artistId) {
     }
   } catch(e) { /* silent */ }
 };
+
+/* ── ?pitch=<token>: a showcase pitch this venue said yes to ───────────
+ *
+ * 2026-11-24. The YES button in an artist's pitch email lands here with
+ * the token, so the venue arrives knowing which night it agreed to --
+ * without it they land on their calendar with no idea, which is the
+ * half-loop the owner objected to.
+ *
+ * It is one screen: the night as the act asked for it, a pay field, and
+ * Confirm. It is deliberately NOT a booking: the pitch email carried no
+ * pay figure, so the act is sent an offer and agrees the money by
+ * accepting it. Same shape the owner chose for Send Offers.
+ *
+ * Three prerequisites can stand in the way -- payments, tax settings and
+ * being live -- and all three are shown as a list with a link each,
+ * rather than letting Confirm fail against a gate three files away.
+ */
+(function () {
+  "use strict";
+  const params = new URLSearchParams(window.location.search);
+  const token = (params.get("pitch") || "").trim();
+  const venueId = params.get("venue_id");
+  if (!token || !venueId) return;
+
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  /* The token is single-use in spirit: once this has opened, drop it from
+     the address bar so a refresh or a bookmark does not re-open a screen
+     for a night that is already on the calendar. */
+  function dropParam() {
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.delete("pitch");
+      window.history.replaceState({}, "", u.toString());
+    } catch (e) { /* older browser: harmless */ }
+  }
+
+  function readyList(ready) {
+    const bad = (ready || []).filter((r) => !r.done);
+    if (!bad.length) return "";
+    return '<div style="background:rgba(245,158,11,0.10);border-left:3px solid '
+      + '#f59e0b;border-radius:0 8px 8px 0;padding:13px 15px;margin:0 0 15px;">'
+      + '<div style="font-weight:700;font-size:0.84rem;color:#fbbf24;'
+      + 'margin-bottom:7px;">Finish these first</div>'
+      + bad.map((r) =>
+        '<div style="font-size:0.84rem;line-height:1.55;margin-bottom:7px;">'
+        + '<a href="' + esc(r.url) + '" style="color:#a78bfa;font-weight:600;">'
+        + esc(r.title) + '</a> &mdash; <span style="color:#cbd5e1;">'
+        + esc(r.why) + "</span></div>").join("")
+      + '<div style="font-size:0.78rem;color:#94a3b8;margin-top:4px;">'
+      + "Come back to this email when they are done &mdash; the link keeps "
+      + "working.</div></div>";
+  }
+
+  function facts(p) {
+    const bits = [];
+    if (p.date) bits.push(["Date", p.date]);
+    if (p.start_time || p.end_time)
+      bits.push(["Time", (p.start_time || "") + " – " + (p.end_time || "")]);
+    if (p.town) bits.push(["Where", p.town]);
+    if (p.lineup && p.lineup.artist_type) bits.push(["Type", p.lineup.artist_type]);
+    if (p.lineup && p.lineup.band_formats) bits.push(["Lineup", p.lineup.band_formats]);
+    if (p.lineup && p.lineup.repertoire) bits.push(["Repertoire", p.lineup.repertoire]);
+    return '<table style="width:100%;margin:0 0 15px;font-size:0.88rem;">'
+      + bits.map(([k, v]) =>
+        '<tr><td style="padding:4px 10px 4px 0;color:#94a3b8;width:92px;">'
+        + esc(k) + '</td><td style="padding:4px 0;color:#f3f4f6;font-weight:500;">'
+        + esc(v) + "</td></tr>").join("")
+      + "</table>";
+  }
+
+  function show(p) {
+    const ready = p.all_ready;
+    const yes = parseInt(p.yes_count, 10) || 0;
+    const body =
+      '<p style="margin:0 0 14px;font-size:0.92rem;line-height:1.6;color:#cbd5e1;">'
+      + "<strong style=\"color:#f3f4f6;\">" + esc(p.artist_name) + "</strong> "
+      + "asked about this night and you said yes. Put it on your calendar and "
+      + "they will be sent an offer to accept."
+      + "</p>"
+      + facts(p)
+      + (yes ? '<div style="background:rgba(139,92,246,0.12);border-left:3px solid '
+          + '#8b5cf6;border-radius:0 8px 8px 0;padding:11px 14px;margin:0 0 15px;'
+          + 'font-size:0.84rem;color:#ddd6fe;line-height:1.55;">'
+          + yes + (yes === 1 ? " person" : " people")
+          + " told them they would come."
+          + '<span style="display:block;color:#a78bfa;font-size:0.78rem;'
+          + 'margin-top:3px;">Replies, not ticket sales.</span></div>' : "")
+      + (p.reply_note
+          ? '<div style="font-size:0.84rem;color:#cbd5e1;line-height:1.6;'
+            + 'margin:0 0 15px;"><span style="color:#94a3b8;">Your note to '
+            + 'them:</span> &ldquo;' + esc(p.reply_note) + '&rdquo;</div>'
+          : "")
+      + readyList(p.ready)
+      + '<div style="margin:0 0 6px;"><label for="pitchPay" style="display:block;'
+      + 'font-size:0.74rem;font-weight:700;letter-spacing:0.05em;'
+      + 'text-transform:uppercase;color:#94a3b8;margin-bottom:5px;">'
+      + "What the night pays</label>"
+      + '<input id="pitchPay" type="number" min="0" step="1" inputmode="numeric"'
+      + ' placeholder="350"'
+      + ' style="width:100%;box-sizing:border-box;padding:10px 12px;'
+      + 'border-radius:8px;background:rgba(255,255,255,0.05);color:#f3f4f6;'
+      + 'border:1px solid rgba(255,255,255,0.15);font:inherit;font-size:0.95rem;"'
+      + (ready ? "" : " disabled") + "></div>"
+      + '<div style="font-size:0.78rem;color:#94a3b8;line-height:1.5;'
+      + 'margin:0 0 4px;">The act has not seen a figure yet &mdash; the pitch '
+      + "email did not carry one. This is what they accept or decline. "
+      + "Enter 0 if it is unpaid.</div>"
+      + '<div id="pitchErr" style="color:#fca5a5;font-size:0.82rem;'
+      + 'min-height:18px;margin-top:5px;"></div>';
+
+    window.showStyledModal(
+      "Put this night on your calendar",
+      body,
+      [
+        { text: "Not now", style: "ghost" },
+        {
+          text: ready ? "Confirm & Offer It" : "Finish setup first",
+          style: "primary",
+          onClick: ready ? async function () {
+            const err = document.getElementById("pitchErr");
+            const pay = (document.getElementById("pitchPay") || {}).value;
+            if (pay === "" || pay === null || pay === undefined) {
+              err.textContent = "Say what the night pays. Enter 0 if unpaid.";
+              return false;
+            }
+            err.textContent = "";
+            try {
+              const out = await window.apiPostSafe(
+                "/api/venues/" + encodeURIComponent(venueId)
+                + "/showcase-pitch/" + encodeURIComponent(token) + "/confirm",
+                { pay: pay });
+              if (window.closeAllModals) window.closeAllModals();
+              window.showSuccessModal(
+                "On your calendar",
+                "<p style=\"margin:0;font-size:0.9rem;line-height:1.6;\">"
+                + esc(p.artist_name) + " has been sent an offer for "
+                + esc(p.date) + ". It is on your calendar now; they confirm "
+                + "by accepting it.</p>");
+              setTimeout(function () { window.location.reload(); }, 1400);
+              return true;
+            } catch (e) {
+              err.textContent = (e && e.message)
+                || "That did not go through. Try again.";
+              return false;
+            }
+          } : undefined,
+        },
+      ],
+      { size: "md", tone: "" }
+    );
+  }
+
+  /* After the page's own setup, so this dialog is not fighting the
+     calendar's first paint or the onboarding checklist. */
+  function go() {
+    window.apiGetSafe(
+      "/api/venues/" + encodeURIComponent(venueId)
+      + "/showcase-pitch/" + encodeURIComponent(token))
+      .then(function (p) {
+        dropParam();
+        if (p.gig_id) {
+          return window.showStyledModal(
+            "Already on your calendar",
+            '<p style="margin:0;font-size:0.9rem;line-height:1.6;">'
+            + "This night is already there, so nothing was created twice. "
+            + "Open the date to see where it stands.</p>",
+            [{ text: "OK", style: "primary" }], { size: "sm" });
+        }
+        show(p);
+      })
+      .catch(function (e) {
+        dropParam();
+        if (window.showErrorModal) {
+          window.showErrorModal("Could not open that",
+            (e && e.message) || "That link has expired.");
+        }
+      });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function () {
+      setTimeout(go, 400);
+    });
+  } else {
+    setTimeout(go, 400);
+  }
+})();

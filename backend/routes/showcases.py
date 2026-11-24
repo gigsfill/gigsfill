@@ -930,7 +930,12 @@ def public_pitch_reply(token: str, request: Request, payload: dict = Body(...),
     elif view["venue"]:
         view["next"] = {
             "kind": "venue",
-            "url": f"/app/venue-create-gigs.html?venue_id={view['venue']['id']}",
+            # The token rides along: without it the venue lands on their
+            # calendar with no idea which night they just said yes to,
+            # which is the half-loop this whole change exists to close.
+            "url": (f"/app/venue-create-gigs.html"
+                    f"?venue_id={view['venue']['id']}"
+                    f"&pitch={row['reply_token']}"),
             "label": "Open " + (view["venue"]["name"] or "your venue"),
         }
     else:
@@ -942,6 +947,44 @@ def public_pitch_reply(token: str, request: Request, payload: dict = Body(...),
             "label": "Set up your venue on GigsFill",
         }
     return view
+
+
+@router.get("/api/venues/{venue_id}/showcase-pitch/{token}")
+def venue_pitch_proposal(venue_id: int, token: str,
+                         user=Depends(get_current_user), db=Depends(get_db)):
+    """The confirm screen: the night as the act asked for it, and whether
+    this venue is ready to offer it."""
+    from backend.utils import check_venue_access
+    from backend.services import showcase_booking as sb
+
+    check_venue_access(db, venue_id, user.id)
+    try:
+        return sb.proposal(db, venue_id, token, user_id=user.id)
+    except sb.ConfirmRefused as e:
+        raise HTTPException(e.status, e.message)
+
+
+@router.post("/api/venues/{venue_id}/showcase-pitch/{token}/confirm")
+@limiter.limit("30/hour")
+def venue_pitch_confirm(venue_id: int, token: str, request: Request,
+                        payload: dict = Body(...),
+                        user=Depends(get_current_user), db=Depends(get_db)):
+    """Create the night and offer it to the act.
+
+    Rate limited because each call can create a gig and send an email.
+    """
+    from backend.utils import check_venue_access
+    from backend.services import showcase_booking as sb
+
+    check_venue_access(db, venue_id, user.id)
+    try:
+        return sb.confirm(db, venue_id, token, user,
+                          pay=payload.get("pay"),
+                          start_time=payload.get("start_time"),
+                          end_time=payload.get("end_time"),
+                          date=payload.get("date"))
+    except sb.ConfirmRefused as e:
+        raise HTTPException(e.status, e.message)
 
 
 @router.get("/api/public/showcase-unsubscribe")

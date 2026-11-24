@@ -8,6 +8,34 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-24e (a venue's YES becomes a real night):**
+
+  > *"If YES, take the venue user to their gigsfill page, if they have one. if they don't, take them to the create venue page and get them signed up... If the Venue is existing on gigsfill, easy, link it up, create the gig on their calendar automatically, link the artist to it, etc, close the loop"* — and, on how far to take a venue that is not on GigsFill: *"Probably full sign up, because we can't allow a booked gig with the venue not fully signed up with payment setup, etc...so, yes slower but we need to be thorough."*
+
+  `backend/services/showcase_booking.py`. The YES button lands the venue on their own calendar with `?pitch=<token>`, and the `venue-create-gigs-init.js` block opens one screen: the night **as the act asked for it** (date, times, town, the act's type/line-up/repertoire, the headcount labelled as replies not sales, and the venue's own note back), an empty pay field, and Confirm.
+
+  **It is an OFFER, not a booking,** and the owner set that precedent himself on Send Offers — *"i guess this let's the artist have the date if they respond? don't like that"* — then chose to keep the accept step. The reason it applies here: the night is agreed, the **pay is not**. The pitch email carries no figure and the venue types it for the first time at Confirm, so booking the act at a number they have never seen commits them to terms they did not agree. Confirm therefore hands the slot to **`venue_lineup.invite_to_slot`**, which is deliberately pick-then-finalize — the expiry window, the Accept and Decline links, the rotation on a decline and every notification come from code that already exists and is tested, and its own docstring warns that a second sender would drift.
+
+  **Five ordered steps**, each deliberate: refuse unless ready → approve the act on the roster → create the night with `skip_blast` → offer the slot → link the showcase to the real gig.
+
+  **The act is approved on the roster** because `invite_to_slot` is scoped, through `_reachable`, to the venue's approved preferred roster — *"A cold invite is a different feature with different consent."* An act that pitched a cold room is not on it. Rather than widen a scope whose docstring says widening is the wrong way round, Confirm approves them, which is precisely what the venue did by clicking YES. Upsert, not insert: `UNIQUE(venue_id, artist_id)` would turn a previously pending or denied row into a 500.
+
+  **The night does not blast.** `create_gig` learned `skip_blast`, beside the `skip_catchup` recurring children already set. Without it, at an `artist_books` venue, posting this gig emails the whole roster and a regular could **book it out from under the act who brought the venue in**.
+
+  **THREE prerequisites, not two.** The owner named payment setup; there are three, because a new venue is created **`is_live = 0`** (`models.Venue.is_live` defaults to 0 so new venues start hidden) and the 11-24 hidden-venue gate refuses to mail an act about a hidden venue's night. A venue that finished payments and tax and never flipped the switch would type a pay figure and then be refused by a gate three files away. So `readiness()` reports all three up front, as a list with a link and a reason each, and each is read from the service that owns it — `onboarding._check_venue_mandatory` for payments and tax (the **same** function behind the mandatory checklist, so the two screens cannot disagree about a card) and `gig_visibility.venue_is_live` for the switch. The dialog disables the pay field and withholds Confirm until all three are met.
+
+  **A blank pay is refused, in the dialog and again in the service.** `create_gig` defaults a slot's pay to **0**, and 0 is not "unset" — NULL is TBD, 0 is a charity night, a figure is a figure — so a blank would quietly create an unpaid gig and offer it to the act as one. An explicit 0 is allowed; it just has to be typed. A mutant survived the first version of this test because disabling the blank check still returned 400 (`float("")` raises and the next guard catches it) while the message degraded to "That pay figure is not a number"; the test asserts the **message** now.
+
+  **Two failure modes that must not compound.** If the night is created but the offer does not send, the refusal says *"it is on your calendar — open the date and use Offer Slot"*, never "try again", which would put a second night on the calendar; and a showcase that already holds a `gig_id` is refused outright.
+
+  **`artist_showcases.gig_id` and `venue_id` have existed since that table did and nothing ever filled them**, because until now a showcase never became a GigsFill gig. They are filled here, which is what answers *"we need to create the gig first, before they notify"*: "3. We Got A Venue" now has a real night to announce, and the artist's own calendar row stops saying TBD.
+
+  **The token survives signup.** `showcase-reply.html` sends a stranger to `signup-new.html?role=venue&pitch=<token>` and nothing read it, so they signed up, landed on an empty calendar, and had to go back to the email. Carried now — validated against `[A-Za-z0-9_-]{20,80}`, which is what `secrets.token_urlsafe` produces, appended only to a **venue** dashboard and URL-encoded, and applied where the URL is used rather than in each of four redirect branches so a later branch cannot forget it.
+
+  Both venue endpoints are `check_venue_access`-gated, unlike the public reply pair: the token says *which* pitch, the session says who may act on it. Confirm is rate limited, because each call can create a gig and send mail.
+
+  21 mutants, all caught. 4006 passed.
+
 - **2026-11-24d (a venue can answer a pitch, and the answer goes somewhere):**
 
   > *"the 'See who's coming' button in email takes the venue user that the artist is trying to convince to book them, to the response page, that asks if people are coming or not. this is the wrong page... The other thing, is communication is now off GigsFill. what happens if venue user says yes, let's book you that night? Artist has to send them a gigsfill invite, blah blah...not easy. we should build the infrastructure for them to communicate."*

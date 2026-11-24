@@ -595,6 +595,24 @@ async function completeSignup() {
       throw new Error(msg);
     }
     
+    // 2026-11-24: a venue that signed up FROM a showcase pitch carries
+    // the token here, and the calendar opens the confirm screen on
+    // `?pitch=`. Without this they land on an empty calendar and have to
+    // go back to the email to find the night they just said yes to.
+    //
+    // Validated, not trusted: `secrets.token_urlsafe` is [A-Za-z0-9_-],
+    // so anything else did not come from us and is dropped rather than
+    // pasted onto a URL.
+    let _pitchToken = '';
+    try {
+      const _raw = (new URLSearchParams(window.location.search).get('pitch') || '').trim();
+      if (/^[A-Za-z0-9_-]{20,80}$/.test(_raw)) _pitchToken = _raw;
+    } catch (_) { /* no token, no harm */ }
+    const _withPitch = (url) =>
+      (_pitchToken && url.indexOf('venue-create-gigs') !== -1)
+        ? url + '&pitch=' + encodeURIComponent(_pitchToken)
+        : url;
+
     // Success - fetch /api/me to get entity IDs and redirect to the right dashboard
     let dashboardUrl = '/app/index.html'; // fallback
     try {
@@ -616,6 +634,8 @@ async function completeSignup() {
     } catch (e) {
       dashboardUrl = '/app/user-profile.html';
     }
+
+    dashboardUrl = _withPitch(dashboardUrl);
 
     // Phase 2 migration: was an inline-styled non-dismissible "redirecting"
     // toast. Now uses showStyledModal — auto-toned green via the body's

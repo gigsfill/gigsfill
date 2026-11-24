@@ -1,0 +1,275 @@
+/**
+ * The venue's confirm screen for a showcase pitch it said yes to.
+ *
+ * 2026-11-24. Reached by `?pitch=<token>` from the YES button in the
+ * artist's pitch email. Two things here are invisible to a grep:
+ *
+ *   1. **Confirm is disabled until the venue is ready.** Three
+ *      prerequisites -- payments, tax settings, and being LIVE -- and the
+ *      third is the one the owner did not name: a new venue is created
+ *      `is_live = 0`, so without it the offer is refused by a gate three
+ *      files away, after the venue has typed a pay figure.
+ *   2. **A blank pay is refused in the dialog.** `create_gig` defaults a
+ *      slot's pay to 0, and 0 is a charity night, not "unset" -- so a
+ *      blank would quietly offer the act an unpaid gig.
+ */
+const fs = require('fs');
+const path = require('path');
+const { JSDOM } = require('jsdom');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const SRC = fs.readFileSync(
+  path.join(ROOT, 'app/static/js/venue-create-gigs-init.js'), 'utf8');
+
+/* Only the last block is under test; the rest of this file expects a whole
+   calendar page. Sliced at the comment that opens it, so the slice cannot
+   silently widen if blocks are added after it. */
+const MARK = '/* ── ?pitch=<token>: a showcase pitch this venue said yes to';
+if (SRC.indexOf(MARK) === -1) {
+  console.log('  FAIL the pitch block is gone from venue-create-gigs-init.js');
+  process.exit(1);
+}
+const BLOCK = SRC.slice(SRC.indexOf(MARK));
+
+let failures = 0;
+function check(name, cond, extra) {
+  if (cond) { console.log('  ok   ' + name); }
+  else { failures++; console.log('  FAIL ' + name + (extra ? '  -- ' + extra : '')); }
+}
+let crashed = null;
+process.on('uncaughtException', (e) => { crashed = e; process.exitCode = 1; });
+process.on('unhandledRejection', (e) => { crashed = e; process.exitCode = 1; });
+process.on('exit', () => {
+  if (crashed) {
+    console.log('\nCRASHED after ' + failures + ' failure(s): '
+                + (crashed && crashed.stack || crashed));
+    process.exitCode = 1;
+    return;
+  }
+  if (failures) { console.log('\n' + failures + ' FAILED'); process.exitCode = 1; }
+  else { console.log('\nALL PASS'); }
+});
+
+const READY = [
+  { key: 'payments', done: true, title: 'Payments', why: 'card', url: '/p' },
+  { key: 'tax_settings', done: true, title: 'Tax Settings', why: 'w9', url: '/t' },
+  { key: 'is_live', done: true, title: 'Make my venue live', why: 'hidden', url: '/l' },
+];
+
+function proposal(over) {
+  return Object.assign({
+    token: 'TOK', venue_id: 7, artist_id: 3, artist_name: 'Cannons',
+    date: '2027-02-22', start_time: '19:00', end_time: '22:00',
+    town: 'Shawnee, KS', yes_count: 2, reply: 'yes', reply_note: '',
+    gig_id: null, lineup: { artist_type: 'Live Band', band_formats: 'Trio' },
+    ready: READY, all_ready: true,
+  }, over || {});
+}
+
+async function open(opts) {
+  opts = opts || {};
+  const qs = opts.search === undefined ? '?venue_id=7&pitch=TOK' : opts.search;
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+    url: 'https://gigsfill.com/app/venue-create-gigs.html' + qs,
+    runScripts: 'outside-only',
+  });
+  const w = dom.window;
+  const seen = { gets: [], posts: [], modals: [], success: 0, errors: [] };
+  const btns = [];
+
+  w.apiGetSafe = async (url) => {
+    seen.gets.push(url);
+    if (opts.getFails) throw new Error('That link has expired.');
+    return opts.proposal || proposal();
+  };
+  w.apiPostSafe = async (url, body) => {
+    seen.posts.push({ url: url, body: body });
+    if (opts.postFails) throw new Error('Finish these first: Payments.');
+    return { ok: true, gig_id: 99 };
+  };
+  w.showStyledModal = (title, html, buttons, _o) => {
+    seen.modals.push({ title: title, html: html });
+    w.document.body.innerHTML = html;
+    (buttons || []).forEach((b) => btns.push(b));
+  };
+  w.showSuccessModal = () => { seen.success++; };
+  w.showErrorModal = (t, m) => { seen.errors.push([t, m]); };
+  w.closeAllModals = () => { seen.closed = true; };
+
+  w.eval(BLOCK);
+  /* the block waits ~400ms before asking, so it does not fight first paint */
+  for (let i = 0; i < 60; i++) await new Promise((r) => setTimeout(r, 10));
+  return { w, seen, btns };
+}
+
+const $ = (w, id) => w.document.getElementById(id);
+const confirmBtn = (btns) => btns.find((b) => /Confirm|Finish setup/.test(b.text));
+
+(async () => {
+  console.log('\n-- it only runs when asked --');
+  {
+    const { seen } = await open({ search: '?venue_id=7' });
+    check('no ?pitch, no request', seen.gets.length === 0);
+  }
+  {
+    const { seen } = await open({ search: '?pitch=TOK' });
+    check('no venue_id, no request', seen.gets.length === 0);
+  }
+  {
+    const { seen } = await open();
+    check('with both, it asks the server once', seen.gets.length === 1, seen.gets.join());
+    check('for this venue and token',
+          /\/api\/venues\/7\/showcase-pitch\/TOK$/.test(seen.gets[0]), seen.gets[0]);
+  }
+
+  console.log('\n-- the night, as the act asked for it --');
+  {
+    const { w, seen, btns } = await open();
+    const html = seen.modals[0].html;
+    check('it names the act', /Cannons/.test(html));
+    check('it shows the date', /2027-02-22/.test(html));
+    check('the times', /19:00/.test(html) && /22:00/.test(html));
+    check('the town', /Shawnee/.test(html));
+    check('the act type and lineup', /Live Band/.test(html) && /Trio/.test(html));
+    check('the headcount, as replies not sales',
+          /2 people/.test(html) && /not ticket sales/i.test(html));
+    check('there is a pay field', !!$(w, 'pitchPay'));
+    check('it is empty, because the act has never seen a figure',
+          $(w, 'pitchPay').value === '');
+    check('and the screen says so', /not seen a figure/.test(html));
+    check('it says the act accepts, not that it is booked',
+          /offer to accept|accept or decline|they confirm/i.test(html), html.slice(0, 200));
+    check('Confirm is offered', /Confirm/.test(confirmBtn(btns).text),
+          confirmBtn(btns).text);
+  }
+
+  console.log('\n-- a blank pay never reaches the server --');
+  {
+    const { w, seen, btns } = await open();
+    const out = await confirmBtn(btns).onClick();
+    check('nothing was posted', seen.posts.length === 0);
+    check('the dialog stays open', out === false);
+    check('and it says what to do', /pays/.test($(w, 'pitchErr').textContent),
+          $(w, 'pitchErr').textContent);
+  }
+  {
+    /* 0 is a real answer -- a benefit night -- and must go through. */
+    const { w, seen, btns } = await open();
+    $(w, 'pitchPay').value = '0';
+    await confirmBtn(btns).onClick();
+    check('an explicit 0 is sent', seen.posts.length === 1
+          && String(seen.posts[0].body.pay) === '0', JSON.stringify(seen.posts));
+  }
+  {
+    const { w, seen, btns } = await open();
+    $(w, 'pitchPay').value = '350';
+    const out = await confirmBtn(btns).onClick();
+    check('a figure is posted to the confirm endpoint',
+          /\/showcase-pitch\/TOK\/confirm$/.test(seen.posts[0].url), seen.posts[0].url);
+    check('with the pay', String(seen.posts[0].body.pay) === '350');
+    check('the dialog closes', seen.closed === true);
+    check('and it says what happens next', seen.success === 1);
+    check('the handler reports success', out === true);
+  }
+
+  console.log('\n-- an unready venue cannot type a pay at all --');
+  {
+    const notLive = READY.map((r) =>
+      r.key === 'is_live' ? Object.assign({}, r, { done: false }) : r);
+    const { w, seen, btns } = await open({
+      proposal: proposal({ ready: notLive, all_ready: false }) });
+    const html = seen.modals[0].html;
+    check('the missing one is named', /Make my venue live/.test(html));
+    check('with a link to fix it', /href="\/l"/.test(html), html);
+    check('and the reason', /hidden/.test(html));
+    check('the pay field is disabled', $(w, 'pitchPay').disabled === true);
+    check('the button says setup first', /Finish setup/.test(confirmBtn(btns).text),
+          confirmBtn(btns).text);
+    check('and it cannot be pressed', !confirmBtn(btns).onClick);
+    check('nothing was posted', seen.posts.length === 0);
+    check('the satisfied ones are not nagged about',
+          !/Payments/.test(html) && !/Tax Settings/.test(html), html);
+  }
+  {
+    const none = READY.map((r) => Object.assign({}, r, { done: false }));
+    const { seen } = await open({
+      proposal: proposal({ ready: none, all_ready: false }) });
+    const html = seen.modals[0].html;
+    check('all three can be listed at once',
+          /Payments/.test(html) && /Tax Settings/.test(html)
+          && /Make my venue live/.test(html));
+    check('and the link is said to keep working', /keeps working/.test(html));
+  }
+
+  console.log('\n-- a night already created is not created twice --');
+  {
+    const { seen, btns } = await open({ proposal: proposal({ gig_id: 42 }) });
+    check('it says so', /Already on your calendar/.test(seen.modals[0].title),
+          seen.modals[0].title);
+    check('there is no pay field', !/pitchPay/.test(seen.modals[0].html));
+    check('and no confirm button', !confirmBtn(btns));
+  }
+
+  console.log('\n-- failures are reported, not swallowed --');
+  {
+    const { seen } = await open({ getFails: true });
+    check('a dead link says so', seen.errors.length === 1, JSON.stringify(seen.errors));
+    check('with the server message', /expired/.test(seen.errors[0][1]));
+    check('and no dialog was opened', seen.modals.length === 0);
+  }
+  {
+    const { w, seen, btns } = await open({ postFails: true });
+    $(w, 'pitchPay').value = '100';
+    const out = await confirmBtn(btns).onClick();
+    check('a refused confirm surfaces the real reason',
+          /Payments/.test($(w, 'pitchErr').textContent),
+          $(w, 'pitchErr').textContent);
+    check('the dialog stays open so the pay is not retyped', out === false);
+    check('and nothing is claimed as done', seen.success === 0);
+  }
+
+  console.log('\n-- the token leaves the address bar --');
+  {
+    const { w } = await open();
+    check('a refresh cannot re-open it',
+          w.location.search.indexOf('pitch=') === -1, w.location.search);
+    check('but venue_id stays', w.location.search.indexOf('venue_id=7') !== -1,
+          w.location.search);
+  }
+})();
+
+/* ── the token has to survive signup ──────────────────────────────────
+ *
+ * `showcase-reply.html` sends a venue that is not on GigsFill to
+ * `signup-new.html?role=venue&pitch=<token>`. If the redirect drops it,
+ * they land on an empty calendar and have to go back to the email --
+ * which is the step this whole change exists to remove.
+ */
+(async () => {
+  const SIGNUP = fs.readFileSync(
+    path.join(ROOT, 'app/static/js/signup-new-init.js'), 'utf8');
+  console.log('\n-- the pitch token survives signup --');
+
+  /* The guard and the wrap, exercised as functions rather than read as
+     text: a regex that accepts the wrong things is the risk here. */
+  const m = SIGNUP.match(/if \(\/\^\[A-Za-z0-9_-\]\{20,80\}\$\/\.test\(_raw\)\)/);
+  check('the token is validated before use', !!m);
+
+  const re = /^[A-Za-z0-9_-]{20,80}$/;
+  const good = 'A'.repeat(43);
+  check('a real token passes', re.test(good));
+  check('an injected query is refused', !re.test(good + '&admin=1'));
+  check('a path traversal is refused', !re.test('../../etc/passwd'));
+  check('a short string is refused', !re.test('abc'));
+  check('an empty string is refused', !re.test(''));
+  check('a quote is refused', !re.test(good.slice(0, 40) + '"><'));
+
+  check('it is only appended to a venue dashboard',
+        /url\.indexOf\('venue-create-gigs'\) !== -1/.test(SIGNUP), 'guard missing');
+  check('it is url-encoded', /encodeURIComponent\(_pitchToken\)/.test(SIGNUP));
+  check('and applied where the url is used, not per branch',
+        /dashboardUrl = _withPitch\(dashboardUrl\);/.test(SIGNUP));
+  /* An artist signup must never carry a venue's pitch token. */
+  check('an artist dashboard is left alone',
+        !/artist-book-gigs[^\n]*pitch/.test(SIGNUP));
+})();
