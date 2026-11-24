@@ -48,7 +48,7 @@ function check(name, cond, extra) {
   if (cond) console.log('  ok   ' + name);
   else { failures++; console.log('  FAIL ' + name + (extra ? '  -- ' + extra : '')); }
 }
-const MIN_CHECKS = 40;
+const MIN_CHECKS = 45;
 let crashed = null;
 process.on('uncaughtException', (e) => { crashed = e; process.exitCode = 1; });
 process.on('exit', () => {
@@ -385,6 +385,35 @@ const rowFor = (c, name) => {
           JSON.stringify(labels));
     (o.seen.opts.buttons || [])[0].onClick();
     check('closing it answers null', (await o.promise) === null);
+  }
+
+  console.log('\n-- picked, but nothing sendable: still the nobody state --');
+  {
+    /* The other way into this branch, and the reason its sentence was
+       rewritten. `_pickedNames` is non-empty here, so the button IS
+       shown and the dialog opens -- but the pick cannot be sent,
+       because `_why_not_sendable` refuses one whose night changed
+       after the act answered. The old wording claimed nothing was
+       picked, which was false. */
+    const w = build();
+    const o = open(w, [
+      answered({ artist_id: 410, artist_name: 'Changed Night',
+                 picked: true, picked_slot_number: 1,
+                 picked_slot_start: '19:00', needs_reaffirm: true }),
+    ], []);
+    const txt = flat(o.content);
+    check('it does not claim nothing is picked',
+          !/Nothing is picked/i.test(txt), txt.slice(0, 200));
+    check('it says nothing can be SENT yet',
+          /can be sent an offer yet/i.test(txt), txt.slice(0, 200));
+    check('and the row gives the real reason',
+          rowFor(o.content, 'Changed Night').includes(T.sendRowReaffirm),
+          rowFor(o.content, 'Changed Night'));
+    check('no send button over a send that cannot happen',
+          !(o.seen.opts.buttons || []).some((b) => /send/i.test(b.text)),
+          JSON.stringify((o.seen.opts.buttons || []).map((b) => b.text)));
+    (o.seen.opts.buttons || [])[0].onClick();
+    check('and it answers null', (await o.promise) === null);
   }
 
   console.log('\n-- cancelling sends nothing --');

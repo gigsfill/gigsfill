@@ -49,7 +49,7 @@ function check(name, cond, extra) {
   if (cond) console.log('  ok   ' + name);
   else { failures++; console.log('  FAIL ' + name + (extra ? '  -- ' + extra : '')); }
 }
-const MIN_CHECKS = 29;
+const MIN_CHECKS = 35;
 let crashed = null;
 process.on('uncaughtException', (e) => { crashed = e; process.exitCode = 1; });
 process.on('unhandledRejection', (e) => { crashed = e; process.exitCode = 1; });
@@ -147,6 +147,7 @@ function build(opts) {
     log.dialogs.push({ shown: shown.length, count: tickable.length,
                        names: shown.map((a) => a.artist_name),
                        is_draft: data.is_draft,
+                       venue_books: data.venue_books,
                        gig: data.id, venue: data.venue_id });
     if (opts.dialogThrows) throw new Error('modal layer missing');
     return opts.answer === undefined ? tickable.map((a) => a.artist_id)
@@ -299,6 +300,41 @@ const press = async (w) => {
        sweep and the radius blast are not gated for that mode. */
     check('and the success line mentions booking, which is true there',
           /book/.test(L.success[0] || ''), JSON.stringify(L.success));
+    /* 2026-11-24: and the DIALOG has to know, or it captions the
+       publish with the hand-booking note and tells this venue that
+       nothing is emailed immediately before the blast emails
+       everyone nearby. The lookup used to answer `[]` here and throw
+       the mode away. */
+    check('the dialog is told this venue is not hand-booking',
+          (L.dialogs[0] || {}).venue_books === false,
+          JSON.stringify(L.dialogs));
+  }
+
+  console.log('\n── and a hand-booking venue is reported as one ──');
+  {
+    const w = build();
+    await press(w);
+    check('the dialog is told the venue hand-books',
+          (w.__log.dialogs[0] || {}).venue_books === true,
+          JSON.stringify(w.__log.dialogs));
+  }
+
+  console.log('\n── a lookup that fails reports neither mode ──');
+  {
+    /* Not `true` and not `false`: claiming either would caption the
+       publish with a sentence that may be the opposite of the truth. */
+    for (const [label, opts] of [
+      ['a failed lookup', { availFails: true }],
+      ['a lookup that throws', { availThrows: true }],
+    ]) {
+      const w = build(opts);
+      await press(w);
+      const d = w.__log.dialogs[0] || {};
+      check(label + ' reports the mode as unknown',
+            d.venue_books !== true && d.venue_books !== false,
+            JSON.stringify(d));
+      check(label + ' still publishes', w.__log.posts.length === 1);
+    }
   }
 
   console.log('\n── nothing the lookup cannot answer blocks a publish ──');

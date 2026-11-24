@@ -274,6 +274,12 @@ def post_finalize(venue_id: int, data: dict = None,
 
     gig_ids = (data or {}).get("gig_ids") or None
     if gig_ids is not None:
+        # A bare string iterates CHARACTER BY CHARACTER: "900" becomes
+        # [9, 0, 0], three gig ids nobody has, and the send then reports
+        # "0 offers sent" with no reason. Silent-wrong, so the type is
+        # checked rather than coerced.
+        if isinstance(gig_ids, (str, bytes)) or not isinstance(gig_ids, list):
+            raise HTTPException(400, "gig_ids must be a list of gig ids.")
         try:
             gig_ids = [int(g) for g in gig_ids]
         except (TypeError, ValueError):
@@ -287,6 +293,11 @@ def post_finalize(venue_id: int, data: dict = None,
     # the venue emptied must send nothing, not everything.
     artist_ids = (data or {}).get("artist_ids")
     if artist_ids is not None:
+        # Same trap as `gig_ids` above: "410" would become [4, 1, 0].
+        if (isinstance(artist_ids, (str, bytes))
+                or not isinstance(artist_ids, list)):
+            raise HTTPException(400,
+                                "artist_ids must be a list of artist ids.")
         try:
             artist_ids = [int(a) for a in artist_ids]
         except (TypeError, ValueError):

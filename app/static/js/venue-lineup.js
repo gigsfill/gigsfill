@@ -1370,7 +1370,19 @@
       + (drafts ? drafts + ' draft '
           + (drafts === 1 ? 'night is' : 'nights are')
           + ' skipped (publish first).\n\n' : '')
-      + R().TEXT.sendOffersNote;
+      /* The constant when the loaded `gf-lineup-row.js` has it, and the
+         older sentence when it does not.
+         
+         Not paranoia about a missing module -- the board cannot draw a
+         Finalize button without `R()` at all, so by the time this runs
+         it resolves. The reachable case is a MIXED version: the
+         cache-buster convention exists precisely because a browser can
+         hold a stale copy of one file beside a fresh copy of another,
+         and an old row module has no `sendOffersNote`. Without this the
+         confirmation ended in the literal word "undefined". */
+      + (R().TEXT.sendOffersNote
+         || 'Each act gets an email they can accept or decline. '
+            + 'This cannot be un-sent.');
   }
 
   async function onFinalize(btn) {
@@ -1413,7 +1425,14 @@
      * the report below names every night that was shortened.
      */
     var _winHtml = (function () {
-      var R0 = R();
+      /* `R()` THROWS when `gf-lineup-row.js` is absent, so the guard
+         below could never run -- the throw escaped this IIFE, escaped
+         `onFinalize`, and left the Finalize button doing nothing at
+         all. A dead button is worse than a missing selector, and the
+         send works fine without one (no `window_hours` means each gig
+         keeps its own). */
+      var R0;
+      try { R0 = R(); } catch (e) { return ''; }
       if (!R0 || !R0.OFFER_WINDOW_CHOICES_HOURS) return '';
       var opts = R0.OFFER_WINDOW_CHOICES_HOURS.map(function (h) {
         return '<option value="' + h + '"'
@@ -1473,13 +1492,24 @@
        swallowed. The venue picked a fortnight; being quietly given two
        days on the nights that could not take one is the kind of silence
        this report exists to break. */
-    (rep.sent || []).forEach(function (r) {
-      if (r.window_capped_by_date && r.window_hours) {
-        out.push(r.artist_name + ' on ' + _fmtDate(r.date)
-                 + ' has ' + R().offerWindowText(r.window_hours)
-                 + ' to answer — the night is too close for longer.');
-      }
-    });
+    /* Wrapped, because `R()` THROWS when `gf-lineup-row.js` is absent
+       rather than returning null -- and this runs AFTER the offers have
+       been emailed. A stale page carrying one file and not the other
+       would have sent real offers and then raised instead of reporting
+       them, which is the one moment the venue cannot afford silence.
+       The window line is a nicety; the report is not. */
+    try {
+      (rep.sent || []).forEach(function (r) {
+        if (r.window_capped_by_date && r.window_hours) {
+          out.push(r.artist_name + ' on ' + _fmtDate(r.date)
+                   + ' has ' + R().offerWindowText(r.window_hours)
+                   + ' to answer — the night is too close for longer.');
+        }
+      });
+    } catch (e) {
+      /* Nothing: the counts and every skip reason above are the part
+         that matters, and they are already in `out`. */
+    }
     (rep.skipped || []).forEach(function (s) {
       out.push('Skipped ' + s.artist_name + ' on ' + _fmtDate(s.date)
                + ' — ' + s.reason + '.');

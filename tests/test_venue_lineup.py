@@ -634,6 +634,84 @@ def test_a_window_outside_the_bounds_is_refused(db, aztec, no_mail, bad):
     assert no_mail == [], "a refused window must send nothing"
 
 
+@pytest.mark.parametrize("bad", ["410", "900", 410, {"410": 1}, 1.5])
+def test_an_id_list_that_is_not_a_list_is_refused(db, aztec, no_mail, bad):
+    """The string-iteration trap, and it is the SILENT kind.
+
+    `[int(x) for x in "410"]` is `[4, 1, 0]` -- three artist ids nobody
+    has. `picks_for_venue` then filters them all out and the venue is
+    told "0 offers sent" with no reason, which is indistinguishable from
+    a send that found nothing to do. A bare int is not iterable and
+    raised already; a bare STRING was accepted and quietly meant
+    something else.
+    """
+    from fastapi import HTTPException
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    for field in ("artist_ids", "gig_ids"):
+        with pytest.raises(HTTPException) as e:
+            _route_finalize(db, aztec, **{field: bad})
+        assert e.value.status_code == 400, (field, e.value.detail)
+    assert no_mail == [], "a refused list must send nothing"
+
+
+def test_a_real_list_of_one_still_works(db, aztec, no_mail):
+    """The positive control for the guard above: rejecting a string must
+    not have cost the ordinary single-element list, which is exactly what
+    both surfaces send.
+    """
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    rep = _route_finalize(db, aztec, gig_ids=[aztec["gig"]],
+                          artist_ids=[aztec["head"]])
+    assert rep["sent_count"] == 1, rep
+    assert [c["artist_id"] for c in no_mail] == [aztec["head"]]
+
+
+def test_a_tick_list_cannot_reach_another_venues_pick(db, aztec, no_mail):
+    """Scoping, asserted rather than assumed.
+
+    `picks_for_venue` filters `g.venue_id = :vid`, so naming another
+    venue's gig or artist matches nothing instead of finalizing it. This
+    is the check that would catch that clause being dropped during a
+    refactor -- the shape CLAUDE.md warns about with the access gates.
+    """
+    db.execute(text("""
+        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        VALUES (320, 'Other', 'Owner', 'other@t.test', 'h')"""))
+    db.execute(text("""
+        INSERT INTO venues (id, user_id, venue_name, city, state,
+                            booking_mode, timezone)
+        VALUES (920, 320, 'Someone Else', 'Tulsa', 'OK',
+                'venue_books', 'America/Chicago')"""))
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, artist_type, is_multi_slot, is_draft, title)
+        VALUES (920, 920, '2099-07-01', '20:00', '23:00', 400, 'open',
+                'Live Band', 1, 0, 'Their Night')"""))
+    db.execute(text("""
+        INSERT INTO gig_slots (id, gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_type, band_formats, styles)
+        VALUES (970, 920, 1, '20:00', '23:00', 400, 'open', 'Live Band',
+                'Full Band', 'Rock')"""))
+    db.execute(text("""
+        INSERT INTO gig_waitlist (id, gig_id, artist_id, source, position,
+                                  picked_at, picked_slot_id)
+        VALUES (980, 920, 310, 'availability', 0, CURRENT_TIMESTAMP, 970)"""))
+    db.commit()
+
+    # Our venue asks for THEIR gig by id, and for the act picked on it.
+    rep = _route_finalize(db, aztec, gig_ids=[920], artist_ids=[310])
+    assert rep["sent_count"] == 0, rep
+    assert no_mail == [], "another venue's pick was finalized"
+    # And their row is untouched.
+    row = db.execute(text("""SELECT source, finalized_at FROM gig_waitlist
+                              WHERE id = 980""")).mappings().first()
+    assert row["source"] == 'availability' and not row["finalized_at"]
+
+
 def test_a_window_that_is_not_a_number_is_refused(db, aztec, no_mail):
     from fastapi import HTTPException
     vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
@@ -3312,6 +3390,44 @@ def test_the_send_offers_dialog_says_what_it_does_under_node():
     res = subprocess.run(
         ["node", os.path.join("tests", "js",
                               "the_send_offers_dialog_says_what_it_does.js")],
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        capture_output=True, text=True, timeout=180)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout
+    assert "ALL PASS" in res.stdout, res.stdout
+
+
+def test_the_dialogs_work_against_the_real_modal_layer_under_node():
+    """Drives tests/js/the_dialogs_work_against_the_real_modal_layer.js.
+
+    2026-11-24, the owner: *"well you keep finding issues, so go again,
+    do another deep dive, think about it differently, click every
+    possible path, go through it."*
+
+    The blind spot every other dialog suite shares: they all install a
+    `showConfirm` STUB, so the options these dialogs pass -- an
+    HTMLElement `content`, an overriding `buttons` array, `tone: ''` --
+    had never been handed to the module that has to honor them, and
+    neither had that module's own dismiss paths.
+
+    Reading `_buildModal` found the bug this suite pins: the X and
+    Escape run NO button handler. Both go straight to `_closeOne`, which
+    calls `opts.onClose` and nothing else -- so a dialog resolving its
+    Promise from a button's `onClick` closed with that promise PENDING,
+    and the `await` in `_gmAskArtists`, `_gmSendNight` and
+    `_wirePublishOneGig` never continued. Invisible, because not sending
+    is also what cancelling does.
+
+    Also pins that Select All does not close the modal, that a disabled
+    row cannot be ticked by clicking its label, that the window selector
+    is read at confirm time, and that an older cached `gf-lineup-row.js`
+    degrades to blank rather than printing "undefined" at a venue.
+    """
+    import os
+    import subprocess
+    res = subprocess.run(
+        ["node", os.path.join("tests", "js",
+                              "the_dialogs_work_against_the_real_modal_layer.js")],
         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         capture_output=True, text=True, timeout=180)
     assert res.returncode == 0, res.stdout + res.stderr

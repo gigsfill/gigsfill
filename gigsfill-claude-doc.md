@@ -8,6 +8,32 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-24a (second deep dive: the dialogs met the real modal layer for the first time):**
+
+  > *"well you keep finding issues, so go again, do another deep dive, think about it differently, click every possible path, go through it."*
+
+  The previous pass audited **text**. Its blind spot was bigger than that: **every dialog suite in this repo installs a `showConfirm` stub**, so the options these dialogs pass — an HTMLElement `content`, an overriding `buttons` array, `tone: ''`, `size: 'md'` — had never once been handed to the module that has to honor them, and neither had that module's own dismiss paths. Reading `gf-modals.js` instead of stubbing it found six things.
+
+  **1. The X and Escape never answered the dialog.** `_buildModal` wires both straight to `_closeOne`, which calls `opts.onClose` and nothing else — no button handler. So a dialog that resolves its Promise from a button's `onClick` closed with that promise **pending**, and the `await` in `_gmAskArtists`, `_gmSendNight` and `_wirePublishOneGig` never continued. Invisible, because not sending is also what cancelling does. Both dialogs now pass `onClose: () => done(null)`; the `settled` guard is what makes that safe on a real answer.
+
+  **2. The publish note was true at one kind of venue and false at the other.** `_wirePublishOneGig` opens the confirmation whenever `gfAskArtistsDialog` exists — **not** only at a hand-booking venue. So an artist-books venue read *"It does not email anyone: because you pick your own line-up, GigsFill sends no open-gig blast about your dates"* — and `not_venue_books_sql` **excludes** hand-booking venues from the sweep, so an artist-books venue is *in* it: publishing fires `fire_catchup_blasts` → `process_open_gig_notifications` and emails every matching artist nearby. The note written to stop a venue mis-guessing about email was telling half of them the opposite. Three notes now, chosen by the mode the **server** reports: `publishFirstNote`, `publishOpenNote`, and `publishPlainNote` for *unknown* — which claims nothing about email, because wrongly promising "no email" is the dangerous direction and wrongly warning is only noisy. `_awaitingForGig` returns the mode instead of swallowing it (it used to answer `[]` for an artist-books venue, which the dialog then read as "nobody to ask"), and the success line reads that answer rather than inferring the venue's mode from an unrelated row in the calendar cache.
+
+  **3. A `let` inside the `if` that the success line read outside it.** `info` was block-scoped; the `_handBooked` line threw a ReferenceError that the outer `catch` turned into an error modal — the publish **succeeded** and the venue was told it had failed. Caught by the suite the same minute it was written.
+
+  **4. "undefined" in front of a venue, through a mixed cache.** `el.textContent = undefined` renders blank (checked, not assumed), so most labels degrade on their own — but the greyed rows' reasons and the footer note are built by **concatenation**, where `undefined` stringifies. Reachable because the server serves the current file whatever version the URL names, so a page held from before a deploy can pair a stale `gf-lineup-row.js` with a fresh `gig-modal.js`. Fixed by dropping the separator with the sentence rather than giving each key a fallback string — ten duplicated sentences is what the one-speller rule forbids. Same shape fixed in `_confirmText`, where `+ R().TEXT.sendOffersNote` would have ended the confirmation in the literal word.
+
+  **5. `R()` throws rather than returning null**, and `_report` now calls it — *after* the offers have been emailed. A stale page would have sent real offers and then raised instead of reporting them, which is the one moment the venue cannot afford silence. Wrapped; the counts and every skip reason are already in `out` by then.
+
+  **6. The route's id lists.** `[int(x) for x in "410"]` is `[4, 1, 0]` — three artist ids nobody has, which `picks_for_venue` filters to nothing, so the venue is told "0 offers sent" with no reason. Both lists now insist on being lists. Cross-venue scoping was **verified, not assumed**: `picks_for_venue` filters `g.venue_id = :vid`, and a test now names another venue's gig and artist and asserts nothing moves.
+
+  Also: the nobody-to-send sentence claimed *"Nothing is picked for this date yet"*, which is false for the second way into that branch — a pick whose night changed after the act answered is picked, shown, and refused by `_why_not_sendable`.
+
+  **New suite `tests/js/the_dialogs_work_against_the_real_modal_layer.js`** (55 assertions, no stub): both dialogs through the real `showConfirm`, every way out (button, Cancel, X, Escape), Select All not closing the modal, a disabled row not ticking when its label is clicked, the window selector read at confirm time, two stacked dialogs not answering each other's promise, and the mixed-cache degradation. **16 mutants, all caught** — after one survivor exposed the same circular trap as last time: `check(open.includes(T.publishOpenNote.slice(0, 50)))` compares the output against the very constant a change alters, so rewriting the note to *"Publishing emails nobody."* passed every check. It now asserts the **claim**, in every phrasing that would be wrong there.
+
+  The static audit is up to 57 checks and green — one of which had gone stale by being pinned to a variable name (`awaiting` → `info`) and failed on working code. A guard worth keeping survives a rename.
+
+  3910 passed.
+
 - **2026-11-23p (a line between WHO and WHEN, and a deep-dive pass that found two dead buttons):**
 
   > *"on the Edit Gig modal, let's add an obvious separator line just above the DATE field, so we can easily see the available section and the gig details below it. then do another deep dive and see if we've addressed all of these back and forth issues."*

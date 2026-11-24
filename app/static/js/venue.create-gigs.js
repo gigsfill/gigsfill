@@ -3159,12 +3159,20 @@ document.addEventListener("DOMContentLoaded", async () => {
       const res = await fetch(
         `/api/venues/${venueId}/gigs/${gigId}/availability`,
         { credentials: 'include' });
-      if (!res.ok) return [];
+      if (!res.ok) return { venue_books: null, awaiting: [] };
       const d = await res.json();
-      if (d.venue_books === false) return [];
-      return d.awaiting || [];
+      /* The MODE is returned, not swallowed. It used to answer `[]` for
+         an artist-books venue, which the dialog then read as "nobody to
+         ask" and captioned with the hand-booking note -- telling a
+         venue that publishing emails nobody, immediately before the
+         open-gig blast emailed everyone nearby. */
+      if (d.venue_books === false) {
+        return { venue_books: false, awaiting: [] };
+      }
+      return { venue_books: d.venue_books === true ? true : null,
+               awaiting: d.awaiting || [] };
     } catch (e) {
-      return [];
+      return { venue_books: null, awaiting: [] };
     }
   }
 
@@ -3197,6 +3205,12 @@ document.addEventListener("DOMContentLoaded", async () => {
          from here. `null` is cancel; `[]` means publish and email
          nobody, which is a real answer and not the same as cancelling. */
       let askIds = [];
+      /* Declared OUT here, because the success line below reads it: a
+         `let` inside the `if` is out of scope there, which threw a
+         ReferenceError the outer catch swallowed into an error modal --
+         the publish succeeded and the venue was told it had failed.
+         Caught by the suite the same minute it was written. */
+      let info = { venue_books: null, awaiting: [] };
       if (typeof window.gfAskArtistsDialog === 'function') {
         /* The lookup is a COURTESY and must never be able to kill this
            button, which published long before the ask existed. Its own
@@ -3205,11 +3219,10 @@ document.addEventListener("DOMContentLoaded", async () => {
            rejecting -- no publish, no error, nothing -- when that
            catch was removed. An empty list is a fine answer: the dialog
            still opens and still confirms the publish. */
-        let awaiting = [];
         try {
-          awaiting = await _awaitingForGig(gid);
+          info = await _awaitingForGig(gid);
         } catch (e) {
-          awaiting = [];
+          info = { venue_books: null, awaiting: [] };
         }
         /* The DIALOG is different: if the confirmation cannot be shown
            we must not publish, because publishing is not undoable from
@@ -3225,7 +3238,8 @@ document.addEventListener("DOMContentLoaded", async () => {
              to publish. */
           answer = await window.gfAskArtistsDialog(
             { id: gid, venue_id: venueId, is_draft: true,
-              availability_awaiting: awaiting });
+              venue_books: info.venue_books,
+              availability_awaiting: info.awaiting });
         } catch (e) {
           if (window.showErrorModal) {
             window.showErrorModal('Could not open the publish '
@@ -3263,10 +3277,13 @@ document.addEventListener("DOMContentLoaded", async () => {
         await renderCalendar();
         if (window.showSuccessModal) {
           /* "and book" is false at a hand-booking venue, where no artist
-             books anything -- the venue picks. The dialog only appears
-             there, so having been offered it is the mode test. */
-          const _handBooked = typeof window.gfAskArtistsDialog === 'function'
-            && (venueGigsCache || []).some(g => Number(g.venue_books) === 1);
+             books anything -- the venue picks. Taken from the SERVER's
+             answer for this gig, not inferred from the calendar cache:
+             that older test asked whether ANY cached gig was
+             hand-booked, which is a venue-level fact read through an
+             unrelated row, and it answered wrongly whenever the cache
+             was empty or still loading. */
+          const _handBooked = info.venue_books === true;
           window.showSuccessModal('Gig Published',
             (body.already_published
               ? 'That gig was already published.'

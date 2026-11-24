@@ -45,7 +45,7 @@ function check(name, cond, extra) {
 /* The floor and the explicit catch, both earned on 2026-11-23: an async
    file whose dialog stub stopped resolving hung, and `process.on('exit')`
    printed ALL PASS over a run that had executed nothing. */
-const MIN_CHECKS = 44;
+const MIN_CHECKS = 55;
 let crashed = null;
 process.on('uncaughtException', (e) => { crashed = e; process.exitCode = 1; });
 process.on('exit', () => {
@@ -358,6 +358,87 @@ const rows = (content) =>
     check('answering it publishes and emails nobody',
           Array.isArray(answer) && answer.length === 0,
           JSON.stringify(answer));
+  }
+
+  console.log('\n── the note matches the venue\'s booking mode ──');
+  {
+    /* 2026-11-24. `_wirePublishOneGig` opens this dialog at BOTH kinds
+       of venue, and `publishFirstNote` is only true at one of them:
+       `not_venue_books_sql` excludes hand-booking venues from the
+       open-gig sweep, so an artist-books venue IS in it and publishing
+       really does blast. The note written to stop a venue mis-guessing
+       about email was telling half of them the opposite. */
+    const noteOf = (books) => {
+      const w = build();
+      let seen = null;
+      w.showConfirm = function (t, m, c, x, o) { seen = o; };
+      w.gfAskArtistsDialog(Object.assign(
+        { id: GIG_ID, venue_id: VENUE_ID, is_draft: true,
+          availability_awaiting: [act({})], availability_roster: [] },
+        books === 'absent' ? {} : { venue_books: books }));
+      return flat(seen.content);
+    };
+
+    const hand = noteOf(true);
+    check('a hand-booking venue is told publishing emails nobody',
+          hand.includes(T.publishFirstNote.slice(0, 50)), hand.slice(0, 200));
+
+    const open = noteOf(false);
+    /* Not `includes(T.publishOpenNote)`: that compares the output
+       against the very constant a change would alter, so it passes
+       whatever the sentence says. A mutation run proved it -- rewriting
+       the note to "Publishing emails nobody." passed every check here.
+       So the assertion is on the CLAIM, in every phrasing of it that
+       would be wrong at an artist-books venue. */
+    const NO_EMAIL_CLAIM =
+      /does not email|emails nobody|no email|nobody is emailed|sends no open-gig/i;
+    check('an artist-books venue is not told publishing emails nobody',
+          !NO_EMAIL_CLAIM.test(open), open.slice(0, 240));
+    check('it is told GigsFill DOES email the artists nearby',
+          /GigsFill emails the artists nearby/i.test(open),
+          open.slice(0, 240));
+    check('and names the blast',
+          /open-gig blast/i.test(open), open.slice(0, 240));
+    check('and that it does not choose who',
+          /do not choose who/i.test(open), open.slice(0, 240));
+    check('and that any of them can book it',
+          /can book this date/i.test(open), open.slice(0, 240));
+    /* The two notes must not be the same sentence, or this whole block
+       passes on a copy that never branched. */
+    check('the two notes really differ',
+          T.publishFirstNote !== T.publishOpenNote);
+
+    const unknown = noteOf('absent');
+    check('an unknown mode claims nothing about email',
+          !/does not email anyone/.test(unknown)
+          && !/GigsFill emails/.test(unknown), unknown.slice(0, 240));
+    check('but still says publishing makes it visible',
+          /visible to artists/i.test(unknown), unknown.slice(0, 240));
+    check('and that is its own third sentence',
+          T.publishPlainNote !== T.publishFirstNote
+          && T.publishPlainNote !== T.publishOpenNote);
+  }
+
+  console.log('\n── the ask-panel line is for the venue that has one ──');
+  {
+    /* `publishNoAskNote` ends *"You can ask them from this panel
+       afterwards"* -- a panel an artist-books venue does not have. */
+    const nobodyFor = (books) => {
+      const w = build();
+      let seen = null;
+      w.showConfirm = function (t, m, c, x, o) { seen = o; };
+      w.gfAskArtistsDialog({
+        id: GIG_ID, venue_id: VENUE_ID, is_draft: true,
+        venue_books: books, availability_awaiting: [],
+        availability_roster: [] });
+      return flat(seen.content);
+    };
+    check('a hand-booking venue with nobody to ask is told why',
+          nobodyFor(true).includes(T.publishNoAskNote.slice(0, 40)),
+          nobodyFor(true).slice(0, 240));
+    check('an artist-books venue is not pointed at a panel it lacks',
+          !nobodyFor(false).includes(T.publishNoAskNote.slice(0, 40)),
+          nobodyFor(false).slice(0, 240));
   }
 
   console.log('\n── an empty preferred list has nothing to show ──');

@@ -2430,10 +2430,21 @@ function _askArtistsDialog(data, askable) {
   return new Promise((resolve) => {
     const wrap = document.createElement('div');
 
+    /* WHICH note, and it is not cosmetic: at an artist-books venue
+       publishing really does blast, so `publishFirstNote` -- written to
+       stop a hand-booking venue mis-guessing about email -- is the
+       opposite of the truth there. `venue_books` comes from the server
+       (the availability feed reports it); `undefined` means nobody
+       asked, and then neither claim is made. */
+    const handBooked = (data.venue_books === undefined
+                        || data.venue_books === null)
+      ? null : !!data.venue_books;
     if (publishing) {
       const d = document.createElement('p');
       d.style.cssText = 'margin:0 0 12px 0;line-height:1.55;';
-      d.textContent = T.publishFirstNote;
+      d.textContent = handBooked === true ? T.publishFirstNote
+                    : handBooked === false ? T.publishOpenNote
+                    : T.publishPlainNote;
       wrap.appendChild(d);
     }
 
@@ -2458,11 +2469,14 @@ function _askArtistsDialog(data, askable) {
        publish still confirms, because publishing is still what makes
        the date visible. */
     const nobody = !tickable.length;
+    /* `publishNoAskNote` names the ask panel, which only a hand-booking
+       venue has -- so it is not shown where that panel does not exist. */
+    const sayNoAsk = nobody && handBooked !== false;
     /* The list is still worth showing with nobody tickable -- that is
        the case where it says WHY. Only a genuinely empty roster has
        nothing to render. */
     const showList = everyone.length > 0;
-    if (nobody) {
+    if (sayNoAsk) {
       const n = document.createElement('p');
       n.style.cssText = 'margin:0 0 4px 0;line-height:1.55;'
         + 'color:var(--text-gray,#94a3b8);';
@@ -2557,8 +2571,18 @@ function _askArtistsDialog(data, askable) {
         const r = document.createElement('span');
         r.style.cssText = 'font-size:0.72rem;'
           + 'color:var(--text-gray,#94a3b8);';
-        r.textContent = '\u00b7 ' + why;
-        row.title = st.kind === 'nofit' ? T.nofitTitle : T.askedTitle;
+        /* The separator goes with the sentence. This is
+           CONCATENATION, so a missing key would stringify to a
+           literal "undefined" beside the artist's name -- unlike
+           `textContent = undefined`, which the DOM renders as
+           blank (checked, not assumed). Reachable through a mixed
+           cache, the thing the `?v=` convention admits can happen:
+           an older row module has no `askRowNofit`. A per-key
+           fallback string would be a tenth copy of copy that lives
+           in one place on purpose. */
+        r.textContent = why ? ('\u00b7 ' + why) : '';
+        row.title = (st.kind === 'nofit' ? T.nofitTitle
+                                         : T.askedTitle) || '';
         row.appendChild(r);
       }
       list.appendChild(row);
@@ -2571,10 +2595,15 @@ function _askArtistsDialog(data, askable) {
       /* With nobody tickable the per-email sentence is false, so the
          note explains the greyed list instead of describing a send
          that is not going to happen. */
+      /* `||` on each piece, because this is concatenation: an older
+         cached row module has no `askBlockedNote`, and `' ' + undefined`
+         puts the word in front of the venue. `textContent = undefined`
+         would have rendered blank on its own; `+` does not. */
+      const _blocked = (everyone.length > boxes.length)
+        ? (T.askBlockedNote || '') : '';
       note.textContent = nobody
-        ? T.askBlockedNote
-        : (T.askTheseNote
-           + (everyone.length > boxes.length ? ' ' + T.askBlockedNote : ''));
+        ? (T.askBlockedNote || '')
+        : ((T.askTheseNote || '') + (_blocked ? ' ' + _blocked : ''));
       wrap.appendChild(note);
     }
 
@@ -2633,6 +2662,12 @@ function _askArtistsDialog(data, askable) {
         : 'Ask about this date?',
       '', null, null,
       { content: wrap, size: 'md',
+        /* The X and Escape run NO button handler -- `_buildModal` wires
+           both straight to `_closeOne`, which calls only this. Without
+           it the promise stays pending and the `await` on the other
+           side never continues. Safe on every close because `done` is
+           guarded by `settled`: a real answer has already resolved. */
+        onClose: () => done(null),
         buttons: [
           { text: 'Cancel', style: 'ghost', onClick: () => done(null) },
           { text: publishing
@@ -2830,7 +2865,9 @@ function _sendOffersDialog(data) {
       const why = document.createElement('span');
       why.style.cssText = 'font-size:0.72rem;'
         + 'color:var(--text-gray,#94a3b8);';
-      why.textContent = '· ' + e.why;
+      /* Same reason as the ask dialog's reasons: concatenation,
+         so the separator goes with the sentence. */
+      why.textContent = e.why ? ('· ' + e.why) : '';
       row.appendChild(why);
       list.appendChild(row);
     });
@@ -2884,6 +2921,10 @@ function _sendOffersDialog(data) {
       nobody ? 'Nothing to send yet' : 'Send this night’s offers?',
       '', null, null,
       { content: wrap, size: 'md', tone: nobody ? '' : 'warning',
+        /* Same reason as the ask dialog: the X and Escape answer
+           nothing, so without this the `await` in `_gmSendNight` and in
+           the Line-up tab's `onSendNight` never continues. */
+        onClose: () => done(null),
         buttons: nobody
           ? [{ text: 'Close', style: 'ghost', onClick: () => done(null) }]
           : [{ text: 'Not Yet', style: 'ghost', onClick: () => done(null) },

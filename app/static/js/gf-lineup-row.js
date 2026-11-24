@@ -383,8 +383,16 @@
     sendWindowLabel: 'How long do they have to answer?',
     sendWindowCapNote: 'Shortened to fit \u2014 an offer cannot still be '
       + 'open after the night it is about.',
-    sendOffersNobody: 'Nothing is picked for this date yet. Pick an act '
-      + 'into a slot first, then send its offer from here.',
+    /* Two causes reach this, which the first wording only covered one
+       of: nothing picked at all, OR picks that cannot be sent yet (one
+       whose night changed after the act answered, one already playing).
+       `_pickedNames` is non-empty in the second case, so the button is
+       shown and the dialog opens on it. The sentence is now true of
+       both and leans on the per-row reasons, which name the real
+       cause. */
+    sendOffersNobody: 'Nothing on this date can be sent an offer yet. '
+      + 'Each name below says why \u2014 an act you have not picked a '
+      + 'slot for cannot be offered one.',
     sendBlockedNote: 'Everyone who could play this night is here. The '
       + 'greyed names cannot be sent an offer yet \u2014 the reason is '
       + 'beside each one.',
@@ -504,6 +512,23 @@
       + 'because you pick your own line-up, GigsFill sends no open-gig '
       + 'blast about your dates. The only emails are the ones you tick '
       + 'below.',
+    /* The same moment at an ARTIST-BOOKS venue, where the note above
+       is false (2026-11-24). `not_venue_books_sql` excludes
+       hand-booking venues from the open-gig sweep, so an artist-books
+       venue IS in it: publishing fires the catch-up blast and emails
+       every artist nearby whose act fits the night. The bottom Publish
+       button opens this dialog at both kinds of venue, so it had been
+       telling half of them the opposite of the truth. */
+    publishOpenNote: 'Publishing makes this date visible to artists, '
+      + 'and GigsFill emails the artists nearby whose act fits it \u2014 '
+      + 'the open-gig blast. You do not choose who: any of them can book '
+      + 'this date once it is live.',
+    /* Neither answer available -- the availability lookup failed, or the
+       page is older than the field. Says only what is true of both
+       kinds of venue, because wrongly promising "no email" is the
+       dangerous direction and wrongly warning about one is only noisy. */
+    publishPlainNote: 'Publishing makes this date visible to artists. '
+      + 'It cannot be un-published once an artist has engaged with it.',
     /* Same dialog, nobody to tick -- an empty roster, or everyone
        already asked inside the 48-hour window. The publish still
        confirms, because it is still the thing that makes the date
