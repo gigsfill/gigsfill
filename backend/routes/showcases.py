@@ -1044,6 +1044,7 @@ def blast_preview(showcase_id: int, user=Depends(get_current_user),
 
     artist_id, row = _owned_showcase(db, showcase_id, user)
     people = contacts.mailable_contacts(db, artist_id)
+    blocked = artist_blast.check_allowed(db, artist_id, len(people))
     return {
         "recipients": len(people),
         "total_contacts": contacts.count_contacts(db, artist_id),
@@ -1054,7 +1055,13 @@ def blast_preview(showcase_id: int, user=Depends(get_current_user),
         "default_subject": artist_blast.default_subject(
             db.execute(text("SELECT name FROM artists WHERE id = :a"),
                        {"a": artist_id}).scalar() or "The band"),
-        "blocked": artist_blast.check_allowed(db, artist_id, len(people)),
+        "blocked": blocked,
+        # Whether that block is one the artist can clear from inside the
+        # dialog. An empty list is: the dialog has a paste box, and
+        # refusing to open it is refusing to show the only thing that
+        # fixes it. A rate limit is not -- nothing typed in there makes
+        # the clock run faster -- so that one still stops at the door.
+        "blocked_fixable": bool(blocked) and blocked == artist_blast.EMPTY_LIST,
         # What was said last time, so "email my list" does not ask the
         # artist to write the same thing twice. Falls back to the pitch
         # they wrote when they created the showcase.

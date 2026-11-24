@@ -3269,3 +3269,155 @@ def test_a_broken_match_lookup_refuses_rather_than_guessing(db, artists,
     assert db.execute(text("SELECT COUNT(*) FROM gigs WHERE venue_id = :v"),
                       {"v": vid}).scalar() == 0, (
         "a night was created although the match could not be established")
+
+
+# ── an empty list opens the door, it does not bar it ─────────────────────
+#
+# 2026-11-24, the owner, testing the act with no contacts: *"clicking
+# Email My List, popup shows Not Right Now / Nobody to send to. Add
+# contacts, or everyone on your list has unsubscribed ... should show the
+# email section we already have from showcase, where can this fan email
+# list be curated?"*
+#
+# `check_allowed` was never wrong: a send to nobody must not go. What was
+# wrong is where that answer was GIVEN. `blast-preview` returned it as
+# `blocked`, the dialog refused every `blocked` the same way, and so an
+# act with nobody on its list -- which is every act, before its first
+# send -- was shown a refusal telling it to add contacts, with the paste
+# box that adds them sitting behind the refusal.
+#
+# The fix is one new field, and the reason it belongs on the SERVER is
+# drift: the frontend could have re-derived "is this the empty-list one?"
+# from `recipients == 0`, which is a second copy of a branch that lives in
+# `check_allowed`. `blocked_fixable` compares the message to the constant
+# that produced it instead.
+
+def test_an_empty_list_is_a_block_the_dialog_can_clear(db, artists):
+    from backend.routes import showcases as sc
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    row = mk(db, a["user"])
+    pre = sc.blast_preview(showcase_id=row["id"], user=a["user"], db=db)
+    assert pre["recipients"] == 0
+    assert pre["blocked"] == ab.EMPTY_LIST
+    assert pre["blocked_fixable"] is True
+
+
+def test_a_list_where_everyone_opted_out_is_also_clearable(db, artists):
+    """Not an empty list -- a list of people who said no. Same remedy
+    (add somebody), so the dialog opens the same way; `total_contacts` is
+    what lets it say the true thing rather than "nobody yet"."""
+    from backend.routes import showcases as sc
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    row = mk(db, a["user"])
+    sc.add_contacts(request=None,
+                    payload={"contacts": "jo@example.com, sam@example.com"},
+                    user=a["user"], db=db)
+    db.execute(text("UPDATE artist_contacts SET unsubscribed_at = "
+                    "CURRENT_TIMESTAMP WHERE artist_id = :a"),
+               {"a": a["artist_id"]})
+    db.commit()
+    pre = sc.blast_preview(showcase_id=row["id"], user=a["user"], db=db)
+    assert pre["recipients"] == 0
+    assert pre["total_contacts"] == 2
+    assert pre["blocked"] == ab.EMPTY_LIST
+    assert pre["blocked_fixable"] is True
+
+
+def test_a_rate_limit_is_not_a_block_the_dialog_can_clear(db, artists,
+                                                          monkeypatch):
+    """Nothing typed in the dialog makes the clock run faster, so this one
+    still has to stop at the door. The point of the test is that
+    `blocked_fixable` is False while `blocked` is set -- the pair the
+    frontend branches on."""
+    from backend.routes import showcases as sc
+    from backend.services import artist_blast as ab
+    from backend.utils import utcnow_naive
+    a = artists[0]
+    row = mk(db, a["user"])
+    sc.add_contacts(request=None, payload={"contacts": "jo@example.com"},
+                    user=a["user"], db=db)
+    monkeypatch.setattr(ab, "last_blast_at",
+                        lambda *x: utcnow_naive().strftime("%Y-%m-%d %H:%M:%S"))
+    pre = sc.blast_preview(showcase_id=row["id"], user=a["user"], db=db)
+    assert pre["recipients"] == 1
+    assert pre["blocked"], "a send a moment ago should still be blocked"
+    assert "moment ago" in pre["blocked"], pre["blocked"]
+    assert pre["blocked_fixable"] is False
+
+
+def test_a_daily_limit_is_not_clearable_either(db, artists, monkeypatch):
+    from backend.routes import showcases as sc
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    row = mk(db, a["user"])
+    sc.add_contacts(request=None, payload={"contacts": "jo@example.com"},
+                    user=a["user"], db=db)
+    monkeypatch.setattr(ab, "last_blast_at", lambda *x: None)
+    monkeypatch.setattr(ab, "sent_today", lambda *x: ab.MAX_PER_DAY)
+    pre = sc.blast_preview(showcase_id=row["id"], user=a["user"], db=db)
+    assert pre["blocked"], pre["blocked"]
+    assert pre["blocked_fixable"] is False
+
+
+def test_a_list_that_can_be_emailed_is_not_blocked_at_all(db, artists,
+                                                          monkeypatch):
+    """The positive control: the ordinary case must report neither."""
+    from backend.routes import showcases as sc
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    row = mk(db, a["user"])
+    sc.add_contacts(request=None, payload={"contacts": "jo@example.com"},
+                    user=a["user"], db=db)
+    monkeypatch.setattr(ab, "last_blast_at", lambda *x: None)
+    pre = sc.blast_preview(showcase_id=row["id"], user=a["user"], db=db)
+    assert pre["recipients"] == 1
+    assert pre["blocked"] is None
+    assert pre["blocked_fixable"] is False
+
+
+def test_the_send_itself_still_refuses_an_empty_list(db, artists, outbox):
+    """The gate that matters did not move. Opening the dialog is not
+    permission to send: `send_blast` is where a send to nobody is refused,
+    and it still refuses."""
+    from backend.services import artist_blast as ab
+    a = artists[0]
+    row = mk(db, a["user"])
+    with pytest.raises(ValueError, match="Nobody to send to"):
+        ab.send_blast(db, a["artist_id"], row["id"], message="Come?",
+                      sender=outbox)
+    assert outbox.sent == []
+
+
+def test_an_empty_list_opens_the_door_in_the_browser():
+    """Drives the real showcase-actions.js in jsdom.
+
+    The server half above is two booleans; what the owner actually hit is
+    a dialog that would not open, and that only exists in the browser.
+    `tests/js/an_empty_list_opens_the_door.js` holds that half -- and the
+    pointer to where the list is curated, which must not be offered to an
+    artist already standing on the page it points at.
+    """
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    script = os.path.join(ROOT_DIR, "tests", "js",
+                          "an_empty_list_opens_the_door.js")
+    res = subprocess.run(["node", script], capture_output=True, text=True,
+                         timeout=120, cwd=ROOT_DIR)
+    assert res.returncode == 0, res.stdout + res.stderr
+    for needed in ("the dialog opened",
+                   "and it is already open, not collapsed",
+                   "it names My Email List",
+                   "and links to that panel",
+                   "but offers no link to the page already open",
+                   "it does not claim the list is empty",
+                   "the send button is disabled",
+                   "the send button comes back to life",
+                   "the stale claim is gone",
+                   "it named nobody, so the server mails whoever is mailable",
+                   "and no dialog opened",
+                   "no empty-list notice"):
+        assert needed in res.stdout, (
+            "the suite no longer covers %r:\n%s" % (needed, res.stdout))
+    assert "ALL PASS" in res.stdout, res.stdout

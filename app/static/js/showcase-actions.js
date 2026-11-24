@@ -102,6 +102,14 @@
     ".gfsc-pick .hd button { background:none; border:0; padding:0; cursor:pointer;",
     "  font-family:inherit; font-size:0.74rem; color:#a78bfa; text-decoration:underline; }",
     ".gfsc-pick .hd .n { margin-left:auto; }",
+    /* The empty-list notice. Not .gfsc-err red: an empty list on the
+       first send is the normal state of a new act, not a mistake they
+       made. */
+    ".gfsc-nolist { margin:0 0 12px; padding:10px 12px; border-radius:8px;",
+    "  background:rgba(168,85,247,0.10); border:1px solid rgba(168,85,247,0.30);",
+    "  font-size:0.84rem; line-height:1.55; color:#e9d5ff; }",
+    ".gfsc-nolist strong { color:#f3e8ff; }",
+    ".gfsc-nolist a { color:#f0abfc; }",
     ".gfsc-add { margin:-4px 0 12px; }",
     ".gfsc-add > button { background:none; border:0; padding:0; cursor:pointer;",
     "  color:#a78bfa; font:inherit; font-size:0.78rem; text-decoration:underline; }",
@@ -771,7 +779,15 @@
       if (lbl) lbl.textContent = n + " selected";
       var send = document.getElementById("gfsc-sendbtn");
       var ids = pickedIds();
-      if (send) send.textContent = "Send To " + (ids ? ids.length : _allCount);
+      if (send) {
+        send.textContent = "Send To " + (ids ? ids.length : _allCount);
+        /* Disabled on an EMPTY LIST only -- never on "they unticked
+           everyone", which the send handler already answers in words.
+           A dead button means exactly one thing here: there is nobody
+           to send to yet. It comes back to life the moment the paste
+           box above puts somebody on the list. */
+        send.disabled = _allCount === 0;
+      }
     };
     Array.prototype.forEach.call(
       document.querySelectorAll('input[name="gfsc-who"]'), function (r) {
@@ -799,10 +815,16 @@
    * Collapsed because the common case is sending to the list that is
    * already there, and an open paste box above the message reads as
    * something that must be filled in. */
-  function addHtml() {
+  /* `startOpen` is for the one case where the collapsed form is wrong:
+     a list with nobody on it. Then this box is not an extra -- it is the
+     whole dialog -- so it opens expanded, and the toggle's label has to
+     start on "hide" or the first click re-opens what is already open. */
+  function addHtml(startOpen) {
     return '<div class="gfsc-add">' +
-      '<button type="button" id="gfsc-add-open">+ Add people to my list</button>' +
-      '<div class="body" id="gfsc-add-body" style="display:none;">' +
+      '<button type="button" id="gfsc-add-open">' +
+      (startOpen ? "\u2013 Hide" : "+ Add people to my list") + "</button>" +
+      '<div class="body" id="gfsc-add-body"' +
+      (startOpen ? "" : ' style="display:none;"') + ">" +
         '<div class="gfsc-f" style="margin-bottom:0;">' +
           '<label>Paste addresses \u2014 commas, spaces, or one per line</label>' +
           '<textarea id="gfsc-add-emails" ' +
@@ -893,6 +915,18 @@
             "/api/showcases/" + showcaseId + "/blast-preview");
           _allCount = fresh.recipients;
           redrawPicker(fresh.contacts || [], out.ids || []);
+          /* The "nobody on your list yet" notice is true only until it
+             isn't. Leaving it above a picker that now names three people
+             is the dialog contradicting itself, so it is replaced by the
+             line the dialog would have opened with. */
+          var note = $("gfsc-nolist");
+          if (note && fresh.recipients > 0) {
+            note.className = "";
+            note.setAttribute("style",
+              "margin:0 0 11px;font-size:0.9rem;line-height:1.6;");
+            note.textContent = "This goes to the people you pick below, " +
+              "with a link to your page.";
+          }
         } catch (e) {
           say((bits.join(", ") || "Saved") +
               " \u2014 reopen this to see them in the list.", "ok");
@@ -904,6 +938,49 @@
     });
   }
 
+  /* Where the list itself is kept, said once.
+   *
+   * "Add contacts" was the whole of the old refusal, and it never said
+   * where. The paste box in this dialog is the quick way; the Showcases
+   * page is where the list is actually curated -- searched, paged,
+   * people taken off it -- so that is named too, with a link straight to
+   * the panel.
+   *
+   * Except when the artist is already standing on that page: pointing
+   * somebody at the page they are on reads as a broken link. The dialog
+   * is shared by the calendar's gig modal and the Showcases page itself
+   * (see this file's header), so it has to ask.
+   */
+  function onShowcasesPage() {
+    try {
+      return String(window.location.pathname || "")
+        .indexOf("artist-showcases") !== -1;
+    } catch (e) { return false; }
+  }
+
+  function noListHtml(pre) {
+    var had = +(pre && pre.total_contacts) || 0;
+    return '<div class="gfsc-nolist" id="gfsc-nolist">' +
+      (had
+        /* The list is not empty -- everyone on it is unsubscribed or has
+           bounced. Telling that artist "nobody on your list yet" would be
+           telling them something they know to be untrue. */
+        ? "<strong>Nobody on your list can be emailed.</strong> All " + had +
+          " " + (had === 1 ? "address" : "addresses") + " on it " +
+          (had === 1 ? "has" : "have") + " either unsubscribed or stopped " +
+          "accepting mail. Add somebody below and this send goes to them."
+        : "<strong>Nobody on your list yet.</strong> Paste some addresses " +
+          "below \u2014 they are saved to your list straight away, and " +
+          "this send goes to them.") +
+      (onShowcasesPage()
+        ? ""
+        : ' <a href="/app/artist-showcases.html#contactsPanel" ' +
+          'target="_blank" rel="noopener">My Email List</a> on your ' +
+          "Showcases page is where the whole list lives: search it, add " +
+          "to it, take people off it.") +
+      "</div>";
+  }
+
   async function emailList(showcaseId, onDone) {
     var pre;
     try {
@@ -912,7 +989,16 @@
     } catch (e) {
       return window.showErrorModal("Could Not Check", e.message);
     }
-    if (pre.blocked) return window.showErrorModal("Not Right Now", pre.blocked);
+    /* A block that the dialog itself can clear does NOT close the door.
+       This is the bug this replaces: an act with nobody on its list --
+       every act, before its first send -- pressed "Email My List" and
+       got a dialog that said to add contacts and offered no way to, with
+       the paste box that does it sitting behind the refusal. A rate
+       limit still stops here, because nothing in the dialog fixes one. */
+    if (pre.blocked && !pre.blocked_fixable) {
+      return window.showErrorModal("Not Right Now", pre.blocked);
+    }
+    var empty = !!pre.blocked;
 
     var subject = pre.last_subject || pre.default_subject || "";
     var people = pre.contacts || [];
@@ -924,10 +1010,19 @@
     window.showStyledModal(
       "Email My List",
       style() +
-      '<p style="margin:0 0 11px;font-size:0.9rem;line-height:1.6;">' +
-      "This goes to the people you pick below, with a link to your page.</p>" +
-      '<div id="gfsc-whowrap">' + pickerHtml(people, chosen) + '</div>' +
-      addHtml() +
+      (empty
+        ? noListHtml(pre)
+        : '<p style="margin:0 0 11px;font-size:0.9rem;line-height:1.6;">' +
+          "This goes to the people you pick below, with a link to your " +
+          "page.</p>") +
+      (empty ? "" : '<div id="gfsc-whowrap">' + pickerHtml(people, chosen) +
+                    "</div>") +
+      addHtml(empty) +
+      /* The picker goes BELOW the paste box while the list is empty, so
+         the first thing in the dialog is the thing to do. It is still in
+         the document, because adding people redraws it in place. */
+      (empty ? '<div id="gfsc-whowrap">' + pickerHtml(people, chosen) +
+               "</div>" : "") +
 
       '<div class="gfsc-subject" id="gfsc-subjrow">' +
       "<span><strong>Subject:</strong> " + esc(subject) + "</span>" +

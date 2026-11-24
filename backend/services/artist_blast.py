@@ -110,11 +110,19 @@ def last_blast_at(db, artist_id):
         {"a": artist_id}).scalar()
 
 
+# The one thing in the way that the artist can clear without leaving the
+# dialog: there is a paste box in there. Named, rather than re-decided in
+# the preview endpoint, so that "is this block fixable from here?" is
+# answered by comparing the string to itself and cannot drift from the
+# branch that produced it.
+EMPTY_LIST = ("Nobody to send to. Add contacts, or everyone on your list "
+              "has unsubscribed.")
+
+
 def check_allowed(db, artist_id, recipient_count):
     """Returns an error string, or None when the send may go ahead."""
     if recipient_count <= 0:
-        return ("Nobody to send to. Add contacts, or everyone on your list "
-                "has unsubscribed.")
+        return EMPTY_LIST
     if recipient_count > MAX_PER_SEND:
         return f"That's more than {MAX_PER_SEND:,} people in one send."
     already = sent_today(db, artist_id)

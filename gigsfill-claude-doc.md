@@ -8,6 +8,24 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-24f (an empty list opens the dialog, it does not bar it):**
+
+  > *"Test Artist New, showcase gig, clicking Email My List, popup shows Not Right Now / Nobody to send to. Add contacts, or everyone on your list has unsubscribed... should show the email section we already have from showcase, where can this fan email list be curated?"*
+
+  `artist_blast.check_allowed` was never wrong — a send to nobody must not go, and `send_blast` still refuses one. What was wrong is **where that answer was given.** `blast-preview` returned it as `blocked`, and `showcase-actions.js:emailList` refused every `blocked` the same way, so an act with nobody on its list — **which is every act, before its first send** — was shown a modal telling it to add contacts, with the paste box that adds them sitting behind the refusal. The feature was unreachable for exactly the artist who needed it, and reachable only once they no longer did.
+
+  **Two kinds of block, two behaviors.** An empty list is clearable from inside the dialog (there is a paste box in there), so the dialog opens, expanded on that box, with a notice and a dead Send button. A rate limit or a daily cap is not — nothing typed in there makes the clock run faster — so those still stop at the door with the message the server gave, unparaphrased.
+
+  **The classification is the server's, not the frontend's.** `emailList` could have re-derived "is this the empty-list one?" from `recipients === 0`, which would be a second copy of a branch that lives in `check_allowed` and free to drift from it. Instead the message is hoisted to `artist_blast.EMPTY_LIST` and `blast_preview` returns `blocked_fixable` by comparing the string to the constant that produced it.
+
+  **`total_contacts` is what lets the notice say the true thing.** Recipients 0 has two causes: nobody on the list, and a list where everyone opted out or bounced. The second artist knows their list is not empty, so "nobody on your list yet" would read as the product being wrong about their own data. It says *"All 3 addresses on it have either unsubscribed or stopped accepting mail"* instead.
+
+  **Send is disabled on an empty LIST only** — never on "they unticked everyone", which the send handler already answers in words. A dead button has to mean exactly one thing. It comes back to life, with its count, the moment the paste box puts somebody on the list, and the notice is replaced then too: leaving "nobody on your list yet" above a picker that now names three people is the dialog contradicting itself.
+
+  **Where the list is curated, said once.** "Add contacts" never said where. The paste box is the quick way; **`app/artist-showcases.html` → `#contactsPanel` ("My Email List")** is where the list is actually curated — searched, paged, people removed — so the notice links straight to that panel. Suppressed when `location.pathname` already names that page: the dialog is shared by the calendar's gig modal and the Showcases page itself, and pointing somebody at the page they are standing on reads as a broken link.
+
+  `showcase-actions.js?v=10` on both pages. 10 mutants, all caught.
+
 - **2026-11-24e (a venue's YES becomes a real night):**
 
   > *"If YES, take the venue user to their gigsfill page, if they have one. if they don't, take them to the create venue page and get them signed up... If the Venue is existing on gigsfill, easy, link it up, create the gig on their calendar automatically, link the artist to it, etc, close the loop"* — and, on how far to take a venue that is not on GigsFill: *"Probably full sign up, because we can't allow a booked gig with the venue not fully signed up with payment setup, etc...so, yes slower but we need to be thorough."*
