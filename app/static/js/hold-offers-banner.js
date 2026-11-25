@@ -339,10 +339,23 @@
     </div>`;
 
     if (!o.slots || o.slots.length === 0) {
+      /* Two different empty states, because the act can act on one of
+         them and not the other. `picked_slot_unavailable` means the venue
+         picked a slot for this act and that slot has since been filled or
+         re-typed -- "no slots match your artist type" would be both wrong
+         and unactionable, and there is no rotation behind a hand-picked
+         offer to move on to. */
+      const _gone = o.picked_slot_unavailable;
+      const _emptyNote = _gone === 'filled'
+        ? 'The slot the venue picked for you has been filled'
+        : (_gone === 'retyped'
+            ? 'The slot the venue picked for you has changed and no longer '
+              + 'matches your act'
+            : 'No slots match your artist type');
       return `<div style="background:rgba(0,0,0,0.2);border-radius:6px;padding:10px 14px;">
         ${header}
         <div style="font-size:0.78rem;color:var(--text-gray);font-style:italic;display:flex;align-items:center;justify-content:space-between;gap:10px;">
-          <span>No slots match your artist type</span>
+          <span>${_esc(_emptyNote)}</span>
           <button type="button" class="hob-decline" data-token="${_esc(o.offer_token)}"
             title="Decline if you are unable to perform on this day."
             style="padding:5px 12px;background:transparent;border:1px solid #dc2626;border-radius:4px;color:#f87171;cursor:pointer;font-size:0.74rem;font-weight:600;">Decline</button>

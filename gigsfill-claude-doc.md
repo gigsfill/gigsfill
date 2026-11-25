@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-25d (the venue's pick is binding on every screen, not just in the email):**
+
+  > *"venue sent offer to artist and had already picked slot 2. but on artist site it shows both slots for them to choose from. email to artist is correct and only shows slot 2"*
+
+  Exactly right, and the live row says why: gig 776, `picked_slot_id = 1110` (slot 2), both slots open and both `Live Band`, so `_list_matching_open_slots` — which answers *which slots could this act play* — returned both.
+
+  **The pick was enforced in two places out of five.** 11-21 fixed `respond_to_hold_offer` (it refuses a slot the act was not offered) and the offer email (it narrows to the pick). The three SCREENS were never touched, and they are where an act actually answers: the Pending Offers banner (`GET /api/me/hold-offers`), the gig modal's Pending Offer panel (`modal-data.hold_info.my_matching_slots`) and the email-link picker page (`GET /hold/respond/{token}`). All three ran the type filter alone, so each drew a Book button on a slot the server would refuse.
+
+  **The loop is the part worth remembering.** The refusal reads *"That is not the slot you were offered. Open the link in your email again to accept the one the venue picked for you."* That link lands on the picker page — which offered both. The advice sent the act back to the same choice, and the venue's $400 headline set was one click away from an act picked for the $150 opener.
+
+  `offered_slots(db, gig_id, artist_id, token=None)` is now the one answer, in `gig_hold`: the type filter, narrowed to `picked_slot_id` when the row has one, returning `(slots, picked_slot_id, unavailable)`. The email was rewritten to call it rather than keep its own copy — it was the only correct reader, and a correct copy is correct exactly until the real one is tightened. `picked_slot_id IS NULL` still means a ROTATION hold ("you are next, choose a slot"), which is untouched and has its own test.
+
+  **Three smaller things fell out of it.**
+
+  - **The calendar panel keeps the other row and takes its button away**, rather than hiding it: seeing the whole shape of the night was a deliberate ask (Jun 2026). It needed a new `not_bookable_reason` from the server, because the existing chip reads *"&lt;Type&gt; only"* — which on this night would have told a Live Band that a Live Band slot is "Live Band only". It now reads **Not your slot**, titled with the slot the venue did pick.
+  - **Narrowing must not open a new bare-GET booking path.** `/hold/respond/{token}` books in one shot when exactly one slot is bookable, on a GET — which is why its sibling decline route carries prefetch defense against mail clients and Slack following links. Narrowing a two-slot night to one made it *look* like that case. The gate now asks the PRE-narrowing question, so a hand-picked offer goes to the picker, whose Book button is a POST. A genuinely single-slot offer still books in one click, with its own test.
+  - **The picker page stopped lying in three sentences.** "Pick the slot you want", "N open slots — pick the one you want" and "we'll move on to the next artist" are all false for a hand-picked offer; with `picked=True` it reads *"Confirm your slot"* / *"The venue picked Slot 2 for you"* / *"and we'll let the venue know"*. And the two empty states now name the real reason — "the slot the venue picked for you has been filled" rather than "no slots match your artist type", which is both wrong and unactionable.
+
+  Files: `backend/services/gig_hold.py`, `backend/routes/gigs.py`, `backend/routes/gig_modal.py`, `app/static/js/gig-modal.js` (`?v=93`), `app/static/js/hold-offers-banner.js` (`?v=21`), `tests/test_venue_lineup.py` (+7). 6 deliberate breakages, 6 caught — including the rotation control and the one-click control, so neither half can be fixed by breaking the other.
+
 - **2026-11-25c (the night-send button is singular):**
 
   > *"change button name Send Offer For This Night"*

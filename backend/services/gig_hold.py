@@ -1274,6 +1274,69 @@ def _list_matching_open_slots(db, gig_id: int, artist_id: int):
     return [s for s in open_slots if _artist_matches_slot(artist, dict(s))]
 
 
+def offered_slots(db, gig_id: int, artist_id: int, token=None):
+    """Which slots is this artist ACTUALLY being offered?
+
+    `_list_matching_open_slots` answers a different question -- which slots
+    COULD this act play -- and on a line-up offer that is not the same
+    thing. `venue_lineup.pick` records the slot the venue chose in
+    `gig_waitlist.picked_slot_id`, `finalize` carries it, and
+    `respond_to_hold_offer` enforces it: an act accepting any other slot is
+    refused.
+
+    Four surfaces ask this and until 2026-11-25 only ONE of them narrowed
+    to the pick -- the offer email. The artist's Pending Offers banner, the
+    email-link picker page and the gig modal's Pending Offer panel all ran
+    the type filter alone, so on a night with two Live Band slots the venue
+    picked slot 2 and the act was shown a Book button on both. The email
+    said slot 2 and the screens said either; taking the other one hit
+    `respond_to_hold_offer`'s refusal, whose advice is *"open the link in
+    your email again"* -- back to a page that offered both. A venue's
+    decision is not a suggestion, and nothing here may present it as one.
+
+    Returns `(slots, picked_slot_id, unavailable)`. `picked_slot_id` is
+    None on a rotation hold ("you are next, choose a slot"), which is the
+    other kind of `source='hold'` row and is deliberately untouched.
+    `unavailable` is None, `"filled"` (the picked slot is no longer open)
+    or `"retyped"` (still open, but the act no longer matches it) -- and
+    with either, `slots` is empty, because the one slot on offer cannot be
+    taken and the others were never offered.
+    """
+    from sqlalchemy import text as _t
+    picked = None
+    try:
+        if token:
+            picked = db.execute(
+                _t("""SELECT picked_slot_id FROM gig_waitlist
+                       WHERE offer_token = :tok AND source = 'hold'
+                       LIMIT 1"""), {"tok": token}).scalar()
+        else:
+            picked = db.execute(
+                _t("""SELECT picked_slot_id FROM gig_waitlist
+                       WHERE gig_id = :g AND artist_id = :a
+                         AND source = 'hold' LIMIT 1"""),
+                {"g": gig_id, "a": artist_id}).scalar()
+    except Exception as _e:
+        # Same direction the email has always failed: log and fall back to
+        # the type filter. A pick that cannot be read must not empty a
+        # screen -- an act shown nothing has no way to accept at all.
+        logger.warning("[HOLD] picked-slot lookup failed on gig=%s "
+                       "artist=%s: %s", gig_id, artist_id, _e)
+        picked = None
+
+    matching = _list_matching_open_slots(db, gig_id, artist_id)
+    if not picked:
+        return matching, None, None
+
+    picked = int(picked)
+    only = [s for s in matching if int(s["id"]) == picked]
+    if only:
+        return only, picked, None
+    still_open = any(int(s["id"]) == picked
+                     for s in _list_open_hold_slots(db, gig_id))
+    return [], picked, ("retyped" if still_open else "filled")
+
+
 def _offer_is_series(row) -> bool:
     """Is this token a SERIES offer, or one night that happens to sit in a
     recurring group?
@@ -1450,44 +1513,31 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
         logger.warning(f"[HOLD] no email on file for artist={artist_id}")
         return
 
-    # Filter open slots to ones the artist actually matches. Showing
-    # all open slots in the offer email would be misleading for a DJ
-    # artist offered a multi-type gig — they'd see a Live Band slot
-    # they can't book.
-    open_slots = _list_matching_open_slots(db, gig_id, artist_id)
-
-    # Which slot the venue picked for this act, if any. Read BEFORE the
-    # no-matching-slots branch below, because that branch auto-declines and
-    # advances a rotation -- right for a queue, wrong for a hand-picked
-    # line-up, where it would throw away the venue's choice and offer the
-    # night to somebody it never chose.
-    try:
-        from sqlalchemy import text as _tps
-        _picked_slot = db.execute(
-            _tps("""SELECT picked_slot_id FROM gig_waitlist
-                     WHERE offer_token = :tok AND source = 'hold'
-                     LIMIT 1"""), {"tok": token}).scalar()
-    except Exception as _pse:
-        logger.warning("[HOLD] picked-slot lookup failed for token: %s", _pse)
-        _picked_slot = None
-
-    if _picked_slot:
-        _only = [sl for sl in open_slots if int(sl["id"]) == int(_picked_slot)]
-        if not _only:
-            # The slot went between Finalize's own check and here. Do not
-            # send (it would invite the act to a set that is taken) and do
-            # not auto-decline (no queue to advance). Leave the row for the
-            # venue to decide again.
-            logger.warning(
-                "[HOLD] gig=%s artist=%s picked slot %s is no longer open "
-                "or no longer matches -- offer NOT sent",
-                gig_id, artist_id, _picked_slot)
-            return
-        # Narrowing the list rather than branching the copy: every variant
-        # below -- pitch, button label, slot table -- already does the right
-        # thing for a single slot, so one filter makes the whole email
-        # correct instead of three new conditionals.
-        open_slots = _only
+    # What this act is being offered: the type filter, narrowed to the
+    # slot the venue picked when there is one. Through `offered_slots`
+    # rather than restated here -- this was the only surface that read
+    # `picked_slot_id`, and the three that did not showed the act a Book
+    # button on slots it was never offered (2026-11-25d).
+    #
+    # Resolved BEFORE the no-matching-slots branch below, because that
+    # branch auto-declines and advances a rotation -- right for a queue,
+    # wrong for a hand-picked line-up, where it would throw away the
+    # venue's choice and offer the night to somebody it never chose.
+    open_slots, _picked_slot, _picked_gone = offered_slots(
+        db, gig_id, artist_id, token=token)
+    if _picked_slot and _picked_gone:
+        # The slot went between Finalize's own check and here. Do not send
+        # (it would invite the act to a set that is taken) and do not
+        # auto-decline (no queue to advance). Leave the row for the venue
+        # to decide again.
+        logger.warning(
+            "[HOLD] gig=%s artist=%s picked slot %s is %s -- offer NOT sent",
+            gig_id, artist_id, _picked_slot, _picked_gone)
+        return
+    # Narrowing the list rather than branching the copy: every variant
+    # below -- pitch, button label, slot table -- already does the right
+    # thing for a single slot, so one filter makes the whole email correct
+    # instead of three new conditionals.
     # 2026-09-10: removed the `is_multi = bool(gig.get("is_multi_slot"))`
     # local — post-backfill every gig is slot-shaped, so the two downstream
     # `if is_multi and len(open_slots) > 1` checks collapse to just the

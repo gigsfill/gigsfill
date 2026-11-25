@@ -10954,7 +10954,7 @@ def hold_respond_landing(token: str, db=Depends(get_db)):
     from fastapi.responses import HTMLResponse
     from backend.services.gig_hold import (
         respond_to_hold_offer, _list_open_hold_slots,
-        _list_matching_open_slots, _fmt_time,
+        offered_slots, _fmt_time,
     )
 
     # Look up the offer to see how many slots are open
@@ -10984,10 +10984,31 @@ def hold_respond_landing(token: str, db=Depends(get_db)):
             "Offer no longer active",
             "This hold is no longer active. The venue may have cancelled or opened the gig already."
         ))
-    # Show ONLY slots this artist can fill. For a mixed-type multi-slot
-    # gig (e.g. Slot 1 = Live Band, Slot 2 = DJ), a DJ artist only sees
-    # the DJ slot in the picker. Mirrors backend service filter.
-    open_slots = _list_matching_open_slots(db, row["gig_id"], row["artist_id"])
+    # Show ONLY the slots this act is being offered: the type filter (a DJ
+    # offered a Live Band + DJ night sees the DJ slot) narrowed to the slot
+    # the venue picked, when it picked one.
+    #
+    # This page matters most of the four. `respond_to_hold_offer` refuses a
+    # slot the act was not offered and tells it to *"open the link in your
+    # email again to accept the one the venue picked for you"* -- and until
+    # 2026-11-25d that link landed here, on a picker offering both. The
+    # advice was a loop.
+    open_slots, _picked_slot, _picked_gone = offered_slots(
+        db, row["gig_id"], row["artist_id"], token=token)
+    if _picked_slot and _picked_gone:
+        # Its own page, not the "no matching slots" one below, which talks
+        # about moving on to the next artist -- there is no queue behind a
+        # hand-picked offer, and the venue has to decide again.
+        return HTMLResponse(_hold_simple_page(
+            "That slot is taken",
+            "The slot the venue picked for you has already been filled. "
+            "Nothing has been booked — the venue will be in touch if they "
+            "can still fit you in."
+            if _picked_gone == "filled" else
+            "This slot has changed since you were invited and no longer "
+            "matches your act. Nothing has been booked — the venue will "
+            "be in touch."
+        ))
     if not open_slots:
         any_open = _list_open_hold_slots(db, row["gig_id"])
         if not any_open:
@@ -11016,8 +11037,22 @@ def hold_respond_landing(token: str, db=Depends(get_db)):
             row["venue_name"], str(row["date"])
         ))
 
-    # Single-slot path: book + confirm in one shot
-    if len(open_slots) == 1:
+    # Single-slot path: book + confirm in one shot.
+    #
+    # This books on a bare GET, which is why the sibling decline route has
+    # prefetch defense -- mail clients and Slack follow links to unfurl
+    # them. The repo accepts that for a gig with ONE bookable slot ("no
+    # choice to make"), and narrowing to `picked_slot_id` must not quietly
+    # extend it to every hand-picked offer on a multi-slot night: that
+    # would be a booking the act never clicked for. So the gate asks the
+    # pre-narrowing question, and a narrowed offer goes to the picker
+    # below, whose Book button is a POST (2026-11-25d).
+    _fast_book = len(open_slots) == 1
+    if _fast_book and _picked_slot:
+        from backend.services.gig_hold import _list_matching_open_slots as _lm
+        if len(_lm(db, row["gig_id"], row["artist_id"])) > 1:
+            _fast_book = False
+    if _fast_book:
         result = respond_to_hold_offer(db, token=token, action="accept", slot_id=int(open_slots[0]["id"]))
         if result.get("ok"):
             s = open_slots[0]
@@ -11037,7 +11072,8 @@ def hold_respond_landing(token: str, db=Depends(get_db)):
         d = dict(s)
         d["effective_pay"] = _heff(db, s, row["venue_id"], row["artist_id"])
         slots_for_picker.append(d)
-    return HTMLResponse(_hold_slot_picker_page(token, row, slots_for_picker))
+    return HTMLResponse(_hold_slot_picker_page(
+        token, row, slots_for_picker, picked=bool(_picked_slot)))
 
 
 def _resolve_hold_token(db, token: str):
@@ -11294,10 +11330,16 @@ def _hold_simple_page(title: str, body_html: str, color: str = "#a78bfa") -> str
     return _hold_page_shell(title=title, inner_html=inner, accent=color)
 
 
-def _hold_slot_picker_page(token: str, row, open_slots) -> str:
+def _hold_slot_picker_page(token: str, row, open_slots, picked: bool = False) -> str:
     """Multi-slot landing page in the dark site theme. Each slot is a
     purple-bordered card with one 'Book' button + a Decline link at
-    the bottom."""
+    the bottom.
+
+    `picked` means the venue chose this slot for this act, so `open_slots`
+    is the one it chose rather than everything the act could play. Three
+    sentences here are false in that case and each one matters: there is
+    nothing to "pick", the count is not the night's open slots, and there
+    is no rotation to "move on to" behind a hand-picked offer."""
     from backend.services.gig_hold import _fmt_time
     def _esc(s):
         return str(s or '').replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace('"',"&quot;")
@@ -11346,19 +11388,32 @@ def _hold_slot_picker_page(token: str, row, open_slots) -> str:
       style="background:#7c6bff;color:#fff;border:none;padding:9px 18px;border-radius:6px;font-size:0.86rem;font-weight:600;cursor:pointer;">Book this slot</button>
   </div>
 </form>"""
-    inner = f"""<h1 style="color:#fcd34d;">Pick the slot you want</h1>
+    _one = open_slots[0] if len(open_slots) == 1 else None
+    if picked and _one is not None:
+        heading = "Confirm your slot"
+        lede = (f"The venue picked <b style=\"color:#f8fafc;\">Slot "
+                f"{_one['slot_number']}</b> for you. Booking it confirms "
+                f"the night.")
+        decline_tail = "and we'll let the venue know."
+    else:
+        heading = "Pick the slot you want"
+        lede = (f"{len(open_slots)} open slot"
+                f"{'s' if len(open_slots) != 1 else ''} — pick the one "
+                f"you want.")
+        decline_tail = "and we'll move on to the next artist."
+    inner = f"""<h1 style="color:#fcd34d;">{heading}</h1>
 <p style="margin:0 0 14px 0;color:#cbd5e1;font-size:0.95rem;">
   <span class="accent">{venue}</span> &middot; <span style="color:#f8fafc;font-weight:600;">{date}</span>
 </p>
 {title_html}
-<div class="muted" style="margin-bottom:18px;">{len(open_slots)} open slot{'s' if len(open_slots) != 1 else ''} — pick the one you want.</div>
+<div class="muted" style="margin-bottom:18px;">{lede}</div>
 {rows_html}
 <p style="margin:18px 0 0 0;font-size:0.84rem;color:#94a3b8;">
   Or <a href="/hold/decline/{token}" style="color:#f87171;text-decoration:underline;font-weight:600;"
       title="Decline if you are unable to perform on this day.">decline this offer</a>
-  and we'll move on to the next artist.
+  {decline_tail}
 </p>"""
-    return _hold_page_shell(title="Pick the slot you want", inner_html=inner, accent="#fcd34d")
+    return _hold_page_shell(title=heading, inner_html=inner, accent="#fcd34d")
 
 
 # ============================================================
@@ -12483,7 +12538,7 @@ def my_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
     Includes the per-artist matching-slot filter so a DJ user with
     an offer on a Live Band + DJ multi-slot gig only sees the DJ
     slot in the banner."""
-    from backend.services.gig_hold import _list_matching_open_slots, _fmt_time, _effective_pay_for_artist
+    from backend.services.gig_hold import offered_slots, _fmt_time, _effective_pay_for_artist
     # One rule, one place: the draft predicate comes from
     # `gig_visibility.published_sql` rather than being written out, which
     # is what `tests/test_draft_gigs.py::test_the_rule_is_defined_once`
@@ -12544,8 +12599,14 @@ def my_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
                 hours_remaining = max(0, round((exp - now).total_seconds() / 3600, 1))
             except Exception:
                 pass
-        # Slots the artist can actually fill (mirrors offer email + picker)
-        matching = _list_matching_open_slots(db, r["gig_id"], r["artist_id"])
+        # What this act is being OFFERED -- the type filter narrowed to
+        # the slot the venue picked, which is the whole difference between
+        # this banner and a list of slots the act could play. Every bubble
+        # below carries a Book button, so a slot listed here that the act
+        # was not offered is a button `respond_to_hold_offer` refuses
+        # (2026-11-25d: the venue picked slot 2 and this showed both).
+        matching, _picked_slot, _picked_gone = offered_slots(
+            db, r["gig_id"], r["artist_id"], token=r["offer_token"])
         slots_out = []
         for s in matching:
             # Apply per-artist pay override for flat slots so the banner
@@ -12581,6 +12642,12 @@ def my_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
             "offer_expires_at": str(r["offer_expires_at"]) if r["offer_expires_at"] else None,
             "hours_remaining": hours_remaining,
             "slots": slots_out,
+            # So the banner can say WHY it has no bubbles to show. Without
+            # it the empty state reads "No slots match your artist type",
+            # which on a picked offer whose slot was filled underneath it
+            # is both wrong and unactionable.
+            "picked_slot_id": _picked_slot,
+            "picked_slot_unavailable": _picked_gone,
         })
     return {"offers": offers}
 

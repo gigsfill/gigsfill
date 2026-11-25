@@ -189,6 +189,29 @@ flips `hold_status='exhausted'` on **every gig in the group**, live
 offers included. `_offer_is_series` is the discriminator: `finalized_at`
 (the line-up marker) and the token's gig count.
 
+**A venue's PICK is binding, and five things answer "which slots is this
+act offered?"** `gig_waitlist.picked_slot_id` is written by
+`venue_lineup.pick`, carried by `finalize`, and enforced by
+`respond_to_hold_offer` — which REFUSES any other slot. So
+`_list_matching_open_slots` (*which slots could this act play*) is the
+wrong question for anything artist-facing, and
+**`gig_hold.offered_slots(db, gig_id, artist_id, token=)` is the right
+one**: the type filter narrowed to the pick, returning
+`(slots, picked_slot_id, unavailable)`. It was enforced in the handler and
+the email only, so the Pending Offers banner, the gig modal's Pending
+Offer panel and `/hold/respond/{token}`'s picker each drew a Book button
+on a slot the server refuses — and the refusal's own advice ("open the
+link in your email again") landed back on the picker that offered both.
+`picked_slot_id IS NULL` is the OTHER kind of `source='hold'` row, a
+rotation hold ("you are next, choose a slot"), which must keep seeing
+every slot it matches. Two traps when narrowing: `/hold/respond/{token}`
+books in one shot on a bare GET when exactly one slot is bookable, so the
+fast-book gate has to ask the PRE-narrowing question or a mail client's
+link preview books the act; and the picker's copy ("pick the one you
+want", "we'll move on to the next artist") is false for a hand-picked
+offer, as is the empty state "no slots match your artist type" when the
+truth is the one offered slot was filled.
+
 **A venue-facing surface that reads `source='availability'` is blind to a
 sent offer.** `venue_lineup.finalize` flips the picked `gig_waitlist` row
 to `source='hold'` and stamps `finalized_at`, and `roster_for_gig`,

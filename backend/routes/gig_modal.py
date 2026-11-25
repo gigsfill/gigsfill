@@ -721,7 +721,14 @@ def get_gig_modal_data(
             )
             wl_hold = db.execute(text("""
                 SELECT offer_sent, offer_declined, offer_token,
-                       offer_expires_at, position
+                       offer_expires_at, position,
+                       -- 2026-11-25d. Selected, because the panel below
+                       -- drew a Book button on every open slot the act's
+                       -- TYPE matched, and a line-up offer is about one
+                       -- slot. A filter reading a column its query never
+                       -- selected is the worse failure here: `.get()`
+                       -- answers None and None reads as "no pick".
+                       picked_slot_id
                 FROM gig_waitlist
                 WHERE gig_id = :gid AND artist_id = :aid AND source = 'hold'
                 LIMIT 1
@@ -807,10 +814,30 @@ def get_gig_modal_data(
                     text("SELECT artist_type, band_formats, styles FROM artists WHERE id = :aid"),
                     {"aid": viewer_id},
                 ).mappings().first() or {}
+                # The slot the venue picked for this act, if it picked
+                # one. Every other slot stays on screen -- seeing the whole
+                # shape of the night was a deliberate ask (Jun 2026) -- but
+                # only the offered one is bookable, and the chip says which
+                # kind of "not yours" each row is.
+                _picked_slot = (wl_hold or {}).get("picked_slot_id")
+                _picked_slot = int(_picked_slot) if _picked_slot else None
+                hold_info["picked_slot_id"] = _picked_slot
+                hold_info["picked_slot_unavailable"] = bool(
+                    _picked_slot and not any(int(s["id"]) == _picked_slot
+                                             for s in _all_open))
                 hold_info["my_matching_slots"] = []
                 for s in _all_open:
                     is_match = _amatch(_viewer_artist_row, s)
+                    _offered = (_picked_slot is None
+                                or int(s["id"]) == _picked_slot)
+                    _why = None
+                    if not _offered:
+                        _why = "not_offered"
+                    elif not is_match:
+                        _why = "wrong_type"
                     hold_info["my_matching_slots"].append({
+                        "bookable_by_me": bool(is_match and _offered),
+                        "not_bookable_reason": _why,
                         "id": int(s["id"]),
                         "slot_number": s["slot_number"],
                         "time": f"{_hfmt(s['start_time'])} – {_hfmt(s['end_time'])}",
@@ -820,7 +847,6 @@ def get_gig_modal_data(
                         "door_pct": s.get("door_pct") or 0,
                         "guarantee_cents": s.get("guarantee_cents") or 0,
                         "apply_override": int(s.get("apply_override") or 0),
-                        "bookable_by_me": bool(is_match),
                     })
 
         # Venue contract requirement

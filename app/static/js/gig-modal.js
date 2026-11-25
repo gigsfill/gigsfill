@@ -726,8 +726,19 @@ async function renderGigModal(data, callbacks = {}) {
         };
         const slots = hi.my_matching_slots || [];
         let slotsHtml = '';
+        /* The venue picked a slot for this act and it is no longer on the
+           gig -- filled, or deleted in an edit. Every row below is then
+           un-bookable, and without this the panel is a list of slots with
+           no explanation of why none of them has a button. */
+        const _pickedGoneNote = hi.picked_slot_unavailable
+          ? '<div style="font-size:0.8rem;color:#fca5a5;margin-bottom:8px;">'
+            + 'The slot the venue picked for you is no longer open. Nothing '
+            + 'has been booked \u2014 the venue will be in touch if they can '
+            + 'still fit you in.</div>'
+          : '';
         if (slots.length === 0) {
-          slotsHtml = '<div style="font-size:0.82rem;color:var(--text-gray);font-style:italic;">No slots match your artist type.</div>';
+          slotsHtml = _pickedGoneNote
+            || '<div style="font-size:0.82rem;color:var(--text-gray);font-style:italic;">No slots match your artist type.</div>';
         } else {
           // Vertical layout: each slot on its own row with fixed-width
           // columns so icon / slot-label / time / pay / buttons line
@@ -773,11 +784,24 @@ async function renderGigModal(data, callbacks = {}) {
                       class="_gig-btn _gig-btn-sm _gig-btn-danger"
                       style="min-width:78px;">Decline</button>`
                 : (function () {
+                    const _chipStyle = 'padding:4px 12px;font-size:0.72rem;color:#94a3b8;background:rgba(148,163,184,0.10);border:1px solid rgba(148,163,184,0.25);border-radius:4px;font-weight:600;white-space:nowrap;min-width:152px;text-align:center;';
+                    /* 2026-11-25d. A row can now be un-bookable for a
+                       second reason: the venue picked ANOTHER slot for
+                       this act. Before, every un-bookable row fell through
+                       to the type chip -- which on a two-Live-Band night
+                       would have read "Live Band only" to a Live Band,
+                       the one sentence that cannot be true. The reason
+                       comes from the server, which is the only thing that
+                       knows which slot was picked. */
+                    if (s.not_bookable_reason === 'not_offered') {
+                      const _p = (slots.find(x => x.id === hi.picked_slot_id) || {}).slot_number;
+                      return `<span title="The venue picked ${_p ? 'Slot ' + _p : 'another slot'} for you${
+                        slots.length > 1 ? ', so that is the only one you can take here' : ''}." style="${_chipStyle}">Not your slot</span>`;
+                    }
                     // 2026-09-17: same "Type not set" fallback as the
                     // wrong_type chip below, in case the venue never
                     // filled in slot.artist_type at gig create/edit.
                     const _t = (s.artist_type || '').trim();
-                    const _chipStyle = 'padding:4px 12px;font-size:0.72rem;color:#94a3b8;background:rgba(148,163,184,0.10);border:1px solid rgba(148,163,184,0.25);border-radius:4px;font-weight:600;white-space:nowrap;min-width:152px;text-align:center;';
                     return _t
                       ? `<span title="This slot is for ${_esc(_t)}, so it isn't bookable by you." style="${_chipStyle}">${_esc(_t)} only</span>`
                       : `<span title="This slot has no artist type set. Contact the venue to update it before booking." style="${_chipStyle}">Type not set</span>`;
@@ -790,6 +814,7 @@ async function renderGigModal(data, callbacks = {}) {
                 <span style="display:inline-flex;gap:6px;flex:0 0 auto;">${actionsHtml}</span>
               </div>`;
             }).join('') + '</div>';
+          slotsHtml = _pickedGoneNote + slotsHtml;
         }
         html += `<div style="margin-bottom:14px;background:rgba(245,158,11,0.08);border:1.5px solid rgba(245,158,11,0.5);border-radius:10px;padding:12px 16px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap;">

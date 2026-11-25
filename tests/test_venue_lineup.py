@@ -1424,6 +1424,218 @@ def test_no_offer_email_goes_out_for_a_slot_that_is_gone(db, aztec, monkeypatch)
     assert not row["offer_declined"], dict(row)
 
 
+# ── and every screen says the same thing ──────────────────────────────────
+# 2026-11-25, the owner: *"venue sent offer to artist and had already picked
+# slot 2. but on artist site it shows both slots for them to choose from.
+# email to artist is correct and only shows slot 2"*.
+#
+# The handler and the email were fixed on 11-21 (above). The three SCREENS
+# were not, and they are where an act actually answers: the Pending Offers
+# banner, the gig modal's Pending Offer panel, and the email-link picker
+# page. All three ran the type filter alone, so on a night with two slots
+# the act matched, it got a Book button on both.
+#
+# The shape of the failure is worth naming: the server was right the whole
+# time. `respond_to_hold_offer` refuses the un-offered slot -- so the act
+# pressing Book on slot 1 was told *"that is not the slot you were
+# offered... open the link in your email again to accept the one the venue
+# picked for you"*, and that link landed on the picker page, offering both.
+# The advice closed a loop.
+#
+# `offered_slots` is now the one answer, and these tests drive the three
+# surfaces rather than the helper, because a helper nobody calls is the
+# failure that was already live.
+
+def _offer_both_slots_match(db, aztec, monkeypatch):
+    """One finalized pick on a night where the act matches BOTH slots.
+
+    The fixture's slots are Duo,Trio and Full Band, so no act matches both
+    and there would be nothing to narrow -- the same trap the email test
+    above hit. Widening the act is the idiom this file already uses.
+    """
+    import backend.services.gig_hold as gh
+    _payable_tables(db)
+    _onboard(db, aztec["open"])
+    db.execute(text("""UPDATE artists SET band_formats = 'Duo,Trio,Full Band'
+                        WHERE id = :a"""), {"a": aztec["open"]})
+    db.commit()
+    monkeypatch.setattr(gh, "_dispatch_template", lambda db_, **k: True)
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["open"],
+            slot_id=aztec["slot_open"])
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"], gig_ids=[aztec["gig"]])
+    assert rep["sent_count"] == 1, rep
+    # THE PRECONDITION. Without it every assertion below passes on a night
+    # that had one matching slot anyway, which is the vacuous green this
+    # repo has shipped before.
+    assert len(gh._list_matching_open_slots(db, aztec["gig"],
+                                            aztec["open"])) == 2, (
+        "the fixture no longer has two slots this act matches, so nothing "
+        "here is testing the narrowing")
+    return db.execute(text("""SELECT offer_token, picked_slot_id
+                                FROM gig_waitlist
+                               WHERE gig_id = :g AND artist_id = :a"""),
+                      {"g": aztec["gig"], "a": aztec["open"]}).mappings().first()
+
+
+class _U:
+    """The act's own user. `my_hold_offers` resolves every artist this user
+    can reach, so the fixture's user 302 is the whole authorization."""
+    id = 302
+
+
+def test_the_banner_offers_only_the_slot_the_venue_picked(db, aztec, monkeypatch):
+    """Every bubble in this banner carries a Book button, so a slot listed
+    here that the act was not offered is a button the server refuses."""
+    from backend.routes.gigs import my_hold_offers
+    row = _offer_both_slots_match(db, aztec, monkeypatch)
+    offers = my_hold_offers(user=_U(), db=db)["offers"]
+    mine = [o for o in offers if o["gig_id"] == aztec["gig"]]
+    assert len(mine) == 1, offers
+    assert [int(s["id"]) for s in mine[0]["slots"]] == [aztec["slot_open"]], (
+        mine[0]["slots"])
+    assert mine[0]["picked_slot_id"] == aztec["slot_open"], mine[0]
+    assert not mine[0]["picked_slot_unavailable"], mine[0]
+
+
+def test_the_calendar_panel_shows_the_night_but_books_only_the_pick(db, aztec,
+                                                                   monkeypatch):
+    """Not by hiding the other slot: seeing the whole shape of the night was
+    a deliberate ask (Jun 2026), and an act wondering why "the other slot
+    disappeared" is its own problem. The row stays and loses its button."""
+    from backend.routes.gig_modal import get_gig_modal_data
+    _offer_both_slots_match(db, aztec, monkeypatch)
+
+    class _Req:
+        query_params = {"viewer_type": "artist",
+                        "viewer_id": str(aztec["open"])}
+    hi = get_gig_modal_data(gig_id=aztec["gig"], request=_Req(),
+                            user=_U(), db=db)["hold_info"]
+    assert hi["my_state"] == "current_offer", hi
+    assert hi["picked_slot_id"] == aztec["slot_open"], hi
+    rows = {int(s["id"]): s for s in hi["my_matching_slots"]}
+    assert set(rows) == {aztec["slot_open"], aztec["slot_head"]}, list(rows)
+    assert rows[aztec["slot_open"]]["bookable_by_me"] is True, rows
+    assert rows[aztec["slot_head"]]["bookable_by_me"] is False, rows
+    # The REASON, not just the flag: the chip for a wrong-type slot reads
+    # "<Type> only", and on this night that would have told a Live Band
+    # that a Live Band slot is "Live Band only".
+    assert rows[aztec["slot_head"]]["not_bookable_reason"] == "not_offered", rows
+
+
+def test_the_email_link_page_confirms_rather_than_asks(db, aztec, monkeypatch):
+    """The page the refusal message sends the act to. Three sentences on it
+    are false for a hand-picked offer, and each is its own small lie: there
+    is nothing to pick, the count is not the night's open slots, and there
+    is no rotation behind the offer to move on to."""
+    from backend.routes.gigs import hold_respond_landing
+    row = _offer_both_slots_match(db, aztec, monkeypatch)
+    out = hold_respond_landing(token=row["offer_token"], db=db)
+    html = out.body.decode()
+    assert "Confirm your slot" in html, html[:400]
+    assert "pick the one you want" not in html.lower()
+    assert "move on to the next artist" not in html.lower()
+    assert "Slot 1" in html and "Slot 2" not in html, (
+        "the page still lists a slot the venue did not pick")
+
+
+def test_a_narrowed_offer_is_not_booked_by_opening_the_link(db, aztec,
+                                                            monkeypatch):
+    """The GET boundary.
+
+    `/hold/respond/{token}` books in one shot when there is exactly ONE
+    bookable slot, on a bare GET -- which is why its sibling decline route
+    carries prefetch defense. Narrowing to the pick makes a two-slot night
+    look like one, and letting that fall through would have turned a mail
+    client's link preview into a booking the act never clicked. The picker
+    it goes to instead books by POST.
+    """
+    from backend.routes.gigs import hold_respond_landing
+    row = _offer_both_slots_match(db, aztec, monkeypatch)
+    out = hold_respond_landing(token=row["offer_token"], db=db)
+    assert "Booked!" not in out.body.decode()
+    slot = db.execute(text("SELECT status, artist_id FROM gig_slots "
+                           "WHERE id = :s"),
+                      {"s": aztec["slot_open"]}).mappings().first()
+    assert slot["status"] == "open" and slot["artist_id"] is None, dict(slot)
+
+
+def test_a_genuinely_single_slot_offer_still_books_in_one_click(db, aztec,
+                                                               monkeypatch):
+    """The control for the gate above. The fast path is the common case --
+    one slot, nothing to choose -- and gating the whole thing would add a
+    click to every ordinary offer."""
+    import backend.services.gig_hold as gh
+    from backend.routes.gigs import hold_respond_landing
+    _payable_tables(db)
+    _onboard(db, aztec["head"])
+    monkeypatch.setattr(gh, "_dispatch_template", lambda db_, **k: True)
+    # Gig 901 has one slot.
+    vl.pick(db, aztec["venue"], aztec["gig2"], aztec["head"],
+            slot_id=aztec["slot2"])
+    db.commit()
+    vl.finalize(db, aztec["venue"], gig_ids=[aztec["gig2"]])
+    tok = db.execute(text("""SELECT offer_token FROM gig_waitlist
+                              WHERE gig_id = :g AND artist_id = :a"""),
+                     {"g": aztec["gig2"], "a": aztec["head"]}).scalar()
+    out = hold_respond_landing(token=tok, db=db)
+    assert "Booked!" in out.body.decode(), out.body.decode()[:400]
+
+
+def test_a_rotation_hold_still_sees_every_slot_it_matches(db, aztec, monkeypatch):
+    """`source='hold'` is two different things and only one is a pick. A
+    rotation hold is "you are next, choose a slot", and narrowing it would
+    break the older feature on every screen at once."""
+    from backend.routes.gigs import my_hold_offers
+    import backend.services.gig_hold as gh
+    _payable_tables(db)
+    _onboard(db, aztec["open"])
+    db.execute(text("""UPDATE artists SET band_formats = 'Duo,Trio,Full Band'
+                        WHERE id = :a"""), {"a": aztec["open"]})
+    db.execute(text("""UPDATE gig_waitlist
+                          SET source = 'hold', offer_token = 'rotationtok2',
+                              offer_sent = 1, picked_slot_id = NULL,
+                              offer_expires_at = '2099-12-31 00:00:00'
+                        WHERE gig_id = :g AND artist_id = :a"""),
+               {"g": aztec["gig"], "a": aztec["open"]})
+    db.execute(text("UPDATE gigs SET hold_status = 'active' WHERE id = :g"),
+               {"g": aztec["gig"]})
+    db.commit()
+    assert len(gh._list_matching_open_slots(db, aztec["gig"],
+                                            aztec["open"])) == 2
+    mine = [o for o in my_hold_offers(user=_U(), db=db)["offers"]
+            if o["gig_id"] == aztec["gig"]]
+    assert len(mine) == 1, mine
+    assert len(mine[0]["slots"]) == 2, mine[0]["slots"]
+    assert mine[0]["picked_slot_id"] is None, mine[0]
+
+
+def test_a_filled_pick_says_so_instead_of_blaming_the_act_type(db, aztec,
+                                                               monkeypatch):
+    """The empty state has to name the right reason. "No slots match your
+    artist type" is both wrong and unactionable when the truth is that the
+    one slot on offer was taken five minutes ago."""
+    from backend.routes.gigs import my_hold_offers, hold_respond_landing
+    row = _offer_both_slots_match(db, aztec, monkeypatch)
+    db.execute(text("""UPDATE gig_slots SET status = 'booked', artist_id = :d
+                        WHERE id = :s"""),
+               {"d": aztec["dj"], "s": aztec["slot_open"]})
+    db.commit()
+
+    mine = [o for o in my_hold_offers(user=_U(), db=db)["offers"]
+            if o["gig_id"] == aztec["gig"]][0]
+    assert mine["slots"] == [], mine["slots"]
+    assert mine["picked_slot_unavailable"] == "filled", mine
+
+    html = hold_respond_landing(token=row["offer_token"], db=db).body.decode()
+    assert "already been filled" in html.lower(), html[:400]
+    assert "next artist on their list" not in html.lower(), (
+        "it offered the act a rotation that a hand-picked offer does not have")
+    # And the slot the venue never offered is still untouched.
+    assert db.execute(text("SELECT status FROM gig_slots WHERE id = :s"),
+                      {"s": aztec["slot_head"]}).scalar() == "open"
+
+
 # ── who has NOT answered ──────────────────────────────────────────────────
 # 2026-11-21, the owner wanted all three remaining Phase 4 pieces; this is
 # the first because the other two need it. The board said who answered yes
