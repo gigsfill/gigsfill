@@ -1067,12 +1067,35 @@ document.addEventListener("DOMContentLoaded", async () => {
       case 'waitlist-pending':
         if (myWaitlistOfferGigIds.has(g.id)) {
           const _exp = myWaitlistOfferExpiry[g.id];
-          if (_exp) {
-            const _expDate = new Date(_exp);
-            const _now = new Date();
-            const _hoursLeft = (_expDate - _now) / 3600000;
+          /* 2026-11-25, two defects in one sentence.
+             `new Date(_exp)` parsed a stored naive-UTC timestamp as
+             LOCAL, so a Pacific act was told its offer had eight hours
+             MORE than it did -- the dangerous direction, and the same
+             bug the venue's copy of this banner fixed in Jun 2026, on a
+             page that loads the very same `_utcMs`. And the window has
+             been venue-chosen since 11-23, so `${hours} hours` read
+             "167 hours to book"; `remainingText` is the one speller,
+             shared with the offer email the act is being sent to. */
+          const _expMs = _exp
+            ? ((typeof _utcMs === 'function') ? _utcMs(_exp) : Date.parse(String(_exp).replace(' ', 'T') + 'Z'))
+            : NaN;
+          /* An expiry in the PAST is not a deadline either. The
+             sweep clears the row within the hour, but until it runs
+             `_hoursLeft` is negative, which fell into the `<= 3` arm and
+             told the act it had "until 4:30 PM" to book a gig whose
+             offer had already lapsed. */
+          if (_exp && !isNaN(_expMs) && _expMs <= Date.now()) {
+            return '⌛ Your window to book this gig has closed — the venue has been told.';
+          }
+          if (_exp && !isNaN(_expMs)) {
+            const _expDate = new Date(_expMs);
+            const _hoursLeft = (_expMs - Date.now()) / 3600000;
             const _timeStr = _expDate.toLocaleTimeString([], {hour: 'numeric', minute:'2-digit'});
-            const _window = _hoursLeft <= 3 ? `until ${_timeStr}` : `${Math.round(_hoursLeft)} hours`;
+            const _window = _hoursLeft <= 3
+              ? `until ${_timeStr}`
+              : ((window.gfLineupRow && window.gfLineupRow.remainingText)
+                  ? window.gfLineupRow.remainingText(_hoursLeft)
+                  : `${Math.round(_hoursLeft)} hours`);
             return `🎯 Gig just opened and you're next on the waitlist! You have ${_window} to book — check your email!`;
           }
           return '🎯 Gig just opened and you\'re next on the waitlist! Check your email to book!';

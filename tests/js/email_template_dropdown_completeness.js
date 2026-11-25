@@ -173,9 +173,16 @@ console.log('\n— the variables guide knows the new five —');
 {
   const i = JS.indexOf('const TEMPLATE_VARS');
   const vars = JS.slice(i, JS.indexOf('};', i));
-  ['venue_charge_failed_retry', 'venue_suspended_payment',
+  // 2026-11-25: the hold-offer pair joins the pinned list. Their bodies
+  // carried "24 hours" and "12 hours" as LITERAL TEXT for five months
+  // while the window became venue-chosen, so they now interpolate
+  // {{offer_window_label}} / {{time_left_label}} -- and a hint that
+  // omits those is a hint that tells admin to hardcode a deadline again.
+  const HINTED = ['venue_charge_failed_retry', 'venue_suspended_payment',
    'artist_venue_charge_failed', 'artist_venue_suspended_upcoming',
-   'artist_payout_onboarding_required'].forEach(k => {
+   'artist_payout_onboarding_required',
+   'hold_offer_artist', 'hold_offer_reminder_artist'];
+  HINTED.forEach(k => {
     check(k + ' has a variables hint', vars.indexOf(k + ':') !== -1);
   });
   // The hint has to match what the template really declares, or admin is
@@ -201,9 +208,7 @@ console.log('\n— the variables guide knows the new five —');
   const declared = JSON.parse(execFileSync(
     path.join(ROOT, 'venv/bin/python'), ['-c', PY],
     { cwd: ROOT, encoding: 'utf8' }));
-  ['venue_charge_failed_retry', 'venue_suspended_payment',
-   'artist_venue_charge_failed', 'artist_venue_suspended_upcoming',
-   'artist_payout_onboarding_required'].forEach(k => {
+  HINTED.forEach(k => {
     const line = vars.split('\n').find(l => l.trim().startsWith(k + ':')) || '';
     const hinted = (line.match(/\{\{(\w+)\}\}/g) || [])
       .map(s => s.slice(2, -2)).sort();
@@ -215,6 +220,33 @@ console.log('\n— the variables guide knows the new five —');
     check(k + ' hints every variable it does have',
           unhinted.length === 0, unhinted.join(', '));
   });
+}
+
+console.log('\n\u2014 no offer email states a deadline it cannot know \u2014');
+{
+  // The bug this pins: `hold_offer_artist` said "You have 24 hours" on an
+  // offer whose real window was seven days, because the sentence was
+  // written when 24 hours was the only window. A literal hour count in
+  // either body is that bug coming back.
+  const PY2 = [
+    'import json, sys; sys.path.insert(0, ".")',
+    'from backend.email_templates import TEMPLATES as T',
+    'ks = ["hold_offer_artist", "hold_offer_reminder_artist"]',
+    'print(json.dumps({k: T[k]["subject"] + T[k]["body"] for k in ks}))',
+  ].join('\n');
+  const bodies = JSON.parse(execFileSync(
+    path.join(ROOT, 'venv/bin/python'), ['-c', PY2],
+    { cwd: ROOT, encoding: 'utf8' }));
+  Object.keys(bodies).forEach(k => {
+    const hits = bodies[k].match(/\b\d+\s*hours?\b/gi) || [];
+    check(k + ' names no fixed number of hours', hits.length === 0, hits.join(', '));
+    const days = bodies[k].match(/\b\d+\s*days?\b/gi) || [];
+    check(k + ' names no fixed number of days', days.length === 0, days.join(', '));
+  });
+  check('the offer email interpolates the window it was actually sent with',
+        bodies.hold_offer_artist.indexOf('{{offer_window_label}}') !== -1);
+  check('the reminder interpolates what is left of that window',
+        bodies.hold_offer_reminder_artist.indexOf('{{time_left_label}}') !== -1);
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nall ok');

@@ -95,7 +95,14 @@
      differently. */
   function offerWindowText(hours) {
     var h = parseInt(hours, 10) || 0;
-    if (h < 24) return h + (h === 1 ? ' hour' : ' hours');
+    /* 24 reads as "24 hours", not "1 day" -- 2026-11-25. The comment
+       above has named "24 hours" as the example since this was written,
+       while `h < 24` sent 24 itself down to `d === 1` and printed
+       "1 day". Every email on the platform and the owner's own words
+       ("24 hours is too fast") say 24 hours, and the artist's offer
+       email now spells it with `gig_hold._window_label` -- the dialog
+       and the email cannot name the same window two ways. */
+    if (h <= 24) return h + (h === 1 ? ' hour' : ' hours');
     var d = Math.round(h / 24);
     if (d === 7) return '1 week';
     if (d === 14) return '2 weeks';
@@ -642,6 +649,25 @@
     return days + 'd' + (rem ? ' ' + rem + 'h' : '') + ' left';
   }
 
+  /* The same speller for part of a window: "45 minutes", "23 hours",
+     "7 days". `fmtRemaining` is the compact chip ("7d left"); this is the
+     one that goes inside a sentence, and `gig_hold._window_label` is its
+     Python twin -- `tests/js/the_offer_window_is_one_list.js` fails if
+     they name a window differently, because the artist's email and the
+     venue's screen are describing the same deadline. */
+  function remainingText(hours) {
+    var h = Number(hours);
+    if (!isFinite(h) || h <= 0) return 'no time left';
+    var mins = Math.round(h * 60);
+    if (mins < 60) return mins + (mins === 1 ? ' minute' : ' minutes');
+    /* Rounded BEFORE the branch, to match `_window_label`: 47.9999
+       hours is what a 48-hour window looks like a moment after it is
+       sent, and "48 hours" is not what the dialog called it. */
+    var hh = Math.round(h);
+    if (hh < 48) return hh + (hh === 1 ? ' hour' : ' hours');
+    return offerWindowText(Math.round(h / 24) * 24);
+  }
+
   /* An offer inside its last 24 hours is the one the venue may want to
      act on, so the panel can mark it without restating the threshold. */
   function offerUrgent(hours) {
@@ -680,6 +706,7 @@
     fmtRemaining: fmtRemaining,
     offerUrgent: offerUrgent,
     offerWindowText: offerWindowText,
+    remainingText: remainingText,
     offerWindowOptions: offerWindowOptions,
     daysUntil: daysUntil,
     OFFER_WINDOW_CHOICES_HOURS: OFFER_WINDOW_CHOICES_HOURS,

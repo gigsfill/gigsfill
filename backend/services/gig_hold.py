@@ -387,7 +387,30 @@ def respond_to_hold_offer(db, token: str, action: str, slot_id: Optional[int] = 
         try:
             exp_dt = _dt.strptime(exp_str, "%Y-%m-%d %H:%M:%S")
             if _dt.utcnow() > exp_dt:
-                return {"ok": False, "message": "This offer has expired. The gig has been offered to the next artist."}
+                # 2026-11-25: "offered to the next artist" is only true
+                # when there IS one. A line-up offer is sent to one act
+                # for one slot with nobody queued behind it, so this page
+                # told an act who clicked an hour late that the night was
+                # gone when it was in fact open and the venue could offer
+                # it to them again.
+                _queued = None
+                try:
+                    _queued = db.execute(
+                        text("""SELECT 1 FROM gig_waitlist
+                                WHERE gig_id = :gid AND source = 'hold'
+                                  AND offer_declined = 0
+                                  AND artist_id != :aid
+                                LIMIT 1"""),
+                        {"gid": row["gig_id"], "aid": row["artist_id"]}
+                    ).first()
+                except Exception:
+                    _queued = None
+                return {"ok": False, "message": (
+                    "This offer has expired. The gig has been offered to "
+                    "the next artist."
+                    if _queued else
+                    "This offer has expired. The venue has been told \u2014 "
+                    "get in touch with them if you can still play it.")}
         except Exception:
             pass
     if row["hold_status"] != "active":
@@ -942,7 +965,17 @@ def process_hold_offers(db):
                        MIN(wl.offer_sent_at) as offer_sent_at,
                        MIN(wl.offer_expires_at) as offer_expires_at,
                        MAX(g.hold_offer_window_hours) as hold_offer_window_hours,
-                       MAX(g.recurring_group_id) as recurring_group_id
+                       MAX(g.recurring_group_id) as recurring_group_id,
+                       -- 2026-11-25: what makes an offer a SERIES offer is
+                       -- that one token was written across several gigs
+                       -- (`_send_next_series_offer_for_type` mints one and
+                       -- stamps every row in the group). `recurring_group_id`
+                       -- alone is the gig's shape, not the offer's -- and a
+                       -- line-up offer on one night of a weekly residency has
+                       -- it too. See `is_series` below.
+                       MIN(CASE WHEN wl.finalized_at IS NULL
+                                THEN 0 ELSE 1 END) as all_finalized,
+                       COUNT(DISTINCT wl.gig_id) as token_gig_count
                 FROM gig_waitlist wl
                 JOIN gigs g ON g.id = wl.gig_id
                 WHERE wl.source = 'hold'
@@ -1002,7 +1035,7 @@ def process_hold_offers(db):
             pass
     for r in reminders:
         try:
-            is_series = bool(r["recurring_group_id"])
+            is_series = _offer_is_series(r)
             if is_series:
                 # Series: send ONE bundled reminder using the series
                 # email helper (lists every eligible gig). Mark every
@@ -1036,7 +1069,10 @@ def process_hold_offers(db):
     expired = db.execute(
         text(f"""SELECT wl.offer_token, wl.artist_id,
                        MIN(wl.gig_id) as gig_id,
-                       MAX(g.recurring_group_id) as recurring_group_id
+                       MAX(g.recurring_group_id) as recurring_group_id,
+                       MIN(CASE WHEN wl.finalized_at IS NULL
+                                THEN 0 ELSE 1 END) as all_finalized,
+                       COUNT(DISTINCT wl.gig_id) as token_gig_count
                 FROM gig_waitlist wl
                 JOIN gigs g ON g.id = wl.gig_id
                 WHERE wl.source = 'hold'
@@ -1056,7 +1092,7 @@ def process_hold_offers(db):
     ).mappings().all()
     advanced_gigs = set()
     for r in expired:
-        is_series = bool(r["recurring_group_id"])
+        is_series = _offer_is_series(r)
         # Mark every row sharing this token as declined in one shot.
         db.execute(
             text("""UPDATE gig_waitlist SET offer_declined = 1
@@ -1238,6 +1274,44 @@ def _list_matching_open_slots(db, gig_id: int, artist_id: int):
     return [s for s in open_slots if _artist_matches_slot(artist, dict(s))]
 
 
+def _offer_is_series(row) -> bool:
+    """Is this token a SERIES offer, or one night that happens to sit in a
+    recurring group?
+
+    2026-11-25. Both sweeps asked `bool(recurring_group_id)`, which is a
+    fact about the GIG. A series offer is a fact about the OFFER: one
+    token stamped across every eligible gig in the group by
+    `_send_next_series_offer_for_type`. `venue_lineup.finalize` mints a
+    token PER GIG, so a venue that sends a line-up offer for one night of
+    its weekly residency got, on that one token:
+
+      * a reminder listing every other night in the series -- nights the
+        act was never offered;
+      * on lapse, `_notify_venue_decline_series` ("declined the series");
+      * and `_advance_series_bucket_for_artist`, whose dead end is
+        `_mark_series_exhausted_and_notify` -- which flips
+        `hold_status='exhausted'` on EVERY gig in the group, live offers
+        on other nights included, and mails the venue the "open it up to
+        all artists" wrap-up that mode exists to prevent.
+
+    `finalized_at` is the line-up marker (the same one
+    `_mark_exhausted_and_notify` reads), and the gig count is the
+    structural one. Either answer being "one night" means per-gig.
+    """
+    try:
+        if not row["recurring_group_id"]:
+            return False
+        if int(row["all_finalized"] or 0) == 1:
+            return False          # minted by venue_lineup.finalize
+        return int(row["token_gig_count"] or 1) > 1
+    except Exception:
+        # Falls back to the gig's shape, i.e. the old answer.
+        try:
+            return bool(row["recurring_group_id"])
+        except Exception:
+            return False
+
+
 def _mark_exhausted_and_notify(db, gig_id: int):
     from sqlalchemy import text
     db.execute(
@@ -1287,6 +1361,67 @@ def _mark_exhausted_and_notify(db, gig_id: int):
         _notify_venue_exhausted(db, gig_id=gig_id)
     except Exception as e:
         logger.warning(f"[HOLD] exhausted notify failed gig={gig_id}: {e}")
+
+
+# ──────────────────────────────────────────────────────────────────────
+# How long the offer is open, said out loud.
+#
+# 2026-11-25, the owner, reading a real offer email: the body said *"You
+# have 24 hours to accept or decline"* on an offer whose window was SEVEN
+# DAYS, and the reminder template says *"12 hours left"* in its subject,
+# its headline and its first sentence. All four were written in June when
+# 24 hours was the only window there was. `venue_lineup.finalize` has
+# taken a per-send window since 2026-11-23 (the owner: *"24 hours is too
+# fast. the user might be ok with 2 weeks!"*) and writes it into the
+# row's own `offer_expires_at` — so every lineup offer since has been
+# mailing the artist a deadline six days earlier than the real one. The
+# worse half is the direction: an artist told they have 24 hours either
+# rushes or writes the night off, and the venue waits a week for an
+# answer the act thought it had already lost.
+#
+# The row's own two timestamps are the only truthful source (the same
+# argument as the reminder midpoint above): `gigs.hold_offer_window_hours`
+# is the *rotation's* window and a lineup send does not touch it.
+def _fmt_email_date(d) -> str:
+    """'Tuesday, December 1, 2026', or the raw value if it will not parse."""
+    try:
+        from backend.services.email_dispatch import format_email_date as _fed
+        return _fed(d)
+    except Exception:
+        return str(d)
+
+
+def _window_label(hours) -> str:
+    """'24 hours' / '2 days' / '1 week' — a duration a person would say.
+
+    Rounds to the unit that reads cleanly; never returns "0 hours" for a
+    live offer, because an offer with minutes left still has to be
+    described as something an artist can act on.
+    """
+    try:
+        h = float(hours)
+    except Exception:
+        return "24 hours"
+    if h < 1:
+        return "less than an hour"
+    if h < 1.5:
+        return "1 hour"
+    # Round to the hour BEFORE the branch, or 47.9999 hours -- what a
+    # 48-hour window looks like a fraction of a second after it is sent
+    # -- comes out as "48 hours" instead of "2 days".
+    _hh = int(round(h))
+    if _hh < 48:
+        return "%d hours" % _hh
+    days = h / 24.0
+    weeks = int(round(days / 7.0))
+    # A window a venue actually picks (168h, 336h, 720h) reads as weeks.
+    # The tolerance is what makes a 167.5h clamped offer still say
+    # "1 week" rather than "7 days" -- `clamp_offer_window` shortens a
+    # window so the offer cannot outlive the night, by hours.
+    if weeks >= 1 and abs(days - weeks * 7) < 0.5:
+        return "1 week" if weeks == 1 else "%d weeks" % weeks
+    d = int(round(days))
+    return "1 day" if d == 1 else "%d days" % d
 
 
 def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_reminder: bool):
@@ -1478,10 +1613,26 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
     # meant a Pacific artist reading a Nashville venue's hold offer saw
     # a time 3 hours off their local. Venue TZ matches the rest of the
     # email content and matches what the venue would say verbally.
-    exp_row = db.execute(
-        text("SELECT offer_expires_at FROM gig_waitlist WHERE offer_token = :t"),
+    from datetime import datetime as _dt0
+    _tr = db.execute(
+        text("""SELECT offer_expires_at, offer_sent_at
+                FROM gig_waitlist WHERE offer_token = :t"""),
         {"t": token}
-    ).scalar()
+    ).mappings().first()
+    exp_row = (_tr or {}).get("offer_expires_at")
+
+    def _naive_utc(v):
+        """A stored timestamp -> naive UTC datetime, or None."""
+        if not v:
+            return None
+        try:
+            _r = str(v).replace("T", " ").split(".")[0].split("+")[0].strip()
+            return _dt0.strptime(_r, "%Y-%m-%d %H:%M:%S")
+        except Exception:
+            return None
+
+    _exp_utc = _naive_utc(exp_row)
+    _sent_utc = _naive_utc((_tr or {}).get("offer_sent_at"))
     if exp_row:
         try:
             from datetime import datetime as _dt, timezone as _tz
@@ -1489,16 +1640,60 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
             from backend.utils import get_venue_timezone_str
             _tz_name = get_venue_timezone_str(db, int(gig["venue_id"]))
             # exp_row is naive UTC; attach UTC then convert to venue tz.
-            _raw = str(exp_row).replace("T", " ")
-            # Drop microseconds and any trailing tz suffix so parse is clean.
-            _raw = _raw.split(".")[0].split("+")[0].strip()
-            _dt_utc = _dt.strptime(_raw, "%Y-%m-%d %H:%M:%S").replace(tzinfo=_tz.utc)
-            _dt_local = _dt_utc.astimezone(ZoneInfo(_tz_name))
+            if _exp_utc is None:
+                raise ValueError("unparseable offer_expires_at")
+            _dt_local = _exp_utc.replace(tzinfo=_tz.utc).astimezone(ZoneInfo(_tz_name))
             offer_expires_human = _dt_local.strftime("%a, %b %d at %I:%M %p %Z")
         except Exception:
             offer_expires_human = str(exp_row).replace("T", " ").split(".")[0] + " UTC"
     else:
         offer_expires_human = "in 24 hours"
+
+    # The two durations the copy needs. Both come off the row, never off
+    # `gigs.hold_offer_window_hours` -- see `_window_label` above for why.
+    # `offer_window_label` is the whole window (the offer email: "you have
+    # X to answer"); `time_left_label` is what is left of it right now
+    # (the reminder: "X left"). The gig's stored setting is the fallback
+    # for a row with no timestamps at all, which the schema permits.
+    _gig_win = None
+    try:
+        _gig_win = db.execute(
+            text("""SELECT COALESCE(hold_offer_window_hours, 24) AS w
+                    FROM gigs WHERE id = :gid"""),
+            {"gid": gig_id}
+        ).scalar()
+    except Exception:
+        _gig_win = None
+    if _exp_utc and _sent_utc and _exp_utc > _sent_utc:
+        offer_window_label = _window_label(
+            (_exp_utc - _sent_utc).total_seconds() / 3600.0)
+    else:
+        offer_window_label = _window_label(_gig_win or 24)
+    if _exp_utc:
+        time_left_label = _window_label(
+            (_exp_utc - _dt0.utcnow()).total_seconds() / 3600.0)
+    else:
+        time_left_label = offer_window_label
+
+    # "...the offer moves to the next artist on the venue's list" is only
+    # true when there IS a next artist. A lineup offer (`finalize`) flips
+    # exactly the picked rows to `source='hold'` with `offer_sent=1`, so
+    # nothing is queued behind it: the night simply reopens for the venue
+    # to offer again. Two POSITIVE flags from the one condition, because
+    # this renderer has no `{{^var}}` pass -- an inverted section mails as
+    # literal text (CLAUDE.md).
+    try:
+        _next_up = db.execute(
+            text("""SELECT 1 FROM gig_waitlist
+                    WHERE gig_id = :gid AND source = 'hold'
+                      AND offer_sent = 0 AND offer_declined = 0
+                    LIMIT 1"""),
+            {"gid": gig_id}
+        ).first()
+    except Exception:
+        _next_up = None
+    rotation_next = "1" if _next_up else ""
+    rotation_none = "" if _next_up else "1"
 
     template_key = "hold_offer_reminder_artist" if is_reminder else "hold_offer_artist"
     # BUG FIX (Jul 2026 audit): format the date human-friendly ("Friday,
@@ -1526,6 +1721,10 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
         "decline_url": decline_url,
         "slots_table_rows": slot_rows_html,
         "offer_expires_human": offer_expires_human,
+        "offer_window_label": offer_window_label,
+        "time_left_label": time_left_label,
+        "rotation_next": rotation_next,
+        "rotation_none": rotation_none,
     }
     # 2026-08-12: pull venue detail vars (address, capacity, stage,
     # sound, lighting, arrival, bar/food tabs, notes) so the private
@@ -1570,7 +1769,8 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
         _create_artist_notification(
             db, artist_id,
             f"Offer from {gig['venue_name']} — {gig['date']}",
-            f"You've got 24 hours to accept or decline. Open the Calendar page to respond.",
+            f"You've got {offer_window_label} to accept or decline. "
+            f"Open the Calendar page to respond.",
             gig_id=gig_id
         )
 
@@ -1675,8 +1875,24 @@ def _notify_venue_decline(db, gig_id: int, artist_id: int, reason: str):
                 ORDER BY wl.position ASC LIMIT 1"""),
         {"gid": gig_id}
     ).mappings().first()
+    # 2026-11-25: "They have 24h to respond" was a literal, and so was
+    # "the 24-hour window" below. The NEXT offer in a rotation does take
+    # the gig's own column (`send_next_hold_offer` reads it), so that one
+    # is the right source here -- but it is a setting, not a constant.
+    _next_win = 24
+    try:
+        _nw = db.execute(
+            text("""SELECT COALESCE(hold_offer_window_hours, 24) AS w
+                    FROM gigs WHERE id = :gid"""),
+            {"gid": gig_id}
+        ).scalar()
+        if _nw:
+            _next_win = int(_nw)
+    except Exception:
+        pass
     if next_q:
-        next_step_note = f"We've moved on to {next_q['name']} on your list. They have 24h to respond."
+        next_step_note = (f"We've moved on to {next_q['name']} on your list. "
+                          f"They have {_window_label(_next_win)} to respond.")
     else:
         next_step_note = "That was the last artist on your list. We'll let you know when the offer cycle finishes."
     vars_dict = {
@@ -1685,9 +1901,16 @@ def _notify_venue_decline(db, gig_id: int, artist_id: int, reason: str):
         # lineups on offer and an accept/decline names what was booked.
         **_gp.email_lineup_vars(db, gig_id, artist_id=artist_id),
         "artist_name": artist["name"] if artist else "An artist",
-        "date": str(gig["date"]),
+        # Human date, like every other transactional email (the Jul 2026
+        # audit did this everywhere except here, where the venue got a
+        # raw "2026-12-01" in the middle of a sentence).
+        "date": _fmt_email_date(gig["date"]),
         "venue_id": gig["venue_id"],
-        "decline_reason_phrase": "declined" if reason == "declined" else "didn't respond within the 24-hour window for",
+        # No number: the window is whatever the venue chose for THIS
+        # send, and the old wording ("within the 24-hour window") told a
+        # venue that had picked a week that its act had a day.
+        "decline_reason_phrase": ("declined" if reason == "declined"
+                                  else "didn't respond in time to"),
         "next_step_note": next_step_note,
     }
     for to_email in venue_users:
@@ -1773,12 +1996,27 @@ def _notify_venue_decline_series(db, recurring_group_id: str, artist_id: int, re
                 ORDER BY pos ASC LIMIT 1"""),
         {"rgid": recurring_group_id}
     ).mappings().first()
+    # Same two literals as the per-gig notice (2026-11-25): the series'
+    # own stored window, not a constant.
+    _next_win = 24
+    try:
+        _nw = db.execute(
+            text("""SELECT MAX(COALESCE(hold_offer_window_hours, 24)) AS w
+                    FROM gigs WHERE recurring_group_id = :rgid"""),
+            {"rgid": recurring_group_id}
+        ).scalar()
+        if _nw:
+            _next_win = int(_nw)
+    except Exception:
+        pass
     if next_q:
-        next_step_note = f"We've moved on to {next_q['name']} on your list. They have 24h to respond."
+        next_step_note = (f"We've moved on to {next_q['name']} on your list. "
+                          f"They have {_window_label(_next_win)} to respond.")
     else:
         next_step_note = "That was the last artist on your list for this series. Check your gig pages to choose how to fill the remaining dates."
     aname = artist["name"] if artist else "An artist"
-    decline_phrase = "declined" if reason == "declined" else "didn't respond within the 24-hour window for"
+    decline_phrase = ("declined" if reason == "declined"
+                      else "didn't respond in time to")
     gc = int(venue_row["gig_count"] or 0)
     series_label = f"the series of {gc} dates ({venue_row['first_date']} – {venue_row['last_date']})"
     vars_dict = {
@@ -2966,22 +3204,46 @@ def _send_series_hold_offer_email(db, recurring_group_id: str, artist_id: int,
         f"This venue's frequency rule is {freq_days} days between your bookings — "
         f"the booking page will grey out dates that conflict as you pick."
     ) if freq_days > 0 else "The booking page will grey out dates that conflict as you pick."
-    # YELLOW #3 audit: pull venue's actual window setting and interpolate
-    # so "24 hours" copy matches reality when the venue customized it.
-    _win_hrs = 24
+    # How long these offers are open. The ROW's own two timestamps first,
+    # the series' stored setting only as the fallback -- 2026-11-25, the
+    # same correction as the per-gig sender: a window chosen per send
+    # lives in `offer_expires_at`, not in `gigs.hold_offer_window_hours`.
+    # The old code read the column alone and called a 7-day offer
+    # "1 day"; and its own arithmetic called 24 hours "1 day" (`_win_hrs
+    # >= 48` is the plural test, so 24 came out as "1 day" where every
+    # other surface says "24 hours").
+    _win_hrs = None
     try:
-        _wh = db.execute(
-            text("""SELECT MAX(hold_offer_window_hours) as h
-                    FROM gigs WHERE recurring_group_id = :rgid"""),
-            {"rgid": recurring_group_id}
-        ).scalar()
-        if _wh: _win_hrs = int(_wh)
+        _rw = db.execute(
+            text("""SELECT offer_sent_at, offer_expires_at
+                    FROM gig_waitlist WHERE offer_token = :t LIMIT 1"""),
+            {"t": token}
+        ).mappings().first()
+        if _rw:
+            from datetime import datetime as _dtw
+            def _nu(v):
+                try:
+                    return _dtw.strptime(
+                        str(v).replace("T", " ").split(".")[0].split("+")[0].strip(),
+                        "%Y-%m-%d %H:%M:%S")
+                except Exception:
+                    return None
+            _a, _b = _nu(_rw["offer_sent_at"]), _nu(_rw["offer_expires_at"])
+            if _a and _b and _b > _a:
+                _win_hrs = (_b - _a).total_seconds() / 3600.0
     except Exception:
-        pass
-    if _win_hrs % 24 == 0 and _win_hrs >= 24:
-        _win_label = f"{_win_hrs // 24} day{'s' if _win_hrs >= 48 else ''}"
-    else:
-        _win_label = f"{_win_hrs} hour{'s' if _win_hrs != 1 else ''}"
+        _win_hrs = None
+    if _win_hrs is None:
+        try:
+            _wh = db.execute(
+                text("""SELECT MAX(hold_offer_window_hours) as h
+                        FROM gigs WHERE recurring_group_id = :rgid"""),
+                {"rgid": recurring_group_id}
+            ).scalar()
+            if _wh: _win_hrs = int(_wh)
+        except Exception:
+            pass
+    _win_label = _window_label(_win_hrs if _win_hrs is not None else 24)
     vars_dict = {
         "artist_name": artist["name"] or "there",
         "venue_name": venue_name,

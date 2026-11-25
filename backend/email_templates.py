@@ -4286,7 +4286,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <tr><td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #d97706;">You&#39;ve got a private offer</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, <strong>{{venue_name}}</strong> is offering you this gig before opening it to anyone else. {{slots_pitch}}</p>
-<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">You have <strong>24 hours</strong> to accept{{multi_slot_pick_note}} or decline. If we don&#39;t hear back, the offer moves to the next artist on the venue&#39;s list.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">You have <strong>{{offer_window_label}}</strong> to accept{{multi_slot_pick_note}} or decline.{{#rotation_next}} If we don&#39;t hear back, the offer moves to the next artist on the venue&#39;s list.{{/rotation_next}}{{#rotation_none}} If we don&#39;t hear back, the offer lapses and the night opens back up.{{/rotation_none}}</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; margin-bottom: 24px;">
 <tr><td style="padding: 20px;">
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
@@ -4387,7 +4387,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
     },
 
     "hold_offer_reminder_artist": {
-        "subject": "Reminder: {{venue_name}} private offer expires in 12 hours",
+        "subject": "Reminder: {{time_left_label}} left on your offer from {{venue_name}}",
         "body": '''<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
@@ -4399,8 +4399,8 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height:40px;width:160px;max-width:160px;display:block;border:0;outline:none;"></a>
 </td></tr>
 <tr><td style="padding: 32px 40px;">
-<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #d97706;">12 hours left on your offer</h1>
-<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, just a heads up — the private gig offer from <strong>{{venue_name}}</strong> for {{date}} expires in 12 hours. After that, it moves to the next artist on the venue&#39;s list.</p>
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #d97706;">{{time_left_label}} left on your offer</h1>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, just a heads up — the private gig offer from <strong>{{venue_name}}</strong> for {{date}} expires <strong>{{offer_expires_human}}</strong>, {{time_left_label}} from now.{{#rotation_next}} After that, it moves to the next artist on the venue&#39;s list.{{/rotation_next}}{{#rotation_none}} After that it lapses, and the venue opens the night back up.{{/rotation_none}}</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; margin-bottom: 24px;">
 <tr><td style="padding: 20px;">
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">

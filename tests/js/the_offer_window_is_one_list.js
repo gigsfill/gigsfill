@@ -42,7 +42,7 @@ function check(name, cond, extra) {
   if (cond) console.log('  ok   ' + name);
   else { failures++; console.log('  FAIL ' + name + (extra ? '  -- ' + extra : '')); }
 }
-const MIN_CHECKS = 22;
+const MIN_CHECKS = 47;
 
 /* Declared up here because two blocks below use it, and a `const`
    cannot be read before its own line. */
@@ -65,7 +65,19 @@ const PY = 'import json\n'
   + 'print(json.dumps({"choices": list(vl.OFFER_WINDOW_CHOICES_HOURS),\n'
   + '                  "default": vl.OFFER_WINDOW_DEFAULT_HOURS,\n'
   + '                  "min": vl.MIN_OFFER_WINDOW_HOURS,\n'
-  + '                  "max": vl.MAX_OFFER_WINDOW_HOURS}))\n';
+  + '                  "max": vl.MAX_OFFER_WINDOW_HOURS}))\n'
+/* The SPELLING is a second definition of the same thing. The dialog
+   names the window the venue picks; `gig_hold._window_label` names it
+   again in the email the act actually reads. 2026-11-25 they disagreed
+   on the first choice in the list -- the dialog said "1 day" where the
+   email said "24 hours" -- and on the whole upper half, because the
+   email had no speller at all and the template said "24 hours" as
+   literal text whatever the venue chose. */
+const PY_SAY = 'import json\n'
+  + 'from backend.services.gig_hold import _window_label as w\n'
+  + 'HOURS = [1, 2, 23, 24, 25, 36, 47, 48, 72, 84, 96, 167.5, 168, 169,\n'
+  + '         240, 336, 504, 720]\n'
+  + 'print(json.dumps({str(h): w(h) for h in HOURS}))\n';
 const py = JSON.parse(execFileSync(path.join(ROOT, 'venv/bin/python'),
   ['-c', PY], { cwd: ROOT, encoding: 'utf8' }));
 
@@ -98,7 +110,10 @@ check('and it is longer than the old fixed 24 hours',
       R.OFFER_WINDOW_DEFAULT_HOURS > 24);
 
 console.log('\n-- one speller for the window --');
-check('24 hours reads as a day', R.offerWindowText(24) === '1 day');
+/* 2026-11-25: was `=== '1 day'`. The email the artist reads says
+   "24 hours", the owner's own words say "24 hours", and this assertion
+   was the one thing pinning the dialog to the other wording. */
+check('24 hours reads as 24 hours', R.offerWindowText(24) === '24 hours');
 check('168 reads as a week', R.offerWindowText(168) === '1 week');
 check('336 reads as a fortnight', R.offerWindowText(336) === '2 weeks');
 check('the floor reads in hours', /hour/.test(R.offerWindowText(2)));
@@ -128,6 +143,27 @@ console.log('\n-- whole local days, from a venue\'s clock --');
         R.daysUntil(plus(10)) === 10, String(R.daysUntil(plus(10))));
   check('an unreadable date counts as nothing at all',
         R.daysUntil('soon') === null && R.daysUntil('') === null);
+}
+
+console.log('\n-- the dialog and the email name the window the same way --');
+{
+  const say = JSON.parse(execFileSync(path.join(ROOT, 'venv/bin/python'),
+    ['-c', PY_SAY], { cwd: ROOT, encoding: 'utf8' }));
+  Object.keys(say).forEach((h) => {
+    check(h + 'h reads the same on both sides: ' + say[h],
+          R.remainingText(Number(h)) === say[h],
+          'py=' + say[h] + '  js=' + R.remainingText(Number(h)));
+  });
+  /* Every choice the dialog offers, through the dialog's own speller. */
+  R.OFFER_WINDOW_CHOICES_HOURS.forEach((h) => {
+    check('the selector and the email agree on ' + h + 'h',
+          R.offerWindowText(h) === say[String(h)],
+          'selector=' + R.offerWindowText(h) + '  email=' + say[String(h)]);
+  });
+  /* Below an hour they diverge ON PURPOSE: a screen counts minutes
+     because it is read now, an email cannot know when it is opened. */
+  check('a screen counts the last minutes',
+        R.remainingText(0.75) === '45 minutes', R.remainingText(0.75));
 }
 
 console.log('\n-- the dialog never offers what the server would shorten --');

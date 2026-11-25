@@ -805,3 +805,329 @@ def test_a_bundled_series_offer_is_not_revoked_one_night_at_a_time(db, aztec,
     assert db.execute(text("""SELECT offer_token FROM gig_waitlist
                                WHERE gig_id = :g AND artist_id = :a"""),
                       {"g": aztec["gig"], "a": aztec["head"]}).scalar() == tok
+
+
+# ── what the offer email actually says ───────────────────────────────────
+#
+# 2026-11-25, the owner, forwarding the offer email the fixture above
+# describes: *"artist email, location still bad..."* with the Address row
+# pasted as literal `<a href="https://www.google.com/maps/...">11119
+# Johnson Drive, Shawnee KS 66203</a>`. That one was already fixed the
+# night before (`venue_address_link` joined the shared safe-key set) and
+# the mail predated the restart by 57 minutes -- but reading the same
+# email end to end turned up two sentences nobody had re-read since June:
+#
+#   "You have 24 hours to accept or decline. If we don't hear back, the
+#    offer moves to the next artist on the venue's list."
+#
+# on an offer whose window was SEVEN DAYS and which had nobody queued
+# behind it. Both halves of that sentence were false, and the first half
+# is the expensive one: an artist told they have 24 hours either rushes
+# or writes the night off, while the venue waits a week for an answer the
+# act thought it had already lost.
+
+def _offer_vars(sent, key="hold_offer_artist"):
+    hits = [m for m in sent if m["key"] == key]
+    assert hits, [m["key"] for m in sent]
+    return hits[-1]["vars"]
+
+
+def _rendered(key, v):
+    import backend.services.gig_hold as gh
+    from backend.email_templates import TEMPLATES
+    return (gh._render(TEMPLATES[key]["subject"], v),
+            gh._render(TEMPLATES[key]["body"], v))
+
+
+def test_the_window_label_says_what_a_person_would_say():
+    import backend.services.gig_hold as gh
+    assert gh._window_label(24) == "24 hours"
+    assert gh._window_label(48) == "2 days"
+    assert gh._window_label(72) == "3 days"
+    assert gh._window_label(168) == "1 week"
+    assert gh._window_label(336) == "2 weeks"
+    # `clamp_offer_window` shortens a window by hours so the offer cannot
+    # outlive the night. A week minus half an hour is still a week.
+    assert gh._window_label(167.5) == "1 week"
+    # Never "0 hours" on an offer that is still live and answerable.
+    assert gh._window_label(0.2) == "less than an hour"
+    assert gh._window_label(1) == "1 hour"
+    # Unparseable falls back to the platform default rather than raising
+    # inside a send.
+    assert gh._window_label(None) == "24 hours"
+
+
+def test_the_offer_email_states_the_window_it_was_sent_with(db, aztec, sent):
+    """The gig's own column says 24 hours. The offer was sent with 168.
+
+    `venue_lineup.finalize` takes the window PER SEND and writes it to
+    the row's `offer_expires_at` without touching
+    `gigs.hold_offer_window_hours` -- so a sender that reads the column
+    is wrong by six days and looks entirely correct doing it.
+    """
+    assert db.execute(text("""SELECT hold_offer_window_hours FROM gigs
+                               WHERE id = :g"""),
+                      {"g": aztec["gig"]}).scalar() in (None, 24)
+    _offer(db, aztec, aztec["head"], aztec["slot_head"], window_hours=168)
+    v = _offer_vars(sent)
+    assert v["offer_window_label"] == "1 week", v["offer_window_label"]
+    subj, body = _rendered("hold_offer_artist", v)
+    assert "1 week</strong> to accept" in body
+    assert "24 hours" not in body, "the June copy is back"
+
+
+def test_a_24_hour_offer_still_says_24_hours(db, aztec, sent):
+    """The fallback is not the bug; pinning it keeps the fix from being
+    'always say a week'."""
+    _offer(db, aztec, aztec["head"], aztec["slot_head"], window_hours=24)
+    v = _offer_vars(sent)
+    assert v["offer_window_label"] == "24 hours"
+    assert "24 hours</strong> to accept" in _rendered("hold_offer_artist", v)[1]
+
+
+def test_the_offer_email_does_not_promise_a_next_artist(db, aztec, sent):
+    """A line-up offer is one act, one slot, nobody behind it."""
+    _offer(db, aztec, aztec["head"], aztec["slot_head"])
+    v = _offer_vars(sent)
+    assert v["rotation_none"] and not v["rotation_next"]
+    body = _rendered("hold_offer_artist", v)[1]
+    assert "next artist" not in body
+    assert "opens back up" in body
+    # Two POSITIVE flags: this renderer has no inverted-section pass, so
+    # a `{{^rotation_next}}` would have mailed as literal text.
+    assert "{{" not in body, body[body.find("{{"):body.find("{{") + 60]
+
+
+def test_a_rotation_offer_does_promise_the_next_artist(db, aztec, sent):
+    """The other arm of the same condition -- a staged hold list, where
+    the sentence has always been true and must stay."""
+    _offer(db, aztec, aztec["head"], aztec["slot_head"])
+    # Someone queued behind: an unsent hold row, which is exactly what
+    # `send_next_hold_offer` would advance to.
+    db.execute(text("""UPDATE gig_waitlist SET source = 'hold'
+                        WHERE gig_id = :g AND artist_id = :a"""),
+               {"g": aztec["gig"], "a": aztec["open"]})
+    db.commit()
+    import backend.services.gig_hold as gh
+    tok = db.execute(text("""SELECT offer_token FROM gig_waitlist
+                              WHERE gig_id = :g AND artist_id = :a"""),
+                     {"g": aztec["gig"], "a": aztec["head"]}).scalar()
+    gh._send_hold_offer_email(db, gig_id=aztec["gig"], artist_id=aztec["head"],
+                              token=tok, is_reminder=False)
+    v = _offer_vars(sent)
+    assert v["rotation_next"] and not v["rotation_none"]
+    assert "next artist on the venue" in _rendered("hold_offer_artist", v)[1]
+
+
+def test_the_reminder_counts_down_instead_of_saying_12_hours(db, aztec, sent):
+    """Subject, headline and first sentence all said "12 hours", which on
+    a week-long offer fires at the midpoint -- three and a half days out.
+    """
+    _offer(db, aztec, aztec["head"], aztec["slot_head"], window_hours=168)
+    # Wind the clock forward to the midpoint, which is where the sweep
+    # finds it: the WINDOW is still a week, and half of it is gone. Both
+    # timestamps move, so "what is left" and "the whole window" are
+    # different strings -- a reminder that prints the window instead of
+    # the remainder is the same lie in a new place.
+    import datetime as _d
+    db.execute(text("""UPDATE gig_waitlist
+                          SET offer_sent_at = :s, offer_expires_at = :e
+                        WHERE gig_id = :g AND artist_id = :a"""),
+               {"s": (_d.datetime.utcnow() - _d.timedelta(hours=84)
+                      ).strftime("%Y-%m-%d %H:%M:%S"),
+                "e": (_d.datetime.utcnow() + _d.timedelta(hours=84)
+                      ).strftime("%Y-%m-%d %H:%M:%S"),
+                "g": aztec["gig"], "a": aztec["head"]})
+    db.commit()
+    import backend.services.gig_hold as gh
+    tok = db.execute(text("""SELECT offer_token FROM gig_waitlist
+                              WHERE gig_id = :g AND artist_id = :a"""),
+                     {"g": aztec["gig"], "a": aztec["head"]}).scalar()
+    gh._send_hold_offer_email(db, gig_id=aztec["gig"], artist_id=aztec["head"],
+                              token=tok, is_reminder=True)
+    v = _offer_vars(sent, "hold_offer_reminder_artist")
+    assert v["offer_window_label"] == "1 week", v["offer_window_label"]
+    assert v["time_left_label"] in ("3 days", "4 days"), v["time_left_label"]
+    assert v["time_left_label"] != v["offer_window_label"]
+    subj, body = _rendered("hold_offer_reminder_artist", v)
+    assert "12 hours" not in subj and "12 hours" not in body
+    assert v["time_left_label"] in subj
+    assert v["time_left_label"] + " left on your offer" in body
+    assert "{{" not in body
+
+
+def test_every_variable_the_offer_templates_declare_is_supplied(db, aztec, sent):
+    """A declared-but-unsupplied variable is not blank -- `_render` only
+    replaces keys it is given, so it mails as literal `{{text}}`."""
+    import backend.services.gig_hold as gh
+    from backend.email_templates import TEMPLATES
+    _offer(db, aztec, aztec["head"], aztec["slot_head"])
+    tok = db.execute(text("""SELECT offer_token FROM gig_waitlist
+                              WHERE gig_id = :g AND artist_id = :a"""),
+                     {"g": aztec["gig"], "a": aztec["head"]}).scalar()
+    gh._send_hold_offer_email(db, gig_id=aztec["gig"], artist_id=aztec["head"],
+                              token=tok, is_reminder=True)
+    for key in ("hold_offer_artist", "hold_offer_reminder_artist"):
+        v = _offer_vars(sent, key)
+        src = TEMPLATES[key]["subject"] + TEMPLATES[key]["body"]
+        declared, i = set(), 0
+        while True:
+            a = src.find("{{", i)
+            if a < 0:
+                break
+            b = src.find("}}", a)
+            if b < 0:
+                break
+            t = src[a + 2:b].lstrip("#/")
+            if t and t.replace("_", "").isalnum():
+                declared.add(t)
+            i = b + 2
+        assert not (declared - set(v)), (key, sorted(declared - set(v)))
+
+
+def test_the_address_row_is_a_link_not_markup(db, aztec, sent):
+    """The reported symptom. `venue_address_link` is composed HTML whose
+    name predates the `_html` suffix rule, and `gig_hold._render` escapes
+    by default -- so until it joined the shared allowlist every hold
+    offer mailed the artist a literal anchor tag."""
+    db.execute(text("""UPDATE venues SET address_line_1 = '11119 Johnson Drive',
+                                         postal_code = '66203'
+                        WHERE id = :v"""), {"v": aztec["venue"]})
+    db.commit()
+    _offer(db, aztec, aztec["head"], aztec["slot_head"])
+    v = _offer_vars(sent)
+    body = _rendered("hold_offer_artist", v)[1]
+    assert '<a href="https://www.google.com/maps/search/' in body
+    assert "&lt;a href=" not in body
+    assert "11119 Johnson Drive" in body
+
+
+# ── a series offer is a fact about the offer, not about the gig ──────────
+
+def test_one_night_of_a_residency_is_not_a_series_offer(db, aztec):
+    """`_offer_is_series`, the discriminator both sweeps now use.
+
+    A series offer is one token stamped across every eligible gig in the
+    group. A line-up offer is one token for one night -- and if the night
+    happens to belong to a recurring group, the old `bool(
+    recurring_group_id)` test sent the act a reminder listing nights it
+    was never offered, told the venue it had "declined the series", and
+    on the dead end flipped `hold_status='exhausted'` on every gig in the
+    group, live offers on other nights included.
+    """
+    import backend.services.gig_hold as gh
+    # A line-up offer: one gig, finalized_at stamped.
+    assert gh._offer_is_series(
+        {"recurring_group_id": "rg-9", "all_finalized": 1,
+         "token_gig_count": 1}) is False
+    # A true series offer: several gigs under one token, no finalize.
+    assert gh._offer_is_series(
+        {"recurring_group_id": "rg-9", "all_finalized": 0,
+         "token_gig_count": 4}) is True
+    # Not recurring at all.
+    assert gh._offer_is_series(
+        {"recurring_group_id": None, "all_finalized": 0,
+         "token_gig_count": 3}) is False
+    # A row the query could not describe falls back to the old answer
+    # rather than raising inside the sweep.
+    assert gh._offer_is_series({"recurring_group_id": "rg-9"}) is True
+    assert gh._offer_is_series({}) is False
+
+
+def test_a_lineup_offer_on_a_recurring_night_sweeps_per_gig(db, aztec, sent):
+    """End to end through `process_hold_offers`: the gig is in a recurring
+    group, the offer is a line-up offer, and the reminder that goes out
+    must be the per-gig one -- not the series email listing every other
+    night in the residency."""
+    import backend.services.gig_hold as gh
+    import datetime as _d
+    db.execute(text("""UPDATE gigs SET recurring_group_id = 'rg-live'
+                        WHERE id = :g"""), {"g": aztec["gig"]})
+    # A sibling night in the same residency, which the series email would
+    # list and the per-gig email cannot.
+    db.execute(text("""INSERT INTO gigs (id, venue_id, date, start_time,
+                                         end_time, pay, status, artist_type,
+                                         is_multi_slot, is_draft,
+                                         recurring_group_id)
+                       VALUES (409, :v, :d, '20:00', '23:00', 400, 'open',
+                               'Live Band', 1, 0, 'rg-live')"""),
+               {"v": aztec["venue"],
+                "d": (_dtm.date.today() + _dtm.timedelta(days=37)).isoformat()})
+    db.commit()
+    _offer(db, aztec, aztec["head"], aztec["slot_head"], window_hours=168)
+    sent.clear()
+    # Past the midpoint of the window, which is when the reminder fires.
+    db.execute(text("""UPDATE gig_waitlist
+                          SET offer_sent_at = :s, offer_expires_at = :e
+                        WHERE gig_id = :g AND artist_id = :a"""),
+               {"s": (_d.datetime.utcnow() - _d.timedelta(hours=100)
+                      ).strftime("%Y-%m-%d %H:%M:%S"),
+                "e": (_d.datetime.utcnow() + _d.timedelta(hours=68)
+                      ).strftime("%Y-%m-%d %H:%M:%S"),
+                "g": aztec["gig"], "a": aztec["head"]})
+    db.commit()
+    gh.process_hold_offers(db)
+    keys = [m["key"] for m in sent]
+    assert "hold_offer_reminder_artist" in keys, keys
+    assert "hold_series_offer_artist" not in keys, keys
+    assert not any("series" in k for k in keys), keys
+
+
+def test_the_deadline_sentence_in_a_browser():
+    """Drives `tests/js/the_offer_deadline_is_one_sentence.js`.
+
+    The act's own calendar is the third surface that was naming the
+    deadline wrong, and the only one where the error ran in the dangerous
+    direction: `new Date('2026-12-01 22:30:45')` is parsed as LOCAL, so a
+    Pacific act read a UTC expiry eight hours late and could click a dead
+    link believing the offer was live. That node suite sets
+    `TZ=America/Los_Angeles` before it constructs a date, because UTC is
+    the one timezone in which the bug is invisible.
+    """
+    import subprocess
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[1]
+    res = subprocess.run(
+        ["node", "tests/js/the_offer_deadline_is_one_sentence.js"],
+        cwd=root, capture_output=True, text=True, timeout=120)
+    assert "ALL PASS" in res.stdout, res.stdout + res.stderr
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+# ── what the VENUE is told when an offer lapses ──────────────────────────
+
+def test_the_lapse_notice_names_no_window_it_did_not_set(db, aztec, sent):
+    """`hold_decline_venue` read "didn't respond within the 24-hour window
+    for" and, when somebody was queued, "They have 24h to respond" --
+    both literals, on a feature whose window the venue picks per send.
+    """
+    import backend.services.gig_hold as gh
+    _offer(db, aztec, aztec["head"], aztec["slot_head"], window_hours=168)
+    sent.clear()
+    gh._notify_venue_decline(db, gig_id=aztec["gig"],
+                             artist_id=aztec["head"], reason="expired")
+    v = [m for m in sent if m["key"] == "hold_decline_venue"][-1]["vars"]
+    assert "24" not in v["decline_reason_phrase"], v["decline_reason_phrase"]
+    assert "24h" not in v["next_step_note"], v["next_step_note"]
+    # And the date is a date a person reads, not a raw ISO string.
+    assert "," in v["date"] and v["date"] != GIG_DATE, v["date"]
+
+
+def test_the_next_act_in_a_rotation_is_given_the_gigs_own_window(db, aztec,
+                                                                 sent):
+    """The ROTATION's next offer really does take `gigs.
+    hold_offer_window_hours` -- `send_next_hold_offer` reads it -- so that
+    column is the right source for this sentence. It is still a setting,
+    not the number 24."""
+    import backend.services.gig_hold as gh
+    db.execute(text("""UPDATE gigs SET hold_offer_window_hours = 72
+                        WHERE id = :g"""), {"g": aztec["gig"]})
+    db.execute(text("""UPDATE gig_waitlist SET source = 'hold'
+                        WHERE gig_id = :g AND artist_id = :a"""),
+               {"g": aztec["gig"], "a": aztec["open"]})
+    db.commit()
+    gh._notify_venue_decline(db, gig_id=aztec["gig"],
+                             artist_id=aztec["head"], reason="declined")
+    v = [m for m in sent if m["key"] == "hold_decline_venue"][-1]["vars"]
+    assert "Opening Act" in v["next_step_note"]
+    assert "3 days to respond" in v["next_step_note"], v["next_step_note"]

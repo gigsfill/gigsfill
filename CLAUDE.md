@@ -136,6 +136,38 @@ anchor. `gig_hold`'s set now EXTENDS the shared one; a private `frozenset`
 of key names in a renderer fails `tests/test_email_html_safe_keys.py`.
 Membership means "this string is already safe", not "escaping is optional".
 
+**A deadline in an email is a duration, and the duration is on the ROW.**
+`venue_lineup.finalize` takes the offer window per SEND and writes it to
+`gig_waitlist.offer_expires_at`, deliberately leaving
+`gigs.hold_offer_window_hours` alone — that column is the cancellation
+rotation's window, read in four places, where a week per act would mean
+three weeks for three acts. So anything naming an offer's deadline reads
+the row's own `offer_sent_at`/`offer_expires_at`: the reminder midpoint,
+`gig_hold._window_label`, and the two vars the templates interpolate
+(`offer_window_label`, `time_left_label`). The literal "24 hours" and
+"12 hours" survived in **four** places for two days after the window
+became venue-chosen — a template body, a template subject, an h1, and an
+in-app notification — because a sentence is not a code path and nothing
+fails when it lies. `tests/js/the_offer_window_is_one_list.js` now
+compares `_window_label` against `gf-lineup-row.js`'s `offerWindowText` /
+`remainingText` value by value, and
+`tests/js/email_template_dropdown_completeness.js` fails if either offer
+template names a fixed number of hours or days again. A stored timestamp
+is naive UTC: parse it with `_utcMs` (`timezone-utils.js`), never
+`new Date(str)`, which reads it as local and tells a Pacific act its
+offer has eight hours MORE than it does.
+
+**Whether an offer is a SERIES offer is a fact about the offer, not the
+gig.** `_send_next_series_offer_for_type` stamps ONE token across every
+eligible gig in a `recurring_group_id`; `venue_lineup.finalize` mints one
+PER GIG. Both sweeps in `gig_hold` asked `bool(recurring_group_id)`, so a
+line-up offer on one night of a weekly residency was reminded with the
+series email (listing nights it was never offered), declined "the
+series", and advanced into `_mark_series_exhausted_and_notify` — which
+flips `hold_status='exhausted'` on **every gig in the group**, live
+offers included. `_offer_is_series` is the discriminator: `finalized_at`
+(the line-up marker) and the token's gig count.
+
 **A venue-facing surface that reads `source='availability'` is blind to a
 sent offer.** `venue_lineup.finalize` flips the picked `gig_waitlist` row
 to `source='hold'` and stamps `finalized_at`, and `roster_for_gig`,

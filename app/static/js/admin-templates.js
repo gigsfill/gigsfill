@@ -38,6 +38,14 @@
     artist_gig_cancelled:              '{{artist_name}}, {{venue_name}}, {{gig_date}}, {{gig_time}}, {{city}}, {{state}}',
     artist_preferred_request:          '{{artist_name}}, {{venue_name}}, {{#venue_books}}/{{#artist_books}} sections',
     artist_preferred_invited:          '{{artist_name}}, {{venue_name}}, {{message}}, {{has_message}}, {{requires_w9}}, {{#venue_books}}/{{#artist_books}} sections',
+    // 2026-11-25: the hold-offer pair had NO hint at all, which is the
+    // quieter half of the owner's rule -- admin can edit the body of the
+    // most consequential artist email on the platform with no list of
+    // what it may say. `rotation_next` / `rotation_none` are the two
+    // positive flags for one condition (is another act queued behind
+    // this offer); this renderer has no inverted section.
+    hold_offer_artist:                   '{{artist_name}}, {{venue_name}}, {{title}}, {{date}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{slots_pitch}}, {{slots_table_rows}}, {{multi_slot_pick_note}}, {{offer_window_label}}, {{offer_expires_human}}, {{accept_label}}, {{respond_url}}, {{decline_url}}, {{venue_address_link}}, {{venue_capacity}}, {{arrival_info}}, {{bar_tab}}, {{food_tab}}, {{stage_info}}, {{sound_info}}, {{engineer_info}}, {{lighting_info}}, {{notes_to_artist}}, {{rotation_next}}, {{rotation_none}}',
+    hold_offer_reminder_artist:          '{{artist_name}}, {{venue_name}}, {{title}}, {{date}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{slots_table_rows}}, {{time_left_label}}, {{offer_expires_human}}, {{accept_label}}, {{respond_url}}, {{decline_url}}, {{venue_address_link}}, {{venue_capacity}}, {{arrival_info}}, {{bar_tab}}, {{food_tab}}, {{stage_info}}, {{sound_info}}, {{engineer_info}}, {{lighting_info}}, {{notes_to_artist}}, {{rotation_next}}, {{rotation_none}}',
     venue_availability_nudge:            '{{artist_name}}, {{venue_name}}, {{date}}, {{slots_table_rows}}, {{artist_type}}, {{artist_id}}, {{gig_id}}',
     venue_offer_revoked:                 '{{artist_name}}, {{venue_name}}, {{date}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{artist_id}}, {{gig_id}}',
     venue_availability_multi_ask:        '{{artist_name}}, {{venue_name}}, {{date_count}}, {{date_word}}, {{dates_table_rows}}, {{artist_id}}, {{venue_id}}',
