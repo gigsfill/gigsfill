@@ -8,6 +8,14 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-25c (the night-send button is singular):**
+
+  > *"change button name Send Offer For This Night"*
+
+  `gf-lineup-row.js`'s `sendNightLabel`, which is the only definition of that string — both surfaces that carry the button (the gig modal's bubble and the Line-up tab card) read it through `T.sendNightLabel`, and the suites assert against `T` rather than the literal, so the rename is one line and nothing else moved. `app/static/js/gf-lineup-row.js` (`?v=13`, both pages).
+
+  **Its dialog is still plural on purpose**: the heading *"Send this night's offers to:"* and the confirm button *Send Offers* describe a tick-list that can send to one act per slot on a multi-slot night. The two owner quotes further down this file keep the old button wording, because they are quotes.
+
 - **2026-11-25b (a dialog that never closes is a dead button, and the sweep for it was looking at files instead of handlers):**
 
   > *"aztec revoked offer, popup was clicked but didnr go away so dont know if it worked?"* — then, a minute later: *"looks like revoke worked, the modal didnt close after pressing button"*.
@@ -768,7 +776,7 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   The page-level **"already asked" memory is shared too**, because both surfaces are on the same page: a venue that presses Ask in the bubble and then opens the tab must not be offered the same Ask, which would answer 429 and read as a broken button.
 
-  **Sending one night is now on both.** The modal could pick and never send, and pointed at the other tab — so a venue working night by night in the calendar had to leave to finish. Both now offer *Send Offers for This Night*, which is `finalize` with `gig_ids` narrowed to that gig, so there is one sender and one report; **Finalize Calendar** is unchanged and still the month-wide gesture. Neither offers it on a draft, because `finalize` refuses one and a control that can only fail is worse than none.
+  **Sending one night is now on both.** The modal could pick and never send, and pointed at the other tab — so a venue working night by night in the calendar had to leave to finish. Both now offer *Send Offer For This Night* (renamed 2026-11-25c; it was *Send Offers for This Night*, which the quotes above still say), which is `finalize` with `gig_ids` narrowed to that gig, so there is one sender and one report; **Finalize Calendar** is unchanged and still the month-wide gesture. Neither offers it on a draft, because `finalize` refuses one and a control that can only fail is worse than none.
 
   Backend: `roster_for_gig` gained `city`, `state`, `is_preferred` and `already_on_this_gig`, all four of which the venue-wide availability feed had always returned — `already_on_this_gig` cannot be inferred from the rows it already had, since it filters `finalized_at IS NULL`. The feed gained `tribute_to`; the shared speller can only spell what it is given.
 
@@ -9109,7 +9117,7 @@ These are loaded across many pages. Behavior changes here affect everything.
 | `event-delegate.js` | Phase 6 (in progress) — replaces inline `onclick=` with delegated handlers so we can drop `unsafe-inline` from CSP |
 | `gig-modal.js` | **The shared gig modal.** Used by both `artist-book-gigs.html` and `venue-create-gigs.html`. `fetchModalData(gigId, role, entityId)` then `renderGigModal(data, callbacks)` where callbacks include `onBook`, `onCancelSlot`, `onCancelGig`, `onCountersign`, `onMessage`, `onJoinWaitlist`, `onLeaveWaitlist`. The single source of truth for what a gig looks like in a popup |
 | `gf-lineup-row.js` | **One definition of what a line-up row may do** (2026-11-22). `pickState` / `askState` decide which control an act gets on a hand-booking venue's night; `axes` / `where` / `slotLabel` / `slotSentence` / `responseOrder` spell it; `TEXT` holds every label and tooltip; `markAsked`/`wasAsked` is the page-level "already asked" memory, shared because both callers live on the same page. Called by **`gig-modal.js`** (the gig bubble) and **`venue-lineup.js`** (the Line-up tab), which render the same act and had drifted in both directions. Neither has a fallback copy — both throw if it is missing. Loaded on `venue-create-gigs.html` and `artist-book-gigs.html`. Pinned by `tests/js/the_two_surfaces_function_the_same.js` |
-| `venue-lineup.js` | The **Line-up tab** on venue-create-gigs: one card per upcoming night, its available acts, its chase list, Pick/Unpick, Ask, Offer Slot, *Send Offers for This Night*, and the month-wide **Finalize Calendar** — the one gesture unique to this surface |
+| `venue-lineup.js` | The **Line-up tab** on venue-create-gigs: one card per upcoming night, its available acts, its chase list, Pick/Unpick, Ask, Offer Slot, *Send Offer For This Night*, and the month-wide **Finalize Calendar** — the one gesture unique to this surface |
 | `activity-center.js` | The "Activity Center" tab — clickable filter bubbles, lists all notifications + messages with deep-link open-the-gig actions |
 | `flyer-editor.js` | Fabric.js canvas-based gig flyer editor. `window.flyerEditor.open(venueId, gigId)`. ~130KB |
 | `flyer-overlay.js` | Lightweight read-only flyer renderer (no editing). Used on public-gigs and the gig modal |

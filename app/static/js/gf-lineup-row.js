@@ -358,7 +358,7 @@
     nofitTitle: "Nothing open on this date matches this act's type or "
       + 'line-up, so it could not be picked even if it answered.',
     offerLabel: 'Offer Slot',
-    sendNightLabel: 'Send Offers for This Night',
+    sendNightLabel: 'Send Offer For This Night',
     /* 2026-11-23, the owner, looking at the old confirmation -- *"Send
        offers to Test Artist New for this date? Each one gets an email
        they can accept or decline. This cannot be un-sent."*:
