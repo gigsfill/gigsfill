@@ -373,6 +373,14 @@ class MyArtists {
         { text: 'Send Invitation', style: 'primary', onClick: async () => {
             const msgEl = document.getElementById('prefInviteMsg');
             const message = msgEl ? msgEl.value.trim() : '';
+            /* Read the note BEFORE closing -- the close removes the node --
+               and close before the await, because this handler is async and
+               `gf-modals` leaves the close to the handler. Without it the
+               "Invitation Sent" modal stacked on top of the invite dialog,
+               whose Send button was still live underneath it. */
+            if (typeof window.closeAllModals === 'function') {
+              try { window.closeAllModals(); } catch (_e) { /* none open */ }
+            }
             try {
               const r = await fetch(`/api/venues/${this.venueId}/artists/${artistId}/make-preferred`, {
                 method: 'POST',
@@ -383,7 +391,9 @@ class MyArtists {
               if (!r.ok) {
                 const d = await r.json().catch(() => ({}));
                 window.showErrorModal && window.showErrorModal('Could not send invitation', d.detail || 'Please try again.');
-                return false;
+                /* Plain `return` now: `false` meant "keep the dialog open",
+                   and the dialog is already gone. */
+                return;
               }
               const d = await r.json().catch(() => ({}));
               await this.loadArtists();

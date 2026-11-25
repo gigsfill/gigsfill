@@ -224,12 +224,29 @@
             { text: 'Keep Card', style: 'ghost' },
             { text: 'Remove Card', style: 'danger',
               onClick: async () => {
-                const res = await fetch(`/api/stripe/venue/${venueId}/payment-method`, {
-                  method: 'DELETE', credentials: 'include'
-                });
-                if (res.ok) {
+                /* Async handler, so `gf-modals` leaves the close to it:
+                   without this the "Remove Card & Suspend Venue?"
+                   confirmation stayed up after the card was gone. And a
+                   failure said NOTHING at all, which on this button reads
+                   as "nothing happened" -- on the one action here that
+                   suspends the venue. */
+                if (typeof window.closeAllModals === 'function') {
+                  try { window.closeAllModals(); } catch (_e) { /* none */ }
+                }
+                let ok = false;
+                try {
+                  const res = await fetch(`/api/stripe/venue/${venueId}/payment-method`, {
+                    method: 'DELETE', credentials: 'include'
+                  });
+                  ok = res.ok;
+                } catch (_e) { ok = false; }
+                if (ok) {
                   if (typeof loadVenueCard === 'function') loadVenueCard();
                   setTimeout(checkVenuePaymentStatus, 500);
+                } else if (typeof window.showErrorModal === 'function') {
+                  window.showErrorModal('Could Not Remove Card',
+                    'Your card is still on file and the venue is unchanged. '
+                    + 'Please try again.');
                 }
               }
             },

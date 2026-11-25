@@ -2253,8 +2253,19 @@ document.addEventListener("DOMContentLoaded", async () => {
           });
         }
         await refreshGigTemplates();
+        /* Close BEFORE the alert, and only on success.
+           Before: async handler, so `gf-modals` kept this dialog open and
+           left the close to it -- and only the Enter-key path closed it. So
+           the BUTTON saved the template, stacked "Template saved." on top,
+           and left the Save-as-Template dialog underneath.
+           Before the alert, because `closeAllModals` drains the whole gfm
+           stack: called after, it would close the confirmation it had just
+           opened. Not on failure, because the dialog holds the name the
+           venue typed and closing it would throw that away. */
+        if (window.closeAllModals) window.closeAllModals();
         (typeof showAlert === 'function' ? showAlert : alert)(`Template "${name}" saved.`);
       } catch (e) {
+        _resolved = false;  // allow retry -- otherwise Save New is inert
         (typeof showAlert === 'function' ? showAlert : alert)((e && e.message) || 'Failed to save template');
       }
     };
@@ -2274,8 +2285,11 @@ document.addEventListener("DOMContentLoaded", async () => {
           });
         }
         await refreshGigTemplates();
-        (typeof showAlert === 'function' ? showAlert : alert)(`Template "${tplName}" updated.`);
+        /* Close first, THEN say so: `closeAllModals` drains the whole gfm
+           stack, so in the old order it shut the "updated" alert it had
+           opened one line earlier and the venue saw it flash. */
         if (window.closeAllModals) window.closeAllModals();
+        (typeof showAlert === 'function' ? showAlert : alert)(`Template "${tplName}" updated.`);
       } catch (e) {
         _resolved = false;  // allow retry
         (typeof showAlert === 'function' ? showAlert : alert)((e && e.message) || 'Failed to overwrite template');
@@ -7883,6 +7897,13 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
           { text: 'Cancel', style: 'ghost', onClick: () => { seriesModal.classList.remove("hidden"); } },
           { text: 'OK, Save Changes', style: 'primary',
             onClick: async () => {
+              /* Async handler -- `gf-modals` keeps the dialog open and
+                 leaves the close to it. Closed before the await, so the
+                 "Save Failed" modal below cannot stack on a confirmation
+                 that is still on screen. */
+              if (typeof window.closeAllModals === 'function') {
+                try { window.closeAllModals(); } catch (_e) { /* none open */ }
+              }
               try {
                 await api(`/api/gigs/${selectedGig.id}/detach-series`, { method: 'POST' });
                 selectedGig = Object.assign({}, selectedGig, { recurring_group_id: null, is_recurring: 0 });
@@ -9233,6 +9254,13 @@ async function invitePreferredFromSearch(artistId, artistName, venueId) {
       { text: 'Send Invitation', style: 'primary', onClick: async () => {
           const el = document.getElementById('vcgInviteMsg');
           const message = el ? el.value.trim() : '';
+          /* The note first (the close removes the textarea), then close,
+             then send. Async handler, so `gf-modals` leaves the close here;
+             without it "Invitation Sent" opened over a dialog still
+             offering to send the same invitation again. */
+          if (typeof window.closeAllModals === 'function') {
+            try { window.closeAllModals(); } catch (_e) { /* none open */ }
+          }
           try {
             const r = await fetch(`/api/venues/${venueId}/artists/${artistId}/make-preferred`, {
               method: 'POST',

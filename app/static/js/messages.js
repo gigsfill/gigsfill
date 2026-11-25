@@ -704,12 +704,26 @@ window.openInboxModal = async function({ side = 'venue', artistId = null, venueI
     function _askThenDelete(name, scope, run) {
       const msg = `Delete your copy of this conversation with ${name}?`
         + ` ${scope}`;
+      /* Wrapped, not passed straight through: both `run`s here are async,
+         and `gf-modals` keeps a dialog open when the handler returns a
+         Promise, leaving the close to the handler. So the confirmation
+         stayed on screen while the row disappeared behind it -- and the
+         row disappearing is the ONLY feedback either delete has.
+         Closed before the request, for the reason `_gmUnmarkAvailable`
+         and `_gmRevokeNow` were. The wrapper also swallows the promise,
+         so the dialog goes even where `closeAllModals` is absent. */
+      const _go = () => {
+        if (typeof window.closeAllModals === 'function') {
+          try { window.closeAllModals(); } catch (_e) { /* none open */ }
+        }
+        run();
+      };
       if (typeof window.showConfirm === 'function') {
-        window.showConfirm('Delete This Conversation?', msg, run, null, {
+        window.showConfirm('Delete This Conversation?', msg, _go, null, {
           tone: 'warning', confirmLabel: 'Delete', confirmStyle: 'danger',
         });
       } else if (window.confirm(msg)) {
-        run();
+        _go();
       }
     }
 

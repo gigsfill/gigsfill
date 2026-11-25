@@ -2168,6 +2168,23 @@ window._gmReopenOffer = async function (venueId, gigId, artistId, name) {
 };
 
 async function _gmRevokeNow(venueId, gigId, artistId, act) {
+  /* FIRST, before the await, and for two reasons.
+   *
+   * `gf-modals` keeps a dialog OPEN when the button handler returns a
+   * Promise and makes the HANDLER responsible for closing it. This one is
+   * async and closed nothing, so "Take This Offer Back?" sat there after
+   * the click while the withdrawal went through behind it -- reported
+   * 2026-11-25 as *"popup was clicked but didnt go away so dont know if it
+   * worked"*, and the journal shows what that costs: a 200, then a second
+   * POST seven seconds later answered 404. The venue pressed again.
+   *
+   * And `say` writes into `#gigRosterStatus`, which is in the panel BEHIND
+   * the confirmation -- so every word this function says, success and
+   * failure alike, was being written somewhere the venue could not see.
+   * Same fix, same order, same reasoning as `_gmUnmarkAvailable`. */
+  if (typeof window.closeAllModals === 'function') {
+    try { window.closeAllModals(); } catch (_e) { /* nothing on the stack */ }
+  }
   const say = (msg, color) => {
     const s = document.getElementById('gigRosterStatus');
     if (s) { s.textContent = msg; s.style.color = color || ''; }

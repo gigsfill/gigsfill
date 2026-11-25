@@ -8,6 +8,33 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-11-25b (a dialog that never closes is a dead button, and the sweep for it was looking at files instead of handlers):**
+
+  > *"aztec revoked offer, popup was clicked but didnr go away so dont know if it worked?"* — then, a minute later: *"looks like revoke worked, the modal didnt close after pressing button"*.
+
+  Both halves are right. The journal has the whole story in three lines: `[LINEUP] venue=21 revoked offer to artist=38 on gig=776`, a `200`, and then **a second `POST /lineup/revoke-offer` seven seconds later answered `404`** — the venue, with no sign anything had happened, pressed the button again.
+
+  `_gmRevokeNow` is async and closed nothing, so `gf-modals` left "Take This Offer Back?" on screen (the contract in **2026-11-21h**). Worse, the function reports itself through `say()`, which writes into `#gigRosterStatus` — in the roster panel **behind** the confirmation. Every word it said, success and failure alike, went somewhere the venue could not see.
+
+  **The guard added on 11-21 was pointed at the wrong unit.** It swept per FILE: a file handing a gf-modal button an async handler had to close *a* modal *somewhere*. `gig-modal.js` closes one in `_gmUnmarkAvailable` — the handler that report was about — so the file passed, and `_gmRevokeNow`, added to the same file three days later, was never looked at. Its own docstring called the coarseness deliberate. It also never saw this handler at all for a second reason: both of its regexes look for an `onClick:`/`action:` key, and `_gmRevokeOffer` passes its handler as `showConfirm`'s **third positional argument**.
+
+  So the check is now per handler, with the bodies brace-matched, and it reads all three shapes — inline `onClick: async`, a named async handler, and the positional callback. One level of call-following, because the honest shape in this repo is a thin handler awaiting a module function that closes (`series-hold-modal`'s Decline All). `test_the_positional_shape_is_actually_inspected` pins the third shape by name: a sweep blind to it passes an empty room.
+
+  **It found six more, in five files, two of them on the page the report came from.** All seven now close before the request, except where closing would throw away typed input:
+
+  - `gig-modal._gmRevokeNow` — the reported one.
+  - `messages._askThenDelete` — both thread deletes (per-booking and the direct pair). The row vanishing is the *only* feedback either has, and it vanished behind the confirmation. Fixed in the asker, so both call sites and any future one are covered.
+  - `my-artists` and `venue.create-gigs` **Send Invitation** — the same dialog twice, two files. "Invitation Sent" opened *on top of* a dialog whose Send button was still live underneath it. The note is read before the close, which removes the textarea.
+  - `venue-payment-guard` **Remove Card** — the one button here that suspends the venue. It also said **nothing at all** on failure, which on this button reads as "nothing happened"; it now says the card is still on file.
+  - `venue.create-gigs` **Save as Standalone Gig?** — closed before the `await`, so "Save Failed" cannot stack on a confirmation still up.
+  - `venue.create-gigs` **Save as Template → Save New** — found by the tightened sweep, not by hand. Only the Enter-key path closed the dialog; the button saved the template and left it open. Its `_resolved` latch was also never released on failure, so a second press was genuinely inert. Its sibling `_doOverwrite` had the inverse ordering bug: `closeAllModals` drains the whole gfm stack, so calling it *after* `showAlert` shut the confirmation it had opened one line earlier.
+
+  **Still not fixed in `gf-modals`**, for the reason 11-21h gives: auto-closing on resolve would break every handler that stays open to surface an inline error, and the submodal hand-offs that resolve while a child dialog is mounted.
+
+  **The behavioral half runs the real `gf-modals.js`.** `tests/js/a_revoked_offer_closes_its_dialog.js` loads it, and `gf-lineup-row.js` for the labels, into a jsdom window and clicks the real button: one POST, the overlay already carrying `gfm-modal-closing` when it goes out, the screen clear afterwards, the refusal readable in `#gigRosterStatus`, Cancel sending nothing. Every other dialog suite here installs a `showConfirm` stub — a second opinion about the one contract under test — which is what this file deliberately does not do, and its last check fails if `_buildModal` ever stops keeping a promise-returning handler open, because that would make the other fifteen vacuously green.
+
+  Files: `app/static/js/gig-modal.js` (`?v=92`), `messages.js` (`?v=17`), `my-artists.js` (`?v=17`), `venue-payment-guard.js` (`?v=6`), `venue.create-gigs.js` (`?v=321`), `tests/test_modal_backdrop.py`, `tests/js/a_revoked_offer_closes_its_dialog.js` (new). 6 deliberate breakages caught by the static sweep, 1 by the node suite (3 of its 16 checks).
+
 - **2026-11-25a (the offer email says the deadline the venue actually chose):**
 
   > *"artist email, licstion still bad…"* — with the offer email pasted, its Address row reading `<a href="https://www.google.com/maps/search/?api=1&amp;query=11119%20Johnson%20Drive…">11119 Johnson Drive, Shawnee KS 66203</a>` as literal text.
@@ -1043,7 +1070,7 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   `_gmUnmarkAvailable`'s `run` was the only async handler in `gig-modal.js` and closed nothing. A sweep for the shape found **a second, in the same week, in a file that had already fought the same symptom as a z-index problem**: `calendar-subscribe.doReset`, whose "Reset this link?" confirmation stayed up while the progress text it writes went into the sheet *behind* it. Both now close **before** their first `await`, not after — the failure path opens its own dialog, and stacking that on a confirmation still on screen is the second half of the same bug. Closing up front also matches the sibling: the *mark* path's `go` is sync, so gf-modals closes it on click.
 
-  **Not fixed by changing gf-modals.** Auto-closing on resolve would break every handler that relies on staying open to surface an inline error, which is the majority of the async ones. The contract is right; two call sites were wrong. So the guard is a test instead: `tests/test_modal_backdrop.py` now sweeps every JS file that hands a gf-modal button an async handler and fails if the file closes no modal at all, plus a named check that these two close before their first `await`. The sweep is file-level on purpose — handler-level would need to know which `closeAllModals()` belongs to which button, and the honest version of that is a DOM test per dialog. `tests/js/band_availability_dialog.js` has the behavioral half: it drives the real `_gmUnmarkAvailable` and asserts the close happens, happens before the request, and still happens when the server refuses.
+  **Not fixed by changing gf-modals.** Auto-closing on resolve would break every handler that relies on staying open to surface an inline error, which is the majority of the async ones. The contract is right; two call sites were wrong. So the guard is a test instead: `tests/test_modal_backdrop.py` sweeps every async handler a gf-modal button can fire and fails if it closes nothing, plus a named check that these two close before their first `await`. **That sweep was file-level until 2026-11-25b and it cost a seventh instance in this very file** — the coarseness was argued for here and was wrong; see that entry. `tests/js/band_availability_dialog.js` has the behavioral half: it drives the real `_gmUnmarkAvailable` and asserts the close happens, happens before the request, and still happens when the server refuses.
 
 - **2026-11-21g (the band overrides "I'm available this date"):**
 

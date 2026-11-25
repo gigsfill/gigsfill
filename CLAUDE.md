@@ -98,6 +98,27 @@ Two other places write `payment_status = 'active'` and both are safe **only** be
 
 **`venue-payment-guard.js` has two modes.** Default `block` (non-dismissible) belongs only on pages where the server really refuses things — `venue-create-gigs.html`. A page that gates nothing sets `window.VENUE_GUARD_MODE = 'notice'` before loading it (`venue-edit.html`, where profile editing stays permitted while suspended). Walling off a page the server allows is worse than saying nothing. `venue-prospects.html` is an admin tab, `venue-discovery.html` is artist-facing, and `venue-email-center.html` is dead — none takes a `venue_id`, so the guard is inert there by design.
 
+**An async gf-modal handler owns the close, and the sweep for that is
+per HANDLER.** `gf-modals._buildModal` keeps a dialog OPEN when a button
+handler returns a Promise — deliberately, so inline validation can write
+into the body still on screen — so `onClick: async` must call
+`window.closeAllModals()` **itself, before its first `await`**: the failure
+path opens its own dialog, and stacking that under a live confirmation is
+the same bug twice. A handler that forgets is indistinguishable from a dead
+button: the work lands, nothing visibly changes, and the user presses again
+(the revoke-offer report of 2026-11-25 is a `200` followed seven seconds
+later by a `404`). Watch for a handler whose status line writes into the
+screen BEHIND the dialog, and for `closeAllModals` after a `showAlert` — it
+drains the whole stack, including the alert just opened. Three shapes reach
+a button: `onClick:` inline, a named async handler, and `showConfirm`'s
+third POSITIONAL argument; `tests/test_modal_backdrop.py` reads all three
+with brace-matched bodies, following one call deep. It was file-level until
+2026-11-25 — one `closeAllModals` anywhere in a file passed every handler
+in it, which is how seven more shipped. The behavioral half is
+`tests/js/a_revoked_offer_closes_its_dialog.js`, which runs the REAL
+`gf-modals.js` rather than the `showConfirm` stub every other dialog suite
+here installs, and fails if that contract ever changes under it.
+
 **Never interleave `_claim_once` with an open ORM session.** `_claim_once` writes through the raw sqlite connection; `create_notification` writes through a `SessionLocal` that holds its transaction until the commit. Claiming inside a loop that is also writing notifications means the session blocks the next claim, SQLite returns "database is locked", and `_claim_once` answers False — so the work is silently skipped with only a WARNING. Claim everything first, then open the session. See `_warn_artists_on_upcoming_gigs`.
 
 **`is_admin` is TEXT (`'true'`/`'false'`), not boolean.** Canonical check: `str(user.is_admin).lower() in ('true', '1')`. Never `not user.is_admin` — the literal string `'false'` is truthy in Python and would pass an admin gate. (One such bug shipped to production; see Changelog 2026-05-04.)
