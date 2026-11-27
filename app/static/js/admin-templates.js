@@ -51,6 +51,16 @@
     venue_availability_multi_ask:        '{{artist_name}}, {{venue_name}}, {{date_count}}, {{date_word}}, {{dates_table_rows}}, {{artist_id}}, {{venue_id}}',
     venue_now_takes_direct_bookings:     '{{artist_name}}, {{venue_name}}, {{date_count}}, {{date_word}}, {{dates_table_rows}}, {{artist_id}}, {{venue_id}}',
     venue_availability_changed:          '{{artist_name}}, {{venue_name}}, {{date}}, {{what_changed}}, {{slots_table_rows}}, {{artist_type}}, {{artist_id}}, {{gig_id}}, {{still_ok_url}}, {{cannot_play_url}}',
+    /* 2026-11-27, the three sides of an offer that was out when the night
+       moved. A hint naming a variable the sender does not supply tells
+       admin to use something that mails as a literal {{tag}} (CLAUDE.md),
+       so each of these lists exactly what its sender in `venue_lineup`
+       puts in `vars` -- `tests/test_email_template_editor.py` compares
+       the hint against what the body declares. */
+    venue_offer_night_changed:           '{{artist_name}}, {{venue_name}}, {{date}}, {{what_changed}}, {{slots_table_rows}}, {{artist_type}}, {{time_left_label}}, {{offer_expires_human}}, {{accept_url}}, {{decline_url}}, {{artist_id}}, {{gig_id}}',
+    venue_offer_slot_gone:               '{{artist_name}}, {{venue_name}}, {{date}}, {{why_ended}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{artist_id}}, {{gig_id}}',
+    venue_offer_date_removed:            '{{artist_name}}, {{venue_name}}, {{date}}, {{why_ended}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{artist_id}}',
+    hold_offer_slot_gone_venue:          '{{artist_name}}, {{venue_name}}, {{date}}, {{why_ended}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{venue_id}}, {{gig_id}}',
     artist_preferred_approved:         '{{artist_name}}, {{venue_name}}, {{artist_id}}, {{requires_w9}}, {{#venue_books}}/{{#artist_books}} sections',
     artist_preferred_denied:           '{{artist_name}}, {{venue_name}}',
     artist_preferred_revoked:          '{{artist_name}}, {{venue_name}}',

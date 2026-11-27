@@ -2,11 +2,63 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** November 25, 2026.
+**Last updated:** November 27, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-11-27 (an offer that is out is watched — the pick follows its slot, and a stale one is not left to be discovered):**
+
+  Found by probing the pick fix of 11-25d rather than from a report, which matters: the symptom was indistinguishable from *"the act lost the gig"*, and the truth was a broken pointer.
+
+  `update_gig` DELETEs every open slot and re-INSERTs it on every save, because the renumber-by-`start_time` pass needs them rebuilt. `repoint_picks` (11-23) keeps a PICK aimed through that, and deliberately skipped the finalized rows — the acts with an offer already out. Two tests said why: *"the hold machinery owns it."* **It did not.** Nothing in `gig_hold` looked at the picked slot again between `finalize` and the act's answer, so the handoff was to nobody:
+
+  - the live offer's `picked_slot_id` pointed at a deleted row;
+  - `respond_to_hold_offer` validates the acceptance against that id, so the act could not accept **any** slot — the offer was dead and read as live on both sides;
+  - every artist surface said *"the slot you were offered has already been filled"*, of a slot nobody had taken, on a night the venue had moved by half an hour;
+  - the venue's Offers panel still said *offer out, 24 hours left*, with **no slot named** (`slot_number: None` off the LEFT JOIN);
+  - and the act holding the offer was told **nothing**. The two acts who had merely raised a hand both got the change email. On a night where the offered act is the only one, `edit_snapshot` returns `None` and nothing ran at all.
+
+  **Three parts, deliberately three.**
+
+  - **The pick follows its slot.** `live_offers_by_slot_number` / `repoint_live_offers`, beside the existing pair and wired at the same sites. The one real difference: where the slot number is gone it leaves the id alone rather than clearing it, because on a `source='hold'` row `picked_slot_id IS NULL` **means** the rotation hold — the kind that may take any slot it matches — so nulling it would silently convert a hand-picked offer into an open one and hand the act every slot on the night.
+  - **The act hears what moved on ITS slot.** `notify_offers_of_edit` → `venue_offer_night_changed`, carrying the offer's own Accept and Decline links. No second reaffirm state: an offer is already a yes, a no and a deadline, so the act's consent is still taken against the night as it stands when they answer — what it lacked was the truth about the night. Per act and per SLOT, not per night: re-timing slot 1 changes nothing for the act holding slot 2, and mailing it anyway teaches both to ignore the next one. The shape carries **pay** as well as the hours, which the availability snapshot does not — an availability is not about money and an offer states a figure.
+  - **A stranded offer is withdrawn, not left pointing at nothing.** Through `revoke_offer`, which already clears the token, releases `hold_status` only when it was the last offer out, and refuses the races that must not be touched (accepted is a booking, declined has nothing to take back, expired is the sweep's). Then the pick is dropped — and only then, because on an availability row `picked_slot_id IS NULL` is unambiguous. Act gets `venue_offer_slot_gone`, venue gets `hold_offer_slot_gone_venue`.
+
+  **The paths no editor touches needed a sweep.** Another act books the picked slot through the blast or a direct booking, the venue re-types it, a door deletes it without a snapshot — in all of those the offer was already dead and nothing said so. `gig_hold._sweep_stale_picked_slots` runs first in the 10-minute hold pass and asks the question the acceptance handler asks, so a new door cannot escape it. Grepping every write site is the other way to do this, and it is the way that misses one.
+
+  **`"gone"` is now a third reason, split out of `"filled"`.** That was the lie: `offered_slots` conflated *a row that is no longer open* with *no row at all*, so a rewritten night was announced as a slot somebody had taken. The sentences for the three live in `gig_hold._PICKED_SLOT_MESSAGES` and, for the two artist panels, in `gf-lineup-row.js`'s `gfOfferedSlot` — pinned value-by-value by `tests/js/the_offered_slot_reason_is_one_list.js`, which also fails if any of the three says "taken" of a slot nobody took. The venue's half is a different sentence (`T.offerDeadNote`), because the venue can act on it; the panel shows it while the sweep has not got there yet, which is exactly when the venue is looking.
+
+  **Two things fell out of it.**
+
+  - **`offer_deadline_vars` is now one function.** `_send_hold_offer_email` computed `offer_window_label` / `time_left_label` / `offer_expires_human` inline; the new notice needed all three, and a second copy is how the literal "24 hours" survived in four places (11-25). The dropdown-completeness suite now pins the new template against a hardcoded deadline too.
+  - **Both recurring editors were wired for the availability notice and nothing else**, so a venue editing a SERIES dangled every pick on it — the same defect `repoint_picks` was written for, on the two call sites it never reached. `picks_by_slot_numbers` / `repoint_picks_all` plus the offer equivalents; `update_recurring_gigs` UPDATEs slots in place so it needs the notice but no re-aim, and the registry test keys that off whether the function actually DELETEs slot rows.
+
+  **A name collision nearly shipped, and the probe caught it, not a test.** `_slot_pay_figure` was first written as `_money` — already a module-level function in `venue_lineup`. The last definition wins, so every caller of the real one went through `html.escape(None)` and the availability nudge died whole. Pinned now by behavior rather than by name.
+
+  **And the whole date going away was the same silence, one door further out.**
+
+  > *"yes if venue deletes date, artist needs to be notified"*
+
+  `cleanup_hold_records` has invalidated in-flight offers since the Jun 2026 audit, and its docstring says exactly why — *"In-flight email links stayed valid (an artist could click their old email Accept link and try to book a slot that no longer exists)"*. So the code knew an offer was in flight and knew it was killing it; the one person holding it was the one person never told. Probed before fixing, on a night with a live offer: `EMAILS SENT: []`, `WAITLIST ROWS LEFT: 0`, and the Accept link answering *"This offer link isn't valid. It may have been replaced by a newer offer."* Nothing replaced it.
+
+  `venue_lineup.notify_offers_date_removed` + template `venue_offer_date_removed` (85 now), hooked at **two** functions rather than the eight call sites — the lesson CLAUDE.md draws from the three cancellation endpoints:
+
+  - **`delete_gig_completely`** (the series shrink, Delete Recurring, the venue UI's Cancel Gig, five more). It never called `cleanup_hold_records` at all, which is why that function's `delete_rows=True` mode has **no callers** and its docstring names a "full-gig delete path" nothing ever wired to it.
+  - **`cleanup_hold_records`** itself, for the two cancel paths, which keep the gig row.
+
+  Four details that are the whole content of it. The notice goes **first**, while the gig, venue and artist rows still exist — everything the body says is read off rows the caller is about to delete. The body carries **no per-gig link**, because a "See This Date" button on a deleted gig is a 404, and a dead link is the failure this email exists to end. The in-app line is **not stamped with the gig id**, because `delete_gig_completely` runs `DELETE FROM notifications WHERE gig_id = :gid` and would erase its own notification microseconds later. And an act **booked** on the same night is skipped, because the cancellation email already tells it the night is off.
+
+  **One more sentence that was a flat lie.** The cancel path winds offers down with `offer_declined = 1`, so an act clicking its link after a cancellation was told *"You already responded to this offer"* — which it never did. `respond_to_hold_offer` now checks the gig's status first and says the date was cancelled.
+
+  **Three things this pass turned up that were nothing to do with offers.**
+
+  - **An HTML entity in a SUBJECT line mails as its own characters.** `scheduler.send_email` does `msg['Subject'] = subject` — a plain header — while the body goes out as `MIMEText(..., 'html')`, which is exactly why an entity in a subject looks right. Found in a new template's `&rsquo;`, and the sweep for it caught **two live ones**: `venue_review_request` and `artist_review_request` both read *"Leave a review `&#11088;`"*, and the review ask rides every settlement email, so every venue and artist paid for a night had been reading that. All three now use the character itself — a non-ASCII subject is RFC 2047 encoded on flatten (`=?utf-8?b?…?=`) and two dozen subjects already rely on it. Guarded over every template, with an anti-vacuity check on the guard.
+  - **A test that failed for four days of every month.** `tests/js/band_calendar_pin_dom.js` clicked days `+3/+4/+5` off the real clock under a comment claiming they were "in the current month"; from the 27th they are not, so it asked the November grid for a `2026-12-01` cell and died on `dispatchEvent` of null. The clock is now pinned to a fixed mid-month date, the way CLAUDE.md requires of anything that reads one. **This is the kind of red that makes a suite useless as a signal**, which is why it was fixed here rather than noted.
+  - **A name collision that nearly shipped, caught by the probe and not by a test.** `_slot_pay_figure` was first written as `_money` — already a module-level function in `venue_lineup`. The last definition wins, so every caller of the real one went through `html.escape(None)` and the availability nudge died whole. Pinned now by behavior rather than by name.
+
+  Files: `backend/services/venue_lineup.py` (+~690), `backend/services/gig_hold.py`, `backend/routes/gigs.py` (4 editors), `backend/routes/gig_modal.py`, `backend/email_templates.py` (+4 templates, 85 total), `app/static/js/gf-lineup-row.js` (`?v=14`), `gig-modal.js` (`?v=94`), `hold-offers-banner.js` (`?v=22`), `venue-lineup.js` (`?v=16`), `admin-templates.js` (`?v=21`), `backend/services/gig_cleanup.py` (2 hooks), `tests/test_an_offer_out_when_the_night_moves.py` (new, 63), `tests/js/the_offered_slot_reason_is_one_list.js` (new, 26). 10 deliberate breakages, 10 caught.
 
 - **2026-11-25d (the venue's pick is binding on every screen, not just in the email):**
 
@@ -679,6 +731,8 @@ The list below tracks meaningful changes after the initial sync from the codebas
   **The row is deliberately NOT withdrawn.** The venue may still pick that act and the act may still be offered the night — which is safe because Finalize sends an **offer the act has to accept**, carrying the night's current time, so consent is taken again against the new shape. The gap was never that an act could be booked without agreeing; it was that it was never told. New template `venue_availability_changed` (77 now), `?v=14` on `admin-templates.js`, plus an in-app `availability_nudge` notification. Recipients are `roster_for_gig`'s — so finalized, declined and tombstoned rows are out for free — minus banned acts and minus anyone already booked on the night. Cancelled / draft / past nights tell nobody, the same three refusals `_reachable` makes.
 
   Both halves run inside the venue's Save, so both swallow everything and log: a failure to describe an email must not read as a failure to edit the gig. Ten mutants, all caught.
+
+  **2026-11-27 — and an act with an offer OUT heard none of it.** The finalized rows were outside all of the above, on the stated theory that *"the hold machinery owns it"*, which named nothing: between `finalize` and the act's answer nothing in `gig_hold` looked at the picked slot again. So the act with the offer was the one act never told, `repoint_picks` left its `picked_slot_id` aimed at a deleted row, and `respond_to_hold_offer` — which validates against that id — refused every slot while both sides' screens read *offer out, 24 hours left*. The parallel pair is `live_offers_by_slot_number` / `repoint_live_offers` / `notify_offers_of_edit` (plus the `_numbers` / `_all` / `_edits` plurals for the series pair, which also gained the **pick** re-aim they never had). Three differences worth knowing: the offer's shape carries **pay** as well as the hours, because an offer states a figure and an availability does not; the comparison is **per act and per slot**, because re-timing slot 1 changes nothing for the act holding slot 2; and a stranded offer is **withdrawn** through `revoke_offer` rather than having its pick cleared, because `picked_slot_id IS NULL` on a `source='hold'` row means the rotation hold. See the 2026-11-27 changelog entry at the top of this file.
 
 - **2026-11-22l (Finalize re-checked the night but not the act):**
 

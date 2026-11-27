@@ -253,9 +253,20 @@ def test_an_act_whose_offer_was_already_declined_is_not_told(db, night,
 
 
 def test_a_finalized_row_is_outside_this_entirely(db, night, no_transport):
-    """Once finalized the row is an ordinary hold with a live offer and an
-    expiry, and the hold machinery owns it. `edit_snapshot` does not count
-    it, so a night where everybody has been finalized costs one COUNT."""
+    """Once finalized the row is a live offer with its own deadline, and
+    THIS notice is not the one it gets. `edit_snapshot` does not count it,
+    so a night where everybody has been finalized costs one COUNT.
+
+    2026-11-27: that used to be the whole story, and it was wrong by
+    omission -- "the hold machinery owns it" named nothing, because
+    nothing in `gig_hold` looked at the picked slot again between the send
+    and the answer. The offered act now gets `notify_offers_of_edit`,
+    which is a different notice for a different reason (its own slot, its
+    own Accept and Decline links, no reaffirm state), and
+    `tests/test_an_offer_out_when_the_night_moves.py` is where that lives.
+    What this test still pins is that the AVAILABILITY notice stays out of
+    it -- two emails about one night, one of them asking a question the
+    act has already been given a deadline to answer."""
     db.execute(text("""UPDATE gig_waitlist
                           SET source = 'hold', finalized_at = '2099-01-01'
                         WHERE gig_id = 400"""))
@@ -641,9 +652,19 @@ def test_nothing_is_read_or_written_when_no_pick_exists(db, night):
     ("source='hold'", "source alone"),
 ])
 def test_a_finalized_row_is_left_alone_by_the_repoint(db, night, flip, why):
-    """A finalized row is a booking with an offer out and the hold
-    machinery owns it; `picked_slot_id` is what the acceptance validates
-    against, so moving it would re-aim a live offer.
+    """A finalized row is an offer that is out, and `repoint_picks` is not
+    what re-aims it: `repoint_live_offers` is (2026-11-27), because the
+    two cases resolve differently. A pick whose slot number is gone is
+    DROPPED -- the act goes back on the available list, which is the state
+    the venue can act on. A live offer's cannot be: `picked_slot_id IS
+    NULL` on a `source='hold'` row means the rotation hold, the kind that
+    may take any slot it matches, so clearing it there would silently
+    convert a hand-picked offer into an open one. The offer is withdrawn
+    through `revoke_offer` instead, after the commit, with both sides told.
+
+    So this still asserts exactly what it always did -- `repoint_picks`
+    keeps its hands off a finalized row -- and the reason is now the
+    division of labor rather than "somebody else will handle it".
 
     Parametrized over each filter ALONE as well as the real state, because
     `finalize` flips both at once -- so with only the real state here, a

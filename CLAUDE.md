@@ -212,6 +212,55 @@ want", "we'll move on to the next artist") is false for a hand-picked
 offer, as is the empty state "no slots match your artist type" when the
 truth is the one offered slot was filled.
 
+**An offer that is out points at a slot row, and that row is rebuilt on
+every save.** `update_gig` DELETEs every open slot and re-INSERTs it (the
+renumber-by-`start_time` pass needs them rebuilt), so `picked_slot_id`
+dangles unless something re-aims it by **slot_number**, the only stable
+handle across a rebuild. `repoint_picks` does that for a pick and
+`repoint_live_offers` for an offer already sent; they are separate because
+the stranded case resolves differently. A pick whose number is gone is
+DROPPED. A live offer's cannot be — `picked_slot_id IS NULL` on a
+`source='hold'` row **means** the rotation hold, the kind that may take
+any matching slot — so the offer is withdrawn through `revoke_offer`
+instead, and only then is the pick cleared. All four editors in
+`routes/gigs.py` need both snapshots plus `notify_offers_of_edit` after
+the last commit; the two recurring ones were wired for the availability
+notice and nothing else until 2026-11-27. An act holding an offer gets
+the change by email with **its own Accept and Decline links**, never a
+reaffirm — an offer is already a yes, a no and a deadline — and the
+comparison is per act and per **slot**, carrying pay as well as the hours.
+What no editor can see (another door books the picked slot, the venue
+re-types it) is `gig_hold._sweep_stale_picked_slots`' job, first in the
+10-minute pass, asking the question the acceptance handler asks so a new
+write site cannot escape it. Note the direction the old failure ran:
+`offered_slots` conflated *gone* with *filled*, so a night the venue
+merely RE-TIMED was announced to the act as a set somebody else had
+taken — an accurate-sounding sentence saying the opposite of the truth,
+which is worse than silence. The three reasons and their sentences are
+`_PICKED_SLOT_MESSAGES` and `gf-lineup-row.js`'s `gfOfferedSlot`, pinned
+against each other.
+
+**A venue taking a date away is two chokepoints, not eight call sites.**
+`gig_cleanup.cleanup_hold_records` has invalidated in-flight offers since
+the Jun 2026 audit — its own docstring names the stale Accept link as the
+reason — so the code always knew an offer was in flight and the act
+holding it was the one party never told (fixed 2026-11-27). The notice is
+hooked at `delete_gig_completely` (eight callers: the series shrink,
+Delete Recurring, the venue UI's Cancel Gig, …) and at
+`cleanup_hold_records` (the two cancel paths, which keep the gig row);
+`delete_rows=True` is documented there as the full-gig mode and has **no
+callers**, so do not reach for it. Four constraints, each load-bearing:
+the notice runs **before** the rows it describes are touched, since every
+variable is read off them; the body carries **no per-gig link**, because
+a button on a deleted gig is a 404 and a dead link is the failure it
+exists to end; the in-app line carries **no `gig_id`**, because
+`delete_gig_completely` runs `DELETE FROM notifications WHERE gig_id` and
+would erase its own row; and an act **booked** on the night is skipped,
+because `send_cancellation_emails` already tells it. One related lie worth
+knowing: the cancel path sets `offer_declined = 1`, so until that date
+`respond_to_hold_offer` told the act *"You already responded to this
+offer"* — check the gig's status before that branch.
+
 **A venue-facing surface that reads `source='availability'` is blind to a
 sent offer.** `venue_lineup.finalize` flips the picked `gig_waitlist` row
 to `source='hold'` and stamps `finalized_at`, and `roster_for_gig`,

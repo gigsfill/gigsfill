@@ -231,7 +231,11 @@ console.log('\n\u2014 no offer email states a deadline it cannot know \u2014');
   const PY2 = [
     'import json, sys; sys.path.insert(0, ".")',
     'from backend.email_templates import TEMPLATES as T',
-    'ks = ["hold_offer_artist", "hold_offer_reminder_artist"]',
+    // 2026-11-27: the night-changed notice joins them. It is the third
+    // email that names an offer's deadline, and it is sent mid-window,
+    // so it is the one most likely to be re-written with a round number
+    // by somebody who has only ever seen a 24-hour offer.
+    'ks = ["hold_offer_artist", "hold_offer_reminder_artist", "venue_offer_night_changed"]',
     'print(json.dumps({k: T[k]["subject"] + T[k]["body"] for k in ks}))',
   ].join('\n');
   const bodies = JSON.parse(execFileSync(
@@ -247,6 +251,8 @@ console.log('\n\u2014 no offer email states a deadline it cannot know \u2014');
         bodies.hold_offer_artist.indexOf('{{offer_window_label}}') !== -1);
   check('the reminder interpolates what is left of that window',
         bodies.hold_offer_reminder_artist.indexOf('{{time_left_label}}') !== -1);
+  check('the night-changed notice counts down from the row too',
+        bodies.venue_offer_night_changed.indexOf('{{time_left_label}}') !== -1);
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nall ok');

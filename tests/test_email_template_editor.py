@@ -473,3 +473,40 @@ def test_render_template_really_does_need_an_intact_placeholder(db):
         "be relaxed, but check what it does to conditionals first")
     intact = render("{{venue_name}}", {"venue_name": "Wolfe Canyon"})
     assert "Wolfe Canyon" in intact
+
+
+# ── a subject is plain text, so an HTML entity is literal text ──────────
+
+def test_no_subject_line_carries_an_html_entity():
+    """`msg['Subject'] = subject` is a plain header (`scheduler.send_email`),
+    so `&rsquo;` and `&#11088;` arrive as those nine or ten characters --
+    not as an apostrophe or a star.
+
+    Found 2026-11-27 by rendering a new template's subject rather than
+    only checking its variables: the body goes out as `MIMEText(..., 'html')`
+    and entities there are correct, which is exactly why putting one in a
+    subject looks right. Two LIVE templates had it, both review asks --
+    and the review ask rides every settlement email, so every venue and
+    artist paid for a night had been reading *"Leave a review &#11088;"*.
+
+    The real character is safe: a non-ASCII subject is RFC 2047 encoded
+    on flatten (`=?utf-8?b?...?=`), and two dozen subjects already rely on
+    that.
+    """
+    import re
+    from backend.email_templates import TEMPLATES
+    bad = {k: v["subject"] for k, v in TEMPLATES.items()
+           if re.search(r"&[a-zA-Z]{2,8};|&#\d{2,6};", v.get("subject") or "")}
+    assert not bad, (
+        "these subjects would mail the entity as literal text -- use the "
+        "character itself: %s" % bad)
+
+
+def test_the_guard_can_actually_see_an_entity():
+    """Anti-vacuity: the pattern above has to match the two spellings that
+    shipped, or it is a test that passes because it reads nothing."""
+    import re
+    pat = re.compile(r"&[a-zA-Z]{2,8};|&#\d{2,6};")
+    assert pat.search("{{artist_name}}&rsquo;s offer has ended")
+    assert pat.search("Leave a review &#11088;")
+    assert not pat.search("Headline Act’s offer — ended ⭐")

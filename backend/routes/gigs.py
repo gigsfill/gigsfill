@@ -4904,6 +4904,15 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
     # (2026-11-23). Without this the pick dangles and the night reads as
     # Open again -- one live row was in that state when it was found.
     _picks_before = _vl.picks_by_slot_number(db, gig_id)
+    # And the shape of the slot each OFFER OUT is for, which is a
+    # different question: a pick only needs its id re-aimed, while an act
+    # holding an offer was offered one set, at one time, for one fee, and
+    # has to be TOLD when any of that moves (2026-11-27). The finalized
+    # rows were skipped by the line above on the theory that the hold
+    # machinery owned them; nothing in it looks at the slot again between
+    # the send and the answer, so the offer died pointing at a deleted row
+    # while every surface told the act its slot had been "filled".
+    _offers_before = _vl.live_offers_by_slot_number(db, gig_id)
 
     db.execute(
         text("""
@@ -4994,6 +5003,7 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
         # AFTER the renumber, so a pick lands on the slot that now holds
         # its number rather than on whatever id happened to be reused.
         _vl.repoint_picks(db, gig_id, _picks_before)
+        _vl.repoint_live_offers(db, gig_id, _offers_before)
         
         # Update parent gig start/end + pay from all slots so other endpoints
         # (gig list, modal, effective-pay, scheduler) read the correct values.
@@ -5043,6 +5053,7 @@ def update_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=Depen
     # had it moved under them. They are asked again rather than withdrawn
     # (2026-11-23) -- nothing here changes who the venue may pick.
     _vl.notify_availability_of_edit(db, gig_id, _avail_before)
+    _vl.notify_offers_of_edit(db, gig_id, _offers_before)
 
     return {"ok": True}
 
@@ -5129,6 +5140,10 @@ def booked_edit_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=
     # slot would dangle. Same capture, same restore: the kept slots
     # re-point to themselves and a removed one drops the pick.
     _picks_before = _vl.picks_by_slot_number(db, gig_id)
+    # The same for an offer that is OUT, which is a different question:
+    # a pick needs its id re-aimed, an act holding an offer needs TELLING
+    # when the set it was offered moves (2026-11-27).
+    _offers_before = _vl.live_offers_by_slot_number(db, gig_id)
 
     # Update title, notes on the gig (any status)
     db.execute(
@@ -5233,6 +5248,7 @@ def booked_edit_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=
     # After the slot set is settled: a pick on a slot this edit removed
     # would otherwise point at a deleted row (2026-11-23).
     _vl.repoint_picks(db, gig_id, _picks_before)
+    _vl.repoint_live_offers(db, gig_id, _offers_before)
 
     # Update parent gig start/end + pay from all slots so other endpoints
     # (gig list, modal, effective-pay, scheduler) read the correct values.
@@ -5326,6 +5342,7 @@ def booked_edit_gig(gig_id: int, data: dict, user=Depends(get_current_user), db=
         logger.error(f"[BOOKED_EDIT] gig-edited notify/email error: {e}", exc_info=True)
 
     _vl.notify_availability_of_edit(db, gig_id, _avail_before)
+    _vl.notify_offers_of_edit(db, gig_id, _offers_before)
 
     return {"ok": True}
 @router.put("/venues/{venue_id}/gigs/recurring/{recurring_group_id}")
@@ -5391,7 +5408,7 @@ def update_recurring_gigs(venue_id: int, recurring_group_id: str, data: dict, re
     # different people. Same WHERE as the UPDATE below, so the two cannot
     # disagree about which nights were touched.
     from backend.services import venue_lineup as _vl
-    _avail_before = _vl.edit_snapshots(db, [
+    _touched_gig_ids = [
         r[0] for r in db.execute(
             text("""SELECT id FROM gigs
                      WHERE recurring_group_id = :group_id
@@ -5399,7 +5416,19 @@ def update_recurring_gigs(venue_id: int, recurring_group_id: str, data: dict, re
                        AND date >= :from_date
                        AND status = 'open'"""),
             {"group_id": recurring_group_id, "venue_id": venue_id,
-             "from_date": from_date}).fetchall()])
+             "from_date": from_date}).fetchall()]
+    _avail_before = _vl.edit_snapshots(db, _touched_gig_ids)
+    # And the offers out on those nights. This editor UPDATEs slot rows in
+    # place rather than rebuilding them, so no pick dangles here and there
+    # is nothing to re-aim -- but an act holding an offer still has to be
+    # told that the set it was offered moved, which until 2026-11-27 no
+    # editor did.
+    #
+    # Off the gig-id list, NOT off `_avail_before`'s keys: that mapping
+    # holds only the nights where somebody had raised a hand, so keying
+    # off it would skip exactly the night whose only waiting act is the
+    # one holding the offer.
+    _offers_before = _vl.live_offers_by_slot_numbers(db, _touched_gig_ids)
 
     result = db.execute(
         text("""
@@ -5477,6 +5506,7 @@ def update_recurring_gigs(venue_id: int, recurring_group_id: str, data: dict, re
     db.commit()
 
     _vl.notify_availability_of_edits(db, _avail_before)
+    _vl.notify_offers_of_edits(db, _offers_before)
 
     return {"ok": True, "updated": result.rowcount}
 
@@ -5516,6 +5546,18 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
     # this call may re-time.
     from backend.services import venue_lineup as _vl
     _avail_before = _vl.edit_snapshots(db, [g['id'] for g in existing_gigs])
+    # Picks and offers, for every night this call may rewrite. Neither was
+    # captured here: both recurring editors were wired for the
+    # availability notice in 2026-11-23 and for nothing else, so a venue
+    # editing a SERIES dangled every pick on it -- the same defect
+    # `repoint_picks` was written for, on the two call sites it never
+    # reached (found 2026-11-27, wiring the offer half beside it). The
+    # slots are re-inserted with explicit numbers 1..N here, so a number
+    # is as stable a handle as it is under `update_gig`'s renumber.
+    _picks_before = _vl.picks_by_slot_numbers(
+        db, [g['id'] for g in existing_gigs])
+    _offers_before = _vl.live_offers_by_slot_numbers(
+        db, [g['id'] for g in existing_gigs])
 
     # Spec overrides apply to every future occurrence in the series, which is
     # what "we're bringing the PA for this residency" means. Past gigs are
@@ -5962,10 +6004,15 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
                 )
                 from backend.services.gig_pay import save_slot_ladder as _sl
                 _sl(db, og_id, i, s)
+        # Every gig's open slots have new ids now. Re-aim what pointed at
+        # the old ones, by slot number, before the commit.
+        _vl.repoint_picks_all(db, _picks_before)
+        _vl.repoint_live_offers_all(db, _offers_before)
     
     db.commit()
 
     _vl.notify_availability_of_edits(db, _avail_before)
+    _vl.notify_offers_of_edits(db, _offers_before)
 
     return {
         "ok": True,
@@ -10999,16 +11046,15 @@ def hold_respond_landing(token: str, db=Depends(get_db)):
         # Its own page, not the "no matching slots" one below, which talks
         # about moving on to the next artist -- there is no queue behind a
         # hand-picked offer, and the venue has to decide again.
+        # Heading and sentence both from `gig_hold`, which owns the three
+        # reasons. This page had its own copy of two of them and no third
+        # (2026-11-27) -- so a night the venue had rewritten was announced
+        # here as a slot somebody else had taken.
+        from backend.services.gig_hold import (picked_slot_heading,
+                                               picked_slot_message)
         return HTMLResponse(_hold_simple_page(
-            "That slot is taken",
-            "The slot the venue picked for you has already been filled. "
-            "Nothing has been booked — the venue will be in touch if they "
-            "can still fit you in."
-            if _picked_gone == "filled" else
-            "This slot has changed since you were invited and no longer "
-            "matches your act. Nothing has been booked — the venue will "
-            "be in touch."
-        ))
+            picked_slot_heading(_picked_gone),
+            picked_slot_message(_picked_gone)))
     if not open_slots:
         any_open = _list_open_hold_slots(db, row["gig_id"])
         if not any_open:

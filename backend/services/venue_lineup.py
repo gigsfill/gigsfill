@@ -1715,10 +1715,32 @@ def offers_for_gig(db, gig_id):
             "from_lineup": bool(r["finalized_at"]),
             "state": state,
             "hours_left": hours_left,
+            # Why this offer cannot be accepted even though it is out:
+            # None, or `filled` / `retyped` / `gone` from `offered_slots`
+            # (2026-11-27). The hourly sweep withdraws these and tells
+            # both sides, so this is a window of minutes rather than a
+            # resting state -- but it is the window in which the venue is
+            # looking at the night, and the panel used to spend it saying
+            # "offer out, 24 hours left" with no slot named at all.
+            "picked_unavailable": _picked_unavailable(
+                db, gig_id, int(r["artist_id"]))
+            if (state == "out" and r["picked_slot_id"]) else None,
         })
     # Outstanding first; `ORDER BY` already has the rest newest-first.
     out.sort(key=lambda o: 0 if o["state"] == "out" else 1)
     return out
+
+
+def _picked_unavailable(db, gig_id, artist_id):
+    """`offered_slots`' reason for one offer, or None. Never raises -- an
+    unreadable reason must not cost the venue the whole panel."""
+    try:
+        from backend.services.gig_hold import offered_slots
+        return offered_slots(db, int(gig_id), int(artist_id))[2]
+    except Exception as e:
+        logger.warning("offers panel: slot check failed gig=%s artist=%s: "
+                       "%s", gig_id, artist_id, e)
+        return None
 
 
 def _parse_utc(val):
@@ -3101,6 +3123,857 @@ def repoint_picks(db, gig_id, before):
         logger.error("repoint_picks failed gig=%s: %s", gig_id, e,
                      exc_info=True)
         return {"repointed": 0, "dropped": 0, "error": str(e)}
+
+
+# ── an offer that is OUT when the night changes ──────────────────────────
+#
+# 2026-11-27. `repoint_picks` above keeps a PICK aimed at its slot through
+# the rewrite `update_gig` does on every save. It deliberately skipped the
+# finalized rows -- the acts with an offer already out -- and two tests
+# said why: *"the hold machinery owns it"*. It does not. Nothing in
+# `gig_hold` looks at the picked slot again between `finalize` and the
+# act's answer, so the handoff was to nobody, and this is what that cost:
+#
+#   * `update_gig` DELETEs every open slot and re-INSERTs it, so the live
+#     offer's `picked_slot_id` pointed at a row that no longer existed.
+#   * `respond_to_hold_offer` validates the acceptance against that id, so
+#     the act could not accept ANY slot. The offer was dead and read as
+#     live on both sides -- the venue's panel still said "offer out, 24
+#     hours left", with no slot named.
+#   * Every artist surface told the act *"the slot you were offered has
+#     already been filled"*. Nothing was filled. The venue had moved the
+#     set time by half an hour.
+#   * The act holding the offer was told nothing at all. The acts who had
+#     merely raised a hand all got the change email; the one with the
+#     offer got silence, and `edit_snapshot` returns None on a night where
+#     the offered act is the only one, so on that night nothing ran.
+#
+# Three things close it, and they are deliberately three: the pick FOLLOWS
+# its slot (below), the act HEARS what moved on it, and an offer whose
+# slot is genuinely gone is WITHDRAWN through the door that already exists
+# rather than left pointing at nothing.
+#
+# Why the offer is not simply revoked on any edit: an offer is already a
+# yes/no question with a deadline, so the act's consent is taken against
+# the night as it stands when they answer -- provided they are TOLD. That
+# is the same bet `notify_availability_of_edit` makes, and it is why there
+# is no second reaffirm state here. Killing a live offer because the venue
+# fixed a typo in the end time would be the worse failure.
+#
+# Why the shape carries PAY as well as the hours: the offer email states a
+# figure, and a venue can cut a slot's pay while the offer is out. The
+# availability notice has no pay in its snapshot because an availability
+# is not about money. An offer is.
+
+
+def live_offers_by_slot_number(db, gig_id):
+    """The picked slot's shape, per act, for every offer out on this gig.
+
+    `{artist_id: {"number", "start", "end", "pay"}}`, or None when no
+    offer is out -- so the common save pays one indexed read and the
+    caller skips the rest, exactly as `picks_by_slot_number` does.
+
+    `picked_slot_id IS NOT NULL` is what makes this a hand-picked line-up
+    offer rather than a rotation hold ("you are next, choose a slot",
+    which must keep seeing every slot it matches) or a bundled series
+    offer (one token across many gigs, and no pick on any of them).
+    `finalized_at` is asserted too, belt and braces, because it is the
+    other half of what `finalize` writes.
+    """
+    try:
+        rows = db.execute(
+            text("""SELECT w.artist_id, s.slot_number, s.start_time,
+                           s.end_time, s.pay
+                      FROM gig_waitlist w
+                      JOIN gig_slots s ON s.id = w.picked_slot_id
+                     WHERE w.gig_id = :gid
+                       AND w.source = 'hold'
+                       AND w.offer_sent = 1
+                       AND COALESCE(w.offer_declined, 0) = 0
+                       AND w.picked_slot_id IS NOT NULL
+                       AND w.finalized_at IS NOT NULL"""),
+            {"gid": gig_id}).mappings().all()
+    except Exception as e:
+        logger.warning("live_offers_by_slot_number failed gig=%s: %s",
+                       gig_id, e)
+        return None
+    out = {int(r["artist_id"]): {"number": int(r["slot_number"]),
+                                 "start": str(r["start_time"] or ""),
+                                 "end": str(r["end_time"] or ""),
+                                 "pay": r["pay"]}
+           for r in rows if r["slot_number"] is not None}
+    return out or None
+
+
+def repoint_live_offers(db, gig_id, before):
+    """Re-aim each live offer at the slot now holding its number.
+
+    Called after the slots have been rewritten AND renumbered, beside
+    `repoint_picks`. Never raises, for the same reason: it runs inside the
+    venue's Save, where failing would report a successful edit as a
+    failure.
+
+    Where the number is gone it leaves the id alone rather than clearing
+    it, which is the one real difference from `repoint_picks`. On a
+    `source='hold'` row `picked_slot_id IS NULL` MEANS something -- it is
+    the rotation hold, the kind that may choose any slot it matches -- so
+    nulling it here would silently convert a hand-picked offer into an
+    open one and hand the act every slot on the night. The stranded offer
+    is reported instead, and `notify_offers_of_edit` ends it through
+    `revoke_offer`, after the commit, with the act and the venue told.
+    """
+    if not before:
+        return {"repointed": 0, "stranded": []}
+    try:
+        now = {int(r["slot_number"]): int(r["id"]) for r in db.execute(
+            text("SELECT id, slot_number FROM gig_slots WHERE gig_id = :gid"),
+            {"gid": gig_id}).mappings().all()}
+        repointed, stranded = 0, []
+        for artist_id, shape in before.items():
+            sid = now.get(int(shape["number"]))
+            if sid:
+                db.execute(
+                    text("""UPDATE gig_waitlist SET picked_slot_id = :sid
+                             WHERE gig_id = :gid AND artist_id = :aid
+                               AND source = 'hold'
+                               AND finalized_at IS NOT NULL"""),
+                    {"sid": sid, "gid": gig_id, "aid": int(artist_id)})
+                repointed += 1
+            else:
+                stranded.append(int(artist_id))
+        if repointed or stranded:
+            logger.info("[LINEUP] gig=%s slots rewritten with offers out: "
+                        "%d re-aimed, %d stranded", gig_id, repointed,
+                        len(stranded))
+        return {"repointed": repointed, "stranded": stranded}
+    except Exception as e:
+        logger.error("repoint_live_offers failed gig=%s: %s", gig_id, e,
+                     exc_info=True)
+        return {"repointed": 0, "stranded": [], "error": str(e)}
+
+
+def _slot_pay_figure(v):
+    """A slot's `pay` column as a figure, or None when it is not one.
+
+    Named away from `_money` above, which takes already-resolved pay TEXT
+    and only puts the dollar sign on. This one reads the raw column and
+    may answer None, so defining it as `_money` SHADOWED that one for
+    every caller in the module -- the availability nudge's slot rows went
+    through `html.escape(None)` and the whole notice died. Caught by the
+    probe for this change rather than by a test, which is the argument for
+    running one.
+
+    `pay` has three states and `float(x or 0)` collapses two of them
+    (CLAUDE.md): NULL is "to be confirmed", 0 is a charity night, and a
+    number is a number. A change between any two of those is worth a
+    sentence, so None is returned rather than $0.
+    """
+    if v is None or str(v).strip() == "":
+        return None
+    try:
+        f = float(v)
+    except Exception:
+        return None
+    return f"${f:,.0f}" if f == int(f) else f"${f:,.2f}"
+
+
+def _offer_slot_change(before_shape, now_row):
+    """One sentence naming what moved on THIS act's slot, or None.
+
+    Per act and per slot, not per night: `_what_changed` describes the
+    envelope for an availability, which is the right grain for somebody
+    who said "I could play that evening". An act holding an offer was
+    offered one set, at one time, for one fee, and that is what it has to
+    be told about. A venue that re-times slot 1 has changed nothing for
+    the act holding slot 2, and mailing it anyway teaches both of them to
+    ignore the next one.
+
+    None is the idempotency rule, the same as `_what_changed`'s: a venue
+    double-clicking Save compares the new shape with itself and nothing
+    is sent.
+    """
+    from backend.services.gig_hold import _fmt_time
+    bits = []
+    b_start, b_end = before_shape.get("start") or "", before_shape.get("end") or ""
+    n_start = str((now_row or {}).get("start_time") or "")
+    n_end = str((now_row or {}).get("end_time") or "")
+    if (b_start, b_end) != (n_start, n_end):
+        def _span(a, b):
+            fa, fb = _fmt_time(a), _fmt_time(b)
+            return f"{fa} – {fb}" if fa and fb else (fa or fb or "")
+        was, now = _span(b_start, b_end), _span(n_start, n_end)
+        if was and now:
+            bits.append(f"the set time moved from {was} to {now}")
+        elif now:
+            bits.append(f"the set time is now {now}")
+    b_pay = _slot_pay_figure(before_shape.get("pay"))
+    n_pay = _slot_pay_figure((now_row or {}).get("pay"))
+    if b_pay != n_pay:
+        if b_pay and n_pay:
+            bits.append(f"the pay changed from {b_pay} to {n_pay}")
+        elif n_pay:
+            bits.append(f"the pay is now {n_pay}")
+        else:
+            bits.append("the pay is now to be confirmed")
+    return " and ".join(bits) or None
+
+
+def notify_offers_of_edit(db, gig_id, before):
+    """The venue changed a night with offers out. Tell every act holding
+    one what moved on its slot, and end any offer whose slot cannot be
+    taken.
+
+    Called after the edit has COMMITTED, with the snapshot
+    `live_offers_by_slot_number` took before it -- the same before/after
+    pairing `notify_availability_of_edit` uses, and wired at the same two
+    call sites.
+
+    Swallows everything. The venue's save has already succeeded by the
+    time this runs, and failing the request now would tell the venue its
+    edit did not happen.
+    """
+    try:
+        return _notify_offers_of_edit(db, gig_id, before)
+    except Exception as e:
+        logger.error("notify_offers_of_edit failed gig=%s: %s", gig_id, e,
+                     exc_info=True)
+        return {"told": 0, "withdrawn": 0, "error": str(e)}
+
+
+def _notify_offers_of_edit(db, gig_id, before):
+    if not before:
+        return {"told": 0, "withdrawn": 0, "reason": "no offer was out"}
+    gig = db.execute(
+        text("""SELECT g.id, g.venue_id, g.date, g.status,
+                       COALESCE(g.is_draft, 0) AS is_draft, v.venue_name
+                  FROM gigs g JOIN venues v ON v.id = g.venue_id
+                 WHERE g.id = :gid"""),
+        {"gid": gig_id}).mappings().first()
+    if not gig:
+        return {"told": 0, "withdrawn": 0, "reason": "the gig is gone"}
+    # A cancelled night is the cancellation email's business and it ends
+    # every offer on it anyway. A past one is nobody's problem. A DRAFT is
+    # not refused here, unlike the availability notice: that one sends the
+    # act to a page it cannot open, while an offer that is out is live
+    # whatever the gig's draft flag says, and the act must not be left
+    # holding it.
+    if (gig["status"] or "") == "cancelled":
+        return {"told": 0, "withdrawn": 0, "reason": "the gig is cancelled"}
+    if str(gig["date"] or "")[:10] < venue_today(db, gig["venue_id"]).isoformat():
+        return {"told": 0, "withdrawn": 0, "reason": "the date has passed"}
+
+    from backend.services.gig_hold import offered_slots
+
+    told, withdrawn = [], []
+    for artist_id, shape in before.items():
+        try:
+            row = db.execute(
+                text("""SELECT w.offer_token, w.offer_expires_at,
+                               w.picked_slot_id, a.name AS artist_name
+                          FROM gig_waitlist w
+                          JOIN artists a ON a.id = w.artist_id
+                         WHERE w.gig_id = :gid AND w.artist_id = :aid
+                           AND w.source = 'hold' AND w.offer_sent = 1
+                           AND COALESCE(w.offer_declined, 0) = 0
+                           AND a.deleted_at IS NULL
+                         ORDER BY w.id DESC LIMIT 1"""),
+                {"gid": gig_id, "aid": int(artist_id)}).mappings().first()
+            if not row:
+                # Answered, revoked or the act is gone, between the save
+                # and here. Nothing to tell.
+                continue
+            exp = _parse_utc(row["offer_expires_at"])
+            if exp and _dt.utcnow() > exp:
+                # Lapsed. The expiry sweep owns it and will decline and
+                # advance it; a change email now would invite an answer
+                # the server refuses.
+                continue
+            if not row["picked_slot_id"]:
+                # A `source='hold'` row with no pick is the ROTATION hold,
+                # which may take any slot it matches and has no pick to go
+                # stale. It cannot be in `before` -- the snapshot requires
+                # a pick -- so reaching this means the column was cleared
+                # under us. Named rather than left to crash on `int(None)`
+                # three lines down and be swallowed by the handler: a
+                # silent skip is the whole failure this function exists to
+                # end.
+                logger.warning("[LINEUP] offer edit notice: gig=%s "
+                               "artist=%s lost its pick between the save "
+                               "and the notice", gig_id, artist_id)
+                continue
+            _slots, _picked, why = offered_slots(db, gig_id, int(artist_id))
+            if why:
+                if withdraw_stale_offer(db, gig_id, int(artist_id), why
+                                        ).get("withdrawn"):
+                    withdrawn.append(int(artist_id))
+                continue
+            now_row = db.execute(
+                text("""SELECT slot_number, start_time, end_time, pay
+                          FROM gig_slots WHERE id = :sid"""),
+                {"sid": int(row["picked_slot_id"])}).mappings().first()
+            what = _offer_slot_change(shape, now_row)
+            if not what:
+                continue
+            _tell_act_the_offer_moved(db, dict(gig), int(artist_id),
+                                      row["artist_name"], what,
+                                      row["offer_token"], now_row)
+            _tell_venue_the_offer_moved(db, dict(gig), int(artist_id),
+                                        row["artist_name"], what)
+            told.append(int(artist_id))
+        except Exception as e:
+            # Per-act isolation, the same rule `finalize` follows: one bad
+            # row must not cost every other act on the night its notice.
+            logger.exception("offer edit notice failed gig=%s artist=%s: %s",
+                             gig_id, artist_id, e)
+    if told or withdrawn:
+        logger.info("[LINEUP] gig=%s changed with offers out -- told %d, "
+                    "withdrew %d", gig_id, len(told), len(withdrawn))
+    return {"told": len(told), "withdrawn": len(withdrawn),
+            "artist_ids": told, "withdrawn_artist_ids": withdrawn}
+
+
+def withdraw_stale_offer(db, gig_id, artist_id, reason):
+    """End an offer whose slot cannot be taken, and tell both sides.
+
+    The one door for it, called from the edit path and from the hourly
+    sweep, because the two found the same state by different routes and a
+    second copy of this would drift from the first.
+
+    Through `revoke_offer` rather than its own UPDATE: that function
+    clears every offer flag INCLUDING the token (so the act's Accept link
+    stops working), decides whether the gig's `hold_status` may be
+    released, refuses the races that must not be touched -- an accepted
+    offer is a booking, a declined one has nothing to take back, an
+    expired one is the sweep's -- and keeps the pick so the venue's board
+    still shows its choice.
+
+    The pick is then dropped only when the slot is GONE, and only after
+    the revoke has made the row an availability again: `picked_slot_id IS
+    NULL` is ambiguous on a `source='hold'` row and is not here, and a
+    pick aimed at a deleted row would show the venue a choice it cannot
+    send (`_why_not_sendable` would refuse it by name forever). The act
+    goes back on the available list, which is the state the venue can act
+    on -- `repoint_picks`' reasoning for the same case.
+    """
+    try:
+        res = revoke_offer(db, venue_id=int(db.execute(
+            text("SELECT venue_id FROM gigs WHERE id = :gid"),
+            {"gid": gig_id}).scalar() or 0),
+            gig_id=int(gig_id), artist_id=int(artist_id))
+        db.commit()
+    except LineupError as e:
+        # The ordinary races, all of them already handled elsewhere.
+        logger.info("[LINEUP] stale offer gig=%s artist=%s not withdrawn "
+                    "(%s): %s", gig_id, artist_id, reason, e)
+        return {"withdrawn": 0, "reason": str(e)}
+    except Exception as e:
+        logger.exception("withdraw_stale_offer failed gig=%s artist=%s: %s",
+                         gig_id, artist_id, e)
+        db.rollback()
+        return {"withdrawn": 0, "error": str(e)}
+
+    if reason == "gone":
+        try:
+            db.execute(
+                text("""UPDATE gig_waitlist
+                           SET picked_at = NULL, picked_slot_id = NULL
+                         WHERE gig_id = :gid AND artist_id = :aid
+                           AND source = 'availability'
+                           AND finalized_at IS NULL"""),
+                {"gid": gig_id, "aid": int(artist_id)})
+            db.commit()
+        except Exception as e:
+            logger.warning("could not drop the gone pick gig=%s artist=%s: "
+                           "%s", gig_id, artist_id, e)
+    logger.info("[LINEUP] withdrew stale offer gig=%s artist=%s reason=%s",
+                gig_id, artist_id, reason)
+    _tell_act_the_offer_is_off(db, gig_id, int(artist_id), reason)
+    _tell_venue_the_offer_is_off(db, gig_id, int(artist_id), reason,
+                                 res.get("artist_name"))
+    return {"withdrawn": 1, "reason": reason,
+            "artist_name": res.get("artist_name")}
+
+
+def live_offers_by_slot_numbers(db, gig_ids):
+    """`live_offers_by_slot_number` across a series. `{gig_id: shape}`."""
+    out = {}
+    for gid in (gig_ids or []):
+        shape = live_offers_by_slot_number(db, int(gid))
+        if shape:
+            out[int(gid)] = shape
+    return out
+
+
+def repoint_live_offers_all(db, befores):
+    """`repoint_live_offers` across a series. Never raises."""
+    rep, stranded = 0, []
+    for gid, before in (befores or {}).items():
+        r = repoint_live_offers(db, int(gid), before)
+        rep += int(r.get("repointed") or 0)
+        stranded += [(int(gid), a) for a in (r.get("stranded") or [])]
+    return {"repointed": rep, "stranded": stranded}
+
+
+def notify_offers_of_edits(db, befores):
+    """`notify_offers_of_edit` across a series. Never raises."""
+    told, withdrawn = 0, 0
+    for gid, before in (befores or {}).items():
+        r = notify_offers_of_edit(db, int(gid), before)
+        told += int(r.get("told") or 0)
+        withdrawn += int(r.get("withdrawn") or 0)
+    return {"told": told, "withdrawn": withdrawn}
+
+
+def picks_by_slot_numbers(db, gig_ids):
+    """`picks_by_slot_number` across a series.
+
+    The two recurring editors never had this, so a venue editing a SERIES
+    dangled every pick on it exactly as `update_gig` used to for one night
+    (2026-11-27, found wiring the offer half beside it). One of them
+    rewrites slots per gig in a loop, so the snapshot is taken for the
+    whole set before any of it is written.
+    """
+    out = {}
+    for gid in (gig_ids or []):
+        before = picks_by_slot_number(db, int(gid))
+        if before:
+            out[int(gid)] = before
+    return out
+
+
+def repoint_picks_all(db, befores):
+    """`repoint_picks` across a series. Never raises."""
+    rep, dropped = 0, 0
+    for gid, before in (befores or {}).items():
+        r = repoint_picks(db, int(gid), before)
+        rep += int(r.get("repointed") or 0)
+        dropped += int(r.get("dropped") or 0)
+    return {"repointed": rep, "dropped": dropped}
+
+
+def _offer_slot_rows(db, gig, artist_id, slot_row):
+    """The `{{slots_table_rows}}` block for ONE slot -- the one on offer.
+
+    Through `_nudge_slot_rows`, the same builder the availability nudge and
+    `hold_offer_artist` use, so the three per-slot emails on this platform
+    render the same table and the editor tests' `_detail_sequences` keeps
+    understanding the variable as a slot block.
+    """
+    from backend.services import gig_pay as _gp
+    gig_row = db.execute(
+        text("""SELECT id, pay, artist_type, band_formats,
+                       pay_solo, pay_duo, pay_trio, pay_full_band,
+                       start_time, end_time
+                  FROM gigs WHERE id = :gid"""),
+        {"gid": gig["id"]}).mappings().first() or {}
+    artist_row = db.execute(
+        text("""SELECT id, artist_type, band_formats, styles
+                  FROM artists WHERE id = :aid"""),
+        {"aid": artist_id}).mappings().first() or {}
+    ov_cents = _gp.override_cents(db, gig["venue_id"], artist_id)
+    return _nudge_slot_rows(db, gig_row, artist_row, [slot_row], ov_cents)
+
+
+def _tell_act_the_offer_moved(db, gig, artist_id, artist_name, what, token,
+                              slot_row):
+    """The night moved and the act is still holding the offer for it.
+
+    The offer stays live and its own Accept / Decline links ride along, so
+    this IS the re-confirmation -- there is no second question to answer
+    and no reaffirm state, because an offer already has a yes, a no and a
+    deadline. What it did not have was the truth about the night.
+    """
+    from backend.services.gig_hold import (_dispatch_template,
+                                           offer_deadline_vars)
+    try:
+        from backend.services.email_dispatch import format_email_date
+        date_display = format_email_date(gig["date"])
+    except Exception:
+        date_display = str(gig["date"])
+
+    variables = {
+        "artist_name": artist_name or "there",
+        "venue_name": gig.get("venue_name") or "the venue",
+        "date": date_display,
+        "what_changed": what,
+        "slots_table_rows": _offer_slot_rows(db, gig, artist_id, slot_row),
+        "accept_url": f"https://gigsfill.com/hold/respond/{token}",
+        "decline_url": f"https://gigsfill.com/hold/decline/{token}",
+        "artist_id": int(artist_id),
+        "gig_id": int(gig["id"]),
+    }
+    # The deadline is the ROW's, in the one function that reads it. The
+    # offer is mid-window by definition here, so what the act needs is
+    # what is LEFT of it, not the window it was sent with.
+    try:
+        _dl = offer_deadline_vars(db, token, gig_id=int(gig["id"]),
+                                  venue_id=int(gig["venue_id"]))
+        variables["time_left_label"] = _dl["time_left_label"]
+        variables["offer_expires_human"] = _dl["offer_expires_human"]
+    except Exception as e:
+        logger.warning("offer-moved deadline failed gig=%s artist=%s: %s",
+                       gig["id"], artist_id, e)
+        variables["time_left_label"] = "a little while"
+        variables["offer_expires_human"] = "soon"
+    # The four axes on every gig email (CLAUDE.md), per artist: this act
+    # holds one specific slot, so what is described is that booking.
+    try:
+        from backend.services import gig_pay as _gp
+        variables.update(_gp.email_lineup_vars(db, int(gig["id"]),
+                                               artist_id=int(artist_id)))
+    except Exception as e:
+        logger.warning("offer-moved lineup vars failed gig=%s: %s",
+                       gig["id"], e)
+
+    for to in _nudge_recipients(db, artist_id):
+        _dispatch_template(db, to_email=to,
+                           template_key="venue_offer_night_changed",
+                           vars=variables)
+    try:
+        from backend.services.notification_service import create_notification
+        from backend.utils import get_all_entity_users
+        venue = gig.get("venue_name") or "A venue"
+        title = f"{venue} changed {date_display} \u2014 your offer still stands"
+        body = (f"You have an offer out for {date_display} and {what}. Your "
+                f"offer is still open for {variables['time_left_label']}, so "
+                f"accept or decline with the new details in front of you.")
+        for u in (get_all_entity_users(db, "artist", artist_id) or []):
+            create_notification(db, u["user_id"], "hold_offer",
+                                title, body, gig_id=int(gig["id"]),
+                                venue_id=int(gig["venue_id"]),
+                                artist_id=int(artist_id))
+        db.commit()
+    except Exception as e:
+        logger.warning("offer-moved notification failed artist=%s gig=%s: %s",
+                       artist_id, gig["id"], e)
+
+
+def _tell_venue_the_offer_moved(db, gig, artist_id, artist_name, what):
+    """In-app only, and deliberately: the venue is the one who just
+    pressed Save, so an email to the person who caused it is noise. What
+    it does need is to know the act was re-asked -- an offer it believed
+    settled is now a question again, and that changes whether it waits.
+    """
+    try:
+        from backend.services.email_dispatch import format_email_date
+        date_display = format_email_date(gig["date"])
+    except Exception:
+        date_display = str(gig["date"])
+    try:
+        # `notify_venue_team`, not a loop of its own: every user on a venue
+        # sees everything, and a local copy of that rule is correct exactly
+        # until the real one is tightened (CLAUDE.md).
+        from backend.services.notification_service import notify_venue_team
+        title = f"{artist_name or 'An act'} was told {date_display} changed"
+        body = (f"You changed {date_display} while an offer to "
+                f"{artist_name or 'that act'} was out \u2014 {what}. They "
+                f"have been emailed the new details and their offer is "
+                f"still open, so they can still accept or decline.")
+        notify_venue_team(db, int(gig["venue_id"]), "hold_offer", title, body,
+                          gig_id=int(gig["id"]), artist_id=int(artist_id))
+        db.commit()
+    except Exception as e:
+        logger.warning("offer-moved venue notification failed gig=%s: %s",
+                       gig["id"], e)
+
+
+#: What each reason reads as in a sentence about one slot. The act-facing
+#: sentences are `gig_hold._PICKED_SLOT_MESSAGES`; these are the venue's
+#: half, and the clause the act's own email uses to explain the withdrawal.
+_STALE_CLAUSE = {
+    "filled": "the slot it was for has been booked by somebody else",
+    "retyped": "the slot it was for no longer matches that act",
+    "gone": "the slot it was for is no longer part of that night",
+}
+
+
+def _tell_act_the_offer_is_off(db, gig_id, artist_id, reason):
+    """The offer has ended because its slot cannot be taken.
+
+    Not `notify_offer_revoked`, although it goes through `revoke_offer`:
+    that email says the VENUE took the offer back and may well send it
+    again with a different window, which is true of the button and false
+    here. The act is owed the actual reason, and it is not the same news.
+    """
+    from backend.services.gig_hold import _dispatch_template
+    act = db.execute(
+        text("""SELECT a.name, g.date, g.venue_id, v.venue_name
+                  FROM artists a, gigs g JOIN venues v ON v.id = g.venue_id
+                 WHERE a.id = :aid AND g.id = :gid"""),
+        {"aid": artist_id, "gid": gig_id}).mappings().first()
+    if not act:
+        return
+    try:
+        from backend.services.email_dispatch import format_email_date
+        date_display = format_email_date(act["date"])
+    except Exception:
+        date_display = str(act["date"])
+    variables = {
+        "artist_name": act["name"] or "there",
+        "venue_name": act["venue_name"] or "the venue",
+        "date": date_display,
+        "why_ended": _STALE_CLAUSE.get(reason or "", _STALE_CLAUSE["filled"]),
+        "artist_id": int(artist_id),
+        "gig_id": int(gig_id),
+    }
+    # No `artist_id`: the night is no longer this act's, so what is
+    # described is what the NIGHT accepts -- `notify_offer_revoked`'s
+    # reading, for the same reason.
+    try:
+        from backend.services import gig_pay as _gp
+        variables.update(_gp.email_lineup_vars(db, int(gig_id)))
+    except Exception as e:
+        logger.warning("offer-off lineup vars failed gig=%s: %s", gig_id, e)
+    for to in _nudge_recipients(db, artist_id):
+        _dispatch_template(db, to_email=to,
+                           template_key="venue_offer_slot_gone",
+                           vars=variables)
+    try:
+        from backend.services.notification_service import create_notification
+        from backend.utils import get_all_entity_users
+        venue = act["venue_name"] or "A venue"
+        title = f"The offer for {date_display} has ended"
+        body = (f"{venue}'s offer for {date_display} is no longer open \u2014 "
+                f"{variables['why_ended']}. Nothing was booked, and you are "
+                f"still on their list as available for that date.")
+        for u in (get_all_entity_users(db, "artist", artist_id) or []):
+            create_notification(db, u["user_id"], "offer_revoked",
+                                title, body, gig_id=int(gig_id),
+                                venue_id=int(act["venue_id"]),
+                                artist_id=int(artist_id))
+        db.commit()
+    except Exception as e:
+        logger.warning("offer-off notification failed artist=%s gig=%s: %s",
+                       artist_id, gig_id, e)
+
+
+def _tell_venue_the_offer_is_off(db, gig_id, artist_id, reason, artist_name):
+    """An offer the venue was waiting on has ended, and not because the
+    act answered. Email AND in-app, unlike the moved-night notice.
+
+    The venue is not necessarily the cause here: the hourly sweep finds
+    this state when another door books the slot, days after the venue
+    last looked at the night. An in-app badge alone would let a night the
+    venue believes is settled run out with nobody on it.
+    """
+    from backend.services.gig_hold import _dispatch_template
+    row = db.execute(
+        text("""SELECT g.date, g.venue_id, v.venue_name,
+                       a.name AS artist_name
+                  FROM gigs g JOIN venues v ON v.id = g.venue_id
+                  LEFT JOIN artists a ON a.id = :aid
+                 WHERE g.id = :gid"""),
+        {"gid": gig_id, "aid": artist_id}).mappings().first()
+    if not row:
+        return
+    name = artist_name or row["artist_name"] or "That act"
+    try:
+        from backend.services.email_dispatch import format_email_date
+        date_display = format_email_date(row["date"])
+    except Exception:
+        date_display = str(row["date"])
+    variables = {
+        "venue_name": row["venue_name"] or "your venue",
+        "artist_name": name,
+        "date": date_display,
+        "why_ended": _STALE_CLAUSE.get(reason or "", _STALE_CLAUSE["filled"]),
+        "venue_id": int(row["venue_id"]),
+        "gig_id": int(gig_id),
+    }
+    try:
+        from backend.services import gig_pay as _gp
+        variables.update(_gp.email_lineup_vars(db, int(gig_id)))
+    except Exception as e:
+        logger.warning("offer-off venue vars failed gig=%s: %s", gig_id, e)
+    from backend.services.gig_hold import _venue_emails
+    for to in _venue_emails(db, int(row["venue_id"])):
+        _dispatch_template(db, to_email=to,
+                           template_key="hold_offer_slot_gone_venue",
+                           vars=variables)
+    try:
+        from backend.services.notification_service import notify_venue_team
+        title = f"{name}'s offer for {date_display} has ended"
+        body = (f"The offer to {name} for {date_display} is no longer open "
+                f"\u2014 {variables['why_ended']}. They have been told, and "
+                f"nothing was booked. They are still on your list for that "
+                f"date, so you can pick a slot and send again.")
+        notify_venue_team(db, int(row["venue_id"]), "hold_offer", title, body,
+                          gig_id=int(gig_id), artist_id=int(artist_id))
+        db.commit()
+    except Exception as e:
+        logger.warning("offer-off venue notification failed gig=%s: %s",
+                       gig_id, e)
+
+
+# ── the venue took the whole date away ──────────────────────────────────
+#
+# 2026-11-27, the owner: *"yes if venue deletes date, artist needs to be
+# notified"*.
+#
+# `cleanup_hold_records` has invalidated in-flight offers since the Jun
+# 2026 audit, and its own docstring says why: *"In-flight email links
+# stayed valid (an artist could click their old email Accept link and try
+# to book a slot that no longer exists)"*. So the code already knew an
+# offer was in flight and knew it was killing it. **It just never said so
+# to the one person holding it.** Probed before fixing, on a night with a
+# live offer:
+#
+#     EMAILS SENT TO ANYONE: []
+#     WAITLIST ROWS LEFT:    0
+#     ACCEPT LINK NOW SAYS:  "This offer link isn't valid. It may have
+#                             been replaced by a newer offer."
+#
+# Nothing replaced it. The venue removed the date, and the act is left
+# holding a dead link and a sentence that blames a newer offer that does
+# not exist.
+#
+# Two doors reach this, and between them they are every way a venue can
+# take a date away:
+#
+#   * `gig_cleanup.delete_gig_completely` — eight call sites, among them
+#     the series shrink, Delete Recurring and the venue UI's Cancel Gig.
+#     It never called `cleanup_hold_records` at all, which is why that
+#     function's `delete_rows=True` mode has no callers and its docstring
+#     names a "full-gig delete path" that was never wired to it.
+#   * `gig_cleanup.cleanup_hold_records` — the two cancel paths, which
+#     keep the gig row and wind the offers down.
+#
+# Hooked at the top of both rather than at the eight, for the reason
+# CLAUDE.md gives about the three cancellation endpoints: a fix applied
+# per-site is a fix that misses one.
+
+
+def notify_offers_date_removed(db, gig_id, cancelled=False):
+    """Tell every act holding a live offer that the date is gone.
+
+    Called BEFORE the rows are invalidated or deleted, because everything
+    the email says — the date, the venue, the act's own axes — is read off
+    rows the caller is about to remove.
+
+    Never raises. This runs inside a cancel or a delete that has already
+    been decided, and an email that cannot be composed must not leave the
+    venue with a half-deleted gig.
+
+    Returns `{"told": n, "artist_ids": [...]}`.
+    """
+    try:
+        return _notify_offers_date_removed(db, gig_id, cancelled)
+    except Exception as e:
+        logger.error("notify_offers_date_removed failed gig=%s: %s",
+                     gig_id, e, exc_info=True)
+        return {"told": 0, "error": str(e)}
+
+
+def _notify_offers_date_removed(db, gig_id, cancelled):
+    gig = db.execute(
+        text("""SELECT g.id, g.venue_id, g.date, v.venue_name
+                  FROM gigs g JOIN venues v ON v.id = g.venue_id
+                 WHERE g.id = :gid"""),
+        {"gid": gig_id}).mappings().first()
+    if not gig:
+        # Already gone. Nothing to read and nobody to describe it to.
+        return {"told": 0, "reason": "the gig is gone"}
+
+    rows = db.execute(
+        text("""SELECT w.artist_id, a.name AS artist_name
+                  FROM gig_waitlist w
+                  JOIN artists a ON a.id = w.artist_id
+                 WHERE w.gig_id = :gid
+                   AND w.source = 'hold'
+                   AND w.offer_sent = 1
+                   AND COALESCE(w.offer_declined, 0) = 0
+                   AND a.deleted_at IS NULL"""),
+        {"gid": gig_id}).mappings().all()
+    if not rows:
+        return {"told": 0, "reason": "no offer was out"}
+
+    # The four axes, read while the gig still exists.
+    axes = {}
+    try:
+        from backend.services import gig_pay as _gp
+        axes = _gp.email_lineup_vars(db, int(gig_id)) or {}
+    except Exception as e:
+        logger.warning("date-removed lineup vars failed gig=%s: %s", gig_id, e)
+    try:
+        from backend.services.email_dispatch import format_email_date
+        date_display = format_email_date(gig["date"])
+    except Exception:
+        date_display = str(gig["date"])
+
+    from backend.services.gig_hold import _dispatch_template
+    told = []
+    for r in rows:
+        aid = int(r["artist_id"])
+        try:
+            # An act BOOKED on this same night is already getting the
+            # cancellation email, which says the night is off. Two
+            # messages saying that is one too many -- this one is for the
+            # act whose only connection to the night is an offer nobody
+            # has answered.
+            booked = db.execute(
+                text(f"""SELECT 1 FROM gig_slots
+                          WHERE gig_id = :gid AND artist_id = :aid
+                            AND status IN {COMMITTED_SLOT_STATUSES}"""),
+                {"gid": gig_id, "aid": aid}).first()
+            if booked:
+                continue
+            variables = {
+                "artist_name": r["artist_name"] or "there",
+                "venue_name": gig["venue_name"] or "the venue",
+                "date": date_display,
+                "why_ended": ("has cancelled that date" if cancelled
+                              else "has taken that date off its calendar"),
+                "artist_id": aid,
+            }
+            variables.update(axes)
+            # NOTE: no `gig_id` and no per-gig link. The gig is being
+            # deleted, so a "See This Date" button would 404 -- and a dead
+            # link is the shape of the failure this email exists to end.
+            for to in _nudge_recipients(db, aid):
+                _dispatch_template(db, to_email=to,
+                                   template_key="venue_offer_date_removed",
+                                   vars=variables)
+            _notify_act_date_removed(db, gig, aid, date_display,
+                                     variables["why_ended"])
+            told.append(aid)
+        except Exception as e:
+            # Per-act, the rule every fan-out here follows.
+            logger.exception("date-removed notice failed gig=%s artist=%s: "
+                             "%s", gig_id, aid, e)
+    if told:
+        logger.info("[LINEUP] gig=%s %s -- told %d act(s) holding an offer",
+                    gig_id, "cancelled" if cancelled else "removed",
+                    len(told))
+    return {"told": len(told), "artist_ids": told}
+
+
+def _notify_act_date_removed(db, gig, artist_id, date_display, why):
+    """The in-app line beside the email.
+
+    `gig_id` is deliberately NOT attached: `delete_gig_completely` DELETEs
+    `notifications WHERE gig_id = :gid`, so a notification stamped with it
+    would be written and then deleted microseconds later by the same call
+    that triggered it. The venue is attached instead, which is what the
+    Activity Center needs to hyperlink the name.
+    """
+    try:
+        from backend.services.notification_service import create_notification
+        from backend.utils import get_all_entity_users
+        venue = gig["venue_name"] or "A venue"
+        title = f"{date_display} is no longer available at {venue}"
+        body = (f"{venue} {why}, so the offer you were sent for "
+                f"{date_display} is no longer open. Nothing was booked and "
+                f"there is nothing you need to do. Their other open dates "
+                f"are still on your calendar.")
+        for u in (get_all_entity_users(db, "artist", artist_id) or []):
+            create_notification(db, u["user_id"], "offer_revoked",
+                                title, body,
+                                venue_id=int(gig["venue_id"]),
+                                artist_id=int(artist_id))
+        db.commit()
+    except Exception as e:
+        logger.warning("date-removed notification failed artist=%s gig=%s: "
+                       "%s", artist_id, gig["id"], e)
 
 
 # ── the act answers the change ──────────────────────────────────────────

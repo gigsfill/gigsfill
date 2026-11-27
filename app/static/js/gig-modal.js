@@ -726,15 +726,22 @@ async function renderGigModal(data, callbacks = {}) {
         };
         const slots = hi.my_matching_slots || [];
         let slotsHtml = '';
-        /* The venue picked a slot for this act and it is no longer on the
-           gig -- filled, or deleted in an edit. Every row below is then
-           un-bookable, and without this the panel is a list of slots with
-           no explanation of why none of them has a button. */
-        const _pickedGoneNote = hi.picked_slot_unavailable
+        /* The venue picked a slot for this act and it cannot be taken --
+           filled by somebody else, re-typed, or gone with a night the
+           venue rewrote. Every row below is then un-bookable, and without
+           this the panel is a list of slots with no explanation of why
+           none of them has a button. The three sentences are
+           `gfOfferedSlot`'s, shared with the Pending Offers banner and
+           mirroring the server's own set: this div used to say "no longer
+           open" for all three, which is false for the one that matters
+           most -- a re-timed night, where the date is still the act's and
+           the slot was never taken (2026-11-27). */
+        const _goneWhy = hi.picked_slot_unavailable;
+        const _goneSentence = (window.gfOfferedSlot && _goneWhy)
+          ? window.gfOfferedSlot.message(_goneWhy) : '';
+        const _pickedGoneNote = _goneSentence
           ? '<div style="font-size:0.8rem;color:#fca5a5;margin-bottom:8px;">'
-            + 'The slot the venue picked for you is no longer open. Nothing '
-            + 'has been booked \u2014 the venue will be in touch if they can '
-            + 'still fit you in.</div>'
+            + _esc(_goneSentence) + '</div>'
           : '';
         if (slots.length === 0) {
           slotsHtml = _pickedGoneNote
@@ -2081,6 +2088,7 @@ function _offersBlock(data) {
         <div style="font-size:0.7rem;color:var(--text-muted,#64748b);">
           ${slot ? _esc(slot) + ' · ' : ''}<span style="color:${urgent ? '#f87171' : 'inherit'};font-weight:${urgent ? '700' : '400'};">${_esc(left)}</span>${o.reminder_sent ? ' · ' + _esc(T.offerReminderNote) : ''}
         </div>
+        ${o.picked_unavailable ? `<div style="font-size:0.7rem;color:#fca5a5;margin-top:2px;">${_esc(T.offerDeadNote(o.picked_unavailable))}</div>` : ''}
       </div>
       <button class="_gig-btn _gig-btn-sm _gig-btn-ghost"
         title="${_esc(T.revokeTitle)}"

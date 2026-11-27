@@ -1157,6 +1157,253 @@ TEMPLATES = {
 </table>'''
     },
 
+    # 2026-11-27: the night changed while this act was holding an offer
+    # for it. See `venue_lineup.notify_offers_of_edit` for why the offer is
+    # NOT withdrawn -- an offer is already a yes/no with a deadline, so the
+    # act's consent is taken against the night as it stands when they
+    # answer, provided they are told. The offer's own Accept and Decline
+    # links ride along, which is what makes this a notice and not a second
+    # question.
+    "venue_offer_night_changed": {
+        "subject": "{{venue_name}} changed {{date}} — your offer still stands",
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">{{date}} has changed since you were offered it</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}} &mdash; <strong>{{venue_name}}</strong> has an offer out to you for this date, and since it was sent, {{what_changed}}. Nothing has been booked and your offer is still open &mdash; here is the set as it now stands, so you can answer with the right details in front of you.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 20px 0;">
+<tbody>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 110px;">Venue</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 600;">{{venue_name}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Date</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 600;">{{date}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{artist_type}}</td>
+</tr>
+{{slots_table_rows}}
+</tbody>
+</table>
+<p style="margin: 0 0 18px 0; font-size: 14px; line-height: 1.6; color: #6b7280;">You have {{time_left_label}} left to answer &mdash; the offer closes {{offer_expires_human}}. Accepting books you for the set above, at the time and pay shown there.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 18px 0;">
+<tbody>
+<tr>
+<td style="padding-right: 10px;"><a href="{{accept_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Accept this date</a></td>
+<td><a href="{{decline_url}}" style="display:inline-block;background-color:#ffffff;border:1px solid #dc2626;color:#dc2626;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Decline</a></td>
+</tr>
+</tbody>
+</table>
+<p style="margin: 0; font-size: 13px; color: #9ca3af; line-height: 1.6;">If the new set time does not work for you, decline &mdash; {{venue_name}} would rather know now than have you turn down a night you could have played. You can also answer from <a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="color:#6b7280;">the date on your calendar</a>.</p></td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+
+    # 2026-11-27: the slot this act was offered cannot be taken any more,
+    # so the offer has ended. NOT `venue_offer_revoked`, although it goes
+    # through the same `revoke_offer` door: that email says the venue took
+    # the offer back and may re-send it, which is true of the button and
+    # false here. `{{why_ended}}` is the actual reason, from
+    # `venue_lineup._STALE_CLAUSE`.
+    "venue_offer_slot_gone": {
+        "subject": "The offer for {{date}} has ended",
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">The offer for {{date}} is no longer open</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}} &mdash; the offer <strong>{{venue_name}}</strong> sent you for this date has ended, because {{why_ended}}. Nothing was booked and there is nothing you need to do.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 20px 0;">
+<tbody>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 110px;">Venue</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 600;">{{venue_name}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Date</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 600;">{{date}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{artist_type}}</td>
+</tr>
+{{#band_formats}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{band_formats}}</td>
+</tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{repertoire}}</td>
+</tr>{{/repertoire}}
+</tbody>
+</table>
+<p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.6; color: #6b7280;">This is not a no. You are still on {{venue_name}}&rsquo;s list as available for {{date}}, so if the night opens up again you are the first place they look.</p>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">See This Date</a>
+<p style="margin: 20px 0 0 0; font-size: 13px; color: #9ca3af;">If you are no longer free that night, open the date and take your availability back &mdash; that keeps their board honest.</p></td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+
+    # 2026-11-27, the venue's half of the same event. Emailed as well as
+    # dropped in the Activity Center, unlike the moved-night notice: the
+    # hourly sweep finds this state when another door books the slot, days
+    # after the venue last looked at the night, so an in-app badge alone
+    # would let a night the venue believes is settled run out empty.
+    "hold_offer_slot_gone_venue": {
+        "subject": "{{artist_name}}’s offer for {{date}} has ended",
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">That offer is no longer open</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">The offer you had out to <strong>{{artist_name}}</strong> for {{date}} has ended, because {{why_ended}}. They did not decline it, and nothing was booked &mdash; they have been told, so the date is not being held for them any more.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 20px 0;">
+<tbody>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 110px;">Artist</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 600;">{{artist_name}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Date</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 600;">{{date}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{artist_type}}</td>
+</tr>
+{{#band_formats}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{band_formats}}</td>
+</tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{repertoire}}</td>
+</tr>{{/repertoire}}
+</tbody>
+</table>
+<p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.6; color: #6b7280;">{{artist_name}} is still on your list as available for {{date}}, so nothing about your line-up has been thrown away. Open the date, pick a slot for them, and send the offer again &mdash; or pick somebody else.</p>
+<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Open This Date</a></td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+
+    # 2026-11-27, the owner: *"yes if venue deletes date, artist needs to
+    # be notified"*. The date itself is gone, which is what makes this a
+    # third withdrawal message and not a variant of the other two: there
+    # is no date to stay on a list for, and there is **no per-gig link** in
+    # this body on purpose -- the gig row is deleted microseconds after
+    # this is composed, so a "See This Date" button would 404, and a dead
+    # link is the failure this email exists to end.
+    "venue_offer_date_removed": {
+        "subject": "{{date}} is no longer available at {{venue_name}}",
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">{{date}} is off</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}} &mdash; <strong>{{venue_name}}</strong> {{why_ended}}, so the offer you were sent for it is no longer open. <strong>Nothing was booked</strong> and there is nothing you need to do.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 20px 0;">
+<tbody>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 110px;">Venue</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 600;">{{venue_name}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Date</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 600;">{{date}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{artist_type}}</td>
+</tr>
+{{#band_formats}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{band_formats}}</td>
+</tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{repertoire}}</td>
+</tr>{{/repertoire}}
+</tbody>
+</table>
+<p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.6; color: #6b7280;">If you had been holding that night open, it is yours again. Venues move dates around while they build a month, and nothing about this reflects on you &mdash; {{venue_name}} may well be in touch about another night.</p>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Helvetica Neue\',Arial,sans-serif;">See Open Dates</a></td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+
     "artist_preferred_denied": {
         "subject": 'Preferred request update from {{venue_name}}',
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
@@ -4206,7 +4453,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 
 
     "venue_review_request": {
-        "subject": "How was {{artist_names}}? Leave a review &#11088;",
+        "subject": "How was {{artist_names}}? Leave a review ⭐",
         "body": '''
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
 <tr><td style="padding: 40px 20px;">
@@ -4233,7 +4480,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
     },
 
     "artist_review_request": {
-        "subject": "How was {{venue_name}}? Leave a review &#11088;",
+        "subject": "How was {{venue_name}}? Leave a review ⭐",
         "body": '''
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
 <tr><td style="padding: 40px 20px;">

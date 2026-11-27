@@ -1283,7 +1283,13 @@ def test_a_filled_slot_is_not_quietly_swapped_for_another(db, aztec, monkeypatch
 
     out = respond_to_hold_offer(db, toks[aztec["open"]]["offer_token"], "accept")
     assert out["ok"] is False, out
-    assert "already been filled" in out["message"].lower(), out
+    # Against the shared sentence, not a copy of it: the three reasons an
+    # offered slot cannot be taken live in `gig_hold._PICKED_SLOT_MESSAGES`
+    # (2026-11-27), and a test that pins its own paraphrase is the thing
+    # that goes stale when the wording is corrected.
+    from backend.services.gig_hold import picked_slot_message
+    assert out["message"] == picked_slot_message("filled"), out
+    assert "taken" in out["message"].lower(), out
     # The OTHER slot must still be open: re-homing them into the headline
     # set is the failure this message exists to prevent.
     row = db.execute(text("SELECT status FROM gig_slots WHERE id = :s"),
@@ -1628,7 +1634,10 @@ def test_a_filled_pick_says_so_instead_of_blaming_the_act_type(db, aztec,
     assert mine["picked_slot_unavailable"] == "filled", mine
 
     html = hold_respond_landing(token=row["offer_token"], db=db).body.decode()
-    assert "already been filled" in html.lower(), html[:400]
+    from backend.services.gig_hold import picked_slot_message
+    assert picked_slot_message("filled").replace(
+        "\u2014", "&mdash;") in html or picked_slot_message(
+            "filled") in html, html[:400]
     assert "next artist on their list" not in html.lower(), (
         "it offered the act a rotation that a hand-picked offer does not have")
     # And the slot the venue never offered is still untouched.

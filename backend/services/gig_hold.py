@@ -378,6 +378,18 @@ def respond_to_hold_offer(db, token: str, action: str, slot_id: Optional[int] = 
                            "putting its calendar together. Your offer is "
                            "still held; they'll be in touch when it goes "
                            "live."}
+    # BEFORE the declined branch, because `cleanup_hold_records` winds a
+    # cancelled night's offers down by setting `offer_declined = 1` -- so
+    # an act clicking its link after the venue cancelled was told *"You
+    # already responded to this offer"*, which it never did (2026-11-27).
+    # The email now reaches them first either way; this is what the link
+    # says when they press it anyway.
+    if (row["gig_status"] or "") == "cancelled":
+        return {"ok": False,
+                "message": "That date has been cancelled by the venue, so "
+                           "this offer is no longer open. Nothing was "
+                           "booked \u2014 their other open dates are still on "
+                           "your calendar."}
     if row["offer_declined"]:
         return {"ok": False, "message": "You already responded to this offer."}
     # Token expired?
@@ -450,10 +462,14 @@ def respond_to_hold_offer(db, token: str, action: str, slot_id: Optional[int] = 
                 # Filled, cancelled or deleted since Finalize checked it.
                 # NOT re-homed onto another set: the venue picked a
                 # specific slot and has to decide again.
-                return {"ok": False, "message":
-                        "The slot you were offered has already been filled. "
-                        "Nothing has been booked -- the venue will be in "
-                        "touch if they can still fit you in."}
+                #
+                # Which of those it is decides the sentence. A row that is
+                # not there at all is a night the venue rewrote, not a set
+                # somebody else took, and telling the act it was "filled"
+                # sent them away from a date still open to them.
+                return {"ok": False,
+                        "message": picked_slot_message(
+                            "filled" if _ps else "gone")}
             if slot_id and int(slot_id) != int(_picked):
                 logger.warning(
                     "[HOLD] artist %s tried slot %s on gig %s but was "
@@ -468,10 +484,8 @@ def respond_to_hold_offer(db, token: str, action: str, slot_id: Optional[int] = 
                 # Open, but the act no longer matches it -- the venue
                 # re-typed the slot after picking. Its own sentence,
                 # because the fix is the venue's and not the act's.
-                return {"ok": False, "message":
-                        "This slot has changed since you were invited and "
-                        "no longer matches your act. Nothing has been "
-                        "booked -- the venue will be in touch."}
+                return {"ok": False,
+                        "message": picked_slot_message("retyped")}
             chosen_picked = _match[0]
         else:
             chosen_picked = None
@@ -930,6 +944,88 @@ def _run_hold_post_book_pipeline(db, gig_id: int, artist_id: int,
 # ──────────────────────────────────────────────────────────────────────
 
 
+def _sweep_stale_picked_slots(db):
+    """End any live offer whose picked slot cannot be taken, and tell both
+    sides. Never raises: it runs first in the sweep and must not cost the
+    reminders and expiries that follow it.
+
+    2026-11-27. `venue_lineup.notify_offers_of_edit` catches the case the
+    VENUE causes by editing the night, because the editor holds a
+    before/after pair. This catches the rest, and the rest is most of
+    them: another act books the picked slot through the blast or a direct
+    booking, the venue re-types it, the slot is deleted by a door that
+    takes no snapshot. In every one of those the offer was already dead --
+    `respond_to_hold_offer` validates against `picked_slot_id` and refuses
+    -- and nothing said so. The act learned by opening the email link,
+    days later; the venue never learned at all, and its board went on
+    reporting "offer out, 18 hours left" on a night nobody could take.
+
+    Grepping every write site that could fill or re-type a slot is the
+    other way to do this, and it is the way that misses one. A sweep over
+    the live offers asks the question the acceptance handler asks, so a
+    new door cannot escape it.
+
+    The tradeoff, stated so it is a decision and not an accident: a venue
+    that re-types a slot by mistake and fixes it two minutes later may
+    find the offer already withdrawn, and has to send again with a fresh
+    window. That is accepted because the offer was ALREADY unacceptable
+    the moment the slot changed -- an act pressing Accept in that window
+    gets a refusal it cannot act on -- and because the dominant real case
+    is the permanent one, somebody else booking the slot. The venue's
+    email says it can send again, and `pick` lets it re-aim the same act
+    at another slot without un-picking first.
+
+    Drafts are included, deliberately, unlike the reminder and expiry arms
+    below -- those refuse to WORK a draft's rotation, which is about not
+    advancing a queue on a gig nobody can see. An offer that is out is out
+    whatever the gig's draft flag says, and leaving the act holding a link
+    the server refuses is not a kindness.
+    """
+    from sqlalchemy import text
+    try:
+        rows = db.execute(
+            text("""SELECT wl.gig_id, wl.artist_id
+                      FROM gig_waitlist wl
+                      JOIN gigs g ON g.id = wl.gig_id
+                     WHERE wl.source = 'hold'
+                       AND wl.offer_sent = 1
+                       AND COALESCE(wl.offer_declined, 0) = 0
+                       AND wl.picked_slot_id IS NOT NULL
+                       AND wl.finalized_at IS NOT NULL
+                       AND wl.offer_expires_at > CURRENT_TIMESTAMP
+                       AND COALESCE(g.status, '') NOT IN
+                           ('cancelled', 'deleted')""")
+        ).mappings().all()
+    except Exception as e:
+        logger.error("[HOLD] stale-pick sweep query failed: %s", e)
+        return {"withdrawn": 0, "error": str(e)}
+
+    withdrawn = 0
+    for r in rows:
+        try:
+            _s, _picked, why = offered_slots(db, int(r["gig_id"]),
+                                             int(r["artist_id"]))
+            if not why:
+                continue
+            from backend.services.venue_lineup import withdraw_stale_offer
+            if withdraw_stale_offer(db, int(r["gig_id"]),
+                                    int(r["artist_id"]), why
+                                    ).get("withdrawn"):
+                withdrawn += 1
+        except Exception as e:
+            # Per-row, the rule every loop that moves anything follows
+            # here: one bad row must not skip every offer after it.
+            logger.exception("[HOLD] stale-pick sweep failed gig=%s "
+                             "artist=%s: %s", r["gig_id"], r["artist_id"], e)
+            try:
+                db.rollback()
+            except Exception:
+                pass
+    if withdrawn:
+        logger.info("[HOLD] stale-pick sweep withdrew %d offer(s)", withdrawn)
+    return {"withdrawn": withdrawn, "checked": len(rows)}
+
+
 def process_hold_offers(db):
     """Two responsibilities per tick:
       1. Send the 12h reminder for any active offer that passed the
@@ -945,6 +1041,9 @@ def process_hold_offers(db):
     and `send_next_hold_offer` for per-gig rows.
     """
     from sqlalchemy import text
+    # 0. An offer whose picked slot can no longer be taken. FIRST, so a
+    #    dead offer is not reminded about on its way out.
+    _sweep_stale_picked_slots(db)
     # One rule, one place: the draft predicate comes from
     # `gig_visibility.published_sql`, not written out -- what
     # `tests/test_draft_gigs.py::test_the_rule_is_defined_once` enforces.
@@ -1297,10 +1396,25 @@ def offered_slots(db, gig_id: int, artist_id: int, token=None):
     Returns `(slots, picked_slot_id, unavailable)`. `picked_slot_id` is
     None on a rotation hold ("you are next, choose a slot"), which is the
     other kind of `source='hold'` row and is deliberately untouched.
-    `unavailable` is None, `"filled"` (the picked slot is no longer open)
-    or `"retyped"` (still open, but the act no longer matches it) -- and
-    with either, `slots` is empty, because the one slot on offer cannot be
-    taken and the others were never offered.
+    `unavailable` is None or one of three reasons, and with any of them
+    `slots` is empty, because the one slot on offer cannot be taken and
+    the others were never offered:
+
+      * `"filled"`  -- the slot row is still there and is no longer open.
+                       Somebody else is playing it.
+      * `"retyped"` -- still open, but the act no longer matches it.
+      * `"gone"`    -- there is no such slot row at all.
+
+    `"gone"` is split out from `"filled"` because the two carry opposite
+    news and the wrong one was being mailed (2026-11-27). `update_gig`
+    DELETEs every open slot and re-INSERTs it on every save, so a live
+    offer whose pick was not re-aimed points at a row that does not
+    exist -- and every surface here told the act *"the slot you were
+    offered has already been filled"*, of a slot nobody had taken, on a
+    night the venue had merely re-timed. Nothing was filled, and the
+    sentence sends the act away from a date that is still theirs.
+    `venue_lineup.repoint_live_offers` is what keeps a pick aimed; this
+    reason is what the remaining cases say honestly.
     """
     from sqlalchemy import text as _t
     picked = None
@@ -1334,7 +1448,53 @@ def offered_slots(db, gig_id: int, artist_id: int, token=None):
         return only, picked, None
     still_open = any(int(s["id"]) == picked
                      for s in _list_open_hold_slots(db, gig_id))
-    return [], picked, ("retyped" if still_open else "filled")
+    if still_open:
+        return [], picked, "retyped"
+    # Open or not, is the row even THERE? A missing row is not a taken
+    # slot, and saying so was the bug this split exists for.
+    exists = db.execute(
+        _t("SELECT 1 FROM gig_slots WHERE id = :sid AND gig_id = :g"),
+        {"sid": picked, "g": gig_id}).first()
+    return [], picked, ("filled" if exists else "gone")
+
+
+#: One sentence per reason an offered slot cannot be taken, in one place.
+#:
+#: Four surfaces say this -- the acceptance handler's refusal, the email
+#: link's landing page, the Pending Offers banner and the gig modal's
+#: panel -- and before 2026-11-27 three of them had their own wording and
+#: all of them said "filled" for every reason. `offered_slots` names the
+#: reason; this names what the act is told, so the two cannot drift.
+_PICKED_SLOT_MESSAGES = {
+    "filled": ("The slot the venue picked for you has already been taken. "
+               "Nothing has been booked \u2014 the venue will be in touch if "
+               "they can still fit you in."),
+    "retyped": ("This slot has changed since you were invited and no longer "
+                "matches your act. Nothing has been booked \u2014 the venue "
+                "will be in touch."),
+    "gone": ("The venue has changed this night, and the slot you were "
+             "offered is no longer part of it. Nothing has been booked "
+             "\u2014 the venue will be in touch if they can still fit you "
+             "in."),
+}
+
+#: The heading above that sentence, same keys.
+_PICKED_SLOT_HEADINGS = {
+    "filled": "That slot is taken",
+    "retyped": "That slot has changed",
+    "gone": "That slot is no longer on the night",
+}
+
+
+def picked_slot_message(reason):
+    """What to tell the act, for a reason `offered_slots` returned."""
+    return _PICKED_SLOT_MESSAGES.get(
+        reason or "", _PICKED_SLOT_MESSAGES["filled"])
+
+
+def picked_slot_heading(reason):
+    return _PICKED_SLOT_HEADINGS.get(
+        reason or "", _PICKED_SLOT_HEADINGS["filled"])
 
 
 def _offer_is_series(row) -> bool:
@@ -1485,6 +1645,105 @@ def _window_label(hours) -> str:
         return "1 week" if weeks == 1 else "%d weeks" % weeks
     d = int(round(days))
     return "1 day" if d == 1 else "%d days" % d
+
+
+def _naive_utc(v):
+    """A stored timestamp -> naive UTC datetime, or None.
+
+    A stored offer timestamp is naive UTC. Parsed here rather than with
+    `new Date(...)`'s equivalent anywhere: reading it as local tells a
+    Pacific act its offer has hours more than it does (CLAUDE.md).
+    """
+    from datetime import datetime as _dt0
+    if not v:
+        return None
+    try:
+        _r = str(v).replace("T", " ").split(".")[0].split("+")[0].strip()
+        return _dt0.strptime(_r, "%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return None
+
+
+def offer_deadline_vars(db, token, gig_id=None, venue_id=None):
+    """An offer's deadline, in the three spellings the emails use.
+
+      * `offer_window_label`  -- the whole window ("you have 2 weeks").
+      * `time_left_label`     -- what is left of it right now ("3 days
+                                 left"), for a reminder or a later notice.
+      * `offer_expires_human` -- the moment itself, in the VENUE's clock
+                                 (Jul 2026 audit E-H6: a raw UTC string
+                                 showed a Pacific act a Nashville venue's
+                                 deadline three hours out).
+
+    All three come off the ROW's own `offer_sent_at`/`offer_expires_at`,
+    never off `gigs.hold_offer_window_hours` -- that column is the
+    cancellation rotation's window, and `venue_lineup.finalize` takes the
+    offer window PER SEND without touching it. It stays as the fallback
+    for a row with no timestamps at all, which the schema permits.
+
+    Extracted 2026-11-27 so the offer email, its reminder and the
+    night-changed notice share one answer. CLAUDE.md counts the places
+    that spell an offer's deadline for a reason: the literal "24 hours"
+    outlived the fixed window in four of them, because a sentence is not
+    a code path and nothing fails when it lies.
+    """
+    from datetime import datetime as _dt0
+    from sqlalchemy import text
+    row = {}
+    try:
+        row = db.execute(
+            text("""SELECT offer_expires_at, offer_sent_at, gig_id
+                      FROM gig_waitlist WHERE offer_token = :t
+                     ORDER BY id DESC LIMIT 1"""),
+            {"t": token}).mappings().first() or {}
+    except Exception as e:
+        logger.warning("[HOLD] deadline lookup failed token=%s: %s",
+                       str(token)[:8], e)
+    exp_row = row.get("offer_expires_at")
+    exp_utc = _naive_utc(exp_row)
+    sent_utc = _naive_utc(row.get("offer_sent_at"))
+
+    if exp_row:
+        try:
+            from datetime import timezone as _tz
+            from zoneinfo import ZoneInfo
+            from backend.utils import get_venue_timezone_str
+            if exp_utc is None:
+                raise ValueError("unparseable offer_expires_at")
+            _vid = venue_id
+            if _vid is None:
+                _vid = db.execute(
+                    text("SELECT venue_id FROM gigs WHERE id = :gid"),
+                    {"gid": gig_id or row.get("gig_id")}).scalar()
+            _tz_name = get_venue_timezone_str(db, int(_vid))
+            expires_human = exp_utc.replace(tzinfo=_tz.utc).astimezone(
+                ZoneInfo(_tz_name)).strftime("%a, %b %d at %I:%M %p %Z")
+        except Exception:
+            expires_human = str(exp_row).replace(
+                "T", " ").split(".")[0] + " UTC"
+    else:
+        expires_human = "in 24 hours"
+
+    gig_win = None
+    try:
+        gig_win = db.execute(
+            text("""SELECT COALESCE(hold_offer_window_hours, 24) AS w
+                      FROM gigs WHERE id = :gid"""),
+            {"gid": gig_id or row.get("gig_id")}).scalar()
+    except Exception:
+        gig_win = None
+    if exp_utc and sent_utc and exp_utc > sent_utc:
+        window_label = _window_label(
+            (exp_utc - sent_utc).total_seconds() / 3600.0)
+    else:
+        window_label = _window_label(gig_win or 24)
+    left_label = _window_label(
+        (exp_utc - _dt0.utcnow()).total_seconds() / 3600.0
+    ) if exp_utc else window_label
+    return {"offer_window_label": window_label,
+            "time_left_label": left_label,
+            "offer_expires_human": expires_human,
+            "expires_at": exp_row}
 
 
 def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_reminder: bool):
@@ -1658,72 +1917,16 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
             f'<td style="padding: 6px 0; font-size: 14px; color: #059669; font-weight: 600;">{pay_str}</td></tr>'
         )
 
-    # Human-readable expiry timestamp — localize to venue's timezone
-    # (Jul 2026 full-site audit — E-H6). Was raw UTC ISO string, which
-    # meant a Pacific artist reading a Nashville venue's hold offer saw
-    # a time 3 hours off their local. Venue TZ matches the rest of the
-    # email content and matches what the venue would say verbally.
-    from datetime import datetime as _dt0
-    _tr = db.execute(
-        text("""SELECT offer_expires_at, offer_sent_at
-                FROM gig_waitlist WHERE offer_token = :t"""),
-        {"t": token}
-    ).mappings().first()
-    exp_row = (_tr or {}).get("offer_expires_at")
-
-    def _naive_utc(v):
-        """A stored timestamp -> naive UTC datetime, or None."""
-        if not v:
-            return None
-        try:
-            _r = str(v).replace("T", " ").split(".")[0].split("+")[0].strip()
-            return _dt0.strptime(_r, "%Y-%m-%d %H:%M:%S")
-        except Exception:
-            return None
-
-    _exp_utc = _naive_utc(exp_row)
-    _sent_utc = _naive_utc((_tr or {}).get("offer_sent_at"))
-    if exp_row:
-        try:
-            from datetime import datetime as _dt, timezone as _tz
-            from zoneinfo import ZoneInfo
-            from backend.utils import get_venue_timezone_str
-            _tz_name = get_venue_timezone_str(db, int(gig["venue_id"]))
-            # exp_row is naive UTC; attach UTC then convert to venue tz.
-            if _exp_utc is None:
-                raise ValueError("unparseable offer_expires_at")
-            _dt_local = _exp_utc.replace(tzinfo=_tz.utc).astimezone(ZoneInfo(_tz_name))
-            offer_expires_human = _dt_local.strftime("%a, %b %d at %I:%M %p %Z")
-        except Exception:
-            offer_expires_human = str(exp_row).replace("T", " ").split(".")[0] + " UTC"
-    else:
-        offer_expires_human = "in 24 hours"
-
-    # The two durations the copy needs. Both come off the row, never off
-    # `gigs.hold_offer_window_hours` -- see `_window_label` above for why.
-    # `offer_window_label` is the whole window (the offer email: "you have
-    # X to answer"); `time_left_label` is what is left of it right now
-    # (the reminder: "X left"). The gig's stored setting is the fallback
-    # for a row with no timestamps at all, which the schema permits.
-    _gig_win = None
-    try:
-        _gig_win = db.execute(
-            text("""SELECT COALESCE(hold_offer_window_hours, 24) AS w
-                    FROM gigs WHERE id = :gid"""),
-            {"gid": gig_id}
-        ).scalar()
-    except Exception:
-        _gig_win = None
-    if _exp_utc and _sent_utc and _exp_utc > _sent_utc:
-        offer_window_label = _window_label(
-            (_exp_utc - _sent_utc).total_seconds() / 3600.0)
-    else:
-        offer_window_label = _window_label(_gig_win or 24)
-    if _exp_utc:
-        time_left_label = _window_label(
-            (_exp_utc - _dt0.utcnow()).total_seconds() / 3600.0)
-    else:
-        time_left_label = offer_window_label
+    # The deadline, in the three spellings the copy needs. One function,
+    # because an offer's deadline is read off the ROW and CLAUDE.md's
+    # count of the places that spell it is the thing that keeps going
+    # wrong -- a second copy here is how "24 hours" survived in four
+    # places after the window became venue-chosen.
+    _dl = offer_deadline_vars(db, token, gig_id=gig_id,
+                              venue_id=int(gig["venue_id"]))
+    offer_expires_human = _dl["offer_expires_human"]
+    offer_window_label = _dl["offer_window_label"]
+    time_left_label = _dl["time_left_label"]
 
     # "...the offer moves to the next artist on the venue's list" is only
     # true when there IS a next artist. A lineup offer (`finalize`) flips

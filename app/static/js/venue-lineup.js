@@ -676,7 +676,20 @@
           + '<span style="' + (urgent ? 'color:#f87171;font-weight:700;' : '')
           + '">' + _esc(R().fmtRemaining(o.hours_left)) + '</span>'
           + (o.reminder_sent ? ' \u00b7 ' + _esc(T.offerReminderNote) : '')
-          + '</div></div>'
+          + '</div>'
+          /* An offer that is out and CANNOT be accepted: the slot it was
+             for was booked elsewhere, re-typed, or went with an edit. The
+             clock above says 18 hours left and means nothing, which is
+             the worst shape this panel can take -- an accurate number
+             stating the opposite of the truth. The hourly sweep ends
+             these and tells the act, so this is the window before it
+             runs, which is exactly when the venue is looking. */
+          + (o.picked_unavailable
+              ? '<div style="font-size:0.7rem;color:#fca5a5;'
+                + 'margin-top:2px;">'
+                + _esc(T.offerDeadNote(o.picked_unavailable)) + '</div>'
+              : '')
+          + '</div>'
           + '<button type="button" class="lineup-revoke" '
           + 'data-gig="' + gig.gig_id + '" '
           + 'data-artist="' + (parseInt(o.artist_id, 10) || 0) + '" '

@@ -29,13 +29,47 @@ process.on('exit', () => {
 });
 
 const iso = (d) => d.toISOString().slice(0, 10);
-const TODAY = new Date();
+
+/* THE CLOCK IS PINNED, and it has to be (2026-11-27).
+ *
+ * This suite used to read the real `new Date()` and then click days
+ * `+3`, `+4` and `+5` from it, under a comment claiming they were "two
+ * future days in the current month". They are not, for the last few days
+ * of every month: the grid renders the CURRENT month, so on 2026-11-27
+ * the test asked for a `2026-12-01` cell, got null, and died on
+ * `dispatchEvent` of null -- four days of red per month, every month,
+ * with nothing wrong with the calendar.
+ *
+ * A date in the middle of a 31-day month leaves `+5` comfortably inside
+ * it, and the calendar refuses a day in the past (`band-calendar.js` ~580),
+ * so the three clicked days have to be today or later as well. Pinning
+ * rather than clamping, because the same test then exercises the same
+ * cells every run -- CLAUDE.md's rule for anything that reads a clock. */
+const FIXED = new Date(2026, 5, 10, 12, 0, 0);   // Wed 10 June 2026, local
+const TODAY = FIXED;
 const dayIn = (n) => {
   const d = new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate() + n);
   return [d.getFullYear(),
           String(d.getMonth() + 1).padStart(2, '0'),
           String(d.getDate()).padStart(2, '0')].join('-');
 };
+
+/* The module reads `new Date()` in a dozen places -- for the month it
+   opens on, for "is this day in the past", for the ring on today -- and
+   resolves it against the WINDOW's global, so the stub goes in before the
+   script is eval'd. A subclass rather than a plain object: the module also
+   calls `new Date(y, m, d)` and compares instances. */
+function pinClock(win) {
+  const Real = win.Date;
+  function Fake(...args) {
+    return args.length ? new Real(...args) : new Real(FIXED.getTime());
+  }
+  Fake.prototype = Real.prototype;
+  Fake.now = () => FIXED.getTime();
+  Fake.parse = Real.parse;
+  Fake.UTC = Real.UTC;
+  win.Date = Fake;
+}
 
 /* Two future days in the current month, far enough apart to be different
    cells, with the first already marked off for every band. */
@@ -72,6 +106,7 @@ function boot(bands) {
     }
     return { ok: true, json: async () => payload };
   };
+  pinClock(win);
   win.eval(fs.readFileSync(SRC, 'utf8'));
   return win;
 }

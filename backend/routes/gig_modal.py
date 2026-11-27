@@ -822,9 +822,25 @@ def get_gig_modal_data(
                 _picked_slot = (wl_hold or {}).get("picked_slot_id")
                 _picked_slot = int(_picked_slot) if _picked_slot else None
                 hold_info["picked_slot_id"] = _picked_slot
-                hold_info["picked_slot_unavailable"] = bool(
-                    _picked_slot and not any(int(s["id"]) == _picked_slot
-                                             for s in _all_open))
+                # The REASON, not a bool. `offered_slots` owns the three
+                # (filled / retyped / gone) and `picked_slot_message` owns
+                # the sentence for each -- this panel used to compute a
+                # bare "unavailable" and the banner then guessed "filled"
+                # from it, which is how a re-timed night was reported as a
+                # slot somebody else had taken (2026-11-27).
+                hold_info["picked_slot_unavailable"] = None
+                if _picked_slot:
+                    try:
+                        from backend.services.gig_hold import offered_slots
+                        hold_info["picked_slot_unavailable"] = offered_slots(
+                            db, gig_id, viewer_id)[2]
+                    except Exception as _e:
+                        # Falls to "nothing wrong", the direction every
+                        # other read here falls: an unreadable reason must
+                        # not put a scare on a slot that is fine.
+                        logger.warning("[MODAL] picked-slot reason failed "
+                                       "gig=%s artist=%s: %s",
+                                       gig_id, viewer_id, _e)
                 hold_info["my_matching_slots"] = []
                 for s in _all_open:
                     is_match = _amatch(_viewer_artist_row, s)

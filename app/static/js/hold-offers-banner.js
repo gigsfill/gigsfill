@@ -339,19 +339,18 @@
     </div>`;
 
     if (!o.slots || o.slots.length === 0) {
-      /* Two different empty states, because the act can act on one of
-         them and not the other. `picked_slot_unavailable` means the venue
-         picked a slot for this act and that slot has since been filled or
-         re-typed -- "no slots match your artist type" would be both wrong
-         and unactionable, and there is no rotation behind a hand-picked
-         offer to move on to. */
+      /* Two different KINDS of empty state, because the act can act on
+         one and not the other. `picked_slot_unavailable` carries the
+         reason the venue's pick cannot be taken -- filled, re-typed, or
+         gone with a night the venue rewrote -- and "no slots match your
+         artist type" would be wrong and unactionable for all three, with
+         no rotation behind a hand-picked offer to move on to. The
+         sentences live in `gf-lineup-row.js` beside the Python set they
+         mirror, because this surface and the gig modal both say them. */
       const _gone = o.picked_slot_unavailable;
-      const _emptyNote = _gone === 'filled'
-        ? 'The slot the venue picked for you has been filled'
-        : (_gone === 'retyped'
-            ? 'The slot the venue picked for you has changed and no longer '
-              + 'matches your act'
-            : 'No slots match your artist type');
+      const _emptyNote = (window.gfOfferedSlot
+        && window.gfOfferedSlot.short(_gone))
+        || 'No slots match your artist type';
       return `<div style="background:rgba(0,0,0,0.2);border-radius:6px;padding:10px 14px;">
         ${header}
         <div style="font-size:0.78rem;color:var(--text-gray);font-style:italic;display:flex;align-items:center;justify-content:space-between;gap:10px;">

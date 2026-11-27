@@ -364,7 +364,23 @@ def cleanup_hold_records(db, gig_id: int, *, delete_rows: bool = False) -> None:
         tokens. Cleaner state for downstream replay.
 
     Idempotent — safe to call on a gig with no hold history.
+
+    2026-11-27: it now TELLS the act, before invalidating anything. This
+    function has killed in-flight offers since the Jun 2026 audit and its
+    own docstring above says why — the stale Accept link — so the code
+    always knew an offer was in flight, and the one person holding it was
+    the one person never told. (`delete_rows=True` is documented above as
+    the "full-gig delete path" mode and has no callers: those paths go
+    through `delete_gig_completely`, which is hooked separately for the
+    same reason.)
     """
+    try:
+        from backend.services.venue_lineup import notify_offers_date_removed
+        notify_offers_date_removed(db, gig_id, cancelled=True)
+    except Exception as e:
+        # Never costs the cleanup. An email that cannot be composed must
+        # not leave a cancelled gig with its offers still live.
+        logger.warning(f"cleanup_hold_records notice skip gig={gig_id}: {e}")
     try:
         # Invalidate any in-flight offer first so a stale email click
         # hits respond_to_hold_offer's "no longer active" branch.
@@ -409,6 +425,18 @@ def delete_gig_completely(db, gig_id: int):
         db: SQLAlchemy session
         gig_id: The gig to delete
     """
+    # FIRST, while the gig, the venue and the artist rows still exist:
+    # everything the email says is read off rows this function is about to
+    # delete (2026-11-27, the owner: *"yes if venue deletes date, artist
+    # needs to be notified"*). Eight call sites reach here — the series
+    # shrink, Delete Recurring, the venue UI's Cancel Gig among them — and
+    # hooking the one function rather than the eight is the lesson
+    # CLAUDE.md draws from the three cancellation endpoints.
+    try:
+        from backend.services.venue_lineup import notify_offers_date_removed
+        notify_offers_date_removed(db, gig_id, cancelled=False)
+    except Exception as e:
+        logger.warning(f"delete_gig_completely notice skip gig={gig_id}: {e}")
     cleanup_gig_records(db, gig_id)
     # Clean up tables that cleanup_gig_records doesn't cover — wrapped for safety
     # Optional tables — commit each separately

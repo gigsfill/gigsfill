@@ -416,6 +416,23 @@
     offerExpiredLabel: 'No answer in time',
     offerAcceptedLabel: 'Accepted \u2014 booked',
     offerReminderNote: 'reminder sent',
+    /* 2026-11-27. An offer the server will refuse, while the panel's own
+       clock says there is time left. The three reasons are the ones
+       `offered_slots` returns; the artist-facing sentences for the same
+       three are `gfOfferedSlot`'s, and they are not the same sentences --
+       this half is addressed to the venue, which can act on it. */
+    offerDeadNote: function (reason) {
+      if (reason === 'filled') {
+        return 'This slot has since been booked by somebody else, so they '
+          + 'cannot accept. We will tell them and take the offer back.';
+      }
+      if (reason === 'retyped') {
+        return 'This slot no longer matches their act, so they cannot '
+          + 'accept. We will tell them and take the offer back.';
+      }
+      return 'The slot this offer was for is no longer on this night, so '
+        + 'they cannot accept. We will tell them and take the offer back.';
+    },
     /* 2026-11-23, the owner: *"can we make the timeframe user
        adjustable? 24 hours is too fast. the user might be ok with 2
        weeks! if we have it on this offer popup, default to 7 days, but
@@ -679,12 +696,58 @@
       + ' to say it can play this date.';
   }
 
+  /* ── why an offered slot cannot be taken ───────────────────────────
+     Three reasons, one wording, mirroring `gig_hold._PICKED_SLOT_MESSAGES`
+     value for value -- `tests/js/the_offered_slot_reason_is_one_list.js`
+     compares them and fails if either side grows a reason or re-words one.
+
+     Two artist surfaces say this: the Pending Offers banner's empty state
+     and the gig modal's Pending Offer panel. Both had their own copy and
+     neither had a third reason, so a night the venue RE-TIMED -- which
+     leaves the pick aimed at a slot row that no longer exists -- was
+     announced to the act as a slot somebody else had taken, and sent them
+     away from a date still open to them (2026-11-27). */
+  var OFFERED_SLOT_REASONS = {
+    filled: 'The slot the venue picked for you has already been taken. '
+      + 'Nothing has been booked \u2014 the venue will be in touch if they '
+      + 'can still fit you in.',
+    retyped: 'This slot has changed since you were invited and no longer '
+      + 'matches your act. Nothing has been booked \u2014 the venue will '
+      + 'be in touch.',
+    gone: 'The venue has changed this night, and the slot you were offered '
+      + 'is no longer part of it. Nothing has been booked \u2014 the venue '
+      + 'will be in touch if they can still fit you in.'
+  };
+
+  /* The one-line version, for a list row that has no space for the whole
+     sentence. Same three reasons; the long form is the authority. */
+  var OFFERED_SLOT_SHORT = {
+    filled: 'The slot the venue picked for you has been taken',
+    retyped: 'The slot the venue picked for you has changed and no longer '
+      + 'matches your act',
+    gone: 'The venue changed this night and the slot you were offered is '
+      + 'no longer on it'
+  };
+
+  function offeredSlotMessage(reason) {
+    return OFFERED_SLOT_REASONS[reason] || '';
+  }
+
+  function offeredSlotShort(reason) {
+    return OFFERED_SLOT_SHORT[reason] || '';
+  }
+
   /* Assigned by name, not as an object literal, so a check that greps for
      a surface's dependency on this module cannot be satisfied by a stub
      (the lesson from `gf-party-size.js`). */
   window.gfLineupAxes = axes;
   window.gfLineupPickState = pickState;
   window.gfLineupAskState = askState;
+  window.gfOfferedSlot = {
+    message: offeredSlotMessage,
+    short: offeredSlotShort,
+    reasons: OFFERED_SLOT_REASONS
+  };
   window.gfLineupRow = {
     markAsked: markAsked,
     wasAsked: wasAsked,
