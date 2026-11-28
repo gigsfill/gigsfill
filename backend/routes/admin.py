@@ -3972,7 +3972,8 @@ def lift_venue_suspension(venue_id: int, request: Request, data: dict = None,
             for u in get_all_entity_users(db, "venue", venue_id):
                 create_notification(
                     db, u["user_id"], "venue_payment_reactivated",
-                    "\u2705 Venue Reactivated", msg, venue_id=venue_id)
+                    "\u2705 Venue Reactivated", msg, venue_id=venue_id,
+                    entity_type="venue", entity_id=venue_id)
             db.commit()
         except Exception as err:
             logger.warning("reactivation notice skipped for venue %s: %s",

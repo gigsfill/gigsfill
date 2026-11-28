@@ -650,7 +650,8 @@ def withdraw_availability(gig_id: int, artist_id: int,
                     f"{row['date']}, and you had picked them for that night. "
                     f"Open the date to pick someone else.",
                     gig_id=gig_id, venue_id=int(row["venue_id"]),
-                    artist_id=artist_id)
+                    artist_id=artist_id,
+                    entity_type="venue", entity_id=int(row["venue_id"]))
             db.commit()
         except Exception as _ne:
             # Never let the notification cost the artist their withdrawal:
@@ -1639,6 +1640,7 @@ def _send_sequential_offer(db, gig_id: int, gig, hours_until: float = 999):
                 gig_id=gig_id,
                 venue_id=gig.get("venue_id"),
                 artist_id=entry["artist_id"],
+                entity_type="artist", entity_id=entry["artist_id"]
             )
             db.commit()
         except Exception as _ne:
@@ -1807,6 +1809,7 @@ def _send_waitlist_exhausted_email(db, gig_id: int, gig, hours_until: float,
                     message=ac_message,
                     gig_id=gig_id if _gig_exists else None,
                     venue_id=venue_id,
+                    entity_type="venue", entity_id=venue_id
                 )
             except Exception as _ne:
                 try:

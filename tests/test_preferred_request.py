@@ -205,10 +205,26 @@ def test_the_request_row_lands_pending(seeded):
 # ── the two surfaces it shows up on ───────────────────────────────────────
 
 def test_the_activity_filters_use_the_entity_and_keep_the_fallback():
+    """The fallback this guards is real: a row written before `entity_type`
+    existed carries neither column and must still be shown.
+
+    It used to be pinned as the one literal line
+    `if (!n.entity_type || !n.entity_id) return false;`, which broke on
+    2026-11-28 when the guard was split in two so that `both` and `admin`
+    could be let through between the halves. The behavior was intact; only
+    the spelling moved. So assert the two conditions, not the sentence --
+    a literal pin on an implementation detail reports a fix as a
+    regression, and the same thing happened to `test_review_gate.py` the
+    same day.
+    """
     js = pathlib.Path(ROOT, "app/static/js/activity-center.js").read_text()
     assert "const _wrongSide = (n) => {" in js
-    assert "if (!n.entity_type || !n.entity_id) return false;" in js, (
+    block = js[js.index("const _wrongSide"):]
+    block = block[:block.index("};")]
+    assert "if (!n.entity_type) return false" in block, (
         "rows written before entity_type must keep working")
+    assert "if (!n.entity_id) return false" in block, (
+        "a row with a side but no id -- an admin alert -- must keep working")
     # Both sides apply it, and neither applies it to user-level rows.
     assert js.count("(isUserLevelNotification || !_wrongSide(n))") == 2
 

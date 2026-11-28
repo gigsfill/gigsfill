@@ -276,6 +276,7 @@ def _notify_admins_of_requeue(db, venue_id, txn_ids, source):
                     f"sweep collects them and the artists who were waiting "
                     f"get paid."),
                 venue_id=venue_id,
+                entity_type="admin"
             )
     except Exception as err:
         logger.warning("re-queue admin notice skipped for venue %s: %s", venue_id, err)

@@ -997,8 +997,27 @@ class ActivityCenter {
         // question has a real answer instead of a title match. Rows written
         // before that carry neither and fall through to the heuristics,
         // which is why those stay.
+        // 2026-11-28: every row now declares its side, not just the
+        // preferred-status pair -- `create_notification` takes
+        // entity_type/entity_id and the two team helpers stamp them. Two
+        // values are deliberately NEVER dropped:
+        //
+        //   'both'  -- one human owns the venue and the act, so
+        //              `notify_gig_booked` merges their two rows into one
+        //              on purpose (it has done since before this filter).
+        //              That row serves both pages; filtering it would
+        //              delete a booking from one of them.
+        //   'admin' -- an operator alert, carrying no entity_id at all.
+        //              It must not vanish because the admin happens to be
+        //              looking at a venue page.
+        //
+        // An UNSTAMPED row still passes, for the rows written before any
+        // of this existed.
         const _wrongSide = (n) => {
-          if (!n.entity_type || !n.entity_id) return false;
+          if (!n.entity_type) return false;
+          if (String(n.entity_type) === 'both'
+              || String(n.entity_type) === 'admin') return false;
+          if (!n.entity_id) return false;
           return String(n.entity_type) !== String(this.entityType) ||
                  parseInt(n.entity_id) !== parseInt(this.entityId);
         };

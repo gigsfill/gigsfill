@@ -848,6 +848,7 @@ def make_artist_preferred(venue_id: int, artist_id: int,
                              f"Review the venue and accept or decline."),
                     venue_id=venue_id,
                     artist_id=artist_id,
+                    entity_type="artist", entity_id=artist_id
                 )
             except Exception as _ne:
                 logger.warning(f"[PREFERRED_INVITE] notification failed for user {au['user_id']}: {_ne}")
@@ -991,6 +992,7 @@ def respond_to_preferred_invitation(preferred_id: int,
                          else f"{row['artist_name']} declined the invitation from {row['venue_name']}."),
                 venue_id=row["venue_id"],
                 artist_id=row["artist_id"],
+                entity_type="venue", entity_id=row["venue_id"]
             )
     except Exception as e:
         logger.warning(f"[PREFERRED_INVITE] venue notify failed for row {preferred_id}: {e}")
@@ -2177,7 +2179,8 @@ def ban_artist(venue_id: int, artist_id: int, data: dict = {},
         create_notification(
             db, artist["user_id"], "preferred_revoked", "Booking Access Removed",
             f"You are no longer able to book gigs at {venue_name}.",
-            venue_id=venue_id, artist_id=artist_id
+            venue_id=venue_id, artist_id=artist_id,
+            entity_type="artist", entity_id=artist_id
         )
         db.commit()
     except Exception as _e:

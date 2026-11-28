@@ -274,6 +274,31 @@ which is worse than silence. The three reasons and their sentences are
 `_PICKED_SLOT_MESSAGES` and `gf-lineup-row.js`'s `gfOfferedSlot`, pinned
 against each other.
 
+**An Activity Center row says whose SIDE it is written for, and that is
+not the same question as its context ids.** In-app copy is second person,
+so a row reads correctly to exactly one audience — and `notifications` is
+keyed on `user_id`, while one account can own a venue AND an act (every
+demo does), so both pages showed both sides' rows. The act's withdrawn-
+offer line, read on the venue's page: *"The date is no longer held for
+you. You are still on their list"* — correct, and about the wrong party,
+because "you" and "their" swap places (2026-11-28). A row carries
+`venue_id` AND `artist_id` whenever it is about a booking, so **neither
+id says who it was written for**; `entity_type`/`entity_id` do.
+`activity-center.js` has filtered on them since 2026-11-17, when the same
+bug was found and fixed for ONE feature (`preferred_artists`, via its own
+raw INSERTs) — the shared `create_notification` took no such argument, so
+all 39 other rows were unstamped, and an unstamped row is deliberately
+**not** filtered. Prefer `notify_artist_team` / `notify_venue_team`, which
+stamp their own side once for ~34 call sites between them. Two values are
+never filtered: **`both`** (`notify_gig_booked` merges the two rows for
+someone who owns both sides, on purpose — filtering it would delete a
+booking from one page) and **`admin`** (an operator alert, carrying no
+`entity_id`; `_wrongSide` lets an id-less row through). A typo'd audience
+is worse than none — it reads as *neither* page.
+`tests/test_every_notification_knows_its_side.py` fails if any call site
+omits the declaration, which is the part that cannot be re-checked by
+hand; the wording itself still needs a person.
+
 **An in-app line about one act must name the act, because one user owns
 several.** `create_notification` takes `artist_id` as a column and
 `gig_hold._create_artist_notification` took it only as the fan-out key,

@@ -610,6 +610,7 @@ def _flag_zero_pay_booking(db, venue_id, gig_id, artist_id, slot_id, reason):
                     gig_id=gig_id,
                     venue_id=venue_id,
                     artist_id=artist_id,
+                    entity_type="admin"
                 )
         except Exception as _ne:
             logger.warning(f"[ZERO_PAY_FLAG] notification dispatch failed: {_ne}")
@@ -4778,7 +4779,8 @@ def delete_gig(gig_id: int, db=Depends(get_db), user=Depends(get_current_user)):
                 db, offered["user_id"], "gig_cancelled", "Waitlist Offer Cancelled",
                 f"Sorry — the gig at {result['venue_name']} on {_date_str} that you were offered "
                 f"has been deleted by the venue. The offer is no longer valid.",
-                gig_id=gig_id, venue_id=result["venue_id"], artist_id=offered["artist_id"]
+                gig_id=gig_id, venue_id=result["venue_id"], artist_id=offered["artist_id"],
+                entity_type="artist", entity_id=offered["artist_id"]
             )
     except Exception as _we:
         logger.warning(f"Could not notify waitlist artist on gig delete: {_we}")
@@ -8319,7 +8321,8 @@ async def delete_gig_with_slots(gig_id: int, request: Request, db=Depends(get_db
                         create_notification(
                             db, s["artist_user_id"], "gig_cancelled", "Gig Cancelled",
                             f"Gig at {gig['venue_name']} on {gig['date']} has been cancelled. {slot_info}{reason_suffix}",
-                            gig_id=_notif_gig_id, venue_id=gig["venue_id"], artist_id=s["artist_id"]
+                            gig_id=_notif_gig_id, venue_id=gig["venue_id"], artist_id=s["artist_id"],
+                            entity_type="artist", entity_id=s["artist_id"]
                         )
                 except Exception as e:
                     logger.warning(f"Artist notification failed for slot: {e}")
@@ -8334,7 +8337,8 @@ async def delete_gig_with_slots(gig_id: int, request: Request, db=Depends(get_db
                     for vu in venue_users:
                         if vu.get("user_id"):
                             create_notification(db, vu["user_id"], "gig_cancelled", "Gig Cancelled",
-                                venue_msg, gig_id=_notif_gig_id, venue_id=gig["venue_id"])
+                                venue_msg, gig_id=_notif_gig_id, venue_id=gig["venue_id"],
+                                entity_type="venue", entity_id=gig["venue_id"])
                 except Exception as e:
                     logger.warning(f"Venue notification failed: {e}")
 

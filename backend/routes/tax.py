@@ -686,7 +686,8 @@ def send_1099(venue_id: int, record_id: int, user=Depends(get_current_user), db=
         for u in get_all_entity_users(db, "artist", record["artist_id"]):
             create_notification(
                 db, u["user_id"], "tax_1099", "1099-NEC Ready", msg,
-                artist_id=record["artist_id"], venue_id=record["venue_id"]
+                artist_id=record["artist_id"], venue_id=record["venue_id"],
+                entity_type="artist", entity_id=record["artist_id"]
             )
     except Exception as _ne:
         import logging

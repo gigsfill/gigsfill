@@ -345,7 +345,8 @@ def _notify_cancelled_gigs_for_artist(db, artist_id: int) -> None:
                         "gig_cancelled", "Gig Cancelled",
                         f"Your gig on {gig['date']} with {artist_name or 'an artist'} has been cancelled (artist account deleted).",
                         gig_id=gig['id'], venue_id=gig['venue_id'], artist_id=artist_id,
-                        cancellation_reason="Artist account deleted"
+                        cancellation_reason="Artist account deleted",
+                        entity_type="venue", entity_id=gig['venue_id']
                     )
                 except Exception as _ne:
                     logger.warning(f"[ENT_DEL] artist notify skip gig={gig['id']}: {_ne}")
@@ -427,7 +428,8 @@ def _notify_cancelled_gigs_for_venue(db, venue_id: int) -> None:
                         "gig_cancelled", "Gig Cancelled",
                         f"Your gig on {gig['date']} at {venue_name} has been cancelled (venue account deleted).",
                         gig_id=gig['id'], venue_id=venue_id, artist_id=gig.get('artist_id'),
-                        cancellation_reason="Venue account deleted"
+                        cancellation_reason="Venue account deleted",
+                        entity_type="artist", entity_id=gig.get('artist_id')
                     )
                 except Exception as _ne:
                     logger.warning(f"[ENT_DEL] venue notify skip gig={gig['id']}: {_ne}")

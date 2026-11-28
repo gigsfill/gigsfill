@@ -70,7 +70,11 @@ def notify_venue_team(db, venue_id: int, notification_type: str, title: str,
         create_notification(
             db, u["user_id"], notification_type, title, message,
             gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
-            cancellation_reason=cancellation_reason)
+            cancellation_reason=cancellation_reason,
+            # Whose side the row is written for, stamped here rather than
+            # at the fourteen call sites: everything that reaches this
+            # function is addressed to the venue by construction.
+            entity_type="venue", entity_id=int(venue_id))
         n += 1
     if not n:
         logger.warning("[Notify] venue %s has no users; %r told nobody",
@@ -78,12 +82,55 @@ def notify_venue_team(db, venue_id: int, notification_type: str, title: str,
     return n
 
 
+# ── step 3: and the other side of the same coin ────────────────────────
+
+def notify_artist_team(db, artist_id: int, notification_type: str, title: str,
+                       message: str, gig_id: int = None, venue_id: int = None,
+                       cancellation_reason: str = None,
+                       exclude_user_id: int = None):
+    """One notification per user on the ACT, stamped as the act's.
+
+    The mirror of `notify_venue_team`, and the reason it exists is the
+    stamp. Twenty call sites rolled their own
+    `for u in get_all_entity_users(db, "artist", aid)` loop and wrote the
+    row through `create_notification` directly, so none of them said whose
+    side it was -- and an unstamped row is not filtered by
+    `activity-center.js`, which is how an act's second-person sentence
+    ("the date is no longer held for YOU") ended up being read by the
+    venue that withdrew the offer (2026-11-28).
+
+    `venue_id` is still passed through as CONTEXT -- the Activity Center
+    hyperlinks the venue's name off it -- which is exactly why the context
+    ids cannot double as the audience: a row about a booking carries both.
+
+    Returns the number of rows written. Never raises for an act with no
+    users; that is a deleted artist, and a notification nobody can read is
+    not worth an exception in a booking path.
+    """
+    from backend.utils import get_all_entity_users
+    n = 0
+    for u in (get_all_entity_users(db, 'artist', artist_id) or []):
+        if exclude_user_id is not None and int(u["user_id"]) == int(exclude_user_id):
+            continue
+        create_notification(
+            db, u["user_id"], notification_type, title, message,
+            gig_id=gig_id, venue_id=venue_id, artist_id=int(artist_id),
+            cancellation_reason=cancellation_reason,
+            entity_type="artist", entity_id=int(artist_id))
+        n += 1
+    if not n:
+        logger.warning("[Notify] artist %s has no users; %r told nobody",
+                       artist_id, notification_type)
+    return n
+
+
 def create_notification(db, user_id: int, notification_type: str, title: str,
                        message: str, gig_id: int = None, venue_id: int = None,
-                       artist_id: int = None, cancellation_reason: str = None):
+                       artist_id: int = None, cancellation_reason: str = None,
+                       entity_type: str = None, entity_id: int = None):
     """
     Insert a single notification row.
-    
+
     Args:
         db: SQLAlchemy session
         user_id: User to notify
@@ -92,6 +139,37 @@ def create_notification(db, user_id: int, notification_type: str, title: str,
         message: Notification body
         gig_id, venue_id, artist_id: Optional context IDs
         cancellation_reason: Optional reason text
+        entity_type, entity_id: WHOSE SIDE this row is written for --
+            'artist', 'venue', 'both' or 'admin'. See below; prefer
+            `notify_artist_team` / `notify_venue_team`, which stamp it.
+
+    **The audience is not the same question as the context ids.** A row
+    carries `venue_id` AND `artist_id` whenever it is about a booking, so
+    neither says who it was WRITTEN for -- and the message is in second
+    person. 2026-11-28, the owner, reading the act's revoked-offer line in
+    the VENUE's Activity Center:
+
+        "The Aztec Shawnee Theater has withdrawn the offer ... The date is
+        no longer held for you. The Aztec ... are still on their list as
+        available for it"
+
+    The stored sentence was right ("YOU are still on their list"); it was
+    simply the artist's, read by the venue, where "you" and "their" swap
+    places. Notifications are stored per `user_id`, and one account can
+    own a venue and an act -- every demo does -- so both pages showed
+    both sides' rows.
+
+    `activity-center.js` has filtered on `entity_type`/`entity_id` since
+    2026-11-17, when the same bug was found and fixed for ONE feature
+    (`preferred_artists`, through its own raw INSERTs). This helper had no
+    such parameter, so every other row was unstamped -- and an unstamped
+    row is deliberately NOT filtered, which is why they all came through.
+
+    'both' and 'admin' are never filtered out. A booking row for someone
+    who owns both sides genuinely serves both pages (see
+    `notify_gig_booked`, which already merges those into one row on
+    purpose), and an operator alert must not vanish because the admin
+    happens to be looking at a venue page.
     """
     params = {
         "user_id": user_id,
@@ -103,25 +181,27 @@ def create_notification(db, user_id: int, notification_type: str, title: str,
         "artist_id": artist_id,
         "created_at": datetime.now(timezone.utc),
         "reason": cancellation_reason or "",
+        "entity_type": entity_type,
+        "entity_id": int(entity_id) if entity_id is not None else None,
     }
     
     if cancellation_reason is not None:
         db.execute(
             text("""
-                INSERT INTO notifications 
-                    (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, cancellation_reason)
+                INSERT INTO notifications
+                    (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, cancellation_reason, entity_type, entity_id)
                 VALUES
-                    (:user_id, :type, :title, :message, :gig_id, :venue_id, :artist_id, FALSE, :created_at, :reason)
+                    (:user_id, :type, :title, :message, :gig_id, :venue_id, :artist_id, FALSE, :created_at, :reason, :entity_type, :entity_id)
             """),
             params
         )
     else:
         db.execute(
             text("""
-                INSERT INTO notifications 
-                    (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
+                INSERT INTO notifications
+                    (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
                 VALUES
-                    (:user_id, :type, :title, :message, :gig_id, :venue_id, :artist_id, FALSE, :created_at)
+                    (:user_id, :type, :title, :message, :gig_id, :venue_id, :artist_id, FALSE, :created_at, :entity_type, :entity_id)
             """),
             params
         )
@@ -212,11 +292,13 @@ def notify_gig_booked(db, gig_details: dict, gig_id: int, venue_id: int, artist_
             # venue suffix (they're the one who needs the "artist is far" heads-up).
             create_notification(db, uid, "gig_booked", "Gig Booked",
                 f"Your artist {artist_name} booked your venue {venue_name} on {date} at {time_str}{slot_suffix}{far_venue_suffix}",
-                gig_id=gig_id, venue_id=venue_id, artist_id=artist_id)
+                gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
+                entity_type="artist", entity_id=artist_id)
         else:
             create_notification(db, uid, "gig_booked", "Gig Booked",
                 f"You booked a gig at {venue_name} on {date} at {time_str}{slot_suffix}{far_artist_suffix}",
-                gig_id=gig_id, venue_id=venue_id, artist_id=artist_id)
+                gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
+                entity_type="artist", entity_id=artist_id)
 
     for u in venue_users:
         uid = u["user_id"]
@@ -224,7 +306,8 @@ def notify_gig_booked(db, gig_details: dict, gig_id: int, venue_id: int, artist_
             continue  # already notified above
         create_notification(db, uid, "gig_booked", "Gig Booked",
             f"{artist_name} booked your gig on {date} at {time_str}{slot_suffix}{far_venue_suffix}",
-            gig_id=gig_id, venue_id=venue_id, artist_id=artist_id)
+            gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
+            entity_type="both", entity_id=venue_id)
 
 
 def notify_gig_edited(db, gig_id: int, venue_id: int, venue_name: str, date: str):
@@ -288,7 +371,8 @@ def notify_gig_edited(db, gig_id: int, venue_id: int, venue_name: str, date: str
             create_notification(
                 db, u["user_id"], "gig_edited", "Gig Updated",
                 f"{venue_name} updated your gig on {date}.{slot_suffix}",
-                gig_id=gig_id, venue_id=venue_id, artist_id=row["artist_id"]
+                gig_id=gig_id, venue_id=venue_id, artist_id=row["artist_id"],
+                entity_type="artist", entity_id=row["artist_id"]
             )
 
 
@@ -351,21 +435,24 @@ def notify_gig_cancelled(db, gig_details: dict, gig_id: int, venue_id: int,
             db, uid, "gig_cancelled", "Gig Cancelled",
             f"{artist_name} cancelled gig at {venue_name} on {date}.{slot_suffix}",
             gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
-            cancellation_reason=cancellation_reason
+            cancellation_reason=cancellation_reason,
+            entity_type="artist", entity_id=artist_id
         )
     for uid in artist_only:
         create_notification(
             db, uid, "gig_cancelled", "Gig Cancelled",
             artist_msg,
             gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
-            cancellation_reason=cancellation_reason
+            cancellation_reason=cancellation_reason,
+            entity_type="artist", entity_id=artist_id
         )
     for uid in venue_only:
         create_notification(
             db, uid, "gig_cancelled", "Gig Cancelled",
             venue_msg,
             gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
-            cancellation_reason=cancellation_reason
+            cancellation_reason=cancellation_reason,
+            entity_type="venue", entity_id=venue_id
         )
 
 
@@ -401,7 +488,8 @@ def notify_all_entity_users_cancelled(db, gig_details: dict, gig_id: int,
                     db, au["user_id"], "gig_cancelled", "Gig Cancelled",
                     artist_msg,
                     gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
-                    cancellation_reason=cancellation_reason
+                    cancellation_reason=cancellation_reason,
+                    entity_type="artist", entity_id=artist_id
                 )
     except Exception as e:
         logger.error(f"Failed to notify artist entity users: {e}")
@@ -415,7 +503,8 @@ def notify_all_entity_users_cancelled(db, gig_details: dict, gig_id: int,
                     db, vu["user_id"], "gig_cancelled", "Gig Cancelled",
                     venue_msg,
                     gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
-                    cancellation_reason=cancellation_reason
+                    cancellation_reason=cancellation_reason,
+                    entity_type="artist", entity_id=artist_id
                 )
     except Exception as e:
         logger.error(f"Failed to notify venue entity users: {e}")

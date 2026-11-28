@@ -952,7 +952,8 @@ def _nudge_notification(db, gig, act, date_display):
             create_notification(db, u["user_id"], "availability_nudge",
                                 title, body, gig_id=int(gig["id"]),
                                 venue_id=int(gig["venue_id"]),
-                                artist_id=int(act["artist_id"]))
+                                artist_id=int(act["artist_id"]),
+                                entity_type="artist", entity_id=int(act["artist_id"]))
         db.commit()
     except Exception as e:
         # The email is the channel that matters; a notification failure
@@ -2066,7 +2067,8 @@ def notify_offer_revoked(db, gig_id, artist_id):
             create_notification(db, u["user_id"], "offer_revoked",
                                 title, body, gig_id=int(gig_id),
                                 venue_id=int(act["venue_id"]),
-                                artist_id=int(artist_id))
+                                artist_id=int(artist_id),
+                                entity_type="artist", entity_id=int(artist_id))
         db.commit()
     except Exception as e:
         logger.warning("revoke notification failed artist=%s gig=%s: %s",
@@ -2432,7 +2434,8 @@ def _multi_ask_notification(db, claimed, act):
             create_notification(db, u["user_id"], "availability_nudge",
                                 title, body, gig_id=int(gig["id"]),
                                 venue_id=int(gig["venue_id"]),
-                                artist_id=int(act["artist_id"]))
+                                artist_id=int(act["artist_id"]),
+                                entity_type="artist", entity_id=int(act["artist_id"]))
         db.commit()
     except Exception as e:
         # The email is the channel that matters; a notification failure
@@ -2755,7 +2758,8 @@ def _mode_flip_notification(db, venue_id, venue_name, t, gigs):
                                 title, body,
                                 gig_id=int(gigs[0]["gig_id"]),
                                 venue_id=int(venue_id),
-                                artist_id=int(t["artist_id"]))
+                                artist_id=int(t["artist_id"]),
+                                entity_type="artist", entity_id=int(t["artist_id"]))
         db.commit()
     except Exception as e:
         logger.warning("mode flip notification failed artist=%s venue=%s: "
@@ -2994,7 +2998,8 @@ def _edit_notification(db, gig, act, date_display, what):
             create_notification(db, u["user_id"], "availability_nudge",
                                 title, body, gig_id=int(gig["id"]),
                                 venue_id=int(gig["venue_id"]),
-                                artist_id=int(act["artist_id"]))
+                                artist_id=int(act["artist_id"]),
+                                entity_type="artist", entity_id=int(act["artist_id"]))
         db.commit()
     except Exception as e:
         logger.warning("edit notification failed artist=%s gig=%s: %s",
@@ -3641,7 +3646,8 @@ def _tell_act_the_offer_moved(db, gig, artist_id, artist_name, what, token,
             create_notification(db, u["user_id"], "hold_offer",
                                 title, body, gig_id=int(gig["id"]),
                                 venue_id=int(gig["venue_id"]),
-                                artist_id=int(artist_id))
+                                artist_id=int(artist_id),
+                                entity_type="artist", entity_id=int(artist_id))
         db.commit()
     except Exception as e:
         logger.warning("offer-moved notification failed artist=%s gig=%s: %s",
@@ -3740,7 +3746,8 @@ def _tell_act_the_offer_is_off(db, gig_id, artist_id, reason):
             create_notification(db, u["user_id"], "offer_revoked",
                                 title, body, gig_id=int(gig_id),
                                 venue_id=int(act["venue_id"]),
-                                artist_id=int(artist_id))
+                                artist_id=int(artist_id),
+                                entity_type="artist", entity_id=int(artist_id))
         db.commit()
     except Exception as e:
         logger.warning("offer-off notification failed artist=%s gig=%s: %s",
@@ -3970,7 +3977,8 @@ def _notify_act_date_removed(db, gig, artist_id, date_display, why):
             create_notification(db, u["user_id"], "offer_revoked",
                                 title, body,
                                 venue_id=int(gig["venue_id"]),
-                                artist_id=int(artist_id))
+                                artist_id=int(artist_id),
+                                entity_type="artist", entity_id=int(artist_id))
         db.commit()
     except Exception as e:
         logger.warning("date-removed notification failed artist=%s gig=%s: "
@@ -4184,7 +4192,8 @@ def _alert_venue_of_withdrawal(db, row, gig_id, artist_id, was_picked):
             create_notification(db, u["user_id"], "availability_withdrawn",
                                 title, body, gig_id=int(gig_id),
                                 venue_id=int(row["venue_id"]),
-                                artist_id=int(artist_id))
+                                artist_id=int(artist_id),
+                                entity_type="venue", entity_id=int(row["venue_id"]))
         db.commit()
     except Exception as e:
         logger.warning("withdrawal alert failed gig=%s artist=%s: %s",

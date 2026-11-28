@@ -2058,15 +2058,16 @@ def _create_artist_notification(db, artist_id: int, title: str, body: str,
     both renderers need before they will hyperlink the act or draw a
     Respond link that cannot guess. Same rule as every other endpoint
     that must not resolve an act by itself: name the act on screen.
+
+    The fan-out and the audience stamp both come from
+    `notify_artist_team` rather than a loop written out here: the loop
+    was one of twenty copies, and what every copy left off was the stamp
+    that keeps the act's second-person copy off the venue's page.
     """
     try:
-        from backend.services.notification_service import create_notification
-        from backend.utils import get_all_entity_users
-        users = get_all_entity_users(db, "artist", artist_id)
-        for u in users:
-            create_notification(db, u["user_id"], "hold_offer", title, body,
-                                gig_id=gig_id, venue_id=venue_id,
-                                artist_id=int(artist_id))
+        from backend.services.notification_service import notify_artist_team
+        notify_artist_team(db, int(artist_id), "hold_offer", title, body,
+                           gig_id=gig_id, venue_id=venue_id)
         db.commit()
     except Exception as e:
         logger.warning(f"[HOLD] artist notification failed for artist={artist_id}: {e}")
@@ -2445,13 +2446,19 @@ def _venue_emails(db, venue_id: int):
 
 
 def _create_venue_notification(db, venue_id: int, title: str, body: str, gig_id: int = None):
-    """Drop an Activity Center notification for every user with venue access."""
+    """Drop an Activity Center notification for every user with venue access.
+
+    `venue_id` is both the fan-out key and two columns on the row: the
+    AUDIENCE (`entity_type`/`entity_id`, so the act's page does not show
+    the venue's second-person copy) and the CONTEXT (`venue_id`, which is
+    what the Activity Center hyperlinks the venue's name off). Neither was
+    written until 2026-11-28 -- the same omission as its artist-side
+    sibling above.
+    """
     try:
-        from backend.services.notification_service import create_notification
-        from backend.utils import get_all_entity_users
-        users = get_all_entity_users(db, "venue", venue_id)
-        for u in users:
-            create_notification(db, u["user_id"], "hold_update", title, body, gig_id=gig_id)
+        from backend.services.notification_service import notify_venue_team
+        notify_venue_team(db, int(venue_id), "hold_update", title, body,
+                          gig_id=gig_id)
         db.commit()
     except Exception as e:
         logger.warning(f"[HOLD] in-app notification failed for venue={venue_id}: {e}")

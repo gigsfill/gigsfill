@@ -545,7 +545,8 @@ def send_message(request: Request, gig_id: int, data: dict,
                 continue  # don't notify the sender themselves
             create_notification(db, _u["user_id"], "new_message",
                 f"New message from {sender_name}",
-                _body_preview, gig_id=gig_id, venue_id=_ctx_vid, artist_id=_ctx_aid)
+                _body_preview, gig_id=gig_id, venue_id=_ctx_vid, artist_id=_ctx_aid,
+                entity_type="artist", entity_id=_ctx_aid)
         db.commit()
     except Exception as _ne:
         logger.warning(f"new-message in-app notification failed for gig {gig_id}: {_ne}")
@@ -1693,7 +1694,8 @@ def send_pair_message(request: Request, venue_id: int, artist_id: int,
                 continue
             create_notification(db, u["user_id"], "new_message",
                                 f"New message from {sender_name}", preview,
-                                venue_id=venue_id, artist_id=artist_id)
+                                venue_id=venue_id, artist_id=artist_id,
+                                entity_type=other[0], entity_id=other[1])
     except Exception as e:
         logger.warning("[PAIR MSG] in-app notification failed for venue %s "
                        "artist %s: %s", venue_id, artist_id, e)

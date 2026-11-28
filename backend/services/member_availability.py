@@ -437,7 +437,8 @@ def _notify_band(db, artist_id: int, skip_user_id, *, ntype, title, message,
             continue
         create_notification(db, u["user_id"], ntype, title, message,
                             gig_id=gig_id, venue_id=venue_id,
-                            artist_id=int(artist_id))
+                            artist_id=int(artist_id),
+                            entity_type="artist", entity_id=int(artist_id))
 
 
 def _withdraw_stale(db, user_id: int, artist_id: int, row):
@@ -481,7 +482,8 @@ def _withdraw_stale(db, user_id: int, artist_id: int, row):
                 f"had picked them for that night. Open the date to pick "
                 f"someone else.",
                 gig_id=int(row["gig_id"]), venue_id=int(row["venue_id"]),
-                artist_id=int(artist_id))
+                artist_id=int(artist_id),
+                entity_type="venue", entity_id=int(row["venue_id"]))
     db.commit()
 
 
