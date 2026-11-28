@@ -46,6 +46,7 @@ disagree about what the same gig pays.
 import logging
 
 from sqlalchemy import text
+from backend.services.venue_clock import VenueClock as _VenueClock
 
 logger = logging.getLogger("gigsfill.gig_pay")
 
@@ -1638,12 +1639,19 @@ def apply_card_to_open_gigs(db, venue_id, dry_run=False):
                    -- NULL` here raised "no such column" on every rate-card
                    -- save, so NOTHING saved -- not the ladder and not the
                    -- single-fee act types either.
-                   AND g.date >= date('now')
+                   -- The venue's own date, bound. `date('now')` is UTC
+                   -- and so hours AHEAD of the venue, which dropped
+                   -- TONIGHT's open gig from a rate-card re-apply for the
+                   -- last part of every day -- the under-inclusive
+                   -- direction, where nothing is applied and nothing says
+                   -- so (CLAUDE.md, "three clocks").
+                   AND g.date >= :today
                    AND LOWER(TRIM(COALESCE(g.artist_type, ''))) = :lb
                    AND NOT EXISTS (
                          SELECT 1 FROM gig_slots s
                           WHERE s.gig_id = g.id AND s.artist_id IS NOT NULL)"""),
-        {"vid": int(venue_id), "lb": _norm(MULTI_LINEUP_TYPE)}
+        {"vid": int(venue_id), "lb": _norm(MULTI_LINEUP_TYPE),
+         "today": _VenueClock(db=db).today(int(venue_id)).isoformat()}
     ).fetchall()
     # Only the gigs whose ladder is not already what the card says. Without
     # this, saving an unchanged card reported "applied to 15 open gigs" and

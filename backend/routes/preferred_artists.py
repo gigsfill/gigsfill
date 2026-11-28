@@ -7,6 +7,7 @@ from backend.routes.auth import get_current_user
 from backend.rate_limiter import limiter
 from backend.utils import get_all_entity_users
 from backend.utils import utcnow_naive
+from backend.services.venue_clock import VenueClock as _VenueClock
 logger = logging.getLogger("gigsfill.preferred_artists")
 
 router = APIRouter()
@@ -742,15 +743,19 @@ def get_preferred_artists_with_gigs(venue_id: int, db=Depends(get_db), user=Depe
     #
     # One query for the whole roster, and the same rule as
     # `reviews.has_completed_gig` -- a booked slot on a gig whose date has
-    # passed -- because that function is what the POST enforces.
+    # passed -- because that function is what the POST enforces. Including
+    # the clock: the venue's own date, bound, never `date('now')`, or this
+    # list would mark an act as having played a night still in progress
+    # while the gate itself said no.
     played = {r[0] for r in db.execute(
         text("""SELECT DISTINCT gs.artist_id
                   FROM gig_slots gs
                   JOIN gigs g ON g.id = gs.gig_id
                  WHERE g.venue_id = :vid
                    AND gs.status = 'booked'
-                   AND g.date < date('now')"""),
-        {"vid": venue_id}
+                   AND g.date < :today"""),
+        {"vid": venue_id,
+         "today": _VenueClock(db=db).today(int(venue_id)).isoformat()}
     ).fetchall()}
     for artist_dict in result:
         artist_dict["has_completed_gig"] = artist_dict.get("artist_id") in played

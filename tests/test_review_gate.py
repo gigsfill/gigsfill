@@ -272,7 +272,23 @@ def test_the_venue_roster_stamps_eligibility_on_every_row_shape():
     assert 'artist_dict["has_completed_gig"] = artist_dict.get("artist_id") in played' in fn
     assert fn.index("non_pref_rows") < fn.index('"has_completed_gig"'), (
         "the stamp has to come after every row shape is in the list")
-    assert "AND g.date < date('now')" in fn
+    # The same date rule as `reviews.has_completed_gig`, which is what the
+    # POST enforces -- but asked of the VENUE's clock, not SQLite's UTC
+    # one (2026-11-28). This line used to pin the literal
+    # `AND g.date < date('now')`, i.e. it pinned the bug: UTC is hours
+    # AHEAD of every US venue, so a night still in progress counted as
+    # played. Pin the shape that cannot be wrong instead -- a BOUND date,
+    # never one SQL was asked for.
+    assert "AND g.date < :today" in fn, "the cutoff is not a bound parameter"
+    assert "VenueClock" in fn, "the cutoff is not the venue's own date"
+    # Comments stripped first: the fix's own note QUOTES the old
+    # `date('now')` to say what it used to ask, and that sentence is
+    # worth keeping. Only live code is checked. (A source-text assertion
+    # matches prose just as happily as code, which is the other half of
+    # why pinning a literal is a poor way to pin a rule.)
+    code = "\n".join(ln for ln in fn.split("\n")
+                     if not ln.lstrip().startswith("#"))
+    assert "date('now')" not in code, "back on the UTC clock"
 
 
 def test_the_artists_venue_list_carries_the_same_flag():

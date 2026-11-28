@@ -74,6 +74,40 @@ SQL for the time. Note which direction the bug runs: an over-inclusive filter
 shows a stale row, an under-inclusive one **silently sends nobody anything**.
 A test for this must inject the time — three tests once failed only between
 5pm and 1am Pacific, and a vacuously-passing one is the same mistake inverted.
+It also emptied the venue's own Pending Offers banner for the last hours of
+every day (`/api/me/venue-hold-offers`, 2026-11-28). That one adds a case
+neither helper covers: its rows span **several** venues, each on its own
+clock, so there is no single date to bind — widen the SQL floor by a day
+(over-inclusive on purpose; no US zone is more than a day behind UTC) and
+measure each row against **its own** venue's today, resolved once per venue.
+`tests/test_the_banner_asks_the_venues_clock.py` pins it by building the gig
+dates relative to the real UTC date, so SQLite's `date('now')` — which no
+Python patch can reach — gives the wrong answer at any hour, and the suite
+tells the fix from the bug at noon as well as at midnight.
+
+**`services/venue_clock.py` is the one place that answers "has this night
+happened yet".** Ten sites were on the UTC clock until the 2026-11-28 sweep;
+pick the shape by whose rows they are. **One venue** → bind
+`VenueClock(db=db).today(venue_id)`. **Many venues** → there is no single date
+to bind: widen the SQL bound with `utc_floor()` / `utc_ceiling(n)` and then
+`keep_upcoming` / `keep_past` per row. A widened bound **without** the
+narrowing is worse than the bug — it adds a stale day instead of losing
+tonight, and the two halves sit far apart in the file, so
+`tests/test_every_clock_is_the_venues.py` pins both on all four digest
+fetchers. **A platform-wide roll-up** (an admin count across every venue) →
+`platform_today`, not narrowed at all; the number is a number, not a venue's
+night. **An aggregate whose date predicate runs before a `GROUP BY`** →
+`earliest_us_today()` (Hawaii's), the only bound a gig must predate to be past
+for every venue, since there are no gig rows left to narrow once they are
+grouped. Rows with no venue at all (`artist_external_gigs`) resolve by
+`state_key`. Three things not to sweep: `datetime('now')` against
+`offer_expires_at` / `created_at` / `updated_at` is **correct** — those are
+naive UTC — and that is most of the 69 occurrences in the tree; a comment or
+docstring quoting the old comparison is prose, so strip comments (and
+docstrings, via `ast`) before any `date('now') not in src` assertion, which
+has now bitten twice; and a test that pins the literal `date('now')` is
+pinning the **bug** — `test_review_gate.py` did, and broke when the bug was
+fixed.
 
 **A raw `conn.execute` row is a `sqlite3.Row` — bracket-index it, never `.get`.**
 `row["col"]`, with `"col" in row.keys()` when the column may be absent. `.get`

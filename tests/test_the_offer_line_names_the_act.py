@@ -160,6 +160,50 @@ def test_every_user_with_access_gets_a_named_line(db, two_acts,
         assert "Headline Act" in rows[0]["title"], (uid, rows[0]["title"])
 
 
+# ── and it must not tell the reader where to click ─────────────────────
+
+#: Words that only make sense to one of the two readers. The Activity
+#: Center is per USER, not per entity, so a sentence cannot be gated on
+#: who is looking at it.
+_NAV = re.compile(r"\b(page|tab|banner|dropdown|menu|sidebar|button|click|"
+                  r"navigate)\b", re.I)
+
+
+def test_the_line_sends_nobody_anywhere(db, two_acts, no_transport):
+    """2026-11-28, the owner, reading the ACT's offer line in the VENUE's
+    Activity Center: *"venue user doesnt need to see where the artist
+    should click to respond"*.
+
+    Notifications are stored per `user_id`, not per entity, and
+    `activity-center.js` loads on the venue page as well as the artist
+    one -- so on any account that owns a venue and an act, and that is
+    every demo, the venue reads this exact row. The body said *"Respond
+    from the Pending Offers banner on the Book Gigs page"*, which is
+    directions to a surface the reader may not be on, for an action that
+    is not theirs.
+
+    A sentence cannot be gated on the reader; a LINK can, and is
+    (`!this.isVenue`). So the body states the fact and stops.
+    """
+    _offer(db, two_acts)
+    r = _lines(db)[0]
+    for field in ("title", "message"):
+        hit = _NAV.search(r[field] or "")
+        assert not hit, (field, hit.group(0), r[field])
+
+
+def test_the_series_line_sends_nobody_anywhere_either(db):
+    """The series line had the same sentence and no `gig_id` to hang a
+    Respond link on, so it is the one case with no in-app route back at
+    all -- deliberately. The act holds the email, which carries its own
+    pick and decline links; this row exists to say the offer is out."""
+    src = io.open("backend/services/gig_hold.py", encoding="utf-8").read()
+    i = src.index('f"{_s_act} — series offer from')
+    body = src[i:src.index("venue_id=", i)]
+    hit = _NAV.search(body.replace("_s_act", ""))
+    assert not hit, (hit.group(0) if hit else None, body)
+
+
 # ── the venue's copy of the same type must not get the act's link ───────
 
 def test_the_respond_link_is_guarded_against_the_venue_panel(db):

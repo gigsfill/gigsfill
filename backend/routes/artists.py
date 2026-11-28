@@ -5,6 +5,7 @@ from backend.utils import to_admin_bool
 from backend.models import Artist
 from backend.us_cities import find_city
 from backend.services import tip_jar
+from backend.services.venue_clock import earliest_us_today as _earliest_us_today
 from sqlalchemy import text
 import os, shutil
 
@@ -1191,7 +1192,20 @@ def get_venues_played(artist_id: int, db=Depends(get_db),
         JOIN venues v ON v.id = g.venue_id
         WHERE gs.artist_id = :aid
           AND gs.status = 'booked'
-          AND g.date < date('now')
+          -- Bound, not `date('now')`, which is UTC and so hours AHEAD of
+          -- every US venue: a night still in progress counted as played,
+          -- and this public card list then claimed the act had played it.
+          --
+          -- This is the one query shape the per-venue narrowing cannot
+          -- fix: the predicate runs BEFORE the GROUP BY below, so by the
+          -- time there are rows to filter they are venues, not gigs, and
+          -- a stale underlying gig is no longer visible. So it binds the
+          -- most conservative date instead -- Hawaii's today, the
+          -- earliest anywhere in the US, which a gig must predate to be
+          -- past for EVERY venue. The residual error is under-inclusive
+          -- by design: a venue appearing a few hours late is nothing
+          -- next to claiming an act played a night still going on.
+          AND g.date < :played_before
           AND v.deleted_at IS NULL
           -- 2026-10-15: a demo venue is not public social proof. This was
           -- the one public artist surface with no is_test gate, so the
@@ -1211,6 +1225,7 @@ def get_venues_played(artist_id: int, db=Depends(get_db),
         ORDER BY last_played_date DESC
     """), {"aid": artist_id,
            "show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0,
+           "played_before": _earliest_us_today(),
            "uid": getattr(user, "id", None)}).mappings().all()
     return {"venues": [dict(r) for r in rows], "total": len(rows)}
 

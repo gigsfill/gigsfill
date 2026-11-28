@@ -2024,14 +2024,23 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
         # again in the BODY because that is the only string either
         # renderer substitutes a link into. `_date_display`, not the raw
         # `gig['date']`, for the same reason the email uses it.
+        #
+        # It states the fact and sends nobody anywhere. The Activity
+        # Center is per USER, not per entity, and `activity-center.js`
+        # loads on the venue page too -- so on an account that owns a
+        # venue AND an act (every demo, and some real ones) the venue
+        # reads this very row. 2026-11-28, the owner, reading it there:
+        # *"venue user doesnt need to see where the artist should click
+        # to respond"*. The act's own route back is the Respond link the
+        # renderer draws when `!isVenue`; a sentence cannot be gated on
+        # the reader, so it carries no navigation at all.
         _act = artist["name"] or "Your act"
         _ven = gig["venue_name"] or "the venue"
         _create_artist_notification(
             db, artist_id,
             f"{_act} — offer from {_ven} for {_date_display}",
             f"{_act} has {offer_window_label} to accept or decline "
-            f"{_ven}'s offer for {_date_display}. Respond from the "
-            f"Pending Offers banner on the Book Gigs page.",
+            f"{_ven}'s offer for {_date_display}.",
             gig_id=gig_id, venue_id=gig["venue_id"]
         )
 
@@ -3571,8 +3580,7 @@ def _send_series_hold_offer_email(db, recurring_group_id: str, artist_id: int,
                 f"{_s_act} — series offer from {venue_name}, "
                 f"{len(eligible)} dates",
                 f"{_s_act} has {_win_label} to pick dates from "
-                f"{venue_name}'s series offer. Open the Pending Offers "
-                f"banner on the Book Gigs page to choose.",
+                f"{venue_name}'s series offer.",
                 venue_id=(venue_row or {}).get("id"),
             )
         except Exception:

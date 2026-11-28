@@ -23,6 +23,7 @@ from backend.routes.auth import get_current_user
 from backend.routes.admin import check_admin
 from backend.db import get_db
 from backend.utils import check_venue_access, check_artist_access
+from backend.services.venue_clock import VenueClock as _VenueClock
 
 logger = logging.getLogger("gigsfill.reviews")
 router = APIRouter()
@@ -104,10 +105,13 @@ def has_completed_gig(db, venue_id, artist_id) -> bool:
       * the date, because `gigs.status` stays 'booked' for a gig that has not
         happened yet, which is how the per-gig endpoint let a venue rate an
         artist for next month,
-      * `date('now')` is UTC, so eligibility can arrive a few hours before a
-        late set finishes and a gig that ended this evening may not count
-        until tomorrow. Both are harmless next to the thing being prevented,
-        and the alternative is a per-venue timezone lookup inside a gate.
+      * the VENUE's date, bound, not SQLite's `date('now')`. That was UTC,
+        5-8 hours ahead of the venue, so from about 4pm Pacific a night
+        still in progress already counted as played and the review opened
+        early -- the one thing this gate exists to prevent. The note here
+        used to call that harmless and the per-venue lookup not worth it;
+        these rows all belong to ONE venue (`g.venue_id = :vid`), so the
+        lookup is a single row and the gate now asks the right clock.
 
     Fails CLOSED. A gate that cannot read the database has not proved
     anything, and the cost of a false negative is a button that reappears
@@ -121,9 +125,10 @@ def has_completed_gig(db, venue_id, artist_id) -> bool:
                      WHERE gs.artist_id = :aid
                        AND g.venue_id = :vid
                        AND gs.status = 'booked'
-                       AND g.date < date('now')
+                       AND g.date < :today
                      LIMIT 1"""),
-            {"aid": int(artist_id), "vid": int(venue_id)}
+            {"aid": int(artist_id), "vid": int(venue_id),
+             "today": _VenueClock(db=db).today(int(venue_id)).isoformat()}
         ).first()
         return bool(row)
     except Exception as err:

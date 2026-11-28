@@ -204,6 +204,15 @@ def _fetch_artist_booked_gigs_live(cursor, artist_id: int, window_days: int = 28
             pass
 
     statuses = ('booked', 'pending_contract', 'awaiting_venue_contract', 'pending_venue_approval')
+    # The clock, bound not asked (CLAUDE.md "three clocks"). `g.date` is
+    # venue-local naive text and this process runs UTC, hours AHEAD of
+    # every US venue, so `date('now')` dropped the gigs dated TONIGHT
+    # local for the last part of every day. These rows span many venues,
+    # each on its own clock, so the SQL bounds are widened by a day and
+    # the per-venue narrowing happens below -- a widened bound on its own
+    # is half a fix, not a fix.
+    _floor = _vc_floor()
+    _ceil = _vc_ceiling(window_days)
     rows = cursor.execute(f"""
         SELECT g.id, g.date, g.start_time, g.end_time, g.pay, g.title,
                g.artist_type,
@@ -212,8 +221,8 @@ def _fetch_artist_booked_gigs_live(cursor, artist_id: int, window_days: int = 28
                v.latitude as v_lat, v.longitude as v_lon
         FROM gigs g
         JOIN venues v ON v.id = g.venue_id
-        WHERE g.date >= date('now')
-          AND g.date <= date('now', '+{int(window_days)} days')
+        WHERE g.date >= '{_floor}'
+          AND g.date <= '{_ceil}'
           AND (
               (g.artist_id = ? AND g.status IN ({",".join("?" * len(statuses))}))
               OR EXISTS (
@@ -224,6 +233,9 @@ def _fetch_artist_booked_gigs_live(cursor, artist_id: int, window_days: int = 28
           )
         ORDER BY g.date ASC, g.start_time ASC
     """, (artist_id, *statuses, artist_id, *statuses)).fetchall()
+    # Positional: 1 is g.date, 8 is g.venue_id. The select list above is
+    # read by index throughout this module, so it is not reordered.
+    rows = _VenueClock(conn=cursor).keep_upcoming(rows, 1, venue_key=8)
 
     out = []
     for r in rows:
@@ -314,6 +326,9 @@ def _showcase_tally_for_digest(cursor, showcase_id: int) -> dict:
 
 
 from backend.services import gig_pay as _gp
+from backend.services.venue_clock import (VenueClock as _VenueClock,
+                                          utc_ceiling as _vc_ceiling,
+                                          utc_floor as _vc_floor)
 
 
 def _fetch_artist_external_gigs_for_digest(cursor, artist_id: int,
@@ -325,7 +340,13 @@ def _fetch_artist_external_gigs_for_digest(cursor, artist_id: int,
     carry pay in our DB).
     2026-08-04: added so the artist's digest reflects their complete
     schedule, not just GigsFill bookings.
+
+    The clock is the STATE's, not UTC's: these rows carry no venue_id, so
+    the zone comes from `venue_state`. Bounds widened by a day in SQL and
+    narrowed per state below, the same shape as the sibling fetchers.
     """
+    _floor = _vc_floor()
+    _ceil = _vc_ceiling(window_days)
     rows = cursor.execute(f"""
         SELECT e.id, e.venue_name, e.venue_city, e.venue_state,
                e.date, e.start_time, e.end_time, e.artist_type,
@@ -336,10 +357,14 @@ def _fetch_artist_external_gigs_for_digest(cursor, artist_id: int,
               AND s.artist_id = e.artist_id
               AND s.status != 'cancelled'
         WHERE e.artist_id = ?
-          AND e.date >= date('now')
-          AND e.date <= date('now', '+{int(window_days)} days')
+          AND e.date >= '{_floor}'
+          AND e.date <= '{_ceil}'
         ORDER BY e.date ASC, e.start_time ASC, s.id ASC
     """, (artist_id,)).fetchall()
+    # An external gig has no venue row at all -- it is a night the act
+    # played somewhere GigsFill does not know -- so the zone comes from
+    # the state it carries. Positional: 4 is e.date, 3 is e.venue_state.
+    rows = _VenueClock(conn=cursor).keep_upcoming(rows, 4, state_key=3)
     out = []
     seen_ext_ids = set()
     for r in rows:
@@ -467,6 +492,8 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
     # inside the row loop → N+1 for N candidate gigs × 2 modes × M
     # artists × K users) becomes a column read.
     show_test_sql = "1 = 1" if show_test else "1 = 0"
+    _floor = _vc_floor()
+    _ceil = _vc_ceiling(window_days)
     rows = cursor.execute(f"""
         SELECT g.id, g.date, g.start_time, g.end_time, g.pay, g.title,
                g.artist_type, g.band_formats, g.styles,
@@ -492,8 +519,8 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
                      -- either. Same promise as the blasts.
                      AND COALESCE(v.is_live, 1) = 1
         WHERE g.status = 'open'
-          AND g.date >= date('now')
-          AND g.date <= date('now', '+{int(window_days)} days')
+          AND g.date >= '{_floor}'
+          AND g.date <= '{_ceil}'
           AND (g.hold_status IS NULL OR g.hold_status NOT IN ('active','exhausted'))
           {_gv_pub('g')}
           -- A hand-booking venue never solicits artists (2026-11-22).
@@ -514,6 +541,9 @@ def _fetch_artist_open_gigs_live(cursor, artist_id: int, window_days: int = 28,
           )
         ORDER BY g.date ASC, g.start_time ASC
     """).fetchall()
+    # Positional: 1 is g.date, 11 is g.venue_id. Narrowed per venue --
+    # each on its own clock, so there was never a single date to bind.
+    rows = _VenueClock(conn=cursor).keep_upcoming(rows, 1, venue_key=11)
     if not rows:
         return []
 
@@ -972,11 +1002,13 @@ def _fetch_availability_calls_live(cursor, artist_id: int,
     on. `marked` is the artist's OWN answer, which is theirs to be told.
 
     The clock: `g.date` is venue-local naive text and this process is UTC,
-    5-8 hours ahead of every US venue (CLAUDE.md). This window is
-    deliberately asked in the SAME terms as the sibling fetchers above --
-    `date('now')` -- because the rows span many venues and the digest's
-    own window is already approximate at the edges; what matters is that
-    an off-by-one here shows a date too many, never one too few.
+    5-8 hours ahead of every US venue (CLAUDE.md). Until 2026-11-28 this
+    window was asked in UTC's terms -- `date('now')` -- under a note
+    claiming an off-by-one here "shows a date too many, never one too
+    few". That had the direction backwards: comparing a venue-local date
+    against a UTC one that is HOURS AHEAD drops the nights dated tonight
+    local, which is one too FEW, and silently. The bounds are now widened
+    by a day and narrowed per venue below.
     """
     art = cursor.execute(
         "SELECT latitude, longitude FROM artists WHERE id = ? "
@@ -1002,6 +1034,8 @@ def _fetch_availability_calls_live(cursor, artist_id: int,
     }
 
     show_test_sql = "1 = 1" if show_test else "1 = 0"
+    _floor = _vc_floor()
+    _ceil = _vc_ceiling(window_days)
     rows = cursor.execute(f"""
         SELECT g.id, g.date, g.start_time, g.end_time, g.title,
                g.venue_id, v.venue_name, v.city, v.state,
@@ -1024,8 +1058,8 @@ def _fetch_availability_calls_live(cursor, artist_id: int,
                      AND COALESCE(v.is_live, 1) = 1
          WHERE g.status = 'open'
            AND {_bm_vb('v')} = 1
-           AND g.date >= date('now')
-           AND g.date <= date('now', '+{int(window_days)} days')
+           AND g.date >= '{_floor}'
+           AND g.date <= '{_ceil}'
            AND (g.hold_status IS NULL
                 OR g.hold_status NOT IN ('active','exhausted'))
            {_gv.published_sql('g')}
@@ -1045,6 +1079,8 @@ def _fetch_availability_calls_live(cursor, artist_id: int,
          ORDER BY v.venue_name COLLATE NOCASE ASC, g.date ASC,
                   g.start_time ASC
     """, (artist_id, artist_id, artist_id, artist_id)).fetchall()
+    # Positional: 1 is g.date, 5 is g.venue_id.
+    rows = _VenueClock(conn=cursor).keep_upcoming(rows, 1, venue_key=5)
 
     by_venue: dict[int, dict] = {}
     for r in rows:

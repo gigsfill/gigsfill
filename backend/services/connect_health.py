@@ -779,10 +779,23 @@ def send_weekly_admin_digest():
         new_a = conn.execute("SELECT COUNT(*) FROM artists WHERE created_at >= datetime('now','-7 days')").fetchone()
 
         # Section 5: Gig activity
-        ga = conn.execute("""
+        #
+        # `gigs.date` is venue-local while `date('now')` is UTC, so the
+        # "completed" count drifted by a few hours' worth of gigs at both
+        # edges of its window. This is a platform-wide roll-up across
+        # every venue -- no single venue's clock is meaningful for a
+        # count -- so it binds the PLATFORM date, the documented choice
+        # for exactly this case (CLAUDE.md, "three clocks"). It is
+        # deliberately NOT narrowed per venue: the number is a number,
+        # not a venue's night.
+        from datetime import date as _dte, timedelta as _tdl
+        from backend.payout_scheduler import platform_today as _pt
+        _p_today = _pt()
+        _p_week = (_dte.fromisoformat(_p_today) - _tdl(days=7)).isoformat()
+        ga = conn.execute(f"""
             SELECT
                 SUM(CASE WHEN created_at >= datetime('now','-7 days') THEN 1 ELSE 0 END) AS created,
-                SUM(CASE WHEN status='booked' AND date >= date('now','-7 days') AND date < date('now') THEN 1 ELSE 0 END) AS completed,
+                SUM(CASE WHEN status='booked' AND date >= '{_p_week}' AND date < '{_p_today}' THEN 1 ELSE 0 END) AS completed,
                 SUM(CASE WHEN status='cancelled' AND created_at >= datetime('now','-7 days') THEN 1 ELSE 0 END) AS cancelled
             FROM gigs
         """).fetchone()
@@ -816,7 +829,7 @@ def send_weekly_admin_digest():
 
         body = f"""<div style="font-family:Arial,sans-serif;max-width:680px;margin:0 auto;color:#222;">
 <h2 style="color:#06b6d4;margin:0 0 12px;">GigsFill Weekly Admin Digest</h2>
-<p style="color:#666;font-size:13px;margin:0 0 18px;">{conn.execute("SELECT date('now')").fetchone()[0]} · last 7 days</p>
+<p style="color:#666;font-size:13px;margin:0 0 18px;">{_p_today} · last 7 days</p>
 
 <h3 style='margin:6px 0;'>📈 Activity</h3>
 <table style="border-collapse:collapse;font-size:14px;width:100%;">

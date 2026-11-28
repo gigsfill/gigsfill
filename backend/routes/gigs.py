@@ -12789,25 +12789,53 @@ def my_venue_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
     `needs_action` flag for exhausted gigs that need the venue to
     pick 'Open to All' or 'Cancel Gig'.
     """
-    from datetime import datetime as _dt
+    from datetime import datetime as _dt, timedelta as _timedelta
+    from backend.services.venue_lineup import venue_today as _vl_venue_today
     # Held gigs across every venue this user has access to (primary +
     # secondary via entity_users). Filtered to today-or-later — a held
     # gig in the past is stale and shouldn't clutter the banner.
+    #
+    # "Today" is the venue's, not UTC's. `gigs.date` is venue-local naive
+    # text and this droplet runs UTC, 5-8 hours AHEAD of every US venue,
+    # so `AND g.date >= date('now')` — what this asked until 2026-11-28 —
+    # was wrong for part of every single day: from about 4pm Pacific the
+    # UTC date has already rolled over, and a night dated TODAY
+    # venue-local fell off the venue's own Pending Offers banner while a
+    # live offer was still out on it. Note the direction, which is the one
+    # CLAUDE.md singles out: under-inclusive, so the banner said nothing
+    # at all rather than showing something stale.
+    #
+    # These rows span every venue the user manages, each on its own clock,
+    # so there is no single date to bind. The SQL floor is widened by a
+    # day — over-inclusive on purpose, since no US zone is more than a day
+    # behind UTC — and every surviving row is then measured against ITS
+    # OWN venue's today, resolved once per venue rather than once per gig.
+    _floor = (_dt.utcnow() - _timedelta(days=1)).strftime("%Y-%m-%d")
     rows = db.execute(
         text("""SELECT g.id as gig_id, g.date as gig_date, g.title as gig_title,
                        g.hold_status, g.venue_id, v.venue_name,
                        g.recurring_group_id
                 FROM gigs g JOIN venues v ON v.id = g.venue_id
                 WHERE g.hold_status IN ('active', 'exhausted')
-                  AND g.date >= date('now')
+                  AND g.date >= :floor
                   AND (v.user_id = :uid
                        OR EXISTS (SELECT 1 FROM entity_users eu
                                   WHERE eu.entity_type = 'venue'
                                     AND eu.entity_id = v.id
                                     AND eu.user_id = :uid))
                 ORDER BY g.date ASC, g.id ASC"""),
-        {"uid": user.id}
+        {"uid": user.id, "floor": _floor}
     ).mappings().all()
+    _today_by_venue = {}
+
+    def _venue_today_cached(vid):
+        vid = int(vid)
+        if vid not in _today_by_venue:
+            _today_by_venue[vid] = _vl_venue_today(db, vid).isoformat()
+        return _today_by_venue[vid]
+
+    rows = [r for r in rows
+            if str(r["gig_date"])[:10] >= _venue_today_cached(r["venue_id"])]
 
     now = _dt.utcnow()
     offers = []
