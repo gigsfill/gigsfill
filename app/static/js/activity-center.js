@@ -553,6 +553,27 @@ class ActivityCenter {
         return msg;
       }
       
+      /* A hold offer, on the ACT's side. The row carries `artist_id`
+         since 2026-11-28 -- before that a user with several acts read
+         "Offer from <venue>" and could not tell which of them was
+         offered the night, and nothing here could draw a link without
+         guessing the act. `isVenue` is the load-bearing guard: the
+         venue team gets `hold_offer` rows too (venue_lineup's
+         `notify_venue_team`), and a Respond button on the venue's copy
+         would send the venue to the artist calendar. */
+      case 'hold_offer': {
+        let msg = linkify(n.message || '');
+        if (!this.isVenue && _aid && n.gig_id) {
+          const _gid = parseInt(n.gig_id, 10) || 0;
+          msg += ` <a href="/app/artist-book-gigs.html?artist_id=${_aid}`
+               + `&open_gig=${_gid}" onclick="event.stopPropagation()"`
+               + ` style="color: #f59e0b; text-decoration: none;`
+               + ` font-weight: 600; border-bottom: 1px dashed`
+               + ` rgba(245,158,11,0.5);">Respond to this offer &rarr;</a>`;
+        }
+        return msg;
+      }
+
       case 'contract_awaiting_venue': {
         return linkify(n.message || '');
       }

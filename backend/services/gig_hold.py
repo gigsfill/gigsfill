@@ -2019,23 +2019,45 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
     # when they're not on the book-gigs page. Banner on book-gigs is the
     # primary surface; this is the backup channel.
     if not is_reminder:
+        # The act is named in the TITLE so a user with several acts can
+        # tell at a glance which one was offered the night, and named
+        # again in the BODY because that is the only string either
+        # renderer substitutes a link into. `_date_display`, not the raw
+        # `gig['date']`, for the same reason the email uses it.
+        _act = artist["name"] or "Your act"
+        _ven = gig["venue_name"] or "the venue"
         _create_artist_notification(
             db, artist_id,
-            f"Offer from {gig['venue_name']} — {gig['date']}",
-            f"You've got {offer_window_label} to accept or decline. "
-            f"Open the Calendar page to respond.",
-            gig_id=gig_id
+            f"{_act} — offer from {_ven} for {_date_display}",
+            f"{_act} has {offer_window_label} to accept or decline "
+            f"{_ven}'s offer for {_date_display}. Respond from the "
+            f"Pending Offers banner on the Book Gigs page.",
+            gig_id=gig_id, venue_id=gig["venue_id"]
         )
 
 
-def _create_artist_notification(db, artist_id: int, title: str, body: str, gig_id: int = None):
-    """Activity Center entry for every user with access to this artist."""
+def _create_artist_notification(db, artist_id: int, title: str, body: str,
+                                gig_id: int = None, venue_id: int = None):
+    """Activity Center entry for every user with access to this artist.
+
+    `artist_id` is BOTH the fan-out key and a column on the row, and it
+    was passed only as the former until 2026-11-28. One user can own
+    several acts -- so every hold-offer line read *"Offer from <venue> --
+    <date>"* with no act named, and the owner of three could not tell
+    which of them had been offered the night. The row's `artist_id` is
+    also what `/api/notifications` joins `artists.name` off, and what
+    both renderers need before they will hyperlink the act or draw a
+    Respond link that cannot guess. Same rule as every other endpoint
+    that must not resolve an act by itself: name the act on screen.
+    """
     try:
         from backend.services.notification_service import create_notification
         from backend.utils import get_all_entity_users
         users = get_all_entity_users(db, "artist", artist_id)
         for u in users:
-            create_notification(db, u["user_id"], "hold_offer", title, body, gig_id=gig_id)
+            create_notification(db, u["user_id"], "hold_offer", title, body,
+                                gig_id=gig_id, venue_id=venue_id,
+                                artist_id=int(artist_id))
         db.commit()
     except Exception as e:
         logger.warning(f"[HOLD] artist notification failed for artist={artist_id}: {e}")
@@ -3539,10 +3561,19 @@ def _send_series_hold_offer_email(db, recurring_group_id: str, artist_id: int,
     # Activity Center notification
     if not is_reminder:
         try:
+            # No `gig_id`: a series offer is one token across every
+            # eligible night, so stamping one of them would point the
+            # Respond link at a single date the act was never offered
+            # on its own. The act and the venue are still named.
+            _s_act = artist["name"] or "Your act"
             _create_artist_notification(
                 db, artist_id,
-                f"Series offer from {venue_name} — {len(eligible)} dates",
-                "Open the Pending Offers banner on the Book Gigs page to pick your dates.",
+                f"{_s_act} — series offer from {venue_name}, "
+                f"{len(eligible)} dates",
+                f"{_s_act} has {_win_label} to pick dates from "
+                f"{venue_name}'s series offer. Open the Pending Offers "
+                f"banner on the Book Gigs page to choose.",
+                venue_id=(venue_row or {}).get("id"),
             )
         except Exception:
             pass

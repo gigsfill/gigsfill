@@ -240,6 +240,24 @@ which is worse than silence. The three reasons and their sentences are
 `_PICKED_SLOT_MESSAGES` and `gf-lineup-row.js`'s `gfOfferedSlot`, pinned
 against each other.
 
+**An in-app line about one act must name the act, because one user owns
+several.** `create_notification` takes `artist_id` as a column and
+`gig_hold._create_artist_notification` took it only as the fan-out key,
+so every hold-offer line read *"Offer from <venue> — <date>"* with no act
+named — and `/api/notifications`, which joins `artists.name` off that
+column, had nothing to hyperlink either. The owner of three acts could
+not tell which one had been offered the night (2026-11-28). Three
+consequences worth knowing: the **title** is rendered escaped with no
+substitution, so a name has to be IN it, not merely available; the
+**message** is the only string either renderer links into, so the name
+belongs in both; and `hold_offer` is **not the act's type alone** —
+`venue_lineup` writes rows of it to the venue team, and both pages load
+`activity-center.js`, so the Respond link is gated on `!this.isVenue`
+rather than on the row having an `artist_id`. A series offer is one token
+across many nights and so carries **no `gig_id`** — pointing the link at
+one of them offers a date the act was never offered alone. Same rule as
+`_artist_for_user`: name the resolved act on screen.
+
 **A venue taking a date away is two chokepoints, not eight call sites.**
 `gig_cleanup.cleanup_hold_records` has invalidated in-flight offers since
 the Jun 2026 audit — its own docstring names the stale Accept link as the
