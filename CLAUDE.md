@@ -247,9 +247,11 @@ reason — so the code always knew an offer was in flight and the act
 holding it was the one party never told (fixed 2026-11-27). The notice is
 hooked at `delete_gig_completely` (eight callers: the series shrink,
 Delete Recurring, the venue UI's Cancel Gig, …) and at
-`cleanup_hold_records` (the two cancel paths, which keep the gig row);
-`delete_rows=True` is documented there as the full-gig mode and has **no
-callers**, so do not reach for it. Four constraints, each load-bearing:
+`cleanup_hold_records` (the two cancel paths, which keep the gig row —
+and keep its waitlist rows, for audit history; it had a `delete_rows=True`
+mode documented for the full-gig path and called by nothing, since
+`delete_gig_completely` does those DELETEs itself, removed 2026-11-28).
+Four constraints, each load-bearing:
 the notice runs **before** the rows it describes are touched, since every
 variable is read off them; the body carries **no per-gig link**, because
 a button on a deleted gig is a 404 and a dead link is the failure it

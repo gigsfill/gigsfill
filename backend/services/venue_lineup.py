@@ -3832,9 +3832,10 @@ def _tell_venue_the_offer_is_off(db, gig_id, artist_id, reason, artist_name):
 #
 #   * `gig_cleanup.delete_gig_completely` — eight call sites, among them
 #     the series shrink, Delete Recurring and the venue UI's Cancel Gig.
-#     It never called `cleanup_hold_records` at all, which is why that
-#     function's `delete_rows=True` mode has no callers and its docstring
-#     names a "full-gig delete path" that was never wired to it.
+#     It never called `cleanup_hold_records` at all -- which is why
+#     that function carried a `delete_rows=True` mode, documented for
+#     "full-gig delete paths", that nothing had ever called. Removed
+#     2026-11-28: this function does those same DELETEs itself.
 #   * `gig_cleanup.cleanup_hold_records` — the two cancel paths, which
 #     keep the gig row and wind the offers down.
 #

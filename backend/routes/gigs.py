@@ -4427,7 +4427,7 @@ async def cancel_gig(gig_id: int, request: Request, db=Depends(get_db), user=Dep
             # from /api/gigs/public + blasts. Mark in-flight offers
             # consumed (no email-link revival) but keep the rows for
             # audit history.
-            cleanup_hold_records(db, gig_id, delete_rows=False)
+            cleanup_hold_records(db, gig_id)
             # Audit fix (Jun 2026): also kill the cancelled artist's
             # pending_approval_tokens. The full-delete branch already
             # nukes them gig-wide (line 2990) — the keep_open branch
@@ -8241,7 +8241,7 @@ async def delete_gig_with_slots(gig_id: int, request: Request, db=Depends(get_db
                 # branch) needs to wind down the hold cycle too, or the gig
                 # stays hidden from public search and a stale offer email
                 # link can still book a slot that was just reset.
-                cleanup_hold_records(db, gig_id, delete_rows=False)
+                cleanup_hold_records(db, gig_id)
                 # Audit fix (Jun 2026): drop pending_approval_tokens for
                 # the cancelled gig. Mirrors cancel_gig's full-delete
                 # branch (line 2990) and the keep_open patch above.

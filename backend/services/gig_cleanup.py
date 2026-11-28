@@ -340,7 +340,7 @@ def cleanup_gig_records(db, gig_id: int, artist_id: int = None):
         raise
 
 
-def cleanup_hold_records(db, gig_id: int, *, delete_rows: bool = False) -> None:
+def cleanup_hold_records(db, gig_id: int) -> None:
     """Cancellation-side cleanup for the Hold-Gig feature (Jun 2026 audit).
 
     Called whenever a gig is cancelled / deleted / has its booked artist
@@ -354,14 +354,18 @@ def cleanup_hold_records(db, gig_id: int, *, delete_rows: bool = False) -> None:
         replayed, causing duplicate offer emails to artists who had
         already declined the previous cycle.
 
-    Two modes:
-      - delete_rows=False (default — used by "keep_open" cancellation
-        paths): mark in-flight offers consumed (offer_declined=1,
-        offer_expires_at=now) and clear hold_status on the gig. Rows
-        survive for audit history.
-      - delete_rows=True (used by full-gig delete paths): also DELETE
-        every hold-source waitlist row + matching waitlist_offered
-        tokens. Cleaner state for downstream replay.
+    What it does: tell every act holding a live offer (below), mark the
+    in-flight offers consumed (offer_declined=1, offer_expires_at=now)
+    and clear hold_status on the gig. The rows themselves SURVIVE, for
+    audit history — this is the cancel path, where the gig row stays.
+
+    There is deliberately no row-deleting mode. It had one until
+    2026-11-28 (`delete_rows=True`, documented as being for "full-gig
+    delete paths") and nothing had ever called it, because the full-gig
+    path is `delete_gig_completely`, which does those same two DELETEs
+    (gig_waitlist, waitlist_offered) inline and drops the gig row that
+    hold_status lives on. A flag whose one described caller does the work
+    itself is a reader's trap, not an option.
 
     Idempotent — safe to call on a gig with no hold history.
 
@@ -369,10 +373,8 @@ def cleanup_hold_records(db, gig_id: int, *, delete_rows: bool = False) -> None:
     function has killed in-flight offers since the Jun 2026 audit and its
     own docstring above says why — the stale Accept link — so the code
     always knew an offer was in flight, and the one person holding it was
-    the one person never told. (`delete_rows=True` is documented above as
-    the "full-gig delete path" mode and has no callers: those paths go
-    through `delete_gig_completely`, which is hooked separately for the
-    same reason.)
+    the one person never told. The full-delete paths are hooked
+    separately, at `delete_gig_completely`, for the same reason.
     """
     try:
         from backend.services.venue_lineup import notify_offers_date_removed
@@ -394,18 +396,6 @@ def cleanup_hold_records(db, gig_id: int, *, delete_rows: bool = False) -> None:
                       AND offer_declined = 0"""),
             {"gid": gig_id}
         )
-        if delete_rows:
-            db.execute(
-                text("DELETE FROM gig_waitlist WHERE gig_id = :gid AND source = 'hold'"),
-                {"gid": gig_id}
-            )
-            try:
-                db.execute(
-                    text("DELETE FROM waitlist_offered WHERE gig_id = :gid"),
-                    {"gid": gig_id}
-                )
-            except Exception as _woe:
-                logger.warning(f"cleanup_hold_records waitlist_offered skip: {_woe}")
         # Clear hold state on the gig itself so the gig becomes
         # publicly visible again (or is fully wound down).
         db.execute(

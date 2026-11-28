@@ -2,11 +2,13 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** November 27, 2026.
+**Last updated:** November 28, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-11-28 (a flag whose only documented caller does the work itself):** removed `cleanup_hold_records`' `delete_rows=True` mode from [services/gig_cleanup.py](backend/services/gig_cleanup.py). It had shipped in the Jun 2026 hold audit documented as the mode "used by full-gig delete paths", and **nothing had ever called it** — those paths go through `delete_gig_completely`, which runs the same two DELETEs (`gig_waitlist`, `waitlist_offered`) inline and then drops the gig row that `hold_status` lives on. Both real callers (`cancel_gig`, `delete_gig_with_slots`) passed `delete_rows=False` explicitly, so this is a no-op at runtime; what it removes is a reader's trap — a documented option that would delete the cancel path's audit rows, pointed at a caller that does not exist. The behavior that mode would have broken is now pinned by `test_the_cancel_path_keeps_the_rows_it_winds_down` (the row survives with `offer_declined=1`, the gig row survives, `hold_status` is NULL), deliberately asserting what the cancel path DOES rather than that the flag is gone, so a re-added one fails on behavior. Doc sections updated: the two-chokepoints note above and CLAUDE.md's paragraph on it.
 
 - **2026-11-27 (an offer that is out is watched — the pick follows its slot, and a stale one is not left to be discovered):**
 
@@ -45,7 +47,7 @@ The list below tracks meaningful changes after the initial sync from the codebas
 
   `venue_lineup.notify_offers_date_removed` + template `venue_offer_date_removed` (85 now), hooked at **two** functions rather than the eight call sites — the lesson CLAUDE.md draws from the three cancellation endpoints:
 
-  - **`delete_gig_completely`** (the series shrink, Delete Recurring, the venue UI's Cancel Gig, five more). It never called `cleanup_hold_records` at all, which is why that function's `delete_rows=True` mode has **no callers** and its docstring names a "full-gig delete path" nothing ever wired to it.
+  - **`delete_gig_completely`** (the series shrink, Delete Recurring, the venue UI's Cancel Gig, five more). It never called `cleanup_hold_records` at all, which is why that function carried a `delete_rows=True` mode, documented for "full-gig delete paths", that nothing had ever called — `delete_gig_completely` does those same two DELETEs inline and drops the gig row `hold_status` lives on. Removed 2026-11-28; the cancel path keeps its waitlist rows for audit history, which `tests/test_an_offer_out_when_the_night_moves.py` now pins.
   - **`cleanup_hold_records`** itself, for the two cancel paths, which keep the gig row.
 
   Four details that are the whole content of it. The notice goes **first**, while the gig, venue and artist rows still exist — everything the body says is read off rows the caller is about to delete. The body carries **no per-gig link**, because a "See This Date" button on a deleted gig is a 404, and a dead link is the failure this email exists to end. The in-app line is **not stamped with the gig id**, because `delete_gig_completely` runs `DELETE FROM notifications WHERE gig_id = :gid` and would erase its own notification microseconds later. And an act **booked** on the same night is skipped, because the cancellation email already tells it the night is off.

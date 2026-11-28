@@ -819,11 +819,39 @@ def test_cancelling_the_gig_tells_them_too_and_says_cancelled(db, offered,
     """The other door: the cancel paths keep the gig row and wind the
     offers down through `cleanup_hold_records`."""
     from backend.services.gig_cleanup import cleanup_hold_records
-    cleanup_hold_records(db, offered["gig"], delete_rows=False)
+    cleanup_hold_records(db, offered["gig"])
     db.commit()
     sent = _of_key(no_transport, "venue_offer_date_removed")
     assert len(sent) == 1, [c["key"] for c in no_transport]
     assert "cancelled that date" in sent[0]["vars"]["why_ended"]
+
+
+def test_the_cancel_path_keeps_the_rows_it_winds_down(db, offered,
+                                                      no_transport):
+    """The cancel path keeps the gig row AND its waitlist rows -- the
+    offers are marked consumed, for audit history, not deleted.
+
+    This is the behavior the removed `delete_rows=True` mode would have
+    broken. It was documented as being for "full-gig delete paths" and
+    nothing ever called it, because that path is `delete_gig_completely`,
+    which runs those same two DELETEs itself and drops the gig row that
+    `hold_status` lives on. Pinned by behavior rather than by asserting
+    the flag is gone, so a re-added one fails here on what it does.
+    """
+    from backend.services.gig_cleanup import cleanup_hold_records
+    cleanup_hold_records(db, offered["gig"])
+    db.commit()
+    row = db.execute(
+        text("""SELECT offer_declined, offer_expires_at FROM gig_waitlist
+                 WHERE gig_id = :g AND artist_id = :a AND source = 'hold'"""),
+        {"g": offered["gig"], "a": offered["head"]}).mappings().first()
+    assert row is not None, "the cancel path deleted the audit row"
+    assert row["offer_declined"] == 1, dict(row)
+    assert row["offer_expires_at"], "the offer was not expired"
+    assert db.execute(text("SELECT hold_status FROM gigs WHERE id = :g"),
+                      {"g": offered["gig"]}).scalar() is None
+    assert db.execute(text("SELECT COUNT(*) FROM gigs WHERE id = :g"),
+                      {"g": offered["gig"]}).scalar() == 1
 
 
 def test_an_act_booked_on_the_same_night_is_not_told_twice(db, offered,
@@ -839,7 +867,7 @@ def test_an_act_booked_on_the_same_night_is_not_told_twice(db, offered,
     db.commit()
     assert _booked_count(db, offered["gig"]) == 1
     from backend.services.gig_cleanup import cleanup_hold_records
-    cleanup_hold_records(db, offered["gig"], delete_rows=False)
+    cleanup_hold_records(db, offered["gig"])
     db.commit()
     assert _of_key(no_transport, "venue_offer_date_removed") == [], \
         "the booked act got the offer notice as well as its cancellation"
@@ -909,7 +937,7 @@ def test_the_old_link_says_cancelled_not_you_already_answered(db, offered):
     from backend.services.gig_cleanup import cleanup_hold_records
     db.execute(text("UPDATE gigs SET status = 'cancelled' WHERE id = :g"),
                {"g": offered["gig"]})
-    cleanup_hold_records(db, offered["gig"], delete_rows=False)
+    cleanup_hold_records(db, offered["gig"])
     db.commit()
     out = gh.respond_to_hold_offer(db, token=offered["token"],
                                    action="accept")
