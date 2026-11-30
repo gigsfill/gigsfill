@@ -338,10 +338,14 @@ and the manager who did it with nothing. **The shape for anything a
 venue user DOES**: the receipt to `user.id` through
 `create_notification`, then `notify_venue_team(...,
 exclude_user_id=user.id)` with the same news in the third person. The
-five money routes in `stripe_connect.py` have the two-row shape but
-still aim the receipt at `venue_user_id` and exclude the same id, so
-the mis-addressing survives there — a known remaining item, not the
-pattern to copy. The act's side needs no such split — a sentence about
+five money routes in `stripe_connect.py` had the two-row shape aimed at
+`venues.user_id` on both halves, and were re-addressed the same day;
+`tests/test_the_receipt_reaches_the_actor.py` runs all five as a
+MANAGER, which is the only configuration the fault is visible in — an
+owner pressing the button is the case that passes either way, and is
+the case the sibling test happened to exercise. `reinstate_gig_payment`
+had no second person in its receipt at all, so the split did nothing
+there. The act's side needs no such split — a sentence about
 what the venue did reads correctly to every member — so it is one
 `notify_artist_team` call. A money-path call is WRAPPED: the money has
 moved by that line, and a notification that raises rolls the recorded
@@ -355,6 +359,26 @@ team's copy carries the same `notification_type` and
 `activity-center.js` draws APPROVE and DENY on it, so every venue user
 kept a live pair of buttons for a decision already made. Scope such a
 DELETE to the thing decided (the artist/venue pair), not to a user.
+
+**An aliased import is invisible to a sweep that reads the helper's
+name.** Eleven `create_notification` call sites import it `as _cn` /
+`_cnw` / `_cnd` — eight in `payout_scheduler`, the chargeback
+webhook's pair, the affiliate cleanup — and ten of them said nothing
+about whose side they were. The sweep in
+`test_every_notification_knows_its_side.py` matched the literal string
+`create_notification(`, so the audience column was added everywhere the
+sweep could see and nowhere it could not: nine unstamped money-path
+rows (every payout, every charge failure, the suspension warning, the
+ACH settlement, the chargeback), each shown on BOTH pages, reported as
+full coverage. `_calls()` now folds every `import ... as` alias in each
+file into the scan. Eight became `notify_artist_team` /
+`notify_venue_team` calls, which also deleted eight hand-rolled
+`get_all_entity_users` loops; the admin alert keeps the raw door with
+`entity_type="admin"`, and `affiliate_link_removed` is deliberately
+UNSTAMPED — an affiliate is neither side of a booking, `_wrongSide`
+passes an unstamped row, and a fourth value the renderer does not know
+would hide it from both pages. It is named in `NO_SIDE` so the
+exemption is a decision rather than a gap.
 
 `tests/test_every_notification_knows_its_side.py` fails if any call site
 omits the declaration, if any raw INSERT omits the column, if a sender

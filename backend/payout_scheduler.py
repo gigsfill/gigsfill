@@ -22,6 +22,7 @@ from sqlalchemy import text as _sa_text
 import os
 from backend.services.email_dispatch import format_email_date
 from backend.services.notification_service import format_time_12hr
+from backend.services import notification_service as _nsvc
 
 
 def _compute_slot_times_sqlite(conn, gig_id: int, artist_id=None) -> str:
@@ -1289,8 +1290,6 @@ def process_payouts_now():
                         # change in the Payments tab. Fans out to all entity_users.
                         try:
                             from backend.db import SessionLocal as _SLn
-                            from backend.services.notification_service import create_notification as _cn
-                            from backend.utils import get_all_entity_users as _gaeu
                             from sqlalchemy import text as _txt
                             _ndb = _SLn()
                             try:
@@ -1302,13 +1301,12 @@ def process_payouts_now():
                                     {"gid": _gid}
                                 ).mappings().first()
                                 if _gigrow and txn["artist_id"]:
-                                    _users = _gaeu(_ndb, "artist", txn["artist_id"])
-                                    for _u in _users:
-                                        _cn(_ndb, _u["user_id"], 'payout_paid',
-                                            f"Paid — {_gigrow['venue_name']}",
-                                            f"Your payout for the gig at {_gigrow['venue_name']} "
-                                            f"on {_gigrow['date']} is now in your bank account.",
-                                            gig_id=_gid, artist_id=txn["artist_id"])
+                                    _nsvc.notify_artist_team(
+                                        _ndb, txn["artist_id"], 'payout_paid',
+                                        f"Paid — {_gigrow['venue_name']}",
+                                        f"Your payout for the gig at {_gigrow['venue_name']} "
+                                        f"on {_gigrow['date']} is now in your bank account.",
+                                        gig_id=_gid)
                                     _ndb.commit()
                             finally:
                                 _ndb.close()
@@ -1825,13 +1823,10 @@ def _notify_venue_charge_failed(conn, txn, venue_id, reason, final=False):
             msg += f" ({_why})"
 
         from backend.db import SessionLocal as _SLf
-        from backend.services.notification_service import create_notification as _cn
-        from backend.utils import get_all_entity_users as _gaeu
         _ndb = _SLf()
         try:
-            for _u in _gaeu(_ndb, "venue", venue_id):
-                _cn(_ndb, _u["user_id"], key, title, msg,
-                    gig_id=gig_id, venue_id=venue_id)
+            _nsvc.notify_venue_team(_ndb, venue_id, key, title, msg,
+                                    gig_id=gig_id)
             _ndb.commit()
         finally:
             _ndb.close()
@@ -1928,9 +1923,13 @@ def _notify_admins_of_suspension(conn, txn, venue_id, reason):
                 "LOWER(COALESCE(CAST(is_admin AS TEXT), 'false')) IN ('true','1')"
             )).mappings().all()
             for au in admins:
+                # 'admin' is the one audience that is never filtered: an
+                # operator alert must reach whoever is on duty whatever
+                # page they are looking at, so it carries no `entity_id`.
                 _cn(_adb, au["id"], "admin_venue_payment_failed",
                     f"🚫 {vname} suspended — {acts} unpaid", msg,
-                    gig_id=gig_id, venue_id=venue_id)
+                    gig_id=gig_id, venue_id=venue_id,
+                    entity_type="admin")
             _adb.commit()
         finally:
             _adb.close()
@@ -2048,8 +2047,6 @@ def _warn_artists_on_upcoming_gigs(conn, venue_id, exclude_gig_id=None, tz=None)
 
         # ---- phase 2: the activity rows, one session, one commit --------
         from backend.db import SessionLocal as _SLw
-        from backend.services.notification_service import create_notification as _cnw
-        from backend.utils import get_all_entity_users as _gaeuw
         _wdb = _SLw()
         try:
             for gid, when, ids in work:
@@ -2060,10 +2057,10 @@ def _warn_artists_on_upcoming_gigs(conn, venue_id, exclude_gig_id=None, tz=None)
                            f"stands — but please confirm directly with the venue, "
                            f"and contact GigsFill support if you would rather not "
                            f"play it.")
-                    for u in _gaeuw(_wdb, "artist", aid):
-                        _cnw(_wdb, u["user_id"], "venue_suspended_upcoming",
-                             f"Payment problem at {vname}", msg,
-                             gig_id=gid, artist_id=aid, venue_id=venue_id)
+                    _nsvc.notify_artist_team(
+                        _wdb, aid, "venue_suspended_upcoming",
+                        f"Payment problem at {vname}", msg,
+                        gig_id=gid, venue_id=venue_id)
             _wdb.commit()
         finally:
             _wdb.close()
@@ -2192,8 +2189,6 @@ def _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz):
                         "AND status = 'fully_signed'", (_gig_id,)).fetchall()}
                 if _acts_f:
                     from backend.db import SessionLocal as _SLp
-                    from backend.services.notification_service import create_notification as _cn
-                    from backend.utils import get_all_entity_users as _gaeu
                     _ndb = _SLp()
                     try:
                         for _slot in _acts_f:
@@ -2211,10 +2206,10 @@ def _handle_charge_failure(conn, txn, venue_id, attempts, reason, tz):
                                     "We could not collect payment from the venue on a gig you are booked "
                                     "on, and their account is suspended. Please reach out to the venue or "
                                     "contact GigsFill support before the gig date.")
-                            for _u in _gaeu(_ndb, "artist", _aid):
-                                _cn(_ndb, _u["user_id"], "contract_charge_failed",
-                                    "Venue payment failed on your gig", _msg_f,
-                                    gig_id=_gig_id, artist_id=_aid)
+                            _nsvc.notify_artist_team(
+                                _ndb, _aid, "contract_charge_failed",
+                                "Venue payment failed on your gig", _msg_f,
+                                gig_id=_gig_id)
                         _ndb.commit()
                     finally:
                         _ndb.close()
@@ -3010,8 +3005,6 @@ def _create_artist_payout_notification(conn, child):
     """
     try:
         from backend.db import SessionLocal as _SL
-        from backend.services.notification_service import create_notification as _cn
-        from backend.utils import get_all_entity_users as _gaeu
         _ndb = _SL()
         try:
             message = (
@@ -3019,10 +3012,9 @@ def _create_artist_payout_notification(conn, child):
                 f"{child['venue_name']} gig is confirmed. The venue paid by bank "
                 f"transfer, so it will send as soon as that clears."
             )
-            for _u in _gaeu(_ndb, "artist", child["artist_id"]):
-                _cn(_ndb, _u["user_id"], "artist_payout_pending",
-                    "Payout scheduled", message,
-                    gig_id=child["gig_id"], artist_id=child["artist_id"])
+            _nsvc.notify_artist_team(
+                _ndb, child["artist_id"], "artist_payout_pending",
+                "Payout scheduled", message, gig_id=child["gig_id"])
             _ndb.commit()
         finally:
             _ndb.close()
@@ -3297,8 +3289,6 @@ def _send_venue_charged_email(conn, txn, venue_id, via_ach=False):
         # happened to this venue's money, not a message it subscribed to.
         try:
             from backend.db import SessionLocal as _SLvn
-            from backend.services.notification_service import create_notification as _cn
-            from backend.utils import get_all_entity_users as _gaeu
             _ndb = _SLvn()
             try:
                 _what = ("Your bank payment of" if via_ach
@@ -3308,11 +3298,10 @@ def _send_venue_charged_email(conn, txn, venue_id, via_ach=False):
                         f"{' has cleared' if via_ach else ''}.")
                 if _act_names:
                     _msg += f" Payout to {_act_names} is on the way."
-                for _u in _gaeu(_ndb, "venue", venue_id):
-                    _cn(_ndb, _u["user_id"], "venue_payment_charged",
-                        "Payment Cleared" if via_ach else "Payment Charged",
-                        _msg,
-                        gig_id=txn["gig_id"], venue_id=venue_id)
+                _nsvc.notify_venue_team(
+                    _ndb, venue_id, "venue_payment_charged",
+                    "Payment Cleared" if via_ach else "Payment Charged",
+                    _msg, gig_id=txn["gig_id"])
                 _ndb.commit()
             finally:
                 _ndb.close()

@@ -1310,6 +1310,49 @@ def test_tomorrows_gig_is_warned_about_on_the_platform_clock(fresh, db,
         "not merely present")
 
 
+def test_the_artists_warning_says_it_is_the_artists(fresh, db, monkeypatch):
+    """The row has to carry its audience, or it lands on both pages.
+
+    This sentence is written to the act -- *"you have a booking there"* --
+    and `notifications` is keyed on `user_id`, so the one human who owns
+    this venue and some act read it on the venue's page too, where "you"
+    is the suspended venue itself.
+
+    It went unstamped two days longer than the rest because the helper was
+    imported here as `_cnw`, and the sweep in
+    `tests/test_every_notification_knows_its_side.py` matched the literal
+    name. Nine money-path rows were in that blind spot. Pinned by
+    BEHAVIOR as well as by that sweep, because a source scan for an
+    argument name cannot tell a stamp that is passed from one that is
+    passed as None.
+    """
+    import backend.db as bdb
+    import backend.payout_scheduler as ps
+
+    monkeypatch.setattr(bdb, "SessionLocal", fresh["Session"])
+    monkeypatch.setattr(ps, "_get_smtp_settings", lambda conn: {"username": "x"})
+    monkeypatch.setattr(ps, "_send_html_email", lambda *a, **k: None)
+    monkeypatch.setattr(ps, "venue_today",
+                        lambda conn, venue_id, tz=None: "2026-01-01")
+
+    _seed_fixed_date(fresh["path"], 8697, "2026-01-02", artist_id=8951)
+    db.rollback()
+    conn = _raw(fresh["path"])
+    try:
+        ps._warn_artists_on_upcoming_gigs(conn, 8902)
+        rows = conn.execute(
+            "SELECT entity_type, entity_id, artist_id FROM notifications "
+            "WHERE notification_type = 'venue_suspended_upcoming'").fetchall()
+    finally:
+        conn.close()
+    assert rows, "the warning wrote nothing -- re-check this test"
+    for r in rows:
+        assert r["entity_type"] == "artist", (
+            "the act's own sentence is unstamped, so the venue that was "
+            "suspended reads it as being about them: %s" % dict(r))
+        assert r["entity_id"] == r["artist_id"], dict(r)
+
+
 def test_the_warning_query_does_not_ask_sqlite_for_the_time():
     """A `date('now')` anywhere in this function is the bug returning.
     Asserted on the source because the behavioral test above can only

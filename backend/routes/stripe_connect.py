@@ -1447,8 +1447,7 @@ def cancel_gig_payment(data: dict, user=Depends(get_current_user), db=Depends(ge
     txn = db.execute(
         text("""
             SELECT t.*, g.venue_id, g.date as gig_date, g.title as gig_title,
-                   v.venue_name, a.name as artist_name, a.id as aid,
-                   v.user_id as venue_user_id, a.user_id as artist_user_id
+                   v.venue_name, a.name as artist_name, a.id as aid
             FROM transactions t
             JOIN gigs g ON t.gig_id = g.id
             JOIN venues v ON g.venue_id = v.id
@@ -1468,8 +1467,7 @@ def cancel_gig_payment(data: dict, user=Depends(get_current_user), db=Depends(ge
         txn = db.execute(
             text("""
                 SELECT t.*, g.venue_id, g.date as gig_date, g.title as gig_title,
-                       v.venue_name, a.name as artist_name, a.id as aid,
-                       v.user_id as venue_user_id, a.user_id as artist_user_id
+                       v.venue_name, a.name as artist_name, a.id as aid
                 FROM transactions t
                 JOIN gigs g ON t.gig_id = g.id
                 JOIN venues v ON g.venue_id = v.id
@@ -1586,22 +1584,36 @@ def cancel_gig_payment(data: dict, user=Depends(get_current_user), db=Depends(ge
         gig_label = gig_row.get("gig_title") or str(gig_row.get("gig_date") or "a gig")
         venue_name = gig_row.get("venue_name") or "Venue"
         # Notify venue and artist
-        db.execute(
-            text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
-                VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'venue', :vid)"""),
-            {"uid": gig_row["venue_user_id"], "msg": f"You recorded cancellation of payment to {artist_name} for {gig_label}. No charge was scheduled.", "gid": gig_id, "vid": venue_id, "aid": artist_id}
-        )
+        _nsvc_sc.create_notification(
+            db, user.id, 'payment_cancelled', 'Payment Cancelled',
+            f"You recorded cancellation of payment to {artist_name} for "
+            f"{gig_label}. No charge was scheduled.",
+            gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
+            entity_type='venue', entity_id=venue_id)
         # ...and the SAME news to the rest of the venue's team, in
         # the third person (2026-11-24). The row above is a receipt
         # addressed to whoever acted; this is for everybody else on
         # the venue, who are "all one in the same" and must see a
         # payment change on their own calendar.
+        #
+        # Both of those ids are `user.id`, the person who pressed the
+        # button -- NOT `venues.user_id` (2026-11-30). Until then the
+        # receipt was addressed to the OWNER and the owner was the one
+        # excluded from the fan-out, so a manager cancelling a payment
+        # left the owner holding "You cancelled payment to ..." for
+        # something they had not done, while the manager who did it got
+        # the third-person row. The same defect, found and fixed in
+        # `preferred_artists.py` on the same day: a receipt that does
+        # not reach the actor is not a receipt, it is a false statement
+        # addressed to somebody else. All four routes carrying this
+        # comment gate on `user.id` passing a venue access check
+        # first, so the actor is always on this venue's team.
         try:
             _nsvc_sc.notify_venue_team(
                 db, venue_id, 'payment_update', 'Payment Updated',
                 f"Payment to {artist_name} for {gig_label} was cancelled. No charge was scheduled.",
                 gig_id=gig_id, artist_id=artist_id,
-                exclude_user_id=gig_row["venue_user_id"])
+                exclude_user_id=user.id)
         except Exception as _tne:
             logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
         # The whole ACT, not just whoever registered it (2026-11-30) --
@@ -1770,24 +1782,29 @@ def cancel_gig_payment(data: dict, user=Depends(get_current_user), db=Depends(ge
     artist_name = txn.get("artist_name") or "Artist"
     
     # Venue notification
-    db.execute(
-        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
-            VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'venue', :vid)"""),
-        {"uid": txn["venue_user_id"],
-         "msg": f"You cancelled payment to {artist_name} for {gig_label}. Platform fee of ${venue_fee_cents/100:.2f} has been charged.",
-         "gid": gig_id, "vid": venue_id, "aid": txn.get("aid")}
-    )
+    _nsvc_sc.create_notification(
+        db, user.id, 'payment_cancelled', 'Payment Cancelled',
+        f"You cancelled payment to {artist_name} for {gig_label}. "
+        f"Platform fee of ${venue_fee_cents/100:.2f} has been charged.",
+        gig_id=gig_id, venue_id=venue_id, artist_id=txn.get("aid"),
+        entity_type='venue', entity_id=venue_id)
     # ...and the SAME news to the rest of the venue's team, in
     # the third person (2026-11-24). The row above is a receipt
     # addressed to whoever acted; this is for everybody else on
     # the venue, who are "all one in the same" and must see a
     # payment change on their own calendar.
+    #
+    # Both ids are `user.id`, whoever pressed the button --
+    # not `venues.user_id` (2026-11-30): a receipt addressed to
+    # the owner tells the owner they did something a manager
+    # did, and leaves the manager with the third-person row.
+    # See `cancel_gig_payment` for the long version.
     try:
         _nsvc_sc.notify_venue_team(
             db, venue_id, 'payment_update', 'Payment Updated',
             f"Payment to {artist_name} for {gig_label} was cancelled. Platform fee of ${venue_fee_cents/100:.2f} has been charged.",
             gig_id=gig_id, artist_id=txn.get("aid"),
-            exclude_user_id=txn["venue_user_id"])
+            exclude_user_id=user.id)
     except Exception as _tne:
         logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
     
@@ -1929,8 +1946,7 @@ def cancel_slot_payment(data: dict, user=Depends(get_current_user), db=Depends(g
     slot = db.execute(
         text("""SELECT gs.id, gs.gig_id, gs.slot_number, gs.artist_id, gs.status,
                        g.venue_id, g.date as gig_date, g.title as gig_title,
-                       v.venue_name, v.user_id as venue_user_id,
-                       a.name as artist_name, a.user_id as artist_user_id
+                       v.venue_name, a.name as artist_name
                 FROM gig_slots gs
                 JOIN gigs g ON g.id = gs.gig_id
                 JOIN venues v ON v.id = g.venue_id
@@ -2142,24 +2158,30 @@ def cancel_slot_payment(data: dict, user=Depends(get_current_user), db=Depends(g
     gig_label = slot.get("gig_title") or str(slot.get("gig_date") or "a gig")
     venue_name = slot.get("venue_name") or "Venue"
     artist_name = slot.get("artist_name") or "Artist"
-    db.execute(
-        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
-                VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'venue', :vid)"""),
-        {"uid": slot["venue_user_id"],
-         "msg": f"You cancelled payment to {artist_name} (Slot {slot['slot_number']}) for {gig_label}. Platform fee of ${venue_fee_cents/100:.2f} charged.",
-         "gid": slot["gig_id"], "vid": venue_id, "aid": slot["artist_id"]}
-    )
+    _nsvc_sc.create_notification(
+        db, user.id, 'payment_cancelled', 'Payment Cancelled',
+        f"You cancelled payment to {artist_name} "
+        f"(Slot {slot['slot_number']}) for {gig_label}. Platform fee of "
+        f"${venue_fee_cents/100:.2f} charged.",
+        gig_id=slot["gig_id"], venue_id=venue_id, artist_id=slot["artist_id"],
+        entity_type='venue', entity_id=venue_id)
     # ...and the SAME news to the rest of the venue's team, in
     # the third person (2026-11-24). The row above is a receipt
     # addressed to whoever acted; this is for everybody else on
     # the venue, who are "all one in the same" and must see a
     # payment change on their own calendar.
+    #
+    # Both ids are `user.id`, whoever pressed the button --
+    # not `venues.user_id` (2026-11-30): a receipt addressed to
+    # the owner tells the owner they did something a manager
+    # did, and leaves the manager with the third-person row.
+    # See `cancel_gig_payment` for the long version.
     try:
         _nsvc_sc.notify_venue_team(
             db, venue_id, 'payment_update', 'Payment Updated',
             f"Payment to {artist_name} (Slot {slot['slot_number']}) for {gig_label} was cancelled. Platform fee of ${venue_fee_cents/100:.2f} charged.",
             gig_id=slot["gig_id"], artist_id=slot["artist_id"],
-            exclude_user_id=slot["venue_user_id"])
+            exclude_user_id=user.id)
     except Exception as _tne:
         logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
     # The whole ACT, not just whoever registered it (2026-11-30) --
@@ -2286,8 +2308,7 @@ def reinstate_slot_payment(data: dict, user=Depends(get_current_user), db=Depend
     slot = db.execute(
         text("""SELECT gs.id, gs.gig_id, gs.slot_number, gs.artist_id,
                        g.venue_id, g.date as gig_date, g.title as gig_title,
-                       v.venue_name, v.user_id as venue_user_id,
-                       a.name as artist_name, a.user_id as artist_user_id
+                       v.venue_name, a.name as artist_name
                 FROM gig_slots gs
                 JOIN gigs g ON g.id = gs.gig_id
                 JOIN venues v ON v.id = g.venue_id
@@ -2430,24 +2451,29 @@ def reinstate_slot_payment(data: dict, user=Depends(get_current_user), db=Depend
     venue_name = slot.get("venue_name") or "Venue"
     artist_name = slot.get("artist_name") or "Artist"
     refund_note = (f" Refund of ${fee_to_refund/100:.2f} for the cancellation fee {('processed' if refund_id else 'failed — admin will follow up')}." if fee_to_refund > 0 else "")
-    db.execute(
-        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
-                VALUES (:uid, 'payment_reinstated', 'Payment Reinstated', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'venue', :vid)"""),
-        {"uid": slot["venue_user_id"],
-         "msg": f"You reinstated payment to {artist_name} (Slot {slot['slot_number']}) for {gig_label}.{refund_note}",
-         "gid": slot["gig_id"], "vid": venue_id, "aid": slot["artist_id"]}
-    )
+    _nsvc_sc.create_notification(
+        db, user.id, 'payment_reinstated', 'Payment Reinstated',
+        f"You reinstated payment to {artist_name} "
+        f"(Slot {slot['slot_number']}) for {gig_label}.{refund_note}",
+        gig_id=slot["gig_id"], venue_id=venue_id, artist_id=slot["artist_id"],
+        entity_type='venue', entity_id=venue_id)
     # ...and the SAME news to the rest of the venue's team, in
     # the third person (2026-11-24). The row above is a receipt
     # addressed to whoever acted; this is for everybody else on
     # the venue, who are "all one in the same" and must see a
     # payment change on their own calendar.
+    #
+    # Both ids are `user.id`, whoever pressed the button --
+    # not `venues.user_id` (2026-11-30): a receipt addressed to
+    # the owner tells the owner they did something a manager
+    # did, and leaves the manager with the third-person row.
+    # See `cancel_gig_payment` for the long version.
     try:
         _nsvc_sc.notify_venue_team(
             db, venue_id, 'payment_update', 'Payment Updated',
             f"Payment to {artist_name} (Slot {slot['slot_number']}) for {gig_label} was reinstated.{refund_note}",
             gig_id=slot["gig_id"], artist_id=slot["artist_id"],
-            exclude_user_id=slot["venue_user_id"])
+            exclude_user_id=user.id)
     except Exception as _tne:
         logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
     # The whole ACT, not just whoever registered it (2026-11-30) --
@@ -2499,8 +2525,7 @@ def reinstate_gig_payment(data: dict, user=Depends(get_current_user), db=Depends
     txn = db.execute(
         text("""
             SELECT t.*, g.venue_id, g.date as gig_date, g.title as gig_title,
-                   v.venue_name, a.name as artist_name, a.id as aid,
-                   v.user_id as venue_user_id, a.user_id as artist_user_id
+                   v.venue_name, a.name as artist_name, a.id as aid
             FROM transactions t
             JOIN gigs g ON t.gig_id = g.id
             JOIN venues v ON g.venue_id = v.id
@@ -2730,24 +2755,29 @@ def reinstate_gig_payment(data: dict, user=Depends(get_current_user), db=Depends
     artist_name = txn.get("artist_name") or "Artist"
     artist_payout = f"${artist_payout_cents/100:.2f}"
     
-    db.execute(
-        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
-            VALUES (:uid, 'payment_reinstated', 'Payment Reinstated', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'venue', :vid)"""),
-        {"uid": txn["venue_user_id"],
-         "msg": f"Payment of {artist_payout} to {artist_name} for {gig_label} has been processed.",
-         "gid": txn["gig_id"], "vid": venue_id, "aid": txn.get("aid")}
-    )
+    _nsvc_sc.create_notification(
+        db, user.id, 'payment_reinstated', 'Payment Reinstated',
+        f"You reinstated payment of {artist_payout} to {artist_name} for "
+        f"{gig_label}. The charge has been processed.",
+        gig_id=txn["gig_id"], venue_id=venue_id, artist_id=txn.get("aid"),
+        entity_type='venue', entity_id=venue_id)
     # ...and the SAME news to the rest of the venue's team, in
     # the third person (2026-11-24). The row above is a receipt
     # addressed to whoever acted; this is for everybody else on
     # the venue, who are "all one in the same" and must see a
     # payment change on their own calendar.
+    #
+    # Both ids are `user.id`, whoever pressed the button --
+    # not `venues.user_id` (2026-11-30): a receipt addressed to
+    # the owner tells the owner they did something a manager
+    # did, and leaves the manager with the third-person row.
+    # See `cancel_gig_payment` for the long version.
     try:
         _nsvc_sc.notify_venue_team(
             db, venue_id, 'payment_update', 'Payment Updated',
             f"Payment of {artist_payout} to {artist_name} for {gig_label} has been processed.",
             gig_id=txn["gig_id"], artist_id=txn.get("aid"),
-            exclude_user_id=txn["venue_user_id"])
+            exclude_user_id=user.id)
     except Exception as _tne:
         logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
     
@@ -3999,26 +4029,24 @@ async def stripe_webhook(request: Request, db=Depends(get_db)):
                     # Fans out across entity_users (multi-user accounts).
                     try:
                         from backend.db import SessionLocal as _SLD
-                        from backend.services.notification_service import create_notification as _cnd
-                        from backend.utils import get_all_entity_users as _gaeu2
                         _ndb = _SLD()
                         try:
                             if txn["artist_id"]:
-                                for _u in _gaeu2(_ndb, "artist", txn["artist_id"]):
-                                    _cnd(_ndb, _u["user_id"], 'dispute_opened',
-                                         f"Dispute opened — {txn['venue_name']}",
-                                         (f"The venue {txn['venue_name']} has opened a payment "
-                                          f"dispute on your {txn['date']} gig. Your payout of "
-                                          f"${clawback_cents/100:.2f} may be reversed depending "
-                                          f"on the dispute outcome. We'll notify you when resolved."),
-                                         gig_id=txn["gig_id"], artist_id=txn["artist_id"])
-                            for _u in _gaeu2(_ndb, "venue", txn["venue_id"]):
-                                _cnd(_ndb, _u["user_id"], 'dispute_opened',
-                                     "Payment dispute received",
-                                     (f"We received a chargeback notification on your gig on "
-                                      f"{txn['date']}. Your account is suspended pending "
-                                      f"resolution. Reach out to support if this was filed in error."),
-                                     gig_id=txn["gig_id"], venue_id=txn["venue_id"])
+                                _nsvc_sc.notify_artist_team(
+                                    _ndb, txn["artist_id"], 'dispute_opened',
+                                    f"Dispute opened — {txn['venue_name']}",
+                                    (f"The venue {txn['venue_name']} has opened a payment "
+                                     f"dispute on your {txn['date']} gig. Your payout of "
+                                     f"${clawback_cents/100:.2f} may be reversed depending "
+                                     f"on the dispute outcome. We'll notify you when resolved."),
+                                    gig_id=txn["gig_id"], venue_id=txn["venue_id"])
+                            _nsvc_sc.notify_venue_team(
+                                _ndb, txn["venue_id"], 'dispute_opened',
+                                "Payment dispute received",
+                                (f"We received a chargeback notification on your gig on "
+                                 f"{txn['date']}. Your account is suspended pending "
+                                 f"resolution. Reach out to support if this was filed in error."),
+                                gig_id=txn["gig_id"])
                             _ndb.commit()
                         finally:
                             _ndb.close()

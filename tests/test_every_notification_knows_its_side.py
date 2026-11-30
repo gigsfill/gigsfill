@@ -56,27 +56,67 @@ VALID = {"artist", "venue", "admin"}
 TOLERATED_BY_THE_RENDERER = {"both"}
 
 
+#: A notification whose audience is neither side of a booking, and so
+#: must not be filtered to one. The affiliate program's rows go to an
+#: affiliate's own account; `_wrongSide` lets an unstamped row through,
+#: which is the behavior those need. Stamping one 'venue' or 'artist'
+#: would hide it, and inventing a fourth value would hide it from BOTH
+#: pages, since the renderer only knows three.
+NO_SIDE = {"affiliate_link_removed"}
+
+
 def _calls():
-    """Every `create_notification(...)` call in the backend, with text."""
+    """Every `create_notification(...)` call in the backend, with text.
+
+    **Aliased imports count.** This matched the literal name only, and
+    eleven call sites import the helper as `_cn` / `_cnw` / `_cnd` -- the
+    payout scheduler's eight, the affiliate cleanup, and the chargeback
+    webhook's pair. `_cn(` is not the string `create_notification(`, so
+    the audience column was added everywhere the sweep could see and
+    nowhere it could not: nine unstamped money-path rows, each shown on
+    both pages, reported as full coverage. Found and fixed 2026-11-30.
+    """
     out = []
     for p in sorted(BACKEND.rglob("*.py")):
         src = io.open(p, encoding="utf-8").read()
-        for m in re.finditer(r"\bcreate_notification\(", src):
-            if src[:m.start()].rstrip().endswith("def"):
-                continue
-            i = src.index("(", m.start())
-            d = 0
-            for j in range(i, len(src)):
-                if src[j] == "(":
-                    d += 1
-                elif src[j] == ")":
-                    d -= 1
-                    if d == 0:
-                        break
-            out.append((str(p.relative_to(ROOT)),
-                        src[:m.start()].count("\n") + 1,
-                        src[m.start():j + 1]))
+        names = {"create_notification"} | set(
+            re.findall(r"import create_notification as (\w+)", src))
+        for name in sorted(names):
+            for m in re.finditer(r"\b" + name + r"\(", src):
+                if src[:m.start()].rstrip().endswith("def"):
+                    continue
+                i = src.index("(", m.start())
+                d = 0
+                for j in range(i, len(src)):
+                    if src[j] == "(":
+                        d += 1
+                    elif src[j] == ")":
+                        d -= 1
+                        if d == 0:
+                            break
+                call = src[m.start():j + 1]
+                if any(f'"{t}"' in call or f"'{t}'" in call for t in NO_SIDE):
+                    continue
+                out.append((str(p.relative_to(ROOT)),
+                            src[:m.start()].count("\n") + 1, call))
     return out
+
+
+def test_an_aliased_import_is_still_a_call_site():
+    """The guard on the line above, which is the whole reason nine rows
+    went unstamped for two days: a sweep that reads the helper's NAME
+    stops working the moment somebody writes `as _cn`."""
+    seen = set()
+    for p in sorted(BACKEND.rglob("*.py")):
+        src = io.open(p, encoding="utf-8").read()
+        seen |= set(re.findall(r"import create_notification as (\w+)", src))
+    if not seen:
+        pytest.skip("no aliased imports left to prove the point against")
+    found = {f for f, l, t in _calls()
+             for a in seen if re.search(r"\b" + a + r"\(", t)}
+    assert found, (
+        "aliases %s are imported somewhere and this sweep sees none of "
+        "their calls" % sorted(seen))
 
 
 def test_there_are_call_sites_to_check():

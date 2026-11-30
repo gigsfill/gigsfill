@@ -121,24 +121,72 @@ def test_nobody_is_told_twice(money):
     assert not rows, [dict(r) for r in rows]
 
 
+MONEY_ROUTES = ["cancel_gig_payment", "cancel_slot_payment",
+                "reinstate_slot_payment", "reinstate_gig_payment"]
+
+
+def _route_body(src, name):
+    """One `def name(` and its body, sliced by INDENTATION.
+
+    Not a fixed window and not def-to-def: CLAUDE.md's `slice to braces`
+    rule, which this file's sibling tests have been bitten by twice.
+    """
+    i = src.index("def " + name + "(")
+    head = src.rfind("\n", 0, i) + 1
+    indent = i - head
+    lines = src[head:].splitlines(keepends=True)
+    out = [lines[0]]
+    for ln in lines[1:]:
+        if ln.strip() and (len(ln) - len(ln.lstrip())) <= indent:
+            break
+        out.append(ln)
+    return "".join(out)
+
+
 def test_every_artist_row_in_the_money_routes_goes_through_the_team_helper():
     """The rule, so a sixth money route cannot be written the old way.
 
     An artist-directed raw INSERT is the shape that was wrong at all five
-    sites: it names ONE `user_id`. The venue rows legitimately still use
-    one -- they are a receipt for whoever acted -- so the sweep is for
-    the artist side only.
+    sites: it names ONE `user_id`.
+
+    No longer a count of anything. This asserted `inserts` was non-empty
+    and `notify_artist_team(` appeared exactly five times -- and both
+    halves broke on 2026-11-30, when the five VENUE receipts were
+    re-addressed from the venue's owner to whoever pressed the button and
+    became `create_notification` calls in the process, leaving this file
+    with no raw notification INSERT at all, and the chargeback webhook
+    gained a sixth artist fan-out. A count pinned the shape of the code;
+    what is pinned now is the rule, per route:
+
+      * whatever raw INSERTs exist are not artist-directed,
+      * every money route reaches the act through the team helper, and
+      * no `create_notification` in this file is addressed to an act --
+        that door names a single user, which is the shape the act must
+        never be reached by.
     """
     src = io.open(SRC, encoding="utf-8").read()
-    inserts = list(re.finditer(r"INSERT INTO notifications", src))
-    assert inserts, "stripe_connect.py writes no notifications at all"
-    for m in inserts:
+    for m in re.finditer(r"INSERT INTO notifications", src):
         # The `VALUES` list carries the side as a literal.
         tail = src[m.end():m.end() + 600]
         assert "'artist', :aid" not in tail, (
             "an artist-directed notification is a raw INSERT again, so it "
-            "reaches the act's owner and nobody else: "
-            + tail[:160])
-    assert src.count("notify_artist_team(") == 5, (
-        "expected the five money routes to fan out to the act; found %d"
-        % src.count("notify_artist_team("))
+            "reaches the act's owner and nobody else: " + tail[:160])
+
+    for route in MONEY_ROUTES:
+        body = _route_body(src, route)
+        assert "notify_artist_team(" in body, (
+            "%s no longer tells the whole act; a bandmate on the act gets "
+            "the email and nothing in their Activity Center" % route)
+
+    for m in re.finditer(r"create_notification\(", src):
+        d, i = 0, src.index("(", m.start())
+        for j in range(i, len(src)):
+            if src[j] == "(":
+                d += 1
+            elif src[j] == ")":
+                d -= 1
+                if d == 0:
+                    break
+        call = src[m.start():j + 1]
+        assert "entity_type='artist'" not in call, (
+            "an act is being notified one user at a time: " + call[:160])
