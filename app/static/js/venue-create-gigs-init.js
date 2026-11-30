@@ -716,7 +716,11 @@ function _bookedNightsFromCache() {
     ? (window.gfVenueGigsCache() || []) : [];
   const committed = ['booked', 'pending_contract',
                      'awaiting_venue_contract', 'pending_venue_approval'];
-  const today = new Date().toISOString().slice(0, 10);
+  // The VIEWER's today, not UTC's (2026-11-30): `toISOString` answers
+  // tomorrow from about 4pm Pacific, so tonight's booked night dropped
+  // off this list for the last hours of every day.
+  const today = (typeof gfToday === 'function')
+    ? gfToday() : new Date().toISOString().slice(0, 10);
   return gigs.filter(function (g) {
     if (String(g.date || '') < today) return false;     // over and done
     if (committed.indexOf(String(g.status || '')) >= 0) return true;

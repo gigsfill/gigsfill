@@ -85,6 +85,28 @@ dates relative to the real UTC date, so SQLite's `date('now')` — which no
 Python patch can reach — gives the wrong answer at any hour, and the suite
 tells the fix from the bug at noon as well as at midnight.
 
+**The browser has its own copy of the clock bug, and its fix is
+`gfToday()`.** `new Date().toISOString().slice(0, 10)` meant "today" in
+four places, and `toISOString` is always UTC — from about 4pm Pacific it
+answers TOMORROW, and every one of those comparisons was against
+`gigs.date`. So for the last hours of every day the venue's own screen
+called tonight's gig past: dropped from `venue-create-gigs-init.js`'s
+booked-nights list, moved into Completed by `venue.contracts.js`, past
+for `venue.create-gigs.js`'s Rate Artist gate, and on the artist side
+`artist-external-gigs.js` closed a showcase about eight hours before its
+deadline. The browser needs no venue lookup for this — it is already
+sitting in the user's timezone — so `gfToday()` in
+`app/static/js/timezone-utils.js` builds the date from the LOCAL parts,
+and each call site asks for it behind `typeof gfToday === 'function'`
+with the old expression as the fallback arm. **`timezone-utils.js` had no
+`?v=` on any of its nine pages**, which is the worst case for a
+`typeof` guard: a stale copy has no `gfToday`, the guard falls through to
+the UTC fallback, and the fix is silently inert. It is `?v=3` everywhere
+now and `tests/js/every_clock_is_the_viewers.js` fails if a page drops
+it. That suite pins `process.env.TZ` itself — jsdom reads the PROCESS
+zone, so under UTC `gfToday()` and `toISOString()` agree and every
+assertion in it would pass without testing anything.
+
 **`services/venue_clock.py` is the one place that answers "has this night
 happened yet".** Ten sites were on the UTC clock until the 2026-11-28 sweep;
 pick the shape by whose rows they are. **One venue** → bind
@@ -100,7 +122,33 @@ night. **An aggregate whose date predicate runs before a `GROUP BY`** →
 `earliest_us_today()` (Hawaii's), the only bound a gig must predate to be past
 for every venue, since there are no gig rows left to narrow once they are
 grouped. Rows with no venue at all (`artist_external_gigs`) resolve by
-`state_key`. Three things not to sweep: `datetime('now')` against
+`state_key`. The 2026-11-30 pass took the rest of the tree, and what it
+found was worse than stale reads. **A clock can be destructive**:
+`scheduler._run_started_gig_waitlist_cleanup` DELETEd waitlist and
+`waitlist_offered` rows on `date < date('now','localtime')` OR
+`start_time <= time('now','localtime')` — so from 4pm Pacific a gig dated
+TONIGHT satisfied the first and its live waitlist, offers included, was
+deleted before the night happened; and the second compared a venue-local
+clock time against a UTC one, a flat 5-8 hour error, reading a 19:00 set
+as under way at about 11am local. `VenueClock.wall_time(venue_id)` is the
+missing half for that question, and its no-zone fallback is `"00:00"` —
+a time no set has reached, so "has it started" answers NO. Also found:
+the **artist warning on venue suspension again**, this time
+`stripe_connect`'s copy, so the act playing soonest was once more the
+one never told; a venue that could **remove its card without being
+suspended**, because the count of future booked gigs dropped tonight's;
+and an account deletion that **left orphans** — `entity_delete` repeated
+the predicate in eight statements, so the gig dated tonight was neither
+cancelled nor deleted and the gig row outlived its venue. That one now
+resolves the date ONCE and drives every child DELETE off the snapshot,
+rather than asking again per statement. A statement may opt out with
+`-- clock-ok:` INSIDE its SQL plus a reason (a twelve-month chart, a
+thirty-day retention sweep); it must be a SQL comment and not a `#` one,
+because the sweep strips `#` comments before it looks, and it must carry
+no braces — a brace in a SQL `--` comment has 500'd an f-string query
+twice.
+
+Three things not to sweep: `datetime('now')` against
 `offer_expires_at` / `created_at` / `updated_at` is **correct** — those are
 naive UTC — and that is most of the 69 occurrences in the tree; a comment or
 docstring quoting the old comparison is prose, so strip comments (and

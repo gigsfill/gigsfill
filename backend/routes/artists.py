@@ -6,6 +6,7 @@ from backend.models import Artist
 from backend.us_cities import find_city
 from backend.services import tip_jar
 from backend.services.venue_clock import earliest_us_today as _earliest_us_today
+from backend.services.venue_clock import VenueClock as _VenueClock
 from sqlalchemy import text
 import os, shutil
 
@@ -996,6 +997,15 @@ def get_artist_venues(artist_id: int, user=Depends(get_current_user), db=Depends
         """),
         {"aid": artist_id}
     ).mappings().all()
+
+    # The widened floor above needs its narrowing half (2026-11-30;
+    # CLAUDE.md, `venue_clock`). These rows span every venue the act is
+    # waitlisted at, each on its own clock, so there is no single date to
+    # bind -- the SQL bound is over-inclusive on purpose and each row is
+    # measured here against ITS OWN venue's today. The date column is
+    # aliased `next_gig_date`, not `date`.
+    waitlist_venues = _VenueClock(db=db).keep_upcoming(
+        waitlist_venues, "next_gig_date", venue_key="venue_id")
 
     # Merge all venue sources
     venue_dict = {}

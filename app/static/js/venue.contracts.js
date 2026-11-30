@@ -1099,7 +1099,11 @@
     const filterEl = document.getElementById('venueExecContractsFilter');
     if (filterEl) filterEl.value = _venueExecFilter;
 
-    const today = new Date().toISOString().slice(0, 10);
+    // The VIEWER's today, not UTC's (2026-11-30). This splits Pending
+    // from Completed, so a UTC rollover moved tonight's contract into
+    // Completed hours before the act played.
+    const today = (typeof gfToday === 'function')
+      ? gfToday() : new Date().toISOString().slice(0, 10);
     let filtered = _venueExecContracts.filter(c => {
       const d = (c.gig_date || '').slice(0, 10);
       if (_venueExecFilter === 'pending') return d >= today;

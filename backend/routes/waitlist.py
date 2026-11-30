@@ -27,6 +27,7 @@ logger = logging.getLogger("gigsfill.waitlist")
 from backend.services import gig_pay as _gp
 from backend.services import venue_lineup as _vl
 from backend.services import notification_service as _nsvc_wl
+from backend.services.venue_clock import VenueClock as _VenueClock
 
 router = APIRouter(tags=["waitlist"])
 
@@ -1087,6 +1088,22 @@ def get_artist_waitlists(artist_id: int, user=Depends(get_current_user), db=Depe
         """),
         {"aid": artist_id}
     ).mappings().all()
+
+    # The `-1 day` floors above are the widened half of the clock fix and
+    # need their other half (2026-11-30; CLAUDE.md, `venue_clock`). These
+    # rows span every venue the act is waitlisted at, each on its own
+    # clock, so there is no single date to bind: the SQL bound is
+    # deliberately over-inclusive and each row is measured against its
+    # OWN venue's today here. A widened bound on its own does not lose
+    # tonight -- it adds a stale yesterday, which is the gentler failure
+    # and still a waitlist position for a night already played.
+    #
+    # `offer_expires_at > datetime('now')` on the second query is
+    # CORRECT and deliberately untouched: that column is naive UTC.
+    _wl_clock = _VenueClock(db=db)
+    rows = _wl_clock.keep_upcoming(rows, "date", venue_key="venue_id")
+    offered_rows = _wl_clock.keep_upcoming(offered_rows, "date",
+                                           venue_key="venue_id")
 
     # Combine, dedup by gig_id (offered takes priority)
     seen_gig_ids = set()

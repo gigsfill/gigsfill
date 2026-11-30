@@ -1261,10 +1261,11 @@ def get_artist_gigs_at_venue(artist_id: int, venue_id: int, db=Depends(get_db)):
             WHERE gs.artist_id = :artist_id
                 AND g.venue_id = :venue_id
             ORDER BY
-                CASE WHEN g.date >= DATE('now', 'localtime') THEN 0 ELSE 1 END,
-                ABS(JULIANDAY(g.date) - JULIANDAY('now'))
+                CASE WHEN g.date >= :today THEN 0 ELSE 1 END,
+                ABS(JULIANDAY(g.date) - JULIANDAY(:today))
         """),
-        {"artist_id": artist_id, "venue_id": venue_id}
+        {"artist_id": artist_id, "venue_id": venue_id,
+         "today": _VenueClock(db=db).today(int(venue_id)).isoformat()}
     ).mappings().all()
 
     return [dict(r) for r in slot_gigs]

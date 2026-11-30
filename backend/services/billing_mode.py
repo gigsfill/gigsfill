@@ -329,7 +329,14 @@ def _booked_at(db, venue_id, upcoming_only=True, gig_id=None):
     where = ["g.venue_id = :vid", "gs.status = 'booked'", "gs.artist_id IS NOT NULL"]
     params = {"vid": venue_id}
     if upcoming_only:
-        where.append("g.date >= DATE('now', 'localtime')")
+        # This venue's today, BOUND (2026-11-30). `DATE('now',
+        # 'localtime')` is UTC on this droplet, so from about 4pm Pacific
+        # the booking dated tonight local dropped out of every caller --
+        # the self-pay disclosure to the artist among them, where a
+        # missing booking is a missing statement about who pays.
+        from backend.services.venue_clock import VenueClock as _VC
+        where.append("g.date >= :vc_today")
+        params["vc_today"] = _VC(db=db).today(int(venue_id)).isoformat()
     if gig_id is not None:
         where.append("g.id = :gid")
         params["gid"] = gig_id

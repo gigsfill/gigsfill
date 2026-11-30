@@ -170,6 +170,39 @@ class VenueClock:
             self._by_venue[key] = self._date_in(zone)
         return self._by_venue[key]
 
+    def wall_time(self, venue_id):
+        """The time of day at this venue right now, as 'HH:MM'.
+
+        For the one question a date alone cannot answer: has tonight's set
+        STARTED. `gig_slots`/`gigs` start times are venue-local naive, so
+        comparing one against SQLite's `time('now')` is a flat 5-8 hour
+        error every hour of every day -- a 19:00 set reads as under way at
+        about 11am local. Not cached: unlike a date, this changes while a
+        single query's rows are being walked, and a cached one would be
+        wrong by however long the loop takes.
+        """
+        from backend.utils import venue_zone_name
+        try:
+            tz, state = self._venue_row(int(venue_id))
+            zone_name = venue_zone_name(tz, state)
+        except Exception as e:
+            logger.warning("venue_clock: venue %s unreadable (%s)",
+                           venue_id, e)
+            zone_name = None
+        if not zone_name:
+            # No zone: answer with a time no set has reached, so a caller
+            # asking "has it started" hears NO. Same direction as
+            # `_date_in`'s fallback -- never make an unplayed night look
+            # played.
+            return "00:00"
+        try:
+            from zoneinfo import ZoneInfo
+            return self._instant(ZoneInfo(zone_name)).strftime("%H:%M")
+        except Exception as e:
+            logger.warning("venue_clock: unreadable zone %r (%s)",
+                           zone_name, e)
+            return "00:00"
+
     def today_for_state(self, state):
         """Today in a US state's zone, for rows with no venue row at all.
 

@@ -275,8 +275,13 @@
   // itself still counts as open -- matching _past_deadline() on the
   // server, which uses `<` and not `<=`.
   function _pastDeadline(iso) {
-    return !!iso && String(iso).slice(0, 10) <
-           new Date().toISOString().slice(0, 10);
+    // The VIEWER's today, not UTC's (2026-11-30). `toISOString` answers
+    // tomorrow from about 4pm Pacific, so on the deadline day itself the
+    // showcase closed about eight hours early -- and the comment above
+    // promises the deadline day still counts as open.
+    const today = (typeof gfToday === 'function')
+      ? gfToday() : new Date().toISOString().slice(0, 10);
+    return !!iso && String(iso).slice(0, 10) < today;
   }
 
   // The banner at the top of the view modal. Hidden again for an ordinary

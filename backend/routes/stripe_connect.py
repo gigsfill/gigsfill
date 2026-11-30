@@ -9,6 +9,7 @@ Handles:
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text, bindparam
 from backend.services import notification_service as _nsvc_sc
+from backend.services.venue_clock import VenueClock as _VenueClock
 from backend.db import get_db
 from backend.routes.auth import get_current_user
 from datetime import datetime, timedelta
@@ -668,22 +669,32 @@ def remove_venue_payment_method(venue_id: int, user=Depends(get_current_user), d
         {"vid": venue_id, "now": utcnow_naive()}
     )
     
+    # This venue's today, bound rather than asked of SQL (2026-11-30).
+    # `DATE('now', 'localtime')` is UTC on this droplet -- 5-8 hours AHEAD
+    # of every US venue -- so from about 4pm Pacific the date has already
+    # rolled over and `g.date >= DATE('now')` DROPS the night dated
+    # tonight local. Under-inclusive, which is the expensive direction:
+    # a venue with a gig TONIGHT removed its card and was not suspended,
+    # because the only booking that mattered had already fallen out of
+    # the count. One venue per call, so there is a single date to bind.
+    _vtoday = _VenueClock(db=db).today(int(venue_id)).isoformat()
+
     # Check for future booked gigs — if any exist, suspend the venue
     booked_count = db.execute(
         text("""
             SELECT COUNT(*) as cnt FROM gigs g
-            WHERE g.venue_id = :vid AND g.status = 'booked' AND g.date >= DATE('now', 'localtime')
+            WHERE g.venue_id = :vid AND g.status = 'booked' AND g.date >= :today
         """),
-        {"vid": venue_id}
+        {"vid": venue_id, "today": _vtoday}
     ).mappings().first()
     
     booked_slot_count = db.execute(
         text("""
             SELECT COUNT(*) as cnt FROM gig_slots gs
             JOIN gigs g ON gs.gig_id = g.id
-            WHERE g.venue_id = :vid AND gs.status = 'booked' AND g.date >= DATE('now', 'localtime')
+            WHERE g.venue_id = :vid AND gs.status = 'booked' AND g.date >= :today
         """),
-        {"vid": venue_id}
+        {"vid": venue_id, "today": _vtoday}
     ).mappings().first()
     
     total_booked = (booked_count["cnt"] if booked_count else 0) + (booked_slot_count["cnt"] if booked_slot_count else 0)
@@ -3469,15 +3480,22 @@ def get_venue_payment_status(venue_id: int, user=Depends(get_current_user), db=D
     # on its 1 slot, so the UNION double-counted single-slot bookings.
     # Semantic is "artists whose payments would be affected by suspension" —
     # one per booked slot.
+    # This venue's today, bound rather than asked of SQL (2026-11-30).
+    # `DATE('now', 'localtime')` is UTC on this droplet -- 5-8 hours AHEAD
+    # of every US venue -- so from about 4pm Pacific the date has already
+    # rolled over and `g.date >= DATE('now')` DROPS the night dated
+    # tonight local. Under-inclusive, which is the expensive direction:
+    # the count that decides a suspension missed the act playing soonest.
     booked_count = db.execute(
         text("""
             SELECT COUNT(*) as cnt
             FROM gig_slots gs JOIN gigs g ON gs.gig_id = g.id
             WHERE g.venue_id = :vid
               AND gs.status = 'booked'
-              AND g.date >= DATE('now', 'localtime')
+              AND g.date >= :today
         """),
-        {"vid": venue_id}
+        {"vid": venue_id,
+         "today": _VenueClock(db=db).today(int(venue_id)).isoformat()}
     ).mappings().first()
     
     # Auto-suspend if no card and status is active — but only where a card
@@ -3544,15 +3562,20 @@ def _notify_artists_payment_issue(db, venue_id, venue_name):
         from backend.utils import get_all_entity_users
         email_service = EmailService(db)
         
+        # The act playing SOONEST is the one a UTC date drops, and this
+        # is the list of acts told their venue is suspended -- the exact
+        # failure CLAUDE.md records for 2026-11-19, in a second file
+        # (2026-11-30). One venue, so bind its own today.
         booked_artists = db.execute(
             text("""
                 SELECT DISTINCT g.id as gig_id, COALESCE(g.artist_id, gs.artist_id) as artist_id, g.date
                 FROM gigs g
                 LEFT JOIN gig_slots gs ON gs.gig_id = g.id AND gs.status = 'booked'
-                WHERE g.venue_id = :vid AND g.date >= DATE('now', 'localtime')
+                WHERE g.venue_id = :vid AND g.date >= :today
                 AND (g.status = 'booked' OR gs.status = 'booked')
             """),
-            {"vid": venue_id}
+            {"vid": venue_id,
+             "today": _VenueClock(db=db).today(int(venue_id)).isoformat()}
         ).mappings().all()
 
         from backend.services.email_dispatch import compute_slot_times
@@ -4864,6 +4887,10 @@ def get_artist_earnings_summary(artist_id: int, user=Depends(get_current_user), 
         FROM transactions t JOIN gigs g ON t.gig_id = g.id
         WHERE {base_where} AND t.status IN ('paid','transferred')
           AND strftime('%Y-%m', g.date) = strftime('%Y-%m', 'now')
+          -- clock-ok: an artist's own timezone is not modelled, so there
+          -- is no better clock here than the platform's. The 5-8 hour
+          -- skew can only move a gig on the 1st or the last of a month,
+          -- between two totals the artist sees side by side.
     """), {"aid": artist_id}).mappings().first()
     earned_this_month = (row["total"] or 0) / 100
 
@@ -4873,6 +4900,8 @@ def get_artist_earnings_summary(artist_id: int, user=Depends(get_current_user), 
         FROM transactions t JOIN gigs g ON t.gig_id = g.id
         WHERE {base_where} AND t.status IN ('paid','transferred')
           AND strftime('%Y', g.date) = strftime('%Y', 'now')
+          -- clock-ok: same as the month above, and a year boundary moves
+          -- at most a few hours of one night.
     """), {"aid": artist_id}).mappings().first()
     earned_this_year = (row["total"] or 0) / 100
 
@@ -4926,7 +4955,12 @@ def get_artist_earnings_summary(artist_id: int, user=Depends(get_current_user), 
                COALESCE(SUM(t.artist_payout_cents),0) as payout_cents
         FROM transactions t JOIN gigs g ON t.gig_id = g.id
         WHERE {base_where} AND t.status IN ('paid','transferred')
-          AND g.date >= date('now','-12 months')
+          AND g.date >= date('now','-12 months')   -- clock-ok: a
+          -- twelve-month reporting window, where the 5-8 hour UTC skew
+          -- cannot move a gig between months except on the very edge of
+          -- the oldest one, which is already falling out of the chart.
+          -- An artist's own timezone is not modelled, so there is no
+          -- better clock to use here than the platform's.
         GROUP BY month ORDER BY month ASC
     """), {"aid": artist_id}).mappings().all()
     by_month = [{"month": r["month"], "gigs": r["gigs"], "earned": (r["payout_cents"] or 0) / 100} for r in rows]

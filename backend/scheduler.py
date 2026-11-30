@@ -2417,7 +2417,12 @@ def run_scheduled_emails():
                 SELECT id, artist_id, flyer_path
                   FROM artist_external_gigs
                  WHERE flyer_path IS NOT NULL
-                   AND date < date('now', '-30 days')
+                   AND date < date('now', '-30 days')   -- clock-ok: a
+                   -- thirty-day retention window. The 5-8 hour UTC skew
+                   -- deletes a flyer at 30 days and a few hours instead
+                   -- of 30 days, which nothing depends on; and these are
+                   -- `artist_external_gigs` rows, which carry a state
+                   -- rather than a venue_id anyway.
             """).fetchall()
             for row in rows:
                 rel = row[2]
@@ -2452,30 +2457,69 @@ def run_scheduled_emails():
 _WAL_CHECKPOINT_THRESHOLD_BYTES = 10 * 1024 * 1024  # 10 MB
 
 def _run_started_gig_waitlist_cleanup():
-    """Delete waitlist + waitlist_offered entries for gigs that have started.
-    Keeps the DB clean — no point holding waitlist data once a gig is underway."""
+    """Delete waitlist + waitlist_offered rows for gigs that have started.
+
+    Keeps the DB clean -- no point holding waitlist data once a gig is
+    underway. The hard part is "has it started", and this got it wrong in
+    BOTH columns until 2026-11-30, while DELETEing:
+
+      * `date < date('now', 'localtime')` -- `localtime` is UTC on this
+        droplet, so from about 4pm Pacific the UTC date has rolled over
+        and a gig dated TONIGHT, which has not happened, satisfied it.
+        Its live waitlist was deleted, offers included.
+      * `start_time <= time('now', 'localtime')` compared a venue-local
+        clock time against a UTC one, a flat 5-8 hour error every hour of
+        every day: a 19:00 set read as started at about 11am local.
+
+    So this ran every pass, destructively, on a clock no venue keeps. The
+    rows span every venue, so there is no single date to bind (CLAUDE.md,
+    `venue_clock`): widen the SQL bound by a day, then decide each gig
+    against ITS OWN venue's wall clock and delete by id. A widened bound
+    on its own would be worse than the bug -- it would delete a day
+    further back.
+    """
     try:
+        from backend.services.venue_clock import VenueClock, utc_ceiling
         conn = _raw_db_conn()
-        deleted = conn.execute("""
-            DELETE FROM gig_waitlist
-            WHERE gig_id IN (
-                SELECT id FROM gigs
-                WHERE date < date('now', 'localtime')
-                   OR (date = date('now', 'localtime')
-                       AND start_time IS NOT NULL
-                       AND start_time <= time('now', 'localtime'))
-            )
-        """).rowcount
-        deleted2 = conn.execute("""
-            DELETE FROM waitlist_offered
-            WHERE gig_id IN (
-                SELECT id FROM gigs
-                WHERE date < date('now', 'localtime')
-                   OR (date = date('now', 'localtime')
-                       AND start_time IS NOT NULL
-                       AND start_time <= time('now', 'localtime'))
-            )
-        """).rowcount
+        # Over-inclusive on purpose; narrowed row by row below.
+        rows = conn.execute(
+            """SELECT g.id, g.date, g.start_time, g.venue_id,
+                      v.timezone, v.state
+                 FROM gigs g LEFT JOIN venues v ON v.id = g.venue_id
+                WHERE g.date <= ?""",
+            (utc_ceiling(0),)         # tomorrow-UTC: the widened ceiling
+        ).fetchall()
+
+        clock = VenueClock(conn=conn)
+        started = []
+        for r in rows:
+            gid, gdate, gstart = r[0], str(r[1] or "")[:10], r[2]
+            if not gdate:
+                continue
+            try:
+                today = clock.today(r[3]).isoformat() if r[3] is not None \
+                    else None
+            except Exception:
+                today = None
+            if today is None:
+                continue              # unresolvable: leave it alone
+            if gdate < today:
+                started.append(gid)
+            elif gdate == today and gstart:
+                # Tonight: compare against this venue's own wall clock,
+                # not the droplet's.
+                if str(gstart)[:5] <= clock.wall_time(r[3]):
+                    started.append(gid)
+
+        deleted = deleted2 = 0
+        if started:
+            marks = ",".join("?" * len(started))
+            deleted = conn.execute(
+                f"DELETE FROM gig_waitlist WHERE gig_id IN ({marks})",
+                started).rowcount
+            deleted2 = conn.execute(
+                f"DELETE FROM waitlist_offered WHERE gig_id IN ({marks})",
+                started).rowcount
         conn.commit()
         conn.close()
         if deleted or deleted2:

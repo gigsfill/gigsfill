@@ -103,7 +103,16 @@ def test_transactional_joins_are_not_filtered():
     sched = (ROOT / "backend/scheduler.py").read_text()
     digest = (ROOT / "backend/services/open_gig_digest.py").read_text()
     unguarded = [j for j in _joins(sched) + _joins(digest) if "is_test" not in j]
-    assert len(unguarded) == 3, (
+    # Four since 2026-11-30. The new one is in
+    # `_run_started_gig_waitlist_cleanup`, which joins `venues` only to
+    # read `timezone`/`state` -- it asks each gig's own venue whether the
+    # night has started, instead of SQLite's UTC clock, which was
+    # deleting the live waitlist for gigs dated TONIGHT. It must stay
+    # unguarded for the same reason the other three are: housekeeping and
+    # confirmations are not SOLICITING, and a demo venue's started gig
+    # still needs its waitlist swept. The tripwire works -- this count
+    # caught the change and sent a reader here, which is its whole job.
+    assert len(unguarded) == 4, (
         "transactional queries changed; confirm deliberately before updating "
         f"this count:\n" + "\n".join(unguarded))
 

@@ -795,7 +795,7 @@
   </header>
 <script src="/app/static/js/security.js?v=2"></script>
 <script src="/app/static/js/event-delegate.js"></script>
-  <script src="/app/static/js/timezone-utils.js"></script>
+  <script src="/app/static/js/timezone-utils.js?v=3"></script>
   
   <script src="/app/static/js/auth.guard.js?v=5"></script>
   <script src="/app/static/js/api-globals.js?v=19"></script>
@@ -2844,7 +2844,7 @@ async function loadAdminFlyerTemplates() {
         ${t.thumbnail_data ? `<img src="${t.thumbnail_data}" style="width:48px;height:60px;object-fit:cover;border-radius:4px;flex-shrink:0;border:1px solid rgba(255,255,255,0.1);">` : '<div style="width:48px;height:60px;background:rgba(255,255,255,0.05);border-radius:4px;flex-shrink:0;"></div>'}
         <div style="flex:1;min-width:0;">
           <div style="font-weight:600;font-size:0.82rem;color:#e2e8f0;${t.name.toLowerCase()==='default template'?'color:#c4b5fd;':''}">${t.name.toLowerCase()==='default template'?'⭐ ':''} ${t.name}</div>
-          <div style="font-size:0.7rem;color:#64748b;margin-top:2px;">${t.size_preset||'instagram_post'} · Updated ${new Date(t.updated_at).toLocaleDateString()}</div>
+          <div style="font-size:0.7rem;color:#64748b;margin-top:2px;">${t.size_preset||'instagram_post'} · Updated ${(typeof parseUTC === 'function' ? (parseUTC(t.updated_at) || new Date(t.updated_at)) : new Date(t.updated_at)).toLocaleDateString()}</div>
         </div>
         <button onclick="loadAdminTemplateInEditor(${t.id})" style="padding:5px 12px;background:rgba(139,92,246,0.15);border:1px solid rgba(139,92,246,0.4);border-radius:6px;color:#c4b5fd;cursor:pointer;font-size:0.75rem;">Edit</button>
         ${t.name.toLowerCase()!=='default template' ? `<button onclick="confirmDeleteAdminTemplate(${t.id},'${t.name.replace(/'/g,"\\'")}')" style="padding:5px 10px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);border-radius:6px;color:#f87171;cursor:pointer;font-size:0.75rem;">Delete</button>` : ''}

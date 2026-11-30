@@ -24,6 +24,9 @@ from sqlalchemy import text
 from backend.utils import utcnow_naive
 from backend.services.email_dispatch import format_email_date
 from backend.services import notification_service as _nsvc_ed
+from backend.services.venue_clock import (VenueClock as _VenueClock,
+                                          utc_floor as _vc_floor)
+from sqlalchemy import bindparam as _sa_bindparam
 
 logger = logging.getLogger("gigsfill.entity_delete")
 
@@ -273,8 +276,15 @@ def _notify_cancelled_gigs_for_artist(db, artist_id: int) -> None:
                              AND gs.status IN ('booked','awaiting_venue_contract','pending_contract','pending_venue_approval')
             LEFT JOIN venues v ON g.venue_id = v.id
             LEFT JOIN users u_venue ON v.user_id = u_venue.id
-            WHERE g.date >= DATE('now', 'localtime')
-        """), {"aid": artist_id}).mappings().all()
+            WHERE g.date >= :floor
+        """), {"aid": artist_id, "floor": _vc_floor()}).mappings().all()
+        # One ACT, but its gigs are at MANY venues, so there is no single
+        # date to bind (2026-11-30; CLAUDE.md, `venue_clock`). The SQL
+        # floor is widened a day -- over-inclusive on purpose -- and each
+        # row is then measured against ITS OWN venue's today. The widened
+        # bound alone would be worse than the bug it replaces.
+        booked = _VenueClock(db=db).keep_upcoming(
+            booked, "date", venue_key="venue_id")
 
         for gig in booked:
             # Per-artist slot times for THIS gig — computes "8:00 PM - 10:00 PM"
@@ -392,8 +402,10 @@ def _notify_cancelled_gigs_for_venue(db, venue_id: int) -> None:
             LEFT JOIN artists a ON a.id = gs.artist_id
             LEFT JOIN users u_artist ON a.user_id = u_artist.id
             WHERE g.venue_id = :vid
-              AND g.date >= DATE('now', 'localtime')
-        """), {"vid": venue_id}).mappings().all()
+              AND g.date >= :today
+        """), {"vid": venue_id,
+               "today": _VenueClock(db=db).today(int(venue_id)).isoformat()
+               }).mappings().all()
 
         for gig in booked:
             try:
@@ -532,23 +544,42 @@ def delete_artist(db, artist_id: int, user_id: int) -> None:
     # Release IN-FLIGHT slots so venues can rebook. Past slots (`booked` on
     # a gig where g.date < today, or slots in any terminal state) stay
     # attached — that's the artist's completed-gig history.
-    db.execute(text("""
-        UPDATE gigs SET status = 'open', artist_id = NULL,
-            contract_hold_artist_id = NULL, contract_hold_expires_at = NULL
-        WHERE artist_id = :aid
-          AND status IN ('booked','awaiting_venue_contract','pending_contract','pending_venue_approval')
-          AND date >= DATE('now', 'localtime')
-    """), {"aid": artist_id})
-    db.execute(text("""
-        UPDATE gig_slots SET status = 'open', artist_id = NULL,
-            -- 2026-11-15: the lineup is released with the slot. A freed slot
-            -- that keeps `booked_lineup` advertises one lineup on a slot
-            -- open to every lineup.
-            booked_lineup = NULL
-        WHERE artist_id = :aid
-          AND status IN ('booked','awaiting_venue_contract','pending_contract','pending_venue_approval')
-          AND gig_id IN (SELECT id FROM gigs WHERE date >= DATE('now', 'localtime'))
-    """), {"aid": artist_id})
+    # WHICH gigs are still ahead is decided ONCE, in Python, against each
+    # gig's own venue clock (2026-11-30). It was `date >= DATE('now',
+    # 'localtime')` in both statements -- UTC on this droplet -- so from
+    # about 4pm Pacific a slot on TONIGHT's gig was not released, and the
+    # venue was left holding a booked slot for an account that no longer
+    # exists, on the one night it could least afford to rebook. These gigs
+    # are at many venues, so there is no single date to bind: widen the
+    # candidate query by a day and narrow per row.
+    _ahead = db.execute(text("""
+        SELECT DISTINCT g.id AS id, g.date AS date, g.venue_id AS venue_id
+          FROM gigs g
+         WHERE g.date >= :floor
+           AND (g.artist_id = :aid
+                OR EXISTS (SELECT 1 FROM gig_slots gs
+                            WHERE gs.gig_id = g.id AND gs.artist_id = :aid))
+    """), {"aid": artist_id, "floor": _vc_floor()}).mappings().all()
+    _ahead_ids = [int(r["id"]) for r in _VenueClock(db=db).keep_upcoming(
+        _ahead, "date", venue_key="venue_id")]
+
+    if _ahead_ids:
+        db.execute(text("""
+            UPDATE gigs SET status = 'open', artist_id = NULL,
+                contract_hold_artist_id = NULL, contract_hold_expires_at = NULL
+            WHERE artist_id = :aid
+              AND status IN ('booked','awaiting_venue_contract','pending_contract','pending_venue_approval')
+              AND id IN :ids
+        """).bindparams(_sa_bindparam("ids", expanding=True)),
+            {"aid": artist_id, "ids": _ahead_ids})
+        db.execute(text("""
+            UPDATE gig_slots SET status = 'open', artist_id = NULL,
+                booked_lineup = NULL
+            WHERE artist_id = :aid
+              AND status IN ('booked','awaiting_venue_contract','pending_contract','pending_venue_approval')
+              AND gig_id IN :ids
+        """).bindparams(_sa_bindparam("ids", expanding=True)),
+            {"aid": artist_id, "ids": _ahead_ids})
 
     # In-flight contracts get cancelled. Signed/completed contracts stay so
     # the audit trail for past events is intact.
@@ -751,10 +782,19 @@ def delete_venue(db, venue_id: int, user_id: int) -> None:
     # Snapshot FUTURE gig ids — those get deleted (cancelled). Signed
     # contract PDFs live per-gig on disk; we clean only the future ones,
     # past ones stay for the artist's records.
+    # This venue's today, resolved ONCE (2026-11-30). It was
+    # `DATE('now', 'localtime')` -- UTC on this droplet -- repeated in
+    # eight statements below, so from about 4pm Pacific the gig dated
+    # TONIGHT was neither cancelled nor deleted: its venue row went away
+    # and the gig stayed behind pointing at nothing, with the act already
+    # not notified because the notice above ran on the same clock. The
+    # snapshot is now the single answer and every DELETE below is driven
+    # off it, rather than each one asking the date again.
+    _vtoday = _VenueClock(db=db).today(int(venue_id)).isoformat()
     _future_gig_ids = [
         row[0] for row in db.execute(
-            text("SELECT id FROM gigs WHERE venue_id = :vid AND date >= DATE('now', 'localtime')"),
-            {"vid": venue_id}
+            text("SELECT id FROM gigs WHERE venue_id = :vid AND date >= :today"),
+            {"vid": venue_id, "today": _vtoday}
         ).fetchall()
     ]
 
@@ -773,19 +813,20 @@ def delete_venue(db, venue_id: int, user_id: int) -> None:
     # PAST gigs (and every child row attached to them) stay put — that's
     # the artist's completed-gig history at this venue.
     if _future_gig_ids:
-        for stmt in (
-            "DELETE FROM gig_messages          WHERE gig_id IN (SELECT id FROM gigs WHERE venue_id = :vid AND date >= DATE('now','localtime'))",
-            "DELETE FROM gig_slots             WHERE gig_id IN (SELECT id FROM gigs WHERE venue_id = :vid AND date >= DATE('now','localtime'))",
-            "DELETE FROM gig_contracts         WHERE gig_id IN (SELECT id FROM gigs WHERE venue_id = :vid AND date >= DATE('now','localtime'))",
-            "DELETE FROM gig_waitlist          WHERE gig_id IN (SELECT id FROM gigs WHERE venue_id = :vid AND date >= DATE('now','localtime'))",
-            "DELETE FROM gig_email_log         WHERE gig_id IN (SELECT id FROM gigs WHERE venue_id = :vid AND date >= DATE('now','localtime'))",
-            "DELETE FROM gig_cancelled_artists WHERE gig_id IN (SELECT id FROM gigs WHERE venue_id = :vid AND date >= DATE('now','localtime'))",
-        ):
+        for tbl in ("gig_messages", "gig_slots", "gig_contracts",
+                    "gig_waitlist", "gig_email_log",
+                    "gig_cancelled_artists"):
             try:
-                db.execute(text(stmt), {"vid": venue_id})
+                db.execute(
+                    text(f"DELETE FROM {tbl} WHERE gig_id IN :ids")
+                    .bindparams(_sa_bindparam("ids", expanding=True)),
+                    {"ids": _future_gig_ids})
             except Exception as _e:
-                logger.warning(f"[ENT_DEL] future-gig child cleanup skip ({stmt[:60]}): {_e}")
-        db.execute(text("DELETE FROM gigs WHERE venue_id = :vid AND date >= DATE('now','localtime')"), {"vid": venue_id})
+                logger.warning(f"[ENT_DEL] future-gig child cleanup skip "
+                               f"({tbl}): {_e}")
+        db.execute(text("DELETE FROM gigs WHERE id IN :ids")
+                   .bindparams(_sa_bindparam("ids", expanding=True)),
+                   {"ids": _future_gig_ids})
 
     # Owner-private / active-relationship wipes. Historical rows (reviews,
     # settled transactions, past gig_slots) are NOT touched.

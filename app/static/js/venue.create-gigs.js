@@ -4337,7 +4337,12 @@ async function renderCalendar() {
     // report -- gated anyway, so wiring it up cannot reintroduce the hole.
     const _gigPast = (function () {
       try {
-        return String(gig.date || '') < new Date().toISOString().slice(0, 10);
+        // The VIEWER's today, not UTC's (2026-11-30). `toISOString`
+        // answers tomorrow from about 4pm Pacific, which called a night
+        // still to come "past" -- and this one gates Rate Artist, where
+        // that opens a review before the set has finished.
+        return String(gig.date || '') < (typeof gfToday === 'function'
+          ? gfToday() : new Date().toISOString().slice(0, 10));
       } catch (e) { return false; }
     })();
     const rateBtn = document.createElement('button');

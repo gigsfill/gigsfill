@@ -249,3 +249,26 @@ function _utcMs(timestampStr) {
   const d = parseUTC(timestampStr);
   return d && !isNaN(d.getTime()) ? d.getTime() : NaN;
 }
+
+
+/**
+ * Today's date where the VIEWER is, as 'YYYY-MM-DD'.
+ *
+ * Added 2026-11-30. `new Date().toISOString().slice(0, 10)` was being used to
+ * mean "today" in several places, and `toISOString` is always UTC: from about
+ * 4pm Pacific it answers TOMORROW. Every one of those comparisons was against
+ * `gigs.date`, which is venue-local naive text, so for the last hours of every
+ * day the venue's own calendar called tonight's gig past — greyed out, filtered
+ * out of the booked-nights list, moved to Completed Contracts. The server half
+ * of this is `services/venue_clock.py`; this is the browser half, and it is
+ * simpler because the browser is already sitting in the user's timezone.
+ *
+ * Built from the local date PARTS rather than from an offset subtraction, so it
+ * is right across a DST boundary too.
+ */
+function gfToday() {
+  const d = new Date();
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+window.gfToday = gfToday;

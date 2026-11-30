@@ -12,6 +12,7 @@ logger = logging.getLogger("gigsfill.venues")
 
 from backend.services import gig_pay as _gp
 from backend.services import notification_service as _nsvc_v
+from backend.services.venue_clock import VenueClock as _VenueClock
 
 router = APIRouter()
 
@@ -1982,6 +1983,13 @@ def _mid_flight(db, venue_id):
     the monthly sweep selects on `self_pay_invoice_id IS NULL`, which has no
     date window in it.
     """
+    # This venue's today, bound (2026-11-30). `DATE('now', 'localtime')`
+    # is UTC on this droplet, so from about 4pm Pacific a booking dated
+    # TONIGHT fell out of both counts -- and these two numbers are what
+    # the switch confirmation states out loud about money already
+    # committed. Under-stating them is the direction that matters here.
+    _vtoday = _VenueClock(db=db).today(int(venue_id)).isoformat()
+
     gigsfill_pays = db.execute(text(f"""
         SELECT COUNT(DISTINCT t.gig_id) AS gigs,
                COALESCE(SUM(t.artist_payout_cents), 0) AS cents
@@ -1989,8 +1997,8 @@ def _mid_flight(db, venue_id):
          WHERE g.venue_id = :vid
            AND COALESCE(t.transaction_type, 'single') IN ('venue_charge', 'single')
            AND t.status IN ({','.join("'" + s + "'" for s in _UNCHARGED)})
-           AND g.date >= DATE('now', 'localtime')
-    """), {"vid": venue_id}).mappings().first()
+           AND g.date >= :today
+    """), {"vid": venue_id, "today": _vtoday}).mappings().first()
 
     accrued = db.execute(text("""
         SELECT COUNT(*) AS fees, COALESCE(SUM(venue_charge_cents), 0) AS cents
@@ -2006,8 +2014,8 @@ def _mid_flight(db, venue_id):
           FROM transactions t JOIN gigs g ON g.id = t.gig_id
          WHERE g.venue_id = :vid
            AND t.transaction_type = 'self_pay_fee'
-           AND g.date >= DATE('now', 'localtime')
-    """), {"vid": venue_id}).mappings().first()
+           AND g.date >= :today
+    """), {"vid": venue_id, "today": _vtoday}).mappings().first()
 
     return {
         "gigsfill_pays_gigs": int(gigsfill_pays["gigs"] or 0),
