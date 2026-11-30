@@ -1587,8 +1587,8 @@ def cancel_gig_payment(data: dict, user=Depends(get_current_user), db=Depends(ge
         venue_name = gig_row.get("venue_name") or "Venue"
         # Notify venue and artist
         db.execute(
-            text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-                VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
+            text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
+                VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'venue', :vid)"""),
             {"uid": gig_row["venue_user_id"], "msg": f"You recorded cancellation of payment to {artist_name} for {gig_label}. No charge was scheduled.", "gid": gig_id, "vid": venue_id, "aid": artist_id}
         )
         # ...and the SAME news to the rest of the venue's team, in
@@ -1605,8 +1605,8 @@ def cancel_gig_payment(data: dict, user=Depends(get_current_user), db=Depends(ge
         except Exception as _tne:
             logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
         db.execute(
-            text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-                VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
+            text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
+                VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'artist', :aid)"""),
             {"uid": artist_user["user_id"], "msg": f"{venue_name} has cancelled your payment for {gig_label}. Reason: {reason}. Please contact the venue directly to resolve.", "gid": gig_id, "vid": venue_id, "aid": artist_id}
         )
         db.commit()
@@ -1756,8 +1756,8 @@ def cancel_gig_payment(data: dict, user=Depends(get_current_user), db=Depends(ge
     
     # Venue notification
     db.execute(
-        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-            VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
+        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
+            VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'venue', :vid)"""),
         {"uid": txn["venue_user_id"],
          "msg": f"You cancelled payment to {artist_name} for {gig_label}. Platform fee of ${venue_fee_cents/100:.2f} has been charged.",
          "gid": gig_id, "vid": venue_id, "aid": txn.get("aid")}
@@ -1778,8 +1778,8 @@ def cancel_gig_payment(data: dict, user=Depends(get_current_user), db=Depends(ge
     
     # Artist notification
     db.execute(
-        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-            VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
+        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
+            VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'artist', :aid)"""),
         {"uid": txn["artist_user_id"],
          "msg": f"{venue_name} has cancelled your payment for {gig_label}. Reason: {reason}. Please contact the venue directly to resolve.",
          "gid": gig_id, "vid": venue_id, "aid": txn.get("aid")}
@@ -2115,8 +2115,8 @@ def cancel_slot_payment(data: dict, user=Depends(get_current_user), db=Depends(g
     venue_name = slot.get("venue_name") or "Venue"
     artist_name = slot.get("artist_name") or "Artist"
     db.execute(
-        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-                VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
+        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
+                VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'venue', :vid)"""),
         {"uid": slot["venue_user_id"],
          "msg": f"You cancelled payment to {artist_name} (Slot {slot['slot_number']}) for {gig_label}. Platform fee of ${venue_fee_cents/100:.2f} charged.",
          "gid": slot["gig_id"], "vid": venue_id, "aid": slot["artist_id"]}
@@ -2136,8 +2136,8 @@ def cancel_slot_payment(data: dict, user=Depends(get_current_user), db=Depends(g
         logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
     if slot.get("artist_user_id"):
         db.execute(
-            text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-                    VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
+            text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
+                    VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'artist', :aid)"""),
             {"uid": slot["artist_user_id"],
              "msg": f"{venue_name} has cancelled your payment for {gig_label} (Slot {slot['slot_number']}). Reason: {reason}. Please contact the venue directly.",
              "gid": slot["gig_id"], "vid": venue_id, "aid": slot["artist_id"]}
@@ -2391,8 +2391,8 @@ def reinstate_slot_payment(data: dict, user=Depends(get_current_user), db=Depend
     artist_name = slot.get("artist_name") or "Artist"
     refund_note = (f" Refund of ${fee_to_refund/100:.2f} for the cancellation fee {('processed' if refund_id else 'failed — admin will follow up')}." if fee_to_refund > 0 else "")
     db.execute(
-        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-                VALUES (:uid, 'payment_reinstated', 'Payment Reinstated', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
+        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
+                VALUES (:uid, 'payment_reinstated', 'Payment Reinstated', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'venue', :vid)"""),
         {"uid": slot["venue_user_id"],
          "msg": f"You reinstated payment to {artist_name} (Slot {slot['slot_number']}) for {gig_label}.{refund_note}",
          "gid": slot["gig_id"], "vid": venue_id, "aid": slot["artist_id"]}
@@ -2412,8 +2412,8 @@ def reinstate_slot_payment(data: dict, user=Depends(get_current_user), db=Depend
         logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
     if slot.get("artist_user_id"):
         db.execute(
-            text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-                    VALUES (:uid, 'payment_reinstated', 'Payment Reinstated', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
+            text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
+                    VALUES (:uid, 'payment_reinstated', 'Payment Reinstated', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'artist', :aid)"""),
             {"uid": slot["artist_user_id"],
              "msg": f"{venue_name} reinstated your payment for {gig_label} (Slot {slot['slot_number']}). You'll be paid as originally scheduled.",
              "gid": slot["gig_id"], "vid": venue_id, "aid": slot["artist_id"]}
@@ -2679,8 +2679,8 @@ def reinstate_gig_payment(data: dict, user=Depends(get_current_user), db=Depends
     artist_payout = f"${artist_payout_cents/100:.2f}"
     
     db.execute(
-        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-            VALUES (:uid, 'payment_reinstated', 'Payment Reinstated', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
+        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
+            VALUES (:uid, 'payment_reinstated', 'Payment Reinstated', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'venue', :vid)"""),
         {"uid": txn["venue_user_id"],
          "msg": f"Payment of {artist_payout} to {artist_name} for {gig_label} has been processed.",
          "gid": txn["gig_id"], "vid": venue_id, "aid": txn.get("aid")}
@@ -2700,8 +2700,8 @@ def reinstate_gig_payment(data: dict, user=Depends(get_current_user), db=Depends
         logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
     
     db.execute(
-        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-            VALUES (:uid, 'payment_reinstated', 'Payment Received!', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
+        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
+            VALUES (:uid, 'payment_reinstated', 'Payment Received!', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'artist', :aid)"""),
         {"uid": txn["artist_user_id"],
          "msg": f"{venue_name} has reinstated your payment of {artist_payout} for {gig_label}.",
          "gid": txn["gig_id"], "vid": venue_id, "aid": txn.get("aid")}

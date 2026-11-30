@@ -2390,14 +2390,14 @@ async def upload_signed_pdf(
                     f"{artist_name} has signed and uploaded the contract for "
                     f"{gig_label}. Please countersign within 48 hours.",
                     gig_id=contract["gig_id"], artist_id=contract["artist_id"])
-                if artist_data.get("user_id"):
-                    db.execute(
-                        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-                            VALUES (:uid, 'contract_artist_signed', :title, :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
-                        {"uid": artist_data["user_id"], "title": "Venue Signing — 48 Hours to Sign",
-                         "msg": f"You uploaded the contract for {gig_label} at {venue_name}. Venue has 48 hours to countersign.",
-                         "gid": contract["gig_id"], "vid": gig["venue_id"], "aid": contract["artist_id"]}
-                    )
+                # EVERY user on the act, stamped 'artist' so the sentence
+                # ("You uploaded the contract") stays on the artist's page.
+                _nsvc.notify_artist_team(
+                    db, contract["artist_id"], 'contract_artist_signed',
+                    "Venue Signing — 48 Hours to Sign",
+                    f"{artist_name} uploaded the contract for {gig_label} at "
+                    f"{venue_name}. The venue has 48 hours to countersign.",
+                    gig_id=contract["gig_id"], venue_id=gig["venue_id"])
                 # Send email to venue prompting countersign
                 try:
                     from backend.services.email_dispatch import send_contract_sign_email
@@ -3419,20 +3419,27 @@ def _create_booking_notifications(db, gig_id, venue_id, artist_id, status):
             _artist_uids = [u["user_id"] for u in _gaeu(db, "artist", artist_id) if u.get("user_id")]
         except Exception:
             _artist_uids = [artist_data["user_id"]] if artist_data else []
-        # Dedup overlap (user owns BOTH artist AND venue) so they get one row.
-        _shared = set(_venue_uids) & set(_artist_uids)
+        # Each side gets its OWN row, stamped with its own audience.
+        # 2026-11-30: `_ins_artist` used to skip any user who was also on
+        # the venue, so a human owning both got the venue's sentence only
+        # -- and these are the most one-sided sentences on the site
+        # ("Download, sign, and upload ... within 24 hours" against
+        # "Awaiting their signed contract"). Both rows were also written
+        # with no `entity_type`, which an unstamped row deliberately
+        # survives, so the artist's instructions showed on the venue's
+        # page as well. One row per side, each declaring its page.
+        _INS = text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
+            VALUES (:uid, :ntype, :t, :m, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, :etype, :eid)""")
         def _ins_venue(ntype, title, message):
             for uid in _venue_uids:
-                db.execute(text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-                    VALUES (:uid, :ntype, :t, :m, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
-                    {"uid": uid, "ntype": ntype, "t": title, "m": message, "gid": gig_id, "vid": venue_id, "aid": artist_id})
+                db.execute(_INS, {"uid": uid, "ntype": ntype, "t": title, "m": message,
+                                  "gid": gig_id, "vid": venue_id, "aid": artist_id,
+                                  "etype": "venue", "eid": venue_id})
         def _ins_artist(ntype, title, message):
             for uid in _artist_uids:
-                if uid in _shared:
-                    continue  # already inserted on the venue side
-                db.execute(text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-                    VALUES (:uid, :ntype, :t, :m, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
-                    {"uid": uid, "ntype": ntype, "t": title, "m": message, "gid": gig_id, "vid": venue_id, "aid": artist_id})
+                db.execute(_INS, {"uid": uid, "ntype": ntype, "t": title, "m": message,
+                                  "gid": gig_id, "vid": venue_id, "aid": artist_id,
+                                  "etype": "artist", "eid": artist_id})
         
         if status == "booked":
             _ins_venue('gig_booked', "Gig Booked & Contract Signed",
@@ -3698,11 +3705,16 @@ async def upload_gig_pdf(
         gig_data = db.execute(text("SELECT date, title FROM gigs WHERE id = :gid"), {"gid": gig_id}).mappings().first()
         gig_label = gig_data["title"] or gig_data["date"] if gig_data else str(gig_id)
         if artist_data:
-            db.execute(text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-                VALUES (:uid, 'contract_ready', :t, :m, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
-                {"uid": artist_data["user_id"], "t": "Contract Ready — 24 Hours to Sign",
-                 "m": f"The contract for {gig_label} at {venue_data['venue_name'] if venue_data else 'venue'} is ready. Download, sign, and upload within 24 hours.",
-                 "gid": gig_id, "vid": venue_id, "aid": gig["artist_id"]})
+            # EVERY user on the act -- signing is blocking -- and stamped
+            # 'artist', because "Download, sign, and upload within 24
+            # hours" is an instruction to one side only.
+            _nsvc.notify_artist_team(
+                db, gig["artist_id"], 'contract_ready',
+                "Contract Ready — 24 Hours to Sign",
+                f"The contract for {gig_label} at "
+                f"{venue_data['venue_name'] if venue_data else 'venue'} is ready "
+                f"for {artist_data['name']}. Download, sign, and upload within 24 hours.",
+                gig_id=gig_id, venue_id=venue_id)
     except Exception:
         pass
     
@@ -3917,11 +3929,16 @@ def _cleanup_expired_holds_impl(db):
         # 7. In-app notifications (kept for backward compat with existing UI).
         try:
             if artist_data:
-                db.execute(text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-                    VALUES (:uid, 'contract_expired', :t, :m, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP)"""),
-                    {"uid": artist_data["user_id"], "t": "Contract Hold Expired",
-                     "m": f"Your hold on {gig_label} at {venue_data['venue_name'] if venue_data else 'venue'} has expired. The gig is now open for other artists.",
-                     "gid": gig_id, "vid": gig["venue_id"], "aid": held_aid})
+                # EVERY user on the act, stamped 'artist': the venue's own
+                # row for the same event is written just below, and
+                # "Your hold ... has expired" is not the venue's sentence.
+                _nsvc.notify_artist_team(
+                    db, int(held_aid), 'contract_expired',
+                    "Contract Hold Expired",
+                    f"{artist_data['name']}'s hold on {gig_label} at "
+                    f"{venue_data['venue_name'] if venue_data else 'venue'} has "
+                    f"expired. The gig is now open for other artists.",
+                    gig_id=gig_id, venue_id=gig["venue_id"])
             if venue_data:
                 # EVERY user on the venue: the date is open again and
                 # whoever is filling the calendar needs to know.

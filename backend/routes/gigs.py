@@ -4008,7 +4008,7 @@ def book_gig(
     # Notifications and email — use the unified send_booking_emails
     try:
         # Jul 2026 fix: pull venue_name, artist_name, and the artist's slot
-        # start_time so the in-app notification renders "You booked a gig at
+        # start_time so the in-app notification renders "ACT booked a gig at
         # V on DATE at 8:00 PM" instead of "at " (empty time). Previously the
         # book_gig hot path passed an empty stub dict here — book_slot's
         # equivalent call (gigs.py:5117) already fetched the full details.

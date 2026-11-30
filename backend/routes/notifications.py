@@ -2,37 +2,16 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
 from backend.db import get_db
 from backend.routes.auth import get_current_user
-from datetime import datetime
-from backend.utils import utcnow_naive
-
 router = APIRouter()
 
-# =====================================================
-# NOTIFICATION HELPERS
-# =====================================================
-
-def create_notification(db, user_id: int, notification_type: str, title: str, message: str, 
-                       gig_id: int = None, venue_id: int = None, artist_id: int = None):
-    """Helper function to create a notification"""
-    db.execute(
-        text("""
-            INSERT INTO notifications
-                (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at)
-            VALUES
-                (:user_id, :type, :title, :message, :gig_id, :venue_id, :artist_id, FALSE, :created_at)
-        """),
-        {
-            "user_id": user_id,
-            "type": notification_type,
-            "title": title,
-            "message": message,
-            "gig_id": gig_id,
-            "venue_id": venue_id,
-            "artist_id": artist_id,
-            "created_at": utcnow_naive()
-        }
-    )
-    db.commit()
+# There is deliberately no `create_notification` here. This module had a
+# second one until 2026-11-30 -- same name as the canonical helper in
+# `services/notification_service.py`, same signature minus
+# `entity_type`/`entity_id`, imported by nothing and called by nothing,
+# including its own file. It was the worst shape a dead function can
+# take: findable by name, and quietly unable to say which side its row
+# was written for. Use `notify_artist_team` / `notify_venue_team`, or
+# `notification_service.create_notification` with an audience.
 
 # =====================================================
 # GET USER NOTIFICATIONS

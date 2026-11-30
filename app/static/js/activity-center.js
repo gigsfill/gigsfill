@@ -1002,14 +1002,20 @@ class ActivityCenter {
         // entity_type/entity_id and the two team helpers stamp them. Two
         // values are deliberately NEVER dropped:
         //
-        //   'both'  -- one human owns the venue and the act, so
-        //              `notify_gig_booked` merges their two rows into one
-        //              on purpose (it has done since before this filter).
-        //              That row serves both pages; filtering it would
-        //              delete a booking from one of them.
         //   'admin' -- an operator alert, carrying no entity_id at all.
         //              It must not vanish because the admin happens to be
         //              looking at a venue page.
+        //   'both'   -- written by NOTHING since 2026-11-30, and passed
+        //              here only for rows already in a database. It was
+        //              `notify_gig_booked`'s merged row for one human who
+        //              owns the venue and the act. A merged row can carry
+        //              only ONE side's second person, so on the other page
+        //              it says the opposite of the truth -- the fault this
+        //              filter exists to end. Both senders that merged
+        //              (`notify_gig_booked`, `notify_gig_cancelled`) now
+        //              write one framed row per side, and each page's
+        //              unread count comes from its own filtered list, so
+        //              nobody sees the event twice.
         //
         // An UNSTAMPED row still passes, for the rows written before any
         // of this existed.

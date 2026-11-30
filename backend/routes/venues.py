@@ -1418,9 +1418,9 @@ def resolve_preferred_request(
         db.execute(
             text("""
                 INSERT INTO notifications
-                    (user_id, notification_type, title, message, venue_id, artist_id, is_read, created_at)
+                    (user_id, notification_type, title, message, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
                 VALUES
-                    (:user_id, :type, :title, :message, :venue_id, :artist_id, FALSE, :created_at)
+                    (:user_id, :type, :title, :message, :venue_id, :artist_id, FALSE, :created_at, 'artist', :artist_id)
             """),
             {
                 "user_id": artist_info["user_id"],

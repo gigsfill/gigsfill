@@ -140,7 +140,7 @@ def create_notification(db, user_id: int, notification_type: str, title: str,
         gig_id, venue_id, artist_id: Optional context IDs
         cancellation_reason: Optional reason text
         entity_type, entity_id: WHOSE SIDE this row is written for --
-            'artist', 'venue', 'both' or 'admin'. See below; prefer
+            'artist', 'venue' or 'admin'. See below; prefer
             `notify_artist_team` / `notify_venue_team`, which stamp it.
 
     **The audience is not the same question as the context ids.** A row
@@ -165,11 +165,19 @@ def create_notification(db, user_id: int, notification_type: str, title: str,
     such parameter, so every other row was unstamped -- and an unstamped
     row is deliberately NOT filtered, which is why they all came through.
 
-    'both' and 'admin' are never filtered out. A booking row for someone
-    who owns both sides genuinely serves both pages (see
-    `notify_gig_booked`, which already merges those into one row on
-    purpose), and an operator alert must not vanish because the admin
-    happens to be looking at a venue page.
+    Senders write 'artist' or 'venue' -- always one real side. 'admin'
+    is the exception: an operator alert carries no `entity_id` at all and
+    must not vanish because the admin happens to be looking at a venue
+    page, so it is never filtered.
+
+    'both' is tolerated by the renderer and written by NOTHING. It was
+    `notify_gig_booked`'s merged row for a human who owns both sides,
+    removed 2026-11-30 in favor of one properly-framed row per side: a
+    merged row can only carry ONE side's second person, so on the other
+    page it says the opposite of the truth -- the whole fault this column
+    exists to end. `_wrongSide` still passes it, for rows already written
+    into a database; `tests/test_every_notification_knows_its_side.py`
+    fails if a sender writes it again.
     """
     params = {
         "user_id": user_id,
@@ -210,6 +218,11 @@ def create_notification(db, user_id: int, notification_type: str, title: str,
 def notify_gig_booked(db, gig_details: dict, gig_id: int, venue_id: int, artist_id: int):
     """
     Create booking notifications for ALL artist and venue users (entity_users aware).
+
+    TWO rows for a human who owns both the act and the venue -- one per
+    side, each framed for the page it will be read on. See the note at the
+    fan-out below for why the single merged row it used to write could not
+    survive the side filter.
 
     Multi-slot disambiguation (May 2026): if the gig has more than one slot,
     append "Slot N" to the message so the venue can immediately tell which
@@ -278,36 +291,39 @@ def notify_gig_booked(db, gig_details: dict, gig_id: int, venue_id: int, artist_
     except Exception:
         pass
 
-    artist_users = get_all_entity_users(db, "artist", artist_id)
-    venue_users  = get_all_entity_users(db, "venue",  venue_id)
+    # ONE ROW PER SIDE, each in that side's second person and stamped with
+    # that side's audience. 2026-11-30.
+    #
+    # Until then, a human who owns both the act and the venue got a single
+    # MERGED row carrying the VENUE's sentence ("Your artist X booked your
+    # venue Y"). The merge predates the side filter and had a real reason:
+    # one action should not read as two events. It cannot survive the
+    # filter, though, and it failed in both directions at once. The merged
+    # row was stamped `entity_type='artist'`, which put the venue's
+    # sentence on the ARTIST's page and dropped the booking from the
+    # venue's altogether; the OTHER branch -- every venue user who is not
+    # also this act -- was stamped `'both'`, which is never filtered, so
+    # it showed the venue's sentence on the artist page of anyone who
+    # manages this venue and some unrelated act. That is the same class of
+    # fault as the Aztec line the owner reported, from the same cause:
+    # `venue_id` and `artist_id` are context, not audience.
+    #
+    # Two rows, one per page, is what the merge was reaching for anyway.
+    # Each page filters to its own side, and each page's unread count is
+    # computed from its own filtered list (`activity-center.js` sets
+    # `this.notifications` only after `_wrongSide`), so nobody sees the
+    # booking twice and no badge double-counts it.
+    for u in get_all_entity_users(db, "artist", artist_id):
+        create_notification(db, u["user_id"], "gig_booked", "Gig Booked",
+            f"{artist_name} booked a gig at {venue_name} on {date} at {time_str}{slot_suffix}{far_artist_suffix}",
+            gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
+            entity_type="artist", entity_id=artist_id)
 
-    artist_user_ids = {u["user_id"] for u in artist_users}
-    venue_user_ids  = {u["user_id"] for u in venue_users}
-    shared_ids      = artist_user_ids & venue_user_ids
-
-    for u in artist_users:
-        uid = u["user_id"]
-        if uid in shared_ids:
-            # Same human owns both sides — show the venue-side framing + the
-            # venue suffix (they're the one who needs the "artist is far" heads-up).
-            create_notification(db, uid, "gig_booked", "Gig Booked",
-                f"Your artist {artist_name} booked your venue {venue_name} on {date} at {time_str}{slot_suffix}{far_venue_suffix}",
-                gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
-                entity_type="artist", entity_id=artist_id)
-        else:
-            create_notification(db, uid, "gig_booked", "Gig Booked",
-                f"You booked a gig at {venue_name} on {date} at {time_str}{slot_suffix}{far_artist_suffix}",
-                gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
-                entity_type="artist", entity_id=artist_id)
-
-    for u in venue_users:
-        uid = u["user_id"]
-        if uid in shared_ids:
-            continue  # already notified above
-        create_notification(db, uid, "gig_booked", "Gig Booked",
+    for u in get_all_entity_users(db, "venue", venue_id):
+        create_notification(db, u["user_id"], "gig_booked", "Gig Booked",
             f"{artist_name} booked your gig on {date} at {time_str}{slot_suffix}{far_venue_suffix}",
             gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
-            entity_type="both", entity_id=venue_id)
+            entity_type="venue", entity_id=venue_id)
 
 
 def notify_gig_edited(db, gig_id: int, venue_id: int, venue_name: str, date: str):
@@ -426,19 +442,15 @@ def notify_gig_cancelled(db, gig_details: dict, gig_id: int, venue_id: int,
         venue_users = [{"user_id": venue_user_id}] if venue_user_id else []
     artist_uids = {u["user_id"] for u in artist_users if u.get("user_id")}
     venue_uids = {u["user_id"] for u in venue_users if u.get("user_id")}
-    overlap = artist_uids & venue_uids
-    artist_only = artist_uids - overlap
-    venue_only = venue_uids - overlap
 
-    for uid in overlap:
-        create_notification(
-            db, uid, "gig_cancelled", "Gig Cancelled",
-            f"{artist_name} cancelled gig at {venue_name} on {date}.{slot_suffix}",
-            gig_id=gig_id, venue_id=venue_id, artist_id=artist_id,
-            cancellation_reason=cancellation_reason,
-            entity_type="artist", entity_id=artist_id
-        )
-    for uid in artist_only:
+    # ONE ROW PER SIDE -- see the same note in `notify_gig_booked`.
+    # 2026-11-30. This one merged too, and the merged sentence was worse
+    # than mis-framed: a user who owns both sides got
+    # *"{artist} cancelled gig at {venue}"* no matter who had cancelled,
+    # so a venue that cancelled its own gig was told its ARTIST had
+    # walked away. Each side now gets the sentence written for it, and
+    # `cancelled_by` decides what that sentence says.
+    for uid in artist_uids:
         create_notification(
             db, uid, "gig_cancelled", "Gig Cancelled",
             artist_msg,
@@ -446,7 +458,7 @@ def notify_gig_cancelled(db, gig_details: dict, gig_id: int, venue_id: int,
             cancellation_reason=cancellation_reason,
             entity_type="artist", entity_id=artist_id
         )
-    for uid in venue_only:
+    for uid in venue_uids:
         create_notification(
             db, uid, "gig_cancelled", "Gig Cancelled",
             venue_msg,

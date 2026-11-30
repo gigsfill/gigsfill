@@ -784,13 +784,15 @@ async def _invite_user_to_entity(entity_type: str, entity_id: int, data: dict, u
             try:
                 db.execute(
                     text("""
-                        INSERT INTO notifications (user_id, notification_type, title, message, created_at)
-                        VALUES (:uid, 'entity_invite', :title, :msg, CURRENT_TIMESTAMP)
+                        INSERT INTO notifications (user_id, notification_type, title, message, created_at, entity_type, entity_id)
+                        VALUES (:uid, 'entity_invite', :title, :msg, CURRENT_TIMESTAMP, :etype, :eid)
                     """),
                     {
                         "uid": existing_user['id'],
                         "title": f"Invitation to manage {entity['name']}",
-                        "msg": notification_message
+                        "msg": notification_message,
+                        "etype": entity_type,
+                        "eid": entity_id
                     }
                 )
                 db.commit()

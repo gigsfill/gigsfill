@@ -142,10 +142,19 @@ class TestDeleteDataIntegrity:
         assert db.execute(text("SELECT COUNT(*) FROM gigs WHERE id = :g"), {"g": gig_id}).scalar() == 0
 
 
-class TestNotificationDeduplication:
-    """Verify same-user dedup logic across all notification paths."""
+class TestOneRowPerSide:
+    """A user who owns both sides gets one row PER PAGE, each written for
+    the page it lands on.
 
-    def test_book_same_user_one_notification(self, db, seed_users, seed_entities, seed_same_user_gig):
+    This class pinned the opposite until 2026-11-30 -- one merged row,
+    `count == 1` -- which predates the `entity_type` side filter and
+    cannot coexist with it: a merged row carries one side's second person
+    and so reads wrong, or vanishes, on the other page. "Once per event"
+    is still true from where the user stands, because each page filters
+    to its own side before it renders or counts anything.
+    """
+
+    def test_book_same_user_one_row_per_side(self, db, seed_users, seed_entities, seed_same_user_gig):
         from backend.services.notification_service import notify_gig_booked
 
         details = {
@@ -156,13 +165,13 @@ class TestNotificationDeduplication:
         notify_gig_booked(db, details, 300, 21, 11)
         db.commit()
 
-        # Should create exactly 1 notification, not 2
-        count = db.execute(text(
-            "SELECT COUNT(*) FROM notifications WHERE gig_id = 300 AND notification_type = 'gig_booked'"
-        )).scalar()
-        assert count == 1
+        rows = db.execute(text(
+            "SELECT entity_type FROM notifications "
+            "WHERE gig_id = 300 AND notification_type = 'gig_booked'"
+        )).fetchall()
+        assert sorted(r[0] for r in rows) == ["artist", "venue"], rows
 
-    def test_cancel_same_user_one_notification(self, db, seed_users, seed_entities, seed_same_user_gig):
+    def test_cancel_same_user_one_row_per_side(self, db, seed_users, seed_entities, seed_same_user_gig):
         from backend.services.notification_service import notify_gig_cancelled
 
         details = {
@@ -174,10 +183,11 @@ class TestNotificationDeduplication:
                              cancelled_by="artist", cancellation_reason="Can't make it")
         db.commit()
 
-        count = db.execute(text(
-            "SELECT COUNT(*) FROM notifications WHERE gig_id = 300 AND notification_type = 'gig_cancelled'"
-        )).scalar()
-        assert count == 1
+        rows = db.execute(text(
+            "SELECT entity_type FROM notifications "
+            "WHERE gig_id = 300 AND notification_type = 'gig_cancelled'"
+        )).fetchall()
+        assert sorted(r[0] for r in rows) == ["artist", "venue"], rows
 
     def test_different_users_get_separate_notifications(self, db, seed_users, seed_entities, seed_booked_gig):
         from backend.services.notification_service import notify_gig_booked

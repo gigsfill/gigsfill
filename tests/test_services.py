@@ -157,7 +157,17 @@ class TestNotifyGigBooked:
         )).fetchone()
         assert "Alice Band" in venue_notif[0]
 
-    def test_same_user_gets_one_combined_notification(self, db, seed_same_user_gig):
+    def test_same_user_gets_one_row_per_side(self, db, seed_same_user_gig):
+        """User 3 owns both sides, and until 2026-11-30 got ONE merged row
+        carrying the venue's sentence. The merge was there so one action
+        would not read as two events, and it could not survive the
+        `entity_type` filter: whichever side it was stamped with, the
+        other page either showed the wrong second person or lost the
+        booking entirely.
+
+        Two rows now, one per page. Each page filters to its own side and
+        counts its unread from its own filtered list, so the owner still
+        sees the booking once wherever they are looking."""
         from backend.services.notification_service import notify_gig_booked
 
         gig_details = {
@@ -168,16 +178,17 @@ class TestNotifyGigBooked:
         notify_gig_booked(db, gig_details, 300, 21, 11)
         db.commit()
 
-        count = db.execute(text(
-            "SELECT COUNT(*) FROM notifications WHERE user_id = 3 AND notification_type = 'gig_booked'"
-        )).scalar()
-        assert count == 1  # ONE combined, not two
-
-        msg = db.execute(text(
-            "SELECT message FROM notifications WHERE user_id = 3 AND notification_type = 'gig_booked'"
-        )).fetchone()[0]
-        assert "Charlie Solo" in msg
-        assert "Charlies Club" in msg
+        rows = db.execute(text(
+            "SELECT entity_type, entity_id, message FROM notifications "
+            "WHERE user_id = 3 AND notification_type = 'gig_booked' ORDER BY id"
+        )).fetchall()
+        sides = {r[0]: r[2] for r in rows}
+        assert len(rows) == 2, rows
+        assert sides.keys() == {"artist", "venue"}, sides
+        assert {r[0]: r[1] for r in rows} == {"artist": 11, "venue": 21}
+        # each row names the other party and is addressed to its own page
+        assert "Charlie Solo booked a gig at Charlies Club" in sides["artist"]
+        assert "booked your gig" in sides["venue"]
 
 
 class TestNotifyGigCancelled:
@@ -219,7 +230,11 @@ class TestNotifyGigCancelled:
         msg = db.execute(text("SELECT message FROM notifications WHERE user_id = 2")).fetchone()[0]
         assert "Slot 1" in msg
 
-    def test_same_user_cancel_gets_one_notification(self, db, seed_users, seed_entities):
+    def test_same_user_cancel_gets_one_row_per_side(self, db, seed_users, seed_entities):
+        """Same change as the booking above, and this merge was worse: the
+        single row read *"{artist} cancelled gig at {venue}"* whoever had
+        cancelled, so a venue cancelling its own gig was told its act had
+        walked away."""
         from backend.services.notification_service import notify_gig_cancelled
 
         gig_details = {
@@ -231,8 +246,13 @@ class TestNotifyGigCancelled:
                              cancelled_by="artist", cancellation_reason="Changed plans")
         db.commit()
 
-        count = db.execute(text("SELECT COUNT(*) FROM notifications WHERE user_id = 3")).scalar()
-        assert count == 1
+        rows = db.execute(text(
+            "SELECT entity_type, message FROM notifications WHERE user_id = 3 ORDER BY id"
+        )).fetchall()
+        sides = {r[0]: r[1] for r in rows}
+        assert len(rows) == 2 and sides.keys() == {"artist", "venue"}, rows
+        assert "You cancelled your gig" in sides["artist"], sides
+        assert "Charlie Solo cancelled" in sides["venue"], sides
 
 
 # ─── format_time_12hr tests ───────────────────────────────────

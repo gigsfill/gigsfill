@@ -289,15 +289,46 @@ bug was found and fixed for ONE feature (`preferred_artists`, via its own
 raw INSERTs) — the shared `create_notification` took no such argument, so
 all 39 other rows were unstamped, and an unstamped row is deliberately
 **not** filtered. Prefer `notify_artist_team` / `notify_venue_team`, which
-stamp their own side once for ~34 call sites between them. Two values are
-never filtered: **`both`** (`notify_gig_booked` merges the two rows for
-someone who owns both sides, on purpose — filtering it would delete a
-booking from one page) and **`admin`** (an operator alert, carrying no
-`entity_id`; `_wrongSide` lets an id-less row through). A typo'd audience
-is worse than none — it reads as *neither* page.
+stamp their own side once for ~34 call sites between them. A typo'd
+audience is worse than none — it reads as *neither* page. **`admin`** is
+never filtered (an operator alert, carrying no `entity_id`; `_wrongSide`
+lets an id-less row through).
+
+**There is no row for both sides.** `notify_gig_booked` and
+`notify_gig_cancelled` used to MERGE their two rows for a human who owns
+the venue and the act — one sentence, `entity_type='both'` on one branch
+and `'artist'` on the other — so that one action did not read as two
+events. A merged row cannot survive the filter, because it can only carry
+ONE side's second person: stamped `'artist'` it put the venue's sentence
+on the act's page and dropped the booking from the venue's, and `'both'`
+put it on the artist page of anyone managing this venue and some
+unrelated act. Worse, the merged *cancellation* read *"{artist} cancelled
+gig at {venue}"* whichever side had cancelled, so a venue cancelling its
+own gig was told its act had walked away. Both now write one framed row
+per side (2026-11-30); each page filters before it renders **and** before
+it counts unread (`activity-center.js` sets `this.notifications` only
+after `_wrongSide`), so nobody sees the event twice. `'both'` is still
+passed by the renderer, for rows already in a database, and written by
+nothing.
+
+**`create_notification` is not the only door.** 17 rows were hand-rolled
+`INSERT INTO notifications` with no `entity_type` COLUMN — ten payment
+rows in `stripe_connect.py`, the contract-status pairs and three artist
+rows in `contracts.py`, preferred approve/deny in `venues.py` — and an
+unstamped row is deliberately not filtered, so all of them showed on both
+pages. `contracts.py`'s pair also suppressed the artist row for anyone on
+the venue, which handed the owner *"Awaiting their signed contract"* in
+place of *"Download, sign, and upload within 24 hours"*.
+`routes/notifications.py` held a SECOND `create_notification` — same
+name, no audience parameter, called by nothing including its own file —
+removed with them.
+
 `tests/test_every_notification_knows_its_side.py` fails if any call site
-omits the declaration, which is the part that cannot be re-checked by
-hand; the wording itself still needs a person.
+omits the declaration, if any raw INSERT omits the column, if a sender
+writes `'both'` again, or if either contract closure skips a side; the
+wording itself still needs a person. It strips comments and docstrings
+via `ast` before scanning, because `notification_service`'s own module
+docstring quotes the SQL it replaced.
 
 **An in-app line about one act must name the act, because one user owns
 several.** `create_notification` takes `artist_id` as a column and
