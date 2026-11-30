@@ -360,6 +360,50 @@ team's copy carries the same `notification_type` and
 kept a live pair of buttons for a decision already made. Scope such a
 DELETE to the thing decided (the artist/venue pair), not to a user.
 
+**The ACT is a team on every door too, and the sweep for it is per
+CALL SITE.** The 11-24 venue sweep produced `notify_venue_team` and a
+per-FUNCTION test; the artist side got the same pass on 2026-11-30 and
+needed a finer one. Ten sites, in four shapes, each hiding from a
+different kind of checking. (1) **The email fans out and the in-app row
+does not** — `preferred_artists.ban_artist`, whose email comment says it
+fans out ten lines above a row that did not, and
+`waitlist._send_sequential_offer`. The Wolfe Canyon finding inverted, so
+confirming "the notice went out" confirms nothing. (2) **The venue half
+fans out and the artist half does not**, twenty lines apart —
+`gigs.delete_gig_with_slots`, which is the button the venue UI's Cancel
+Gig calls, and `scheduler.process_review_requests`, whose venue half was
+fixed on 11-24. (3) **Neither side does** —
+`entity_delete._notify_cancelled_gigs_for_venue`, `gigs.delete_gig`'s
+waitlist-offer row, `waitlist._blast_waitlist_and_nearby`'s two emails,
+and `venues.resolve_preferred_request`, a SECOND door into preferred
+approve/deny that the same morning's pass missed because it was scoped to
+`preferred_artists.py`. (4) **A fan-out that asks the wrong person's
+permission**: `send_notification_email` passes `user_id` to
+`user_has_email_enabled(user_id, type)`, so the id decides whether the
+mail is sent at all, and `_send_sequential_offer` varied the address while
+fixing the owner's id — an owner who had switched waitlist offers off
+silenced them for bandmates who had not. Addresses and ids now come
+paired out of `waitlist._artist_addresses`.
+
+Three of the ten sit in functions that fan out elsewhere, so function
+granularity reports them as fine — the same correction
+`tests/test_modal_backdrop.py` made on 11-25, when one `closeAllModals`
+anywhere in a file passed every handler in it.
+`tests/test_the_act_is_a_team_everywhere.py` asks the AST instead: for
+each call site, is the recipient a loop variable, and is the thing looped
+a fan-out, resolving names **only inside the enclosing function** —
+module-wide resolution let `booked_slots`, assigned in seven functions of
+`routes/gigs.py`, borrow a fan-out from an unrelated one, and the first
+draft passed the Cancel Gig button because of it. There is no receipt on
+the artist side (nobody on the act presses the venue's buttons), so a
+single-recipient artist row is always wrong; a single-recipient VENUE row
+is allowed only as `user.id` with `exclude_user_id=user.id` in the same
+function. **One venue-side bug came out of it**: `entity_delete`'s
+`create_notification` sat INSIDE `for _vp in _venue_people` while naming
+`gig["venue_user_id"]`, so a two-person venue got the owner's row twice
+and the manager none. A duplicate row is what a fan-out looks like when
+the thing inside it is really a receipt.
+
 **An aliased import is invisible to a sweep that reads the helper's
 name.** Eleven `create_notification` call sites import it `as _cn` /
 `_cnw` / `_cnd` — eight in `payout_scheduler`, the chargeback

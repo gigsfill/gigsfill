@@ -1887,25 +1887,57 @@ def process_review_requests(cursor, smtp_config):
                 if not _pend_a:
                     continue
                 _ar_key, _ar_vname, review_url_a = _pend_a[0]
+                # EVERY user on the ACT, the mirror of the venue fan-out
+                # above (2026-11-30). The venue half was fixed on
+                # 11-24 -- "the person who actually watched the show was
+                # never asked what they thought of the act" -- and this
+                # half was left on `artists.user_id`, so on a band only
+                # whoever registered it was ever asked about the venue.
+                # The dedup key stays per (gig, artist): the ACT is asked
+                # once, however many people that is.
+                #
+                # This scheduler runs on a raw cursor rather than an ORM
+                # session, so the fan-out opens its own -- and falls back
+                # to the single address rather than asking nobody.
+                _ar_people = []
                 try:
-                    es.send_notification_email(
-                        user_email=artist_email,
-                        user_id=artist_user_id,
-                        notification_type="artist_review_request",
-                        variables={
-                            "artist_name":  artist_name,
-                            "venue_name":   venue_name,
-                            "gig_title":    gig_title,
-                            "gig_date":     gig_date,
-                            "gig_id":       str(gig_id),
-                            "review_url":   review_url_a,
-                            "review_buttons": _rl_mod.rate_buttons_html(
-                                [(_ar_vname, review_url_a)]),
-                        }
-                    )
+                    from backend.db import SessionLocal as _SL_ar
+                    from backend.utils import get_all_entity_users as _gaeu_ar
+                    _ardb = _SL_ar()
+                    try:
+                        _ar_people = [u for u in (_gaeu_ar(_ardb, 'artist',
+                                                           artist_id) or [])
+                                      if u.get("email")]
+                    finally:
+                        _ardb.close()
+                except Exception as _are:
+                    logger.warning(f"[REVIEW] artist fan-out failed for "
+                                   f"gig {gig_id}: {_are}")
+                if not _ar_people and artist_email:
+                    _ar_people = [{"email": artist_email,
+                                   "user_id": artist_user_id}]
+                try:
+                    for _arp in _ar_people:
+                        es.send_notification_email(
+                            user_email=_arp["email"],
+                            user_id=_arp["user_id"],
+                            notification_type="artist_review_request",
+                            variables={
+                                "artist_name":  artist_name,
+                                "venue_name":   venue_name,
+                                "gig_title":    gig_title,
+                                "gig_date":     gig_date,
+                                "gig_id":       str(gig_id),
+                                "review_url":   review_url_a,
+                                "review_buttons": _rl_mod.rate_buttons_html(
+                                    [(_ar_vname, review_url_a)]),
+                            }
+                        )
                     _rl_mod.record_asked(cursor, gig_id, venue_id, [_ar_key])
                     _artist_email_sent.add((gig_id, artist_id))
-                    logger.info(f"Artist review request sent to {artist_email} for gig {gig_id} (artist {artist_id})")
+                    logger.info(f"Artist review request sent to "
+                                f"{len(_ar_people)} user(s) on artist "
+                                f"{artist_id} for gig {gig_id}")
                 except Exception as e:
                     logger.warning(f"Artist review request failed gig {gig_id} artist {artist_id}: {e}")
 

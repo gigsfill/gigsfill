@@ -23,6 +23,7 @@ from sqlalchemy import text
 
 from backend.utils import utcnow_naive
 from backend.services.email_dispatch import format_email_date
+from backend.services import notification_service as _nsvc_ed
 
 logger = logging.getLogger("gigsfill.entity_delete")
 
@@ -241,7 +242,6 @@ def _notify_cancelled_gigs_for_artist(db, artist_id: int) -> None:
     """
     try:
         from backend.email_service import EmailService
-        from backend.services.notification_service import create_notification
         from backend.services.email_dispatch import compute_slot_times
         email_service = EmailService(db)
 
@@ -339,17 +339,23 @@ def _notify_cancelled_gigs_for_artist(db, artist_id: int) -> None:
                     )
                 except Exception as _me:
                     logger.warning(f"[ENT_DEL] artist email skip gig={gig['id']}: {_me}")
-                try:
-                    create_notification(
-                        db, gig["venue_user_id"],
-                        "gig_cancelled", "Gig Cancelled",
-                        f"Your gig on {gig['date']} with {artist_name or 'an artist'} has been cancelled (artist account deleted).",
-                        gig_id=gig['id'], venue_id=gig['venue_id'], artist_id=artist_id,
-                        cancellation_reason="Artist account deleted",
-                        entity_type="venue", entity_id=gig['venue_id']
-                    )
-                except Exception as _ne:
-                    logger.warning(f"[ENT_DEL] artist notify skip gig={gig['id']}: {_ne}")
+            # ONE row per venue user, OUTSIDE the mail loop (2026-11-30).
+            # The 11-24 pass fanned out the email above and left this
+            # call where it was -- inside the loop, naming
+            # `venues.user_id` on every pass -- so a two-person venue got
+            # the OWNER's row twice over and the manager, whose address
+            # had just been mailed, got none. A fan-out and a receipt are
+            # different shapes and cannot share a loop; the duplicate was
+            # the tell that this one was the wrong shape.
+            try:
+                _nsvc_ed.notify_venue_team(
+                    db, gig['venue_id'],
+                    "gig_cancelled", "Gig Cancelled",
+                    f"Your gig on {gig['date']} with {artist_name or 'an artist'} has been cancelled (artist account deleted).",
+                    gig_id=gig['id'], artist_id=artist_id,
+                    cancellation_reason="Artist account deleted")
+            except Exception as _ne:
+                logger.warning(f"[ENT_DEL] artist notify skip gig={gig['id']}: {_ne}")
     except Exception as e:
         logger.warning(f"[ENT_DEL] artist cancel-notify outer error: {e}")
 
@@ -362,7 +368,6 @@ def _notify_cancelled_gigs_for_venue(db, venue_id: int) -> None:
     """
     try:
         from backend.email_service import EmailService
-        from backend.services.notification_service import create_notification
         from backend.services.email_dispatch import compute_slot_times
         email_service = EmailService(db)
 
@@ -395,11 +400,31 @@ def _notify_cancelled_gigs_for_venue(db, venue_id: int) -> None:
                 slot_times_str = compute_slot_times(db, gig['id'], artist_id=gig.get('artist_id')) or ""
             except Exception:
                 slot_times_str = ""
-            if gig.get("artist_email"):
+            # EVERY user on the ACT -- the mirror of the venue fan-out in
+            # `_notify_cancelled_gigs_for_artist` above (2026-11-30).
+            # This side never got the 11-24 sweep: a venue
+            # account is deleted, every future gig at it is cancelled,
+            # and only whoever REGISTERED the act was told -- by email
+            # and in-app both, so a bandmate's first notice was the
+            # empty date. Falls back to the row's own address rather
+            # than mailing nobody, as the venue half does.
+            _artist_people = []
+            try:
+                from backend.utils import get_all_entity_users as _gaeu_ea
+                _artist_people = [
+                    u for u in (_gaeu_ea(db, 'artist', gig.get('artist_id')) or [])
+                    if u.get("email")]
+            except Exception as _fe:
+                logger.warning("[ENT_DEL] artist fan-out failed for gig "
+                               "%s: %s", gig.get("id"), _fe)
+            if not _artist_people and gig.get("artist_email"):
+                _artist_people = [{"email": gig["artist_email"],
+                                   "user_id": gig["artist_user_id"]}]
+            for _ap in _artist_people:
                 try:
                     email_service.send_notification_email(
-                        user_email=gig["artist_email"],
-                        user_id=gig["artist_user_id"],
+                        user_email=_ap["email"],
+                        user_id=_ap["user_id"],
                         notification_type='artist_gig_cancelled',
                         variables={
                             'user_name':    gig.get('artist_name', 'Artist'),
@@ -422,17 +447,16 @@ def _notify_cancelled_gigs_for_venue(db, venue_id: int) -> None:
                     )
                 except Exception as _me:
                     logger.warning(f"[ENT_DEL] venue email skip gig={gig['id']}: {_me}")
-                try:
-                    create_notification(
-                        db, gig["artist_user_id"],
-                        "gig_cancelled", "Gig Cancelled",
-                        f"Your gig on {gig['date']} at {venue_name} has been cancelled (venue account deleted).",
-                        gig_id=gig['id'], venue_id=venue_id, artist_id=gig.get('artist_id'),
-                        cancellation_reason="Venue account deleted",
-                        entity_type="artist", entity_id=gig.get('artist_id')
-                    )
-                except Exception as _ne:
-                    logger.warning(f"[ENT_DEL] venue notify skip gig={gig['id']}: {_ne}")
+            # Outside the mail loop, for the reason the venue half now is.
+            try:
+                _nsvc_ed.notify_artist_team(
+                    db, gig.get('artist_id'),
+                    "gig_cancelled", "Gig Cancelled",
+                    f"Your gig on {gig['date']} at {venue_name} has been cancelled (venue account deleted).",
+                    gig_id=gig['id'], venue_id=venue_id,
+                    cancellation_reason="Venue account deleted")
+            except Exception as _ne:
+                logger.warning(f"[ENT_DEL] venue notify skip gig={gig['id']}: {_ne}")
     except Exception as e:
         logger.warning(f"[ENT_DEL] venue cancel-notify outer error: {e}")
 

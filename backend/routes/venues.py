@@ -11,6 +11,7 @@ from backend.rate_limiter import limiter
 logger = logging.getLogger("gigsfill.venues")
 
 from backend.services import gig_pay as _gp
+from backend.services import notification_service as _nsvc_v
 
 router = APIRouter()
 
@@ -1415,23 +1416,16 @@ def resolve_preferred_request(
             message = f"{venue['venue_name']} has denied your preferred artist request."
             notif_type = "preferred_denied"
         
-        db.execute(
-            text("""
-                INSERT INTO notifications
-                    (user_id, notification_type, title, message, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
-                VALUES
-                    (:user_id, :type, :title, :message, :venue_id, :artist_id, FALSE, :created_at, 'artist', :artist_id)
-            """),
-            {
-                "user_id": artist_info["user_id"],
-                "type": notif_type,
-                "title": title,
-                "message": message,
-                "venue_id": venue_id,
-                "artist_id": artist_id,
-                "created_at": utcnow_naive()
-            }
-        )
+        # The whole ACT (2026-11-30). This is the SECOND door into
+        # approve/deny -- `preferred_artists.py`'s three routes were
+        # swept the same morning and this one was missed, because the
+        # sweep was scoped to that file. "You can now book gigs at this
+        # venue!" reached whoever registered the act and nobody else on
+        # it, which on a band is the difference between knowing the
+        # calendar opened and not.
+        _nsvc_v.notify_artist_team(
+            db, artist_id, notif_type, title, message,
+            venue_id=venue_id)
 
     db.commit()
     return {"ok": True}

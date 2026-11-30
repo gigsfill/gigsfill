@@ -2147,13 +2147,18 @@ def ban_artist(venue_id: int, artist_id: int, data: dict = {},
     ).mappings().first()
     venue_name = venue["venue_name"] if venue else "A venue"
     try:
-        from backend.services.notification_service import create_notification
-        create_notification(
-            db, artist["user_id"], "preferred_revoked", "Booking Access Removed",
+        # The whole ACT (2026-11-30). The EMAIL below already fans out
+        # over `get_all_entity_users` -- its own comment says so -- while
+        # this row went to `artists.user_id` alone. That is the Wolfe
+        # Canyon finding exactly inverted: the inbox reached everybody and
+        # the Activity Center reached one person, so checking that the
+        # notice "went out" confirmed nothing about the row. This is also
+        # the sentence the owner reported from the wrong page on 11-21,
+        # which is how we know it is read.
+        _nsvc_pa.notify_artist_team(
+            db, artist_id, "preferred_revoked", "Booking Access Removed",
             f"You are no longer able to book gigs at {venue_name}.",
-            venue_id=venue_id, artist_id=artist_id,
-            entity_type="artist", entity_id=artist_id
-        )
+            venue_id=venue_id)
         db.commit()
     except Exception as _e:
         pass

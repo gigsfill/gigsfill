@@ -15,7 +15,8 @@ from backend.utils import utcnow_naive as _utcnow_naive, to_admin_bool, tokens_m
 from backend.services.gig_cleanup import cleanup_gig_records, delete_gig_completely, cleanup_hold_records
 from backend.services.notification_service import (
     format_time_12hr, notify_gig_booked, notify_gig_cancelled,
-    notify_all_entity_users_cancelled, create_notification, notify_venue_team
+    notify_all_entity_users_cancelled, create_notification, notify_venue_team,
+    notify_artist_team
 )
 from backend.services.email_dispatch import (
     send_booking_emails, send_cancellation_emails, format_email_date,
@@ -4775,13 +4776,16 @@ def delete_gig(gig_id: int, db=Depends(get_db), user=Depends(get_current_user)):
         ).mappings().first()
         if offered:
             _date_str = format_email_date(str(result["date"])) if result["date"] else "your upcoming date"
-            create_notification(
-                db, offered["user_id"], "gig_cancelled", "Waitlist Offer Cancelled",
+            # `waitlist_offered.user_id` is whoever the offer was
+            # recorded against, i.e. the act's owner -- and the offer
+            # EMAIL fans out over the act's entity_users, so the person
+            # who read "you have 24 hours to book it" was not always the
+            # person told it had gone away (2026-11-30).
+            notify_artist_team(
+                db, offered["artist_id"], "gig_cancelled", "Waitlist Offer Cancelled",
                 f"Sorry — the gig at {result['venue_name']} on {_date_str} that you were offered "
                 f"has been deleted by the venue. The offer is no longer valid.",
-                gig_id=gig_id, venue_id=result["venue_id"], artist_id=offered["artist_id"],
-                entity_type="artist", entity_id=offered["artist_id"]
-            )
+                gig_id=gig_id, venue_id=result["venue_id"])
     except Exception as _we:
         logger.warning(f"Could not notify waitlist artist on gig delete: {_we}")
 
@@ -8318,12 +8322,19 @@ async def delete_gig_with_slots(gig_id: int, request: Request, db=Depends(get_db
                         slot_time = f"{format_time_12hr(st)} - {format_time_12hr(et)}" if st else ""
                         slot_info = f"Slot {s.get('slot_number','')} ({slot_time}) for {event_label}" if slot_time else event_label
                         reason_suffix = f" - Reason: {cancellation_reason}" if cancellation_reason else ""
-                        create_notification(
-                            db, s["artist_user_id"], "gig_cancelled", "Gig Cancelled",
+                        # The whole ACT (2026-11-30). The venue loop
+                        # twenty lines below has fanned out over
+                        # `get_all_entity_users` since 11-24 while this
+                        # wrote ONE row for `artists.user_id` -- so on the
+                        # button the venue UI actually uses for "Cancel
+                        # Gig", every person at the venue was told and one
+                        # person on the act was. The email beside it
+                        # (`send_cancellation_emails`) already reached
+                        # them all, which is why nobody noticed.
+                        notify_artist_team(
+                            db, s["artist_id"], "gig_cancelled", "Gig Cancelled",
                             f"Gig at {gig['venue_name']} on {gig['date']} has been cancelled. {slot_info}{reason_suffix}",
-                            gig_id=_notif_gig_id, venue_id=gig["venue_id"], artist_id=s["artist_id"],
-                            entity_type="artist", entity_id=s["artist_id"]
-                        )
+                            gig_id=_notif_gig_id, venue_id=gig["venue_id"])
                 except Exception as e:
                     logger.warning(f"Artist notification failed for slot: {e}")
 

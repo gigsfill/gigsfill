@@ -26,8 +26,49 @@ logger = logging.getLogger("gigsfill.waitlist")
 
 from backend.services import gig_pay as _gp
 from backend.services import venue_lineup as _vl
+from backend.services import notification_service as _nsvc_wl
 
 router = APIRouter(tags=["waitlist"])
+
+
+def _artist_addresses(db, artist_id, fallback_email=None,
+                      fallback_user_id=None):
+    """Every address on an act, each paired with ITS OWN user id.
+
+    Two things an email fan-out has to get right, and this file got one
+    of each wrong before 2026-11-30.
+
+    The addresses: a band's bookings are often read by somebody who did
+    not register the act. The sequential offer had fanned these out
+    since the Jun 2026 audit; its sibling "the gig is open" never had.
+
+    The ids: `send_notification_email` passes `user_id` to
+    `user_has_email_enabled(user_id, type)`, so the id is not a label on
+    the log line -- it decides whether the mail is sent at all. One id
+    reused across N recipients answers the preference question for
+    people who were never asked, in both directions.
+
+    De-duplicated by ADDRESS, since two users on the act can share an
+    inbox; the first id wins, which is the owner's where they share.
+    Returns the fallback pair rather than nothing when the lookup is
+    empty or fails -- an offer with a deadline on it is not worth
+    dropping over a join.
+    """
+    try:
+        from backend.utils import get_all_entity_users as _gaeu
+        by_addr = {}
+        for u in (_gaeu(db, "artist", artist_id) or []):
+            if u.get("email") and u["email"] not in by_addr:
+                by_addr[u["email"]] = u.get("user_id")
+        if by_addr:
+            return [{"email": e, "user_id": i}
+                    for e, i in sorted(by_addr.items())]
+    except Exception as _e:
+        logger.warning("[WAITLIST] artist address fan-out failed for "
+                       "artist=%s: %s", artist_id, _e)
+    if fallback_email:
+        return [{"email": fallback_email, "user_id": fallback_user_id}]
+    return []
 
 
 # ─── HELPERS ─────────────────────────────────────────────────────────────────
@@ -1579,23 +1620,24 @@ def _send_sequential_offer(db, gig_id: int, gig, hours_until: float = 999):
             "booking_url": book_url,
             "slots_html": _wl_slots_html,
         }
-        # Fan out waitlist offer to every artist entity user (Jun 2026 audit).
-        # Previously only entry["email"] (the row's stored user) got the offer
-        # email, so secondary band members managing the inbox would miss it.
-        # Falls back to the row's stored email if entity-user lookup is empty.
-        try:
-            from backend.utils import get_all_entity_users as _gaeu_wl
-            _wl_artist_users = _gaeu_wl(db, "artist", entry["artist_id"]) or []
-            _wl_emails = sorted({u["email"] for u in _wl_artist_users if u.get("email")})
-        except Exception as _wluxe:
-            logger.warning(f"[OFFER] entity-user fan-out lookup failed artist={entry['artist_id']}: {_wluxe}")
-            _wl_emails = []
-        if not _wl_emails:
-            _wl_emails = [entry["email"]]
+        # Every address on the act, each with its own user id -- see
+        # `_artist_addresses`, which holds both halves of this and the
+        # reasons they are easy to get wrong (Jun 2026 audit for the
+        # addresses, 2026-11-30 for the ids).
+        _wl_emails = _artist_addresses(db, entry["artist_id"],
+                                       entry["email"], entry["user_id"])
         for _wto in _wl_emails:
+            # `user_id` is not bookkeeping: `send_notification_email` calls
+            # `user_has_email_enabled(user_id, type)` with it. Passing
+            # `entry["user_id"]` -- the act's owner -- for every copy meant
+            # one person's preference answered for the whole act, in both
+            # directions: an owner who had switched waitlist offers off
+            # silenced the offer for bandmates who had not, and a bandmate
+            # who had switched them off was mailed anyway (2026-11-30). The
+            # recipient's own id is the only one that can answer.
             email_service.send_notification_email(
-                user_email=_wto,
-                user_id=entry["user_id"],
+                user_email=_wto["email"],
+                user_id=_wto["user_id"],
                 notification_type="waitlist_offer",
                 variables=variables,
             )
@@ -1618,7 +1660,6 @@ def _send_sequential_offer(db, gig_id: int, gig, hours_until: float = 999):
 
         # Add Activity Center notification for the artist
         try:
-            from backend.services.notification_service import create_notification
             from backend.services.email_dispatch import format_email_date
             _deadline_display = _format_deadline(expires_at, db, venue_id=gig.get("venue_id"))
             _deadline_phrase = (
@@ -1627,21 +1668,18 @@ def _send_sequential_offer(db, gig_id: int, gig, hours_until: float = 999):
             )
             _gig_date = format_email_date(gig.get("date", ""))
             _venue = gig.get("venue_name") or "the venue"
-            create_notification(
-                db,
-                user_id=entry["user_id"],
-                notification_type="waitlist_offer",
-                title=f"⚡ Waitlist Spot Available — {_venue}",
-                message=(
-                    f"You're next on the waitlist for a gig at {_venue} on {_gig_date}. "
-                    f"{_deadline_phrase} "
-                    f"Check your email for the Book / Decline links."
-                ),
-                gig_id=gig_id,
-                venue_id=gig.get("venue_id"),
-                artist_id=entry["artist_id"],
-                entity_type="artist", entity_id=entry["artist_id"]
-            )
+            # The whole ACT (2026-11-30). The email above has fanned out
+            # over the act's entity_users since the Jun 2026 audit and
+            # this row went to `gig_waitlist.user_id`, the owner -- so the
+            # bandmate who was mailed "you have 24 hours" had nothing on
+            # the page they would book it from.
+            _nsvc_wl.notify_artist_team(
+                db, entry["artist_id"], "waitlist_offer",
+                f"⚡ Waitlist Spot Available — {_venue}",
+                (f"You're next on the waitlist for a gig at {_venue} on {_gig_date}. "
+                 f"{_deadline_phrase} "
+                 f"Check your email for the Book / Decline links."),
+                gig_id=gig_id, venue_id=gig.get("venue_id"))
             db.commit()
         except Exception as _ne:
             logger.warning(f"Could not create waitlist notification: {_ne}")
@@ -2067,24 +2105,35 @@ def _blast_waitlist_and_nearby(db, gig_id: int, gig, hours_until: float):
             try:
                 booking_url = f"{base_url}/app/artist-book-gigs.html?artist_id={entry['artist_id']}"
                 pay_display = _get_pay_display(entry["artist_id"])
-                email_service.send_notification_email(
-                    user_email=entry["email"],
-                    user_id=entry["user_id"],
-                    notification_type="waitlist_gig_available",
-                    variables={
-                        **_gp.email_lineup_vars(db, gig_id,
-                                                artist_id=entry["artist_id"]),
-                        "artist_name": entry["artist_name"] or "Artist",
-                        "venue_name": gig.get("venue_name") or "the venue",
-                        "date": format_email_date(gig.get("date", "")),
-                        "start_time": format_time_12hr(gig.get("start_time")),
-                        "end_time": end_time_str,
-                        "pay": pay_display,
-                        "title": gig.get("title") or "",
-                        "artist_type": gig.get("artist_type") or "",
-                        "booking_url": booking_url,
-                    },
-                )
+                _wl_vars = {
+                    **_gp.email_lineup_vars(db, gig_id,
+                                            artist_id=entry["artist_id"]),
+                    "artist_name": entry["artist_name"] or "Artist",
+                    "venue_name": gig.get("venue_name") or "the venue",
+                    "date": format_email_date(gig.get("date", "")),
+                    "start_time": format_time_12hr(gig.get("start_time")),
+                    "end_time": end_time_str,
+                    "pay": pay_display,
+                    "title": gig.get("title") or "",
+                    "artist_type": gig.get("artist_type") or "",
+                    "booking_url": booking_url,
+                }
+                # Every address on the ACT, not just the row's stored
+                # user (2026-11-30). The sequential OFFER above has fanned
+                # out since the Jun 2026 audit; this sibling -- "that gig
+                # is open, go book it" -- never did, so on a band only
+                # whoever registered it heard that the date had reopened.
+                # The `notified = 1` write below stays OUTSIDE this loop:
+                # it records that the ACT was told, once.
+                for _ap in _artist_addresses(db, entry["artist_id"],
+                                             entry["email"],
+                                             entry["user_id"]):
+                    email_service.send_notification_email(
+                        user_email=_ap["email"],
+                        user_id=_ap["user_id"],
+                        notification_type="waitlist_gig_available",
+                        variables=_wl_vars,
+                    )
                 db.execute(
                     text("UPDATE gig_waitlist SET notified = 1, notified_at = CURRENT_TIMESTAMP WHERE id = :wid"),
                     {"wid": entry["id"]}
