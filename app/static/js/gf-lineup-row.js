@@ -111,6 +111,28 @@
     return d + (d === 1 ? ' day' : ' days');
   }
 
+  /* "4 nights with nobody picked are left exactly as they are. ..." --
+     the count is the venue's, the sentence is one constant, so the
+     button's hover and the confirmation cannot come to describe the
+     same nights two ways.
+
+     Returns '' for 0 or less, which is what lets both callers
+     concatenate it unconditionally. The tail is read through a `||`
+     for the reason `venue-lineup.js` reads `sendOffersNote` that way:
+     a browser can hold a stale copy of one file beside a fresh copy of
+     another, and this sentence is built by CONCATENATION, where a
+     missing constant stringifies to the literal word "undefined" next
+     to a real number of real nights. */
+  function unpickedNote(n) {
+    var k = parseInt(n, 10) || 0;
+    if (k <= 0) return '';
+    return k + (k === 1 ? ' night with nobody picked is '
+                        : ' nights with nobody picked are ')
+      + (TEXT.unpickedNoteTail
+         || 'left exactly as they are \u2014 nothing is sent and the '
+            + 'date is not opened up to other artists.');
+  }
+
   /* Whole days from today until a venue-local `YYYY-MM-DD`, in the
      BROWSER's clock.
 
@@ -383,6 +405,42 @@
       + 'are told and the slot is offered to nobody automatically. This '
       + 'cannot be un-sent.',
     sendOffersHeading: 'Send this night\u2019s offers to:',
+    /* 2026-11-30, the owner, on the per-night Send Offer button and
+       Finalize Calendar: *"what happens to gigs that dont have an
+       artist selected? do they go live and any artist can book? dont
+       think so as this user curates own calendar. i would like these
+       two paths to tell user exactly what happens when pushing"*.
+
+       He is right, and "nothing" was the one fact neither path said.
+       Worth saying because the instinct it corrects is the expensive
+       one -- that pressing send publishes the rest of the calendar to
+       whoever books first. Three separate things hold an unpicked
+       night shut at a `venue_books` venue, and all three are server
+       side: `booking_mode.block_direct_booking` 409s an artist on all
+       three booking doors; the three automatic blasts and the 6am
+       digest are gated off by `not_venue_books_sql`; and
+       `venue_lineup.finalize` only ever iterates `picks_for_venue`, so
+       a night with no pick is not in its loop at all. It keeps
+       collecting availability until the venue picks somebody.
+
+       Said on BOTH paths from these constants rather than typed into
+       each: the two surfaces reach the same `finalize`, and a venue
+       reads whichever button it happened to press. */
+    sendNightTitle: 'Emails the offer to the acts you picked for this '
+      + 'one night. Nothing else about the date changes \u2014 acts you '
+      + 'did not pick are not told, and the night is not opened up for '
+      + 'other artists to book.',
+    finalizeTitle: 'Emails the offers for every act you have picked, '
+      + 'across every published night at once. Nights with nobody '
+      + 'picked are left alone: nothing is sent and nothing is opened '
+      + 'up to other artists.',
+    unpickedNoteTail: 'left exactly as they are. No offers go out, '
+      + 'nobody is told, and the date is not opened up for other '
+      + 'artists to book \u2014 it stays on your board collecting '
+      + 'availability until you pick someone.',
+    untickedNote: 'Acts you leave un-ticked are not told anything. They '
+      + 'stay on your list as available for this date, so you can send '
+      + 'to them later.',
     /* 2026-11-24. The venue pressed Send Offers and the panel went back
        to "No act has marked itself available for this date yet", because
        a finalized pick leaves the roster by design. These are the words
@@ -769,6 +827,7 @@
     fmtRemaining: fmtRemaining,
     offerUrgent: offerUrgent,
     offerWindowText: offerWindowText,
+    unpickedNote: unpickedNote,
     remainingText: remainingText,
     offerWindowOptions: offerWindowOptions,
     daysUntil: daysUntil,

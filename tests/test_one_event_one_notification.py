@@ -29,6 +29,22 @@ did. A GigsFill user can own a venue AND an act (`entity_users` is built for
 it; the owner's own account holds venue 1 and artist 3). Then both land in
 one Activity Center -- and the revoke pair carries the IDENTICAL title on
 both sides.
+
+**The fix for (2) was replaced on 2026-11-30, and the tests below were
+pinning the old one.** Dropping the venue's row when one human owns both
+sides was right while this Activity Center told the two sides apart by
+`notification_type`. It filters on `entity_type`/`entity_id` now, so the
+artist's row no longer reaches the venue page at all -- and suppressing the
+venue's row simply lost the event there, exactly the complaint in (2)'s
+sibling report *"Venue activity center I don't see any of the
+approved/revoked notices"*. Each side writes its own framed row and the
+filter does the hiding, the same correction made the same day to
+`contracts.py`'s contract-status pair and `notify_gig_booked`'s merged row.
+
+So what follows asserts the OPPOSITE of what it asserted when written:
+no same-user guard, and neither side dropped. Rewritten rather than
+deleted, because the question "does one action read as two events?" is
+still the one worth asking -- only the mechanism that answers it changed.
 """
 import os
 import re
@@ -124,45 +140,105 @@ def test_the_webhook_is_still_the_ach_settlement_call_site():
 PREF = os.path.join(ROOT, "backend", "routes", "preferred_artists.py")
 
 
-def test_every_venue_side_echo_is_guarded():
-    """Approve, deny and revoke each write an artist row and a venue row.
-    All three must skip the venue row when it would land on the same user."""
+def test_no_side_is_suppressed_for_a_dual_role_user():
+    """Approve, deny and revoke each write an artist row and a venue row,
+    and all three now write BOTH even when one human owns both sides.
+
+    The guard this used to require is the bug as of 2026-11-30: see the
+    module docstring. A reinstated one would take the venue's own
+    approved / denied / revoked notices away again.
+    """
     src = open(PREF, encoding="utf-8").read()
     sites = [m.start() for m in re.finditer(r"# Notify venue", src)]
     assert len(sites) == 3, "expected approve/deny/revoke, found %d" % len(sites)
-    for at in sites:
-        window = src[at:at + 2000]
-        assert 'request_info["venue_user_id"] != request_info["artist_user_id"]' in window, (
-            "a venue-side notification at offset %d has no same-user guard, "
-            "so a user who owns both sides gets told twice" % at)
+    assert 'request_info["venue_user_id"] != request_info["artist_user_id"]' \
+        not in src, (
+            "the same-user suppression is back. A user who owns the venue "
+            "and the act now reads each row on its own page, because "
+            "activity-center.js filters on entity_type/entity_id -- "
+            "dropping one side loses the event from that side entirely")
+    # Per ROUTE, not per fixed window. A 2000-character slice after the
+    # marker is what the first version of this used, and it silently
+    # truncated the deny route the moment its comment grew -- the trap
+    # CLAUDE.md records about fixed windows and def-to-def slices.
+    for route in ("approve_preferred_artist", "deny_preferred_artist",
+                  "revoke_preferred_artist"):
+        body = _route_body(src, route)
+        assert "create_notification(" in body, (
+            "%s no longer writes the venue-side receipt" % route)
+        assert "notify_venue_team(" in body, (
+            "%s reaches one venue user again, not the team" % route)
+        assert "exclude_user_id=user.id" in body, (
+            "%s would send the third-person copy to whoever pressed the "
+            "button, who already has the receipt" % route)
 
 
-def test_the_guard_reads_a_field_the_query_actually_selects():
-    """`.get()`-shaped bugs are this repo's recurring trap: a filter reading
-    a column its own query never selected looks correct and does nothing."""
+def _route_body(src, route):
+    """One `def` body, sliced by INDENTATION rather than to the next `def`.
+
+    A def-to-def slice swallows nested helpers and stops short on the
+    last function in a file; CLAUDE.md names both.
+    """
+    start = src.index("def %s(" % route)
+    lines = src[start:].split("\n")
+    out = [lines[0]]
+    for line in lines[1:]:
+        if line and not line[0].isspace():
+            break
+        out.append(line)
+    return "\n".join(out)
+
+
+def test_no_route_selects_the_column_the_guard_used_to_read():
+    """`artist_user_id` was selected by all three routes for the guard, and
+    for the one-user DELETE beside it. Both are gone, so the column is too.
+
+    A findable-but-dead field is this repo's other recurring trap: the
+    next reader wires a notification to `request_info["artist_user_id"]`
+    and reaches the act's OWNER, which is the owner-only fan-out that
+    `notify_artist_team` exists to end.
+    """
     src = open(PREF, encoding="utf-8").read()
-    assert src.count("a.user_id as artist_user_id") == 3, (
-        "one of the three routes stopped selecting artist_user_id, so its "
-        "guard compares against a missing key")
+    assert "a.user_id as artist_user_id" not in src, (
+        "a route selects artist_user_id again; nothing reads it, and the "
+        "act is addressed by artist_id through notify_artist_team")
+    code = _code_only_py(PREF)
+    assert "artist_user_id" not in code, (
+        "artist_user_id is referenced in code again: " + code[
+            max(0, code.find("artist_user_id") - 120):
+            code.find("artist_user_id") + 120])
 
 
-@pytest.mark.parametrize("route,other_title", [
+@pytest.mark.parametrize("route,venue_title", [
     ("approve_preferred_artist", "Preferred Artist Approved"),
     ("deny_preferred_artist", "Preferred Artist Denied"),
     ("revoke_preferred_artist", "Preferred Status Revoked"),
 ])
-def test_the_artist_side_copy_is_never_the_one_dropped(route, other_title):
-    """The venue-side row is the echo; the artist-side row is the news. A
-    guard on the wrong one would silently stop telling artists anything."""
+def test_neither_side_is_the_one_dropped(route, venue_title):
+    """Each route tells the act and tells the venue, in that order.
+
+    The original form of this test asked which of the two the guard sat
+    on -- the artist row being the news and the venue row the echo. With
+    no guard the question becomes the plainer one: both rows exist, each
+    addressed to its own team, and the venue's carries its own title so
+    the two cannot be read as one event.
+    """
     src = open(PREF, encoding="utf-8").read()
     body = src[src.index("def %s(" % route):]
     body = body[:body.index("\ndef ", 10)] if "\ndef " in body[10:] else body
-    guard = body.find('request_info["venue_user_id"] != request_info["artist_user_id"]')
-    artist_row = body.find('"user_id": request_info["artist_user_id"]')
-    assert artist_row != -1, "%s no longer notifies the artist at all" % route
-    assert guard > artist_row, (
-        "%s guards the ARTIST's notification instead of the venue's echo"
-        % route)
+
+    artist = body.find("notify_artist_team(")
+    venue = body.find("notify_venue_team(")
+    assert artist != -1, "%s no longer notifies the act at all" % route
+    assert venue != -1, "%s no longer notifies the venue team" % route
+    assert artist < venue, (
+        "%s tells the venue before the act; the act is the one the news "
+        "is about and the order is what the emails below follow" % route)
+    assert venue_title in body, (
+        "%s stopped giving the venue's row its own title, so one action "
+        "reads as the same sentence twice" % route)
+    assert 'entity_type=\'venue\'' in body, (
+        "%s writes a venue row that does not say it is the venue's" % route)
 
 
 # ── 3. a venue reading the notice knows when its account is debited ───────

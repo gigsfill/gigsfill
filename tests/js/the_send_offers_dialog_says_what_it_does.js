@@ -175,6 +175,17 @@ const rowFor = (c, name) => {
        which is the thing that is NOT true. */
     check('it does not say an artist can claim the date',
           !/claim/i.test(txt), txt);
+    /* 2026-11-30, the owner: *"i would like these two paths to tell user
+       exactly what happens when pushing"*. `sendOffersNote` covers the
+       acts that ARE ticked and what a decline does; every other name in
+       this dialog was unaccounted for, and those are the ones the venue
+       is looking at while it decides. */
+    check('it says what happens to the acts left un-ticked',
+          /un-ticked are not told/.test(txt), txt);
+    check('and that they stay available for the date',
+          /stay on your list as available for this date/.test(txt), txt);
+    check('that sentence is the shared constant too',
+          txt.includes(T.untickedNote.slice(0, 50)), txt);
   }
 
   console.log('\n-- the whole line-up, with each state beside the name --');
@@ -372,6 +383,12 @@ const rowFor = (c, name) => {
           txt.includes(T.sendOffersNobody.slice(0, 40)), txt);
     check('and does not claim anything will be emailed',
           !/Accepting is what BOOKS them/.test(txt), txt);
+    /* Nor advice about un-ticking, on a dialog with nothing to tick:
+       the un-ticked sentence is about a choice this state does not
+       offer, and a true sentence in the wrong place still reads as
+       something the venue has to act on. */
+    check('and no advice about un-ticking, where there is no ticking',
+          !/un-ticked are not told/.test(txt), txt);
     /* The list still renders: it is what tells the venue who they could
        pick, which is the thing to do next. */
     check('the acts are still listed', boxes(o.content).length === 2);
@@ -406,6 +423,8 @@ const rowFor = (c, name) => {
           !/Nothing is picked/i.test(txt), txt.slice(0, 200));
     check('it says nothing can be SENT yet',
           /can be sent an offer yet/i.test(txt), txt.slice(0, 200));
+    check('and still no advice about un-ticking',
+          !/un-ticked are not told/.test(txt), txt.slice(0, 300));
     check('and the row gives the real reason',
           rowFor(o.content, 'Changed Night').includes(T.sendRowReaffirm),
           rowFor(o.content, 'Changed Night'));

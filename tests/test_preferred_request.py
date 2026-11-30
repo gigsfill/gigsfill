@@ -301,3 +301,145 @@ def test_the_venue_filter_now_checks_the_title_as_its_comment_promised():
     venue = venue[:venue.index("return shouldShow;")]
     assert "n.notification_type === 'preferred_request' &&" in venue
     assert "n.title === 'Preferred Status Requested'" in venue
+
+
+# ── a decided request leaves no live buttons, on either side ──────────────
+#
+# 2026-11-30. The cleanup beside the decision was scoped to
+# `user_id = :artist_user_id` -- one user, on the side that does not hold
+# the buttons. The venue team's copy of the request is
+# `notification_type='preferred_request'` too, and `activity-center.js`
+# draws APPROVE and DENY on it, so every venue user kept an actionable
+# pair for a decision already made. The artist's copy survived for anyone
+# on the act who was not its owner, which the same day's fan-out of that
+# row made reachable.
+#
+# Behavioral, not a source sweep: the defect was in a WHERE clause, and
+# `tests/test_a_green_suite...` aside, a source test for "the clause is
+# wide enough" is the shape that looks like coverage and proves nothing.
+
+VENUE_USER = type("U", (), {"id": 821, "is_admin": "false",
+                            "email": "pref-venue@example.com"})()
+
+# Approve/deny/revoke are rate-limited, and slowapi insists on a real
+# starlette Request -- with a fresh client IP per call, or the second
+# test in a run is refused by the limiter rather than by the code under
+# test. Same stub as `tests/test_preferred_emails_actually_send.py`.
+import itertools as _it
+
+from starlette.requests import Request as _StarReq
+
+_ips = _it.count(1)
+
+
+def _real_req():
+    n = next(_ips)
+    return _StarReq({"type": "http", "http_version": "1.1", "method": "PUT",
+                     "path": "/x", "raw_path": b"/x", "query_string": b"",
+                     "root_path": "", "scheme": "http",
+                     "headers": [(b"host", b"testserver")],
+                     "client": (f"10.45.{n // 256 % 256}.{n % 256}", 1234),
+                     "server": ("testserver", 80), "app": None})
+
+
+@pytest.fixture
+def two_up(seeded, monkeypatch):
+    """The act and the venue each with a second person on them, and the
+    mailer intercepted -- an approval mails both sides."""
+    db = seeded
+    db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
+                    "email, password_hash, is_admin) VALUES "
+                    "(822, 'V', 'Manager', 'pref-vmgr@example.com', 'x', 'false')"))
+    db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
+                    "email, password_hash, is_admin) VALUES "
+                    "(823, 'A', 'Bandmate', 'pref-mate@example.com', 'x', 'false')"))
+    for etype, eid, uid in (("venue", 97, 822), ("artist", 97, 823)):
+        db.execute(text("INSERT OR IGNORE INTO entity_users "
+                        "(entity_type, entity_id, user_id, role) VALUES "
+                        "(:t, :e, :u, 'member')"),
+                   {"t": etype, "e": eid, "u": uid})
+    db.commit()
+
+    class _Svc:
+        def __init__(self, _db):
+            pass
+
+        def send_notification_email(self, **kw):
+            return True
+
+    import backend.email_service as es
+    monkeypatch.setattr(es, "EmailService", _Svc)
+    return db
+
+
+def _rows(db, ntype):
+    return db.execute(
+        text("SELECT user_id, title, message, entity_type, entity_id "
+             "FROM notifications WHERE notification_type = :t "
+             "AND artist_id = 97 AND venue_id = 97 ORDER BY user_id"),
+        {"t": ntype}).mappings().all()
+
+
+def test_the_request_reaches_both_teams(two_up):
+    _ask(two_up)
+    rows = _rows(two_up, "preferred_request")
+    by_user = {r["user_id"]: r for r in rows}
+    assert set(by_user) == {820, 821, 822, 823}, sorted(by_user)
+    # The venue side holds the buttons; the act side holds a receipt and,
+    # for everyone else on the act, the same news in the third person.
+    assert by_user[821]["entity_type"] == "venue"
+    assert by_user[822]["entity_type"] == "venue"
+    assert by_user[820]["message"].startswith("You requested")
+    assert by_user[823]["message"].startswith("Test Artist New requested"), \
+        by_user[823]["message"]
+    assert "You requested" not in by_user[823]["message"], \
+        "a bandmate is told they did something they did not"
+
+
+def test_approving_clears_the_pending_rows_on_BOTH_sides(two_up):
+    _ask(two_up)
+    assert len(_rows(two_up, "preferred_request")) == 4
+    pid = two_up.execute(
+        text("SELECT id FROM preferred_artists WHERE venue_id = 97 "
+             "AND artist_id = 97")).scalar()
+
+    pa.approve_preferred_artist(id=pid, request=_real_req(), data=None,
+                               user=VENUE_USER, db=two_up)
+
+    assert _rows(two_up, "preferred_request") == [], (
+        "a decided request still shows as pending somewhere -- on the "
+        "venue side that is a live Approve/Deny pair")
+
+
+def test_approving_tells_every_person_on_each_side_once(two_up):
+    _ask(two_up)
+    pid = two_up.execute(
+        text("SELECT id FROM preferred_artists WHERE venue_id = 97 "
+             "AND artist_id = 97")).scalar()
+    pa.approve_preferred_artist(id=pid, request=_real_req(), data=None,
+                               user=VENUE_USER, db=two_up)
+
+    rows = _rows(two_up, "preferred_approved")
+    by_user = {r["user_id"]: r for r in rows}
+    assert set(by_user) == {820, 821, 822, 823}, sorted(by_user)
+    assert len(rows) == 4, "somebody was told twice"
+
+    # Each row is stamped with the side it is written for, which is what
+    # keeps it off the other party's page for a user who owns both.
+    assert by_user[820]["entity_type"] == "artist"
+    assert by_user[823]["entity_type"] == "artist"
+    assert by_user[821]["entity_type"] == "venue"
+    assert by_user[822]["entity_type"] == "venue"
+
+    # The receipt is for whoever pressed it; everyone else on the venue
+    # reads it in the third person.
+    assert by_user[821]["message"].startswith("You approved"), \
+        by_user[821]["message"]
+    assert not by_user[822]["message"].startswith("You approved"), \
+        "a venue manager who did not press it is told they did"
+    assert "was approved" in by_user[822]["message"], by_user[822]["message"]
+
+    # And the act's own copy is the news, in second person, to all of it.
+    for uid in (820, 823):
+        assert "has approved you" in by_user[uid]["message"], \
+            by_user[uid]["message"]

@@ -2485,6 +2485,7 @@ function _availabilityRoster(data, vType) {
     _send = `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:9px;">
       <span style="font-size:0.7rem;color:var(--text-muted,#64748b);line-height:1.5;min-width:0;">${_esc(T.privacyNote)}</span>
       <button class="_gig-btn _gig-btn-sm _gig-btn-primary" style="flex-shrink:0;"
+        title="${_esc(T.sendNightTitle)}"
         onclick="window._gmSendNight(${venueId},${gigId},'${_jsStr(_pickedNames.join(', '))}','${_jsStr(_fmtDate(data.date))}',this)">${_esc(T.sendNightLabel)}</button>
     </div>`;
   } else {
@@ -3056,6 +3057,23 @@ function _sendOffersDialog(data) {
     note.style.cssText = 'margin:0 0 12px 0;line-height:1.55;';
     note.textContent = nobody ? T.sendOffersNobody : T.sendOffersNote;
     wrap.appendChild(note);
+
+    /* The other half of "exactly what happens when pushing"
+       (2026-11-30): `sendOffersNote` says what the ticked acts get and
+       what a decline does, and said nothing at all about the names
+       below it that are left alone. Every row in this dialog is an act
+       the venue is looking at while it decides, so the un-ticked ones
+       are the live question. `textContent`, and skipped when nothing
+       is sendable -- the `sendOffersNobody` branch is about a night
+       with no ticks available at all, where a sentence about not
+       ticking is noise. */
+    if (!nobody && T.untickedNote) {
+      const un = document.createElement('p');
+      un.style.cssText = 'margin:-4px 0 12px 0;line-height:1.55;'
+        + 'font-size:0.8rem;color:var(--text-muted,#94a3b8);';
+      un.textContent = T.untickedNote;
+      wrap.appendChild(un);
+    }
 
     /* ── how long they have to answer ── */
     let winSel = null;

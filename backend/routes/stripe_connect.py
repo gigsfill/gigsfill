@@ -1604,11 +1604,26 @@ def cancel_gig_payment(data: dict, user=Depends(get_current_user), db=Depends(ge
                 exclude_user_id=gig_row["venue_user_id"])
         except Exception as _tne:
             logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
-        db.execute(
-            text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
-                VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'artist', :aid)"""),
-            {"uid": artist_user["user_id"], "msg": f"{venue_name} has cancelled your payment for {gig_label}. Reason: {reason}. Please contact the venue directly to resolve.", "gid": gig_id, "vid": venue_id, "aid": artist_id}
-        )
+        # The whole ACT, not just whoever registered it (2026-11-30) --
+        # the artist-side half of the 2026-11-24 Wolfe Canyon finding,
+        # where the row went to `artists.user_id` alone and a bandmate on
+        # the act saw nothing. Note the asymmetry with the venue rows
+        # above and why it is not an oversight: those are a RECEIPT
+        # addressed to whoever acted (a sentence opening "You ..."), so they keep a
+        # single INSERT plus a third-person fan-out. This sentence is the
+        # venue's action described TO the act, which reads correctly to
+        # every member, so it needs no twin and no `exclude_user_id`.
+        # Wrapped because the money has already moved by this line: a
+        # notification that raises here rolls the recorded payment change
+        # back and leaves the Stripe side standing -- the disaster the
+        # 2026-08-08 note in `reinstate_gig_payment` describes.
+        try:
+            _nsvc_sc.notify_artist_team(
+                db, artist_id, 'payment_cancelled', 'Payment Cancelled',
+                f"{venue_name} has cancelled your payment for {gig_label}. Reason: {reason}. Please contact the venue directly to resolve.",
+                gig_id=gig_id, venue_id=venue_id)
+        except Exception as _ane:
+            logger.warning(f"[PAYMENT] artist notify skipped: {_ane}")
         db.commit()
         return {
             "ok": True,
@@ -1777,13 +1792,26 @@ def cancel_gig_payment(data: dict, user=Depends(get_current_user), db=Depends(ge
         logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
     
     # Artist notification
-    db.execute(
-        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
-            VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'artist', :aid)"""),
-        {"uid": txn["artist_user_id"],
-         "msg": f"{venue_name} has cancelled your payment for {gig_label}. Reason: {reason}. Please contact the venue directly to resolve.",
-         "gid": gig_id, "vid": venue_id, "aid": txn.get("aid")}
-    )
+    # The whole ACT, not just whoever registered it (2026-11-30) --
+    # the artist-side half of the 2026-11-24 Wolfe Canyon finding,
+    # where the row went to `artists.user_id` alone and a bandmate on
+    # the act saw nothing. Note the asymmetry with the venue rows
+    # above and why it is not an oversight: those are a RECEIPT
+    # addressed to whoever acted (a sentence opening "You ..."), so they keep a
+    # single INSERT plus a third-person fan-out. This sentence is the
+    # venue's action described TO the act, which reads correctly to
+    # every member, so it needs no twin and no `exclude_user_id`.
+    # Wrapped because the money has already moved by this line: a
+    # notification that raises here rolls the recorded payment change
+    # back and leaves the Stripe side standing -- the disaster the
+    # 2026-08-08 note in `reinstate_gig_payment` describes.
+    try:
+        _nsvc_sc.notify_artist_team(
+            db, txn.get("aid"), 'payment_cancelled', 'Payment Cancelled',
+            f"{venue_name} has cancelled your payment for {gig_label}. Reason: {reason}. Please contact the venue directly to resolve.",
+            gig_id=gig_id, venue_id=venue_id)
+    except Exception as _ane:
+        logger.warning(f"[PAYMENT] artist notify skipped: {_ane}")
     
     db.commit()
     
@@ -2134,14 +2162,26 @@ def cancel_slot_payment(data: dict, user=Depends(get_current_user), db=Depends(g
             exclude_user_id=slot["venue_user_id"])
     except Exception as _tne:
         logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
-    if slot.get("artist_user_id"):
-        db.execute(
-            text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
-                    VALUES (:uid, 'payment_cancelled', 'Payment Cancelled', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'artist', :aid)"""),
-            {"uid": slot["artist_user_id"],
-             "msg": f"{venue_name} has cancelled your payment for {gig_label} (Slot {slot['slot_number']}). Reason: {reason}. Please contact the venue directly.",
-             "gid": slot["gig_id"], "vid": venue_id, "aid": slot["artist_id"]}
-        )
+    # The whole ACT, not just whoever registered it (2026-11-30) --
+    # the artist-side half of the 2026-11-24 Wolfe Canyon finding,
+    # where the row went to `artists.user_id` alone and a bandmate on
+    # the act saw nothing. Note the asymmetry with the venue rows
+    # above and why it is not an oversight: those are a RECEIPT
+    # addressed to whoever acted (a sentence opening "You ..."), so they keep a
+    # single INSERT plus a third-person fan-out. This sentence is the
+    # venue's action described TO the act, which reads correctly to
+    # every member, so it needs no twin and no `exclude_user_id`.
+    # Wrapped because the money has already moved by this line: a
+    # notification that raises here rolls the recorded payment change
+    # back and leaves the Stripe side standing -- the disaster the
+    # 2026-08-08 note in `reinstate_gig_payment` describes.
+    try:
+        _nsvc_sc.notify_artist_team(
+            db, slot["artist_id"], 'payment_cancelled', 'Payment Cancelled',
+            f"{venue_name} has cancelled your payment for {gig_label} (Slot {slot['slot_number']}). Reason: {reason}. Please contact the venue directly.",
+            gig_id=slot["gig_id"], venue_id=venue_id)
+    except Exception as _ane:
+        logger.warning(f"[PAYMENT] artist notify skipped: {_ane}")
     db.commit()
 
     # Emails to both parties — parity with cancel_gig_payment.
@@ -2410,14 +2450,26 @@ def reinstate_slot_payment(data: dict, user=Depends(get_current_user), db=Depend
             exclude_user_id=slot["venue_user_id"])
     except Exception as _tne:
         logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
-    if slot.get("artist_user_id"):
-        db.execute(
-            text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
-                    VALUES (:uid, 'payment_reinstated', 'Payment Reinstated', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'artist', :aid)"""),
-            {"uid": slot["artist_user_id"],
-             "msg": f"{venue_name} reinstated your payment for {gig_label} (Slot {slot['slot_number']}). You'll be paid as originally scheduled.",
-             "gid": slot["gig_id"], "vid": venue_id, "aid": slot["artist_id"]}
-        )
+    # The whole ACT, not just whoever registered it (2026-11-30) --
+    # the artist-side half of the 2026-11-24 Wolfe Canyon finding,
+    # where the row went to `artists.user_id` alone and a bandmate on
+    # the act saw nothing. Note the asymmetry with the venue rows
+    # above and why it is not an oversight: those are a RECEIPT
+    # addressed to whoever acted (a sentence opening "You ..."), so they keep a
+    # single INSERT plus a third-person fan-out. This sentence is the
+    # venue's action described TO the act, which reads correctly to
+    # every member, so it needs no twin and no `exclude_user_id`.
+    # Wrapped because the money has already moved by this line: a
+    # notification that raises here rolls the recorded payment change
+    # back and leaves the Stripe side standing -- the disaster the
+    # 2026-08-08 note in `reinstate_gig_payment` describes.
+    try:
+        _nsvc_sc.notify_artist_team(
+            db, slot["artist_id"], 'payment_reinstated', 'Payment Reinstated',
+            f"{venue_name} reinstated your payment for {gig_label} (Slot {slot['slot_number']}). You'll be paid as originally scheduled.",
+            gig_id=slot["gig_id"], venue_id=venue_id)
+    except Exception as _ane:
+        logger.warning(f"[PAYMENT] artist notify skipped: {_ane}")
     db.commit()
     return {
         "ok": True,
@@ -2699,13 +2751,26 @@ def reinstate_gig_payment(data: dict, user=Depends(get_current_user), db=Depends
     except Exception as _tne:
         logger.warning(f"[PAYMENT] team notify skipped: {_tne}")
     
-    db.execute(
-        text("""INSERT INTO notifications (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
-            VALUES (:uid, 'payment_reinstated', 'Payment Received!', :msg, :gid, :vid, :aid, 0, CURRENT_TIMESTAMP, 'artist', :aid)"""),
-        {"uid": txn["artist_user_id"],
-         "msg": f"{venue_name} has reinstated your payment of {artist_payout} for {gig_label}.",
-         "gid": txn["gig_id"], "vid": venue_id, "aid": txn.get("aid")}
-    )
+    # The whole ACT, not just whoever registered it (2026-11-30) --
+    # the artist-side half of the 2026-11-24 Wolfe Canyon finding,
+    # where the row went to `artists.user_id` alone and a bandmate on
+    # the act saw nothing. Note the asymmetry with the venue rows
+    # above and why it is not an oversight: those are a RECEIPT
+    # addressed to whoever acted (a sentence opening "You ..."), so they keep a
+    # single INSERT plus a third-person fan-out. This sentence is the
+    # venue's action described TO the act, which reads correctly to
+    # every member, so it needs no twin and no `exclude_user_id`.
+    # Wrapped because the money has already moved by this line: a
+    # notification that raises here rolls the recorded payment change
+    # back and leaves the Stripe side standing -- the disaster the
+    # 2026-08-08 note in `reinstate_gig_payment` describes.
+    try:
+        _nsvc_sc.notify_artist_team(
+            db, aid, 'payment_reinstated', 'Payment Received!',
+            f"{venue_name} has reinstated your payment of {artist_payout} for {gig_label}.",
+            gig_id=txn["gig_id"], venue_id=venue_id)
+    except Exception as _ane:
+        logger.warning(f"[PAYMENT] artist notify skipped: {_ane}")
     
     db.commit()
     

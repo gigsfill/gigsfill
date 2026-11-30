@@ -8,6 +8,7 @@ from backend.rate_limiter import limiter
 from backend.utils import get_all_entity_users
 from backend.utils import utcnow_naive
 from backend.services.venue_clock import VenueClock as _VenueClock
+from backend.services import notification_service as _nsvc_pa
 logger = logging.getLogger("gigsfill.preferred_artists")
 
 router = APIRouter()
@@ -173,6 +174,19 @@ def request_preferred_artist(
                 "created_at": utcnow_naive()
             }
         )
+        # ...and the rest of the ACT, in the third person (2026-11-30).
+        # The row above is a receipt addressed to whoever asked; this is
+        # for the other members, who are one act and must see that their
+        # act has approached a venue. Same split as the venue side of
+        # `approve_preferred_artist`, and the same reason the receipt is
+        # not simply fanned out: "YOU requested" would tell a bandmate
+        # they did something they did not.
+        _nsvc_pa.notify_artist_team(
+            db, artist_id, 'preferred_request',
+            'Preferred Status Requested',
+            f"{artist_name} requested preferred status at "
+            f"{venue_info['venue_name']}.",
+            venue_id=venue_id, exclude_user_id=user.id)
 
     db.commit()
 
@@ -1271,7 +1285,7 @@ def approve_preferred_artist(id: int, request: Request,
     request_info = db.execute(
         text("""
             SELECT pa.artist_id, pa.venue_id,
-                   a.name as artist_name, a.user_id as artist_user_id,
+                   a.name as artist_name,
                    v.venue_name, v.user_id as venue_user_id,
                    u_artist.email as artist_email
             FROM preferred_artists pa
@@ -1296,94 +1310,97 @@ def approve_preferred_artist(id: int, request: Request,
     )
     
     if request_info:
-        # v73: Delete the "preferred_request" notification for artist
+        # v73: clear the pending "preferred_request" rows for this pair.
+        #
+        # EVERY copy, on both sides (2026-11-30). This was scoped to
+        # `user_id = :artist_user_id`, which is one user on one side, and
+        # the row it most needed to clear was on the other: the venue
+        # team's copy is `notification_type='preferred_request'` too, and
+        # `activity-center.js` draws APPROVE and DENY on it. So a decided
+        # request left every venue user holding a live pair of buttons for
+        # a decision already made -- and the artist's copy survived for
+        # anyone on the act who was not its owner. A request has exactly
+        # one pending state, so no copy of "this is waiting on you"
+        # belongs anywhere once it is answered; the decision rows written
+        # just below are what replaces them on both pages.
         db.execute(
             text("""
-                DELETE FROM notifications 
-                WHERE user_id = :artist_user_id 
-                AND notification_type = 'preferred_request'
-                AND artist_id = :artist_id 
+                DELETE FROM notifications
+                WHERE notification_type = 'preferred_request'
+                AND artist_id = :artist_id
                 AND venue_id = :venue_id
             """),
             {
-                "artist_user_id": request_info["artist_user_id"],
                 "artist_id": request_info["artist_id"],
                 "venue_id": request_info["venue_id"]
             }
         )
         
         # Notify artist
-        db.execute(
-            text("""
-                INSERT INTO notifications
-                    (user_id, notification_type, title, message, venue_id,
-                     artist_id, entity_type, entity_id, is_read, created_at)
-                VALUES
-                    (:user_id, :type, :title, :message, :venue_id, :artist_id,
-                     :entity_type, :entity_id, FALSE, :created_at)
-            """),
-            {
-                "user_id": request_info["artist_user_id"],
-                # Which SIDE of the event this row is. Without it the venue-side filter keys on
-                # `notification_type`, which is identical for both copies -- so it hid the
-                # venue's own notice along with the artist's, and a venue saw no approved or
-                # revoked preferred notices at all.
-                "entity_type": "artist",
-                "entity_id": request_info["artist_id"],
-                "type": "preferred_approved",
-                "title": "Preferred Status Approved!",
-                "message": (
-                    f"{request_info['venue_name']} has approved you as a preferred artist!"
-                    + (f"\n\n\u201c{decision_note}\u201d" if decision_note else "")
-                ),
-                "venue_id": request_info["venue_id"],
-                "artist_id": request_info["artist_id"],
-                "created_at": utcnow_naive()
-            }
-        )
-        
+        # EVERY user on the ACT, not just whoever registered it
+        # (2026-11-30). `notify_artist_team` stamps the audience itself,
+        # which is why this is a helper call and not the single INSERT it
+        # was: the sentence is the act's and reads in second person, so
+        # without `entity_type='artist'` the Activity Center renders it on
+        # the venue's page as well.
+        _nsvc_pa.notify_artist_team(
+            db, request_info["artist_id"], 'preferred_approved',
+            'Preferred Status Approved!',
+            f"{request_info['venue_name']} has approved you as a "
+            f"preferred artist!"
+            + (f"\n\n“{decision_note}”" if decision_note else ""),
+            venue_id=request_info["venue_id"])
+
         # Notify venue
-        # 2026-11-21, the owner: *"the activity center is showing duplicates or
-        # similar notifications...on preferred status approvals"*.
+        # 2026-11-21, the owner: *"the activity center is showing duplicates
+        # or similar notifications...on preferred status approvals"*.
         #
-        # These two rows are NOT a double-send: one tells the artist "you were
-        # approved", the other tells the venue "you approved X". Different
-        # recipients, different sentences, both wanted.
+        # These two rows are NOT a double-send: one tells the artist "you
+        # were approved", the other tells the venue "you approved X".
+        # Different recipients, different sentences, both wanted. What he
+        # saw came from one human owning both sides -- `entity_users` exists
+        # for exactly that, and his own account holds venue 1 and artist 3
+        # among others -- so both halves landed in one Activity Center, and
+        # the REVOKE pair carries the identical title on both sides.
         #
-        # Except when they are the same person. A GigsFill user can own a venue
-        # AND an act -- `entity_users` exists for exactly that, and the owner's own
-        # account holds venue 1 and artist 3 among others. Then both halves land in
-        # one Activity Center, and the REVOKE pair carries the identical title on
-        # both sides, so it reads as the app having sent the same thing twice.
+        # The answer THEN was to drop this row. The answer now is the
+        # audience stamp, which keeps each row off the other party's page
+        # without either side losing its own; see below for why the change
+        # was necessary rather than merely tidier.
+        # The receipt to whoever pressed the button, and the same news in
+        # the third person to everyone else on the venue -- the shape the
+        # money paths in `stripe_connect.py` have used since 2026-11-24.
+        # Two separate things were wrong here until 2026-11-30.
         #
-        # The venue-side copy is the one that goes: the artist-side row carries
-        # news, this one is an echo of what you just did.
-        if request_info["venue_user_id"] != request_info["artist_user_id"]:
-          db.execute(
-              text("""
-                  INSERT INTO notifications
-                      (user_id, notification_type, title, message, venue_id,
-                       artist_id, entity_type, entity_id, is_read, created_at)
-                  VALUES
-                      (:user_id, :type, :title, :message, :venue_id, :artist_id,
-                       :entity_type, :entity_id, FALSE, :created_at)
-              """),
-              {
-                  "user_id": request_info["venue_user_id"],
-                  # Which SIDE of the event this row is. Without it the venue-side filter keys on
-                  # `notification_type`, which is identical for both copies -- so it hid the
-                  # venue's own notice along with the artist's, and a venue saw no approved or
-                  # revoked preferred notices at all.
-                  "entity_type": "venue",
-                  "entity_id": request_info["venue_id"],
-                  "type": "preferred_approved",
-                  "title": "Preferred Artist Approved",
-                  "message": f"You approved {request_info['artist_name']} as a preferred artist.",
-                  "venue_id": request_info["venue_id"],
-                  "artist_id": request_info["artist_id"],
-                  "created_at": utcnow_naive()
-              }
-          )
+        # It was addressed to `venues.user_id`, so a manager approving an
+        # artist left the OWNER holding "You approved ..." for something
+        # they had not done, and left the manager who did it with nothing.
+        #
+        # And it was SUPPRESSED whenever the venue's owner and the act's
+        # owner are the same person, so that one human would not read one
+        # action as two events. That was right while this Activity Center
+        # told the two sides apart by `notification_type`; since
+        # 2026-11-17 it filters on `entity_type`/`entity_id`, so the
+        # artist-side row no longer reaches the venue page at all and
+        # suppressing this one merely loses the event there. Same
+        # correction as `contracts.py`'s contract-status pair and
+        # `notify_gig_booked`'s merged row, both 2026-11-30: one framed
+        # row per side, and let the filter do the hiding.
+        _nsvc_pa.create_notification(
+            db, user.id, 'preferred_approved', 'Preferred Artist Approved',
+            f"You approved {request_info['artist_name']} as a preferred "
+            f"artist.",
+            venue_id=request_info["venue_id"],
+            artist_id=request_info["artist_id"],
+            entity_type='venue', entity_id=request_info["venue_id"])
+        _nsvc_pa.notify_venue_team(
+            db, request_info["venue_id"], 'preferred_approved',
+            'Preferred Artist Approved',
+            f"{request_info['artist_name']} was approved as a preferred "
+            f"artist.",
+            artist_id=request_info["artist_id"],
+            exclude_user_id=user.id)
+
     
     # COMMIT BEFORE NOTIFYING (2026-11-20). The owner: *"trying to revoke
     # artist preferred status...the button doesn't do anything, then 10
@@ -1517,7 +1534,7 @@ def deny_preferred_artist(id: int, request: Request,
     request_info = db.execute(
         text("""
             SELECT pa.artist_id, pa.venue_id,
-                   a.name as artist_name, a.user_id as artist_user_id,
+                   a.name as artist_name,
                    v.venue_name, v.user_id as venue_user_id,
                    u_artist.email as artist_email
             FROM preferred_artists pa
@@ -1539,97 +1556,79 @@ def deny_preferred_artist(id: int, request: Request,
     )
     
     if request_info:
-        # v73: Delete the "preferred_request" notification for artist
+        # v73: clear the pending "preferred_request" rows for this pair.
+        #
+        # EVERY copy, on both sides (2026-11-30). This was scoped to
+        # `user_id = :artist_user_id`, which is one user on one side, and
+        # the row it most needed to clear was on the other: the venue
+        # team's copy is `notification_type='preferred_request'` too, and
+        # `activity-center.js` draws APPROVE and DENY on it. So a decided
+        # request left every venue user holding a live pair of buttons for
+        # a decision already made -- and the artist's copy survived for
+        # anyone on the act who was not its owner. A request has exactly
+        # one pending state, so no copy of "this is waiting on you"
+        # belongs anywhere once it is answered; the decision rows written
+        # just below are what replaces them on both pages.
         db.execute(
             text("""
-                DELETE FROM notifications 
-                WHERE user_id = :artist_user_id 
-                AND notification_type = 'preferred_request'
-                AND artist_id = :artist_id 
+                DELETE FROM notifications
+                WHERE notification_type = 'preferred_request'
+                AND artist_id = :artist_id
                 AND venue_id = :venue_id
             """),
             {
-                "artist_user_id": request_info["artist_user_id"],
                 "artist_id": request_info["artist_id"],
                 "venue_id": request_info["venue_id"]
             }
         )
         
         # Notify artist
-        db.execute(
-            text("""
-                INSERT INTO notifications
-                    (user_id, notification_type, title, message, venue_id,
-                     artist_id, entity_type, entity_id, is_read, created_at)
-                VALUES
-                    (:user_id, :type, :title, :message, :venue_id, :artist_id,
-                     :entity_type, :entity_id, FALSE, :created_at)
-            """),
-            {
-                "user_id": request_info["artist_user_id"],
-                # Which SIDE of the event this row is. Without it the venue-side filter keys on
-                # `notification_type`, which is identical for both copies -- so it hid the
-                # venue's own notice along with the artist's, and a venue saw no approved or
-                # revoked preferred notices at all.
-                "entity_type": "artist",
-                "entity_id": request_info["artist_id"],
-                "type": "preferred_denied",
-                "title": "Preferred Status Denied",
-                # A reason turns a flat rejection into something an artist
-                # can act on — "try us in spring" is a different message
-                # from silence.
-                "message": (
-                    f"{request_info['venue_name']} has denied your preferred artist request."
-                    + (f"\n\n\u201c{decision_note}\u201d" if decision_note else "")
-                ),
-                "venue_id": request_info["venue_id"],
-                "artist_id": request_info["artist_id"],
-                "created_at": utcnow_naive()
-            }
-        )
-        
+        # EVERY user on the ACT -- see the note in
+        # `approve_preferred_artist`. A reason turns a flat rejection into
+        # something an artist can act on: "try us in spring" is a
+        # different message from silence.
+        _nsvc_pa.notify_artist_team(
+            db, request_info["artist_id"], 'preferred_denied',
+            'Preferred Status Denied',
+            f"{request_info['venue_name']} has denied your preferred "
+            f"artist request."
+            + (f"\n\n“{decision_note}”" if decision_note else ""),
+            venue_id=request_info["venue_id"])
+
         # Notify venue
-        # 2026-11-21, the owner: *"the activity center is showing duplicates or
-        # similar notifications...on preferred status approvals"*.
+        # 2026-11-21, the owner: *"the activity center is showing duplicates
+        # or similar notifications...on preferred status approvals"*.
         #
-        # These two rows are NOT a double-send: one tells the artist "you were
-        # approved", the other tells the venue "you approved X". Different
-        # recipients, different sentences, both wanted.
+        # These two rows are NOT a double-send: one tells the artist "you
+        # were approved", the other tells the venue "you approved X".
+        # Different recipients, different sentences, both wanted. What he
+        # saw came from one human owning both sides -- `entity_users` exists
+        # for exactly that, and his own account holds venue 1 and artist 3
+        # among others -- so both halves landed in one Activity Center, and
+        # the REVOKE pair carries the identical title on both sides.
         #
-        # Except when they are the same person. A GigsFill user can own a venue
-        # AND an act -- `entity_users` exists for exactly that, and the owner's own
-        # account holds venue 1 and artist 3 among others. Then both halves land in
-        # one Activity Center, and the REVOKE pair carries the identical title on
-        # both sides, so it reads as the app having sent the same thing twice.
-        #
-        # The venue-side copy is the one that goes: the artist-side row carries
-        # news, this one is an echo of what you just did.
-        if request_info["venue_user_id"] != request_info["artist_user_id"]:
-          db.execute(
-              text("""
-                  INSERT INTO notifications
-                      (user_id, notification_type, title, message, venue_id,
-                       artist_id, entity_type, entity_id, is_read, created_at)
-                  VALUES
-                      (:user_id, :type, :title, :message, :venue_id, :artist_id,
-                       :entity_type, :entity_id, FALSE, :created_at)
-              """),
-              {
-                  "user_id": request_info["venue_user_id"],
-                  # Which SIDE of the event this row is. Without it the venue-side filter keys on
-                  # `notification_type`, which is identical for both copies -- so it hid the
-                  # venue's own notice along with the artist's, and a venue saw no approved or
-                  # revoked preferred notices at all.
-                  "entity_type": "venue",
-                  "entity_id": request_info["venue_id"],
-                  "type": "preferred_denied",
-                  "title": "Preferred Artist Denied",
-                  "message": f"You denied {request_info['artist_name']}'s preferred artist request.",
-                  "venue_id": request_info["venue_id"],
-                  "artist_id": request_info["artist_id"],
-                  "created_at": utcnow_naive()
-              }
-          )
+        # The answer THEN was to drop this row. The answer now is the
+        # audience stamp, which keeps each row off the other party's page
+        # without either side losing its own; see below for why the change
+        # was necessary rather than merely tidier.
+        # Receipt to whoever pressed it, third person to the rest of the
+        # venue, and no suppression when one human owns both sides -- see
+        # the note in `approve_preferred_artist` for all three reasons.
+        _nsvc_pa.create_notification(
+            db, user.id, 'preferred_denied', 'Preferred Artist Denied',
+            f"You denied {request_info['artist_name']}'s preferred artist "
+            f"request.",
+            venue_id=request_info["venue_id"],
+            artist_id=request_info["artist_id"],
+            entity_type='venue', entity_id=request_info["venue_id"])
+        _nsvc_pa.notify_venue_team(
+            db, request_info["venue_id"], 'preferred_denied',
+            'Preferred Artist Denied',
+            f"{request_info['artist_name']}'s preferred artist request "
+            f"was denied.",
+            artist_id=request_info["artist_id"],
+            exclude_user_id=user.id)
+
     
     # COMMIT BEFORE NOTIFYING (2026-11-20). The owner: *"trying to revoke
     # artist preferred status...the button doesn't do anything, then 10
@@ -1744,7 +1743,7 @@ def revoke_preferred_artist(id: int, request: Request, db=Depends(get_db), user=
     request_info = db.execute(
         text("""
             SELECT pa.artist_id, pa.venue_id,
-                   a.name as artist_name, a.user_id as artist_user_id,
+                   a.name as artist_name,
                    v.venue_name, v.user_id as venue_user_id,
                    u_artist.email as artist_email,
                    u_venue.email as venue_email
@@ -1772,74 +1771,47 @@ def revoke_preferred_artist(id: int, request: Request, db=Depends(get_db), user=
     )
     
     # Notify artist
-    db.execute(
-        text("""
-            INSERT INTO notifications
-                (user_id, notification_type, title, message, venue_id,
-                 artist_id, entity_type, entity_id, is_read, created_at)
-            VALUES
-                (:user_id, :type, :title, :message, :venue_id, :artist_id,
-                 :entity_type, :entity_id, FALSE, :created_at)
-        """),
-        {
-            "user_id": request_info["artist_user_id"],
-            # Which SIDE of the event this row is. Without it the venue-side filter keys on
-            # `notification_type`, which is identical for both copies -- so it hid the
-            # venue's own notice along with the artist's, and a venue saw no approved or
-            # revoked preferred notices at all.
-            "entity_type": "artist",
-            "entity_id": request_info["artist_id"],
-            "type": "preferred_revoked",
-            "title": "Preferred Status Revoked",
-            "message": f"{request_info['venue_name']} has revoked your preferred artist status. You can no longer book future gigs at this venue.",
-            "venue_id": request_info["venue_id"],
-            "artist_id": request_info["artist_id"],
-            "created_at": utcnow_naive()
-        }
-    )
-    
+    # EVERY user on the ACT -- see the note in
+    # `approve_preferred_artist`.
+    _nsvc_pa.notify_artist_team(
+        db, request_info["artist_id"], 'preferred_revoked',
+        'Preferred Status Revoked',
+        f"{request_info['venue_name']} has revoked your preferred artist "
+        f"status. You can no longer book future gigs at this venue.",
+        venue_id=request_info["venue_id"])
+
     # Notify venue
-    # 2026-11-21, the owner: *"the activity center is showing duplicates or
-    # similar notifications...on preferred status approvals"*.
+    # 2026-11-21, the owner: *"the activity center is showing duplicates
+    # or similar notifications...on preferred status approvals"*.
     #
-    # These two rows are NOT a double-send: one tells the artist "you were
-    # approved", the other tells the venue "you approved X". Different
-    # recipients, different sentences, both wanted.
+    # These two rows are NOT a double-send: one tells the artist "you
+    # were approved", the other tells the venue "you approved X".
+    # Different recipients, different sentences, both wanted. What he
+    # saw came from one human owning both sides -- `entity_users` exists
+    # for exactly that, and his own account holds venue 1 and artist 3
+    # among others -- so both halves landed in one Activity Center, and
+    # the REVOKE pair carries the identical title on both sides.
     #
-    # Except when they are the same person. A GigsFill user can own a venue
-    # AND an act -- `entity_users` exists for exactly that, and the owner's own
-    # account holds venue 1 and artist 3 among others. Then both halves land in
-    # one Activity Center, and the REVOKE pair carries the identical title on
-    # both sides, so it reads as the app having sent the same thing twice.
-    #
-    # The venue-side copy is the one that goes: the artist-side row carries
-    # news, this one is an echo of what you just did.
-    if request_info["venue_user_id"] != request_info["artist_user_id"]:
-      db.execute(
-          text("""
-              INSERT INTO notifications
-                  (user_id, notification_type, title, message, venue_id,
-                   artist_id, entity_type, entity_id, is_read, created_at)
-              VALUES
-                  (:user_id, :type, :title, :message, :venue_id, :artist_id,
-                   :entity_type, :entity_id, FALSE, :created_at)
-          """),
-          {
-              "user_id": request_info["venue_user_id"],
-              # Which SIDE of the event this row is. Without it the venue-side filter keys on
-              # `notification_type`, which is identical for both copies -- so it hid the
-              # venue's own notice along with the artist's, and a venue saw no approved or
-              # revoked preferred notices at all.
-              "entity_type": "venue",
-              "entity_id": request_info["venue_id"],
-              "type": "preferred_revoked",
-              "title": "Preferred Status Revoked",
-              "message": f"You revoked preferred status for {request_info['artist_name']}.",
-              "venue_id": request_info["venue_id"],
-              "artist_id": request_info["artist_id"],
-              "created_at": utcnow_naive()
-          }
-      )
+    # The answer THEN was to drop this row. The answer now is the
+    # audience stamp, which keeps each row off the other party's page
+    # without either side losing its own; see below for why the change
+    # was necessary rather than merely tidier.
+    # Receipt to whoever pressed it, third person to the rest of the
+    # venue, and no suppression when one human owns both sides -- see
+    # the note in `approve_preferred_artist` for all three reasons.
+    _nsvc_pa.create_notification(
+        db, user.id, 'preferred_revoked', 'Preferred Status Revoked',
+        f"You revoked preferred status for {request_info['artist_name']}.",
+        venue_id=request_info["venue_id"],
+        artist_id=request_info["artist_id"],
+        entity_type='venue', entity_id=request_info["venue_id"])
+    _nsvc_pa.notify_venue_team(
+        db, request_info["venue_id"], 'preferred_revoked',
+        'Preferred Status Revoked',
+        f"Preferred status for {request_info['artist_name']} was revoked.",
+        artist_id=request_info["artist_id"],
+        exclude_user_id=user.id)
+
     
     # COMMIT BEFORE NOTIFYING (2026-11-20). The owner: *"trying to revoke
     # artist preferred status...the button doesn't do anything, then 10

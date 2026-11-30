@@ -184,8 +184,9 @@ def test_the_venue_sees_its_own_preferred_notices():
     the heuristic meant to hide the ARTIST's copy hid the VENUE'S OWN copy
     with it. A venue never saw "You approved X" or "You revoked X".
 
-    `entity_type` is stamped on these rows now (six inserts in
-    `preferred_artists.py`), so a row that says which side it is settles
+    `entity_type` is stamped on every row these routes write now -- the
+    two remaining raw inserts name the column, and the rest go through
+    the stamping helpers -- so a row that says which side it is settles
     it. The type heuristic is confined to legacy rows, and for those the
     message is the tell -- except for `preferred_request`, whose two sides
     carry different TITLES and whose artist copy also starts with "You".
@@ -202,7 +203,16 @@ def test_the_venue_sees_its_own_preferred_notices():
     import re as _re
     blocks = [m.start() for m in
               _re.finditer(r"INSERT INTO notifications", py)]
-    assert len(blocks) == 8, f"expected 8 inserts, found {len(blocks)}"
+    # Not a fixed count. Six of the eight became helper calls on
+    # 2026-11-30 -- `notify_artist_team` / `notify_venue_team` /
+    # `create_notification`, which stamp the side themselves -- so
+    # `== 8` was pinning the shape of the code rather than the rule, and
+    # would have failed on the fix while still passing on a ninth
+    # unstamped insert. The rule is that whatever inserts are left name
+    # the column; the helper door is swept by
+    # `tests/test_activity_center_sides.py` and
+    # `tests/test_every_notification_knows_its_side.py`.
+    assert blocks, "preferred_artists.py writes no notifications at all"
     missing = []
     for i, start in enumerate(blocks):
         cols = py[start:py.index("VALUES", start)]

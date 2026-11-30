@@ -323,6 +323,39 @@ place of *"Download, sign, and upload within 24 hours"*.
 name, no audience parameter, called by nothing including its own file —
 removed with them.
 
+**A suppressed side is the same bug as a merged row, and there were
+three more.** `preferred_artists.py`'s approve / deny / revoke each
+dropped the VENUE's row when the venue's owner and the act's owner are
+the same person. That was right while this Activity Center told the two
+sides apart by `notification_type`; with the side filter the artist's
+row no longer reaches the venue page at all, so dropping the venue's
+loses the event there — which is the complaint *"Venue activity center
+I don't see any of the approved/revoked notices"* restored. One framed
+row per side, always; let the filter hide. Those venue rows were also
+addressed to `venues.user_id`, so a manager approving an artist left
+the OWNER holding *"You approved …"* for something they had not done
+and the manager who did it with nothing. **The shape for anything a
+venue user DOES**: the receipt to `user.id` through
+`create_notification`, then `notify_venue_team(...,
+exclude_user_id=user.id)` with the same news in the third person. The
+five money routes in `stripe_connect.py` have the two-row shape but
+still aim the receipt at `venue_user_id` and exclude the same id, so
+the mis-addressing survives there — a known remaining item, not the
+pattern to copy. The act's side needs no such split — a sentence about
+what the venue did reads correctly to every member — so it is one
+`notify_artist_team` call. A money-path call is WRAPPED: the money has
+moved by that line, and a notification that raises rolls the recorded
+payment change back while the Stripe side stands.
+
+One live bug came out of that pass and is worth knowing as a class: a
+cleanup DELETE scoped `WHERE user_id = ...` is scoped to one person on
+one side. `preferred_artists.py`'s cleared the pending
+`preferred_request` row for the act's owner only — while the VENUE
+team's copy carries the same `notification_type` and
+`activity-center.js` draws APPROVE and DENY on it, so every venue user
+kept a live pair of buttons for a decision already made. Scope such a
+DELETE to the thing decided (the artist/venue pair), not to a user.
+
 `tests/test_every_notification_knows_its_side.py` fails if any call site
 omits the declaration, if any raw INSERT omits the column, if a sender
 writes `'both'` again, or if either contract closure skips a side; the
@@ -384,6 +417,26 @@ fourth state has its own feed: `venue_lineup.offers_for_gig`, with
 act. Acceptance is read off `gig_slots`, never inferred from the waitlist
 row. `hold-mgmt.js` stands down when `hold-status` reports `from_lineup`,
 because its Release Hold button opens the night to every artist in radius.
+
+**Nothing happens to a night nobody is picked for, and saying so is
+load-bearing.** Three things hold an unpicked night shut at a
+`venue_books` venue, none of them in the UI:
+`booking_mode.block_direct_booking` 409s an artist on all three booking
+doors, the three automatic blasts and the 6am digest are gated off by
+`not_venue_books_sql`, and `finalize` only ever iterates
+`picks_for_venue` — a night with no pick is not in its loop. Neither
+send path said this until 2026-11-30, and the instinct it corrects is
+the expensive one: a venue that believes Finalize publishes the rest of
+its calendar to whoever books first does not press Finalize. Every
+sentence either path says lives in `gf-lineup-row.js`'s `TEXT`
+(`sendNightTitle`, `finalizeTitle`, `unpickedNoteTail`, `untickedNote`,
+plus `unpickedNote(n)` for the counted one) and is read by **three**
+surfaces — the gig modal's per-night button, `venue-lineup.js`'s bar
+and confirmation, and the send dialog both of them open. `unpickedNote`
+is built by CONCATENATION around a real number, so it reads its tail
+through a `||`: a stale copy of one file beside a fresh copy of another
+otherwise prints the literal word "undefined" next to a count of real
+nights.
 
 **A template body carries its own branded shell; a fallback does not.** Every template in `email_templates.py` opens with the full `<table role="presentation">` (logo, white card, footer), and `EmailService` attaches it with no wrapper. `payout_scheduler._send_html_email` adds a dark-header shell, so until 2026-11-19 the five templates it rendered went out with **two** headers and two cards. `_carries_its_own_shell()` is the branch; the fragments it must keep wrapping are the `<p>`-shaped fallbacks. A detail row's label has to be in `tools/normalize_template_rows.py` `ORDER` or in `UNRANKED` in `tests/test_email_template_editor.py`, and any template mentioning `{{date}}`/`{{pay}}` must carry the `{{artist_type}}` / `{{band_formats}}` rows — supply them with `gig_pay.email_lineup_vars(conn, gig_id, artist_id=...)`, per artist when the lineup is per booking.
 

@@ -361,8 +361,47 @@
       + '. <span style="color:var(--text-gray);">Nothing has gone out '
       + 'yet.</span></div>'
       + '<button type="button" id="lineupFinalizeBtn" class="btn-primary" '
+      + 'title="' + _esc(R().TEXT.finalizeTitle) + '" '
       + 'style="flex-shrink:0;' + BTN + '">Finalize Calendar</button>'
-      + '</div>' + warn + '</div>';
+      + '</div>' + warn + _unpicked(openNights) + '</div>';
+  }
+
+  /* `gf-lineup-row.js` owns the sentence, and a browser can hold a stale
+     copy of it beside a fresh copy of this file -- the reason the
+     cache-buster convention exists, and the case `_confirmText` already
+     guards for `sendOffersNote`. A missing CONSTANT degrades to a
+     fallback string; a missing FUNCTION is a TypeError that would take
+     the whole Finalize bar with it, which is worse than the silence this
+     sentence exists to end. */
+  function _unpickedText(n) {
+    try {
+      var fn = R().unpickedNote;
+      return (typeof fn === 'function') ? (fn(n) || '') : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  /* What becomes of the nights nobody is picked for -- the question the
+     owner asked on 2026-11-30 looking at this bar and the per-night
+     button. The sentence is `gfLineupRow.unpickedNote`, so this line,
+     the Finalize hover and the confirmation all read one constant.
+
+     Counted against every night with a pick, draft nights included:
+     a draft that HAS a pick is already reported on its own line above
+     ("still a draft and will be skipped"), and counting it here too
+     would describe one night twice in two different ways. */
+  function _unpicked(openNights) {
+    /* `gigs.length`, the same quantity `_confirmText` subtracts, rather
+       than the sibling `gig_count` the sentence beside it prints: if the
+       two ever disagreed, the bar and the confirmation would name
+       different numbers of nights for one press. */
+    var picked = ((state.picks && state.picks.gigs) || []).length;
+    var txt = _unpickedText(openNights - picked);
+    if (!txt) return '';
+    return '<p style="margin:6px 0 0;font-size:0.78rem;'
+      + 'color:var(--text-gray,#94a3b8);line-height:1.5;">'
+      + _esc(txt) + '</p>';
   }
 
   function _actRow(gig, a, picked, ord) {
@@ -792,6 +831,7 @@
       + 'line-height:1.5;min-width:0;">' + _esc(T.privacyNote) + '</span>'
       + '<button type="button" class="btn-primary lineup-send-night" '
       + 'data-gig="' + gig.gig_id + '" '
+      + 'title="' + _esc(T.sendNightTitle) + '" '
       + 'style="flex-shrink:0;' + BTN + '">'
       + _esc(T.sendNightLabel) + '</button></div>';
   }
@@ -1571,7 +1611,17 @@
          confirmation ended in the literal word "undefined". */
       + (R().TEXT.sendOffersNote
          || 'Each act gets an email they can accept or decline. '
-            + 'This cannot be un-sent.');
+            + 'This cannot be un-sent.')
+      /* And what is NOT about to happen, which is the half a venue
+         cannot check by reading the list above: every night it has not
+         picked anybody for is untouched by this. Appended rather than
+         woven in so the list of acts and dates stays the first thing
+         read. */
+      + (function () {
+          var open = ((state.avail && state.avail.gigs) || []).length;
+          var txt = _unpickedText(open - gigs.length);
+          return txt ? '\n\n' + txt : '';
+        })();
   }
 
   async function onFinalize(btn) {

@@ -614,6 +614,119 @@ console.log('\n— every picked night being a draft is refused, not sent —');
         /draft/i.test(calls.alert || ''), calls.alert);
 }
 
+console.log('\n— both send paths say what happens to the unpicked nights —');
+{
+  /* 2026-11-30, the owner: *"what happens to gigs that dont have an
+     artist selected? do they go live and any artist can book? dont think
+     so as this user curates own calendar. i would like these two paths to
+     tell user exactly what happens when pushing"*.
+
+     The answer is that nothing happens to them, and the reason this is
+     worth a test rather than a sentence is the direction the old silence
+     ran: a venue that assumes pressing Finalize publishes the rest of its
+     calendar to whoever books first will not press it. Three nights on the
+     board, one picked, so the other two are the subject. */
+  const N3 = { venue_id: 900, mode: 'venue_books', from: '2099-05-31',
+               to: '2100-07-05', gig_count: 3, artist_count: 3,
+               gigs: [GIG,
+                      Object.assign({}, GIG, { gig_id: 902,
+                                               date: '2099-06-15' }),
+                      Object.assign({}, GIG, { gig_id: 903,
+                                               date: '2099-06-22' })] };
+  const picks = {
+    venue_id: 900, gig_count: 1, pick_count: 1, draft_gig_count: 0,
+    gigs: [{ gig_id: 900, date: '2099-06-01', is_draft: false,
+             picks: [{ artist_id: 310, artist_name: 'Headline Act' }] }],
+  };
+  const { w, doc } = build(N3, picks);
+  w.gfLineup.init();
+  await w.gfLineup.load();
+  await sleep();
+
+  const html = doc.getElementById('lineupBody').innerHTML;
+  check('the bar counts the nights nobody is picked for',
+        /2 nights with nobody picked/.test(html), html.slice(0, 900));
+  check('and says they are not opened up to other artists',
+        /not opened up for other artists to book/.test(html));
+
+  const txt = w.gfLineup._confirmText();
+  check('the confirmation says it too, at the moment of the press',
+        /2 nights with nobody picked/.test(txt), txt);
+
+  /* The hover the owner asked for, on the button itself. */
+  const fin = doc.getElementById('lineupFinalizeBtn');
+  check('Finalize Calendar carries a hover',
+        fin && fin.getAttribute('title'), fin && fin.outerHTML);
+  check('and the hover is the shared constant, not a typed copy',
+        fin.getAttribute('title') === w.gfLineupRow.TEXT.finalizeTitle);
+  check('which says the unpicked nights are left alone',
+        /left alone/.test(fin.getAttribute('title')));
+
+  /* The per-night bar lives INSIDE the card's disclosure, so it is read
+     off the exported builder rather than the rendered board -- expanding
+     a card here would be testing the accordion, not the hover. */
+  const bar = w.gfLineup._sendNightBar(
+    { gig_id: 900, is_draft: false },
+    [{ artist_id: 310, artist_name: 'Headline Act' }]);
+  const T = w.gfLineupRow.TEXT;
+  /* Parsed, not substring-matched: `_esc` entity-encodes the quotes and
+     the dash, so comparing raw strings would pass on a bar with no title
+     at all as readily as it fails on a real one. */
+  const host = doc.createElement('div');
+  host.innerHTML = bar;
+  const night = host.querySelector('.lineup-send-night');
+  check('the per-night Send Offer carries one as well',
+        night && night.getAttribute('title'), bar);
+  check('also from the constant, not a typed copy',
+        night.getAttribute('title') === T.sendNightTitle,
+        night.getAttribute('title'));
+  check('and it says the night is not opened up either',
+        /not opened up for other artists to book/.test(T.sendNightTitle));
+  check('a draft night offers no send button to hover at all',
+        !w.gfLineup._sendNightBar({ gig_id: 900, is_draft: true },
+                                  [{ artist_id: 310 }])
+           .includes('lineup-send-night'));
+}
+
+console.log('\n— the unpicked sentence degrades instead of saying "undefined" —');
+{
+  /* Built by CONCATENATION around a number, which is the one shape where
+     a stale copy of `gf-lineup-row.js` beside a fresh `venue-lineup.js`
+     puts the literal word "undefined" next to a real count of real
+     nights. `the_dialogs_work_against_the_real_modal_layer.js` makes the
+     same check for the row labels. */
+  const { w } = build(AVAIL, NO_PICKS);
+  delete w.gfLineupRow.TEXT.unpickedNoteTail;
+  const out = w.gfLineupRow.unpickedNote(2);
+  check('it still names the count', /^2 nights with nobody picked/.test(out));
+  check('and says nothing about undefined', !/undefined/.test(out), out);
+  check('nothing to say for zero', w.gfLineupRow.unpickedNote(0) === '');
+  check('nor for a negative, which a half-loaded board can produce',
+        w.gfLineupRow.unpickedNote(-3) === '');
+  check('one night reads in the singular',
+        /^1 night with nobody picked is /.test(w.gfLineupRow.unpickedNote(1)));
+
+  /* And a row module too old to HAVE the function is not a TypeError that
+     takes the Finalize bar down with it. A missing constant degrades; a
+     missing function would not, which is the one failure worse than the
+     silence this sentence exists to end. */
+  const { w: w2, doc: d2 } = build(AVAIL, {
+    venue_id: 900, gig_count: 1, pick_count: 1, draft_gig_count: 0,
+    gigs: [{ gig_id: 900, date: '2099-06-01', is_draft: false,
+             picks: [{ artist_id: 310, artist_name: 'Headline Act' }] }] });
+  delete w2.gfLineupRow.unpickedNote;
+  w2.gfLineup.init();
+  await w2.gfLineup.load();
+  await sleep();
+  const bar = d2.getElementById('lineupFinalizeBar');
+  check('the bar still renders without the function', !!bar,
+        d2.getElementById('lineupBody').innerHTML.slice(0, 300));
+  check('and still carries its button',
+        !!d2.getElementById('lineupFinalizeBtn'));
+  check('the confirmation still builds',
+        typeof w2.gfLineup._confirmText() === 'string');
+}
+
 console.log('\n— the three empty states are distinguishable —');
 {
   const { w } = build({ ...AVAIL, gigs: [] }, NO_PICKS);

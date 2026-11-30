@@ -142,13 +142,71 @@ def test_a_stamped_row_bypasses_the_heuristic_entirely():
 
 
 def test_the_senders_all_stamp_their_side():
-    """Eight inserts, four events, two sides each. If one stops stamping,
-    the legacy path starts taking live traffic again."""
+    """Every row this file writes states its side, by whichever door it uses.
+
+    It was eight raw inserts when this was written. Six of them became
+    `notify_artist_team` / `notify_venue_team` / `create_notification`
+    calls on 2026-11-30, which stamp the side themselves -- so counting
+    inserts now measures the refactor rather than the rule, and a sweep
+    that insists on eight would fail on the fix and pass on a ninth
+    unstamped insert. Both doors are checked instead: a raw insert must
+    name the columns, and a helper call must either be a team helper (it
+    stamps) or pass `entity_type` explicitly.
+    """
     src = SENDERS.read_text()
     inserts = re.findall(r"INSERT INTO notifications\s*\(([^)]*)\)", src)
-    assert len(inserts) >= 8, f"expected 8+ notification inserts, got {len(inserts)}"
+    assert inserts, "preferred_artists.py writes no notifications at all"
     for cols in inserts:
         flat = " ".join(cols.split())
         assert "entity_type" in flat and "entity_id" in flat, (
             "an insert in preferred_artists.py does not state its side: "
             + flat[:120])
+
+    # The helper door. `create_notification` takes the side as an
+    # argument and defaults it to None, so an unstamped call is exactly
+    # as invisible as an insert that omits the column was.
+    code = _code_only(SENDERS)
+    for m in re.finditer(r"create_notification\s*\(", code):
+        call = _balanced(code, m.end() - 1)
+        assert "entity_type" in call, (
+            "a create_notification call in preferred_artists.py does not "
+            "say whose side it is: " + call[:160])
+    assert "notify_artist_team" in code and "notify_venue_team" in code, (
+        "the team helpers are how both sides are reached here; if they are "
+        "gone, the fan-out went back to one user per side")
+
+
+def _code_only(path):
+    """Source with `#` comments and docstrings stripped.
+
+    This file's own comments quote the SQL and the argument names it
+    searches for, which is the trap CLAUDE.md records as having bitten
+    twice.
+    """
+    import ast
+    import io as _io
+    src = _io.open(path, encoding="utf-8").read()
+    tree = ast.parse(src)
+    lines = src.splitlines()
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Expr)
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)):
+            for ln in range(node.lineno - 1, node.end_lineno):
+                lines[ln] = ""
+    return "\n".join(l.split("#")[0] if l.count('"') % 2 == 0 else l
+                      for l in lines)
+
+
+def _balanced(src, open_paren):
+    """The text of one call, from its `(` to the matching `)`."""
+    depth, i = 0, open_paren
+    while i < len(src):
+        if src[i] == "(":
+            depth += 1
+        elif src[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return src[open_paren:i + 1]
+        i += 1
+    return src[open_paren:]
