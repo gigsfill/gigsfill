@@ -1975,6 +1975,14 @@ def test_the_senders_that_mail_a_user_are_a_known_set():
         # `_warn_artists_on_upcoming_gigs` above is not money either.
         # Template key: `venue_unpublished_drafts`.
         "remind_unpublished_drafts",
+        # 2026-11-30: the unsent-pick reminder, and here for the same
+        # reasons as the draft one above -- same `_render_template`, same
+        # `_claim_once`, same `venue_today`, same session-free
+        # `_get_entity_emails`. It answers the owner's question about gig
+        # 776: a night with a pick that was never finalized had nothing
+        # watching it, and a pick looks more handled than a draft does.
+        # Template key: `venue_unfinalized_picks`.
+        "remind_unfinalized_picks",
         # mails the operator, not a user
         "_send_admin_alert",
     }

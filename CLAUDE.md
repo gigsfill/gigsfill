@@ -534,6 +534,38 @@ act. Acceptance is read off `gig_slots`, never inferred from the waitlist
 row. `hold-mgmt.js` stands down when `hold-status` reports `from_lineup`,
 because its Release Hold button opens the night to every artist in radius.
 
+**A night whose pick was never sent: nothing happens to it, and that
+used to include the record of it.** 2026-11-30, the owner, about gig
+776: *"if the date passes without it being finalized, what do we do
+about the gig?"* Traced: the pick lives on the `gig_waitlist` row, so
+both waitlist sweeps (`process_waitlist_expirations` hourly,
+`_run_started_gig_waitlist_cleanup`) deleted it at the gig's START —
+and then `_prune_expired_unbooked_gigs` deleted the GIG two days later
+through `delete_gig_completely` (status `open`, no booked slot, no
+transactions). So there was a two-day window where a passed night sat on
+the calendar with no trace of what had been arranged for it, and then
+nothing at all. `list_venue_gigs` has no date filter, which is why the
+passed night shows at all. The act was never told at either step, because
+`notify_offers_date_removed` only fires for `source='hold' AND
+offer_sent = 1`. Two changes: a row carrying `picked_slot_id` now
+outlives those sweeps **while the night went unfilled**, so the record
+and the gig go together — scoped to unfilled because once a slot is
+booked the waitlist data really is spent, and keeping it would pile rows
+onto every past booked gig forever. And `payout_scheduler.
+remind_unfinalized_picks` tells the venue, hooked into the hourly pass
+beside `remind_unpublished_drafts`. Its two windows are the owner's own:
+`PICK_REMINDER_WINDOW_DAYS = 30` is "a long time before" the date, and
+`PICK_REMINDER_SETTLE_HOURS = 48` is *"if the user is actively building
+their calendar i don't want to bombard them"* — not theoretical, since
+two of the three unfinalized picks live when it was written had been made
+in the previous ten minutes while he was on the calendar. It claims
+`pick_unfinalized` per gig with **no week in the key**, unlike the draft
+nag which repeats weekly: four emails about one night inside the window
+is the bombardment. That distinction is invisible inside a single run, so
+`tests/test_a_pick_nobody_sent.py` advances the clock three weeks — a
+mutation putting a week back in the key passed every other test in the
+file.
+
 **Nothing happens to a night nobody is picked for, and saying so is
 load-bearing.** Three things hold an unpicked night shut at a
 `venue_books` venue, none of them in the UI:

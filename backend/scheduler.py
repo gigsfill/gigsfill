@@ -1967,20 +1967,45 @@ def process_waitlist_expirations():
             _wl_now = datetime.now(_wl_tz)
             _wl_today = _wl_now.strftime("%Y-%m-%d")
             _wl_time  = _wl_now.strftime("%H:%M")
+            # A PICK outlives this sweep (2026-11-30). `picked_slot_id`
+            # lives on the row being deleted, so clearing it at the gig's
+            # start destroyed the venue's record of who they had chosen
+            # TWO DAYS before `_prune_expired_unbooked_gigs` deletes the
+            # gig itself -- leaving a passed night on the calendar with no
+            # trace of what had been arranged for it. The owner's
+            # question that found this: *"if the date passes without it
+            # being finalized, what do we do about the gig?"*
+            #
+            # Kept only while the night went UNFILLED. Once a slot is
+            # booked the waitlist data really is spent, and keeping it
+            # would accumulate rows on every past booked gig forever --
+            # these sweeps exist for exactly that.
             db.execute(sa_text("""
                 DELETE FROM gig_waitlist
-                WHERE gig_id NOT IN (SELECT id FROM gigs)
-                   OR gig_id IN (
-                       SELECT id FROM gigs WHERE
-                           date < :wl_today
-                           OR (date = :wl_today AND (
-                               CASE
-                                 WHEN end_time IS NOT NULL THEN end_time <= :wl_time
-                                 WHEN start_time IS NOT NULL THEN time(start_time, '+4 hours') <= :wl_time
-                                 ELSE 0
-                               END
-                           ))
-                   )
+                WHERE (
+                        gig_id NOT IN (SELECT id FROM gigs)
+                     OR gig_id IN (
+                           SELECT id FROM gigs WHERE
+                               date < :wl_today
+                               OR (date = :wl_today AND (
+                                   CASE
+                                     WHEN end_time IS NOT NULL THEN end_time <= :wl_time
+                                     WHEN start_time IS NOT NULL THEN time(start_time, '+4 hours') <= :wl_time
+                                     ELSE 0
+                                   END
+                               ))
+                       )
+                  )
+                  AND NOT (
+                        picked_slot_id IS NOT NULL
+                    AND gig_id IN (SELECT id FROM gigs)
+                    AND NOT EXISTS (
+                            SELECT 1 FROM gig_slots gs
+                             WHERE gs.gig_id = gig_waitlist.gig_id
+                               AND gs.status IN ('booked', 'pending_contract',
+                                                 'awaiting_venue_contract',
+                                                 'pending_venue_approval'))
+                  )
             """), {"wl_today": _wl_today, "wl_time": _wl_time})
             db.commit()
 
@@ -2408,6 +2433,21 @@ def run_scheduled_emails():
                 logger.info(f"[SCHED] draft reminders sent to {n} venue(s)")
         _run(_remind_unpublished_drafts, "remind_unpublished_drafts")
 
+        # The same idea one step along, and a louder silence: a DRAFT at
+        # least looks unfinished, while a night with a pick on it looks
+        # handled. `remind_unfinalized_picks` claims `pick_unfinalized`
+        # per gig with NO week in the key, so this is one email per night
+        # for the life of that night however often the tick runs -- the
+        # owner's "don't bombard them" -- and it ignores a pick made in
+        # the last 48 hours, which is a venue mid-session rather than an
+        # oversight.
+        def _remind_unfinalized_picks():
+            from backend.payout_scheduler import remind_unfinalized_picks
+            n = remind_unfinalized_picks(conn)
+            if n:
+                logger.info(f"[SCHED] unsent-pick reminders sent to {n} venue(s)")
+        _run(_remind_unfinalized_picks, "remind_unfinalized_picks")
+
         # is preserved. Runs once per tick; idempotent (rows already
         # cleared are skipped by the WHERE flyer_path IS NOT NULL guard).
         def _prune_ext_flyers():
@@ -2514,9 +2554,27 @@ def _run_started_gig_waitlist_cleanup():
         deleted = deleted2 = 0
         if started:
             marks = ",".join("?" * len(started))
+            # A PICK outlives this sweep, while the night went UNFILLED --
+            # see the longer note in `process_waitlist_expirations`. The
+            # pick is the venue's record of what they had arranged, and
+            # `_prune_expired_unbooked_gigs` removes it with the gig two
+            # days later; dying at the gig's start left a gap in between
+            # where the night was on the calendar with nothing on it.
             deleted = conn.execute(
-                f"DELETE FROM gig_waitlist WHERE gig_id IN ({marks})",
+                f"""DELETE FROM gig_waitlist
+                     WHERE gig_id IN ({marks})
+                       AND NOT (
+                             picked_slot_id IS NOT NULL
+                         AND NOT EXISTS (
+                               SELECT 1 FROM gig_slots gs
+                                WHERE gs.gig_id = gig_waitlist.gig_id
+                                  AND gs.status IN ('booked', 'pending_contract',
+                                                    'awaiting_venue_contract',
+                                                    'pending_venue_approval'))
+                       )""",
                 started).rowcount
+            # `waitlist_offered` carries no pick -- it is the token row for
+            # an offer that WAS sent -- so it is swept as before.
             deleted2 = conn.execute(
                 f"DELETE FROM waitlist_offered WHERE gig_id IN ({marks})",
                 started).rowcount

@@ -3690,6 +3690,22 @@ def _send_transfer_failed_emails(conn, txn, venue_id):
 
 DRAFT_REMINDER_WINDOW_DAYS = 28
 
+#: How close a night has to be before an unsent pick counts as having
+#: slipped. 2026-11-30, the owner: *"we need to remind the venue user a
+#: long time before this. 30 days might be a good number... if the user
+#: is actively building their calendar i don't want to bombard them with
+#: messages ... so 30 days seems a decent amount of time that they might
+#: have let something slip through the cracks."*
+PICK_REMINDER_WINDOW_DAYS = 30
+
+#: ...and how long a pick has to have been sitting before it is anybody's
+#: business but the venue's. This is the other half of "don't bombard
+#: them", and it is not theoretical: when this was written, two of the
+#: three unfinalized picks in the database had been made in the previous
+#: ten minutes, while the owner was looking at the calendar. Without this
+#: guard the next hourly pass would have emailed him about both.
+PICK_REMINDER_SETTLE_HOURS = 48
+
 
 def remind_unpublished_drafts(conn, tz=None, today=None, now=None):
     """Email each venue whose unpublished gigs are getting close.
@@ -3820,5 +3836,152 @@ def remind_unpublished_drafts(conn, tz=None, today=None, now=None):
             # Per-venue isolation, like `process_payouts_now`'s loop: one
             # venue's bad row must not stop every venue after it.
             logger.warning(f"[DRAFT_REMINDER] venue {venue_id} failed: {e}",
+                           exc_info=True)
+    return sent
+
+
+def remind_unfinalized_picks(conn, tz=None, today=None, now=None):
+    """Email a venue whose picked acts have never been sent their offer.
+
+    The gap this closes, 2026-11-30, from the owner's own question about
+    gig 776: *"if the date passes without it being finalized, what do we
+    do about the gig?"* Nothing, is the answer -- and nothing warns the
+    venue either. There is a nag for a draft you never published
+    (`remind_unpublished_drafts`), and an unpublished draft at least
+    LOOKS unfinished; a night with a pick on it looks handled. So the
+    expensive silence had no reminder on it at all.
+
+    What actually happens to such a night is worth knowing, because it is
+    what the email has to describe. The pick lives on the `gig_waitlist`
+    row, the two waitlist sweeps clear that row once the gig starts, and
+    `_prune_expired_unbooked_gigs` deletes the gig itself two days later.
+    So the date passes, nobody is told anything, and the record goes --
+    which is why this reminder exists and why the pick now survives to
+    the prune rather than to the gig's start time.
+
+    **Two windows, each from one of the owner's two concerns.**
+    `PICK_REMINDER_WINDOW_DAYS` (30) is "a long time before" the date:
+    further out than that, a venue still building its calendar has not
+    let anything slip. `PICK_REMINDER_SETTLE_HOURS` (48) is "do not
+    bombard me": a pick made this afternoon is work in progress, not an
+    oversight.
+
+    **One email per night, ever.** `_claim_once` keys on the soonest
+    unsent pick with no week in the key -- unlike the draft reminder,
+    which repeats weekly. The anchor advances as picks are finalized, so
+    a venue with three of them gets at most three nudges across the whole
+    life of those nights, and each email lists all of them anyway. A
+    weekly repeat would be four emails per night inside the window, which
+    is the bombardment this is meant to avoid.
+
+    Only `venue_books` venues: Finalize is their control, and a venue
+    that has switched modes cannot press a button it is no longer shown.
+
+    Claim first, then send -- no `SessionLocal` is opened in this loop,
+    for the `_claim_once` reason CLAUDE.md records.
+    """
+    from backend.services.booking_mode import venue_books_sql as _vb_sql
+    try:
+        venues = conn.execute(
+            """SELECT DISTINCT g.venue_id
+                 FROM gig_waitlist w
+                 JOIN gigs g ON g.id = w.gig_id
+                 JOIN venues v ON v.id = g.venue_id
+                WHERE w.picked_slot_id IS NOT NULL
+                  AND w.finalized_at IS NULL
+                  AND COALESCE(g.status, '') != 'cancelled'
+                  AND """ + _vb_sql("v") + """ = 1"""
+        ).fetchall()
+    except Exception as e:
+        logger.warning(f"[PICK_REMINDER] could not list venues: {e}")
+        return 0
+
+    from backend.email_service import site_base_url as _gf_site
+    try:
+        site = _gf_site()
+    except Exception as e:
+        logger.warning(f"[PICK_REMINDER] site_url lookup failed: {e}")
+        site = "https://gigsfill.com"
+
+    settle_before = (
+        (now or utcnow_naive()) - timedelta(hours=PICK_REMINDER_SETTLE_HOURS)
+    ).strftime("%Y-%m-%d %H:%M:%S")
+
+    sent = 0
+    for vrow in venues:
+        venue_id = vrow[0]
+        try:
+            # The venue's own today, bound -- not `date('now')`, which is
+            # UTC here and would drop the night dated tomorrow local for
+            # the last hours of every day (CLAUDE.md, three clocks).
+            v_today = today or venue_today(conn, venue_id, tz=tz, now=now)
+            cutoff = (datetime.strptime(v_today, "%Y-%m-%d")
+                      + timedelta(days=PICK_REMINDER_WINDOW_DAYS)
+                      ).strftime("%Y-%m-%d")
+
+            rows = conn.execute(
+                """SELECT g.id, g.date, MAX(w.picked_at) AS newest_pick
+                     FROM gig_waitlist w
+                     JOIN gigs g ON g.id = w.gig_id
+                    WHERE g.venue_id = ?
+                      AND w.picked_slot_id IS NOT NULL
+                      AND w.finalized_at IS NULL
+                      AND COALESCE(g.status, '') != 'cancelled'
+                      AND g.date >= ? AND g.date <= ?
+                    GROUP BY g.id, g.date
+                    ORDER BY g.date ASC""",
+                (venue_id, v_today, cutoff)
+            ).fetchall()
+            # The settle guard, applied in Python so an unreadable
+            # `picked_at` keeps the row OUT rather than mailing about it:
+            # a missing timestamp is not evidence that 48 hours passed.
+            rows = [r for r in rows
+                    if r[2] and str(r[2]) <= settle_before]
+            if not rows:
+                continue
+
+            anchor_gig_id, soonest_date = rows[0][0], rows[0][1]
+            if not _claim_once(conn, anchor_gig_id, venue_id,
+                               "pick_unfinalized"):
+                continue
+
+            settings = _get_smtp_settings(conn)
+            emails = _get_entity_emails(conn, "venue", venue_id)
+            if not emails:
+                logger.info(f"[PICK_REMINDER] venue {venue_id} has no "
+                            f"reachable email; claim already taken")
+                continue
+            vname = (conn.execute("SELECT venue_name FROM venues WHERE id = ?",
+                                  (venue_id,)).fetchone() or ["your venue"])[0]
+            dates = ", ".join(str(r[1] or "") for r in rows)
+            lineup_url = (f"{site}/app/venue-create-gigs.html"
+                          f"?venue_id={venue_id}&tab=lineup")
+
+            subject, body = _render_template(
+                conn, "venue_unfinalized_picks",
+                {
+                    "venue_name": vname or "your venue",
+                    "pick_count": str(len(rows)),
+                    "soonest_date": str(soonest_date or ""),
+                    "pick_dates": dates,
+                    "lineup_url": lineup_url,
+                },
+                f"A pick for {soonest_date} has not been sent",
+                f"<p>Hi {vname}, you picked an act for "
+                f"<strong>{soonest_date}</strong> and the offer has never "
+                f"gone out. Until you press Finalize the act has not been "
+                f"told anything, and the night is not booked. "
+                f"{len(rows)} night(s) are in this state: {dates}.</p>"
+                f'<p><a href="{lineup_url}">Open my line-up</a></p>',
+            )
+            for addr in emails:
+                _send_html_email(settings, addr, subject, body)
+            sent += 1
+            logger.info(f"[PICK_REMINDER] venue {venue_id}: {len(rows)} "
+                        f"unsent pick(s) within {PICK_REMINDER_WINDOW_DAYS}d, "
+                        f"soonest {soonest_date} -> {len(emails)} recipient(s)")
+        except Exception as e:
+            # Per-venue isolation, as above.
+            logger.warning(f"[PICK_REMINDER] venue {venue_id} failed: {e}",
                            exc_info=True)
     return sent
