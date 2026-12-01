@@ -641,6 +641,13 @@ MODE_NOTE = {
 def render_attention(data):
     """The nights still needing the venue, labelled with WHY.
 
+    The table's heading is **"Still to fill"**, and it was "Still without
+    an artist" until 2026-12-01. One of these row kinds is a showcase ask
+    -- *"{artist} asked -- waiting on you"* -- so that heading filed an
+    artist who was literally waiting under a line saying there was not
+    one. "Still to fill" is true of all five kinds and reads correctly
+    above an ask: here is a night to fill, and somebody has asked for it.
+
     One table with a reason column rather than three tables, because the
     venue's question is "what do I have to do this week" and the answer is
     one list in date order.
@@ -838,10 +845,18 @@ def _render(conn, variables, empty=False):
             f"{_advice}</p>"
             f"<p>{_esc(variables['mode_note'])}</p>"
             f'<p><a href="{_esc(_cta[0])}">{_cta[1]}</a></p>')
+    # "still to fill", NOT "nights open" (2026-12-01). `attention_count`
+    # counts every kind of gap, and "open" is a STATE this platform has:
+    # it means an artist can book it. Three of the five kinds are not
+    # that -- a DRAFT is invisible, and at a `venue_books` venue
+    # `block_direct_booking` 409s an artist on all three booking doors, so
+    # "open" there is the opposite of true. Nor is it true at a HIDDEN
+    # venue, where nothing is visible to anybody and the subject line is
+    # what gets read in the inbox before the note in the body corrects it.
     fallback_subject = (f"The next {variables['window_days']} days at "
                         f"{variables['venue_name']}: "
                         f"{variables['booked_count']} booked, "
-                        f"{variables['attention_count']} nights open")
+                        f"{variables['attention_count']} still to fill")
     fallback_body = (
         f"<p>The next {_esc(variables['window_days'])} days at "
         f"{_esc(variables['venue_name'])}: "

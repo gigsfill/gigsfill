@@ -477,7 +477,7 @@ def test_the_empty_section_flags_are_falsy_not_the_string_zero(world):
     assert v["has_gaps"]
     rendered = sched.render_template(TEMPLATES_BODY(), v)
     assert "Coming up" not in rendered
-    assert "Still without an artist" in rendered
+    assert "Still to fill" in rendered
 
 
 def TEMPLATES_BODY():
@@ -1961,3 +1961,116 @@ def test_the_fallback_still_says_add_dates_to_an_active_venue(world):
     assert "Add dates to my calendar" in body
     assert "Sort out payment" not in body
     assert "Nothing reaches an artist" in body
+
+
+# ── the subject and the heading must not claim a state we do not have ───
+#
+# Found 2026-12-01 by rendering Monday's three real emails and reading
+# them. All three said something the body then corrected.
+
+
+def test_the_subject_does_not_call_the_gap_count_open(world):
+    """`attention_count` counts every kind of gap, and "open" is a STATE
+    this platform has: it means an artist can book it.
+
+    Three of the five kinds are not that. A DRAFT is invisible to artists.
+    At a `venue_books` venue `booking_mode.block_direct_booking` 409s an
+    artist on all three booking doors, so a picked-but-unsent night is the
+    OPPOSITE of open. And at a HIDDEN venue nothing is visible to anybody
+    -- the body says so, but the subject line is what gets read in the
+    inbox first.
+    """
+    from backend.email_templates import TEMPLATES
+    sub = TEMPLATES["venue_weekly_update"]["subject"]
+    assert "{{attention_count}}" in sub, "the count left the subject"
+    assert "open" not in sub.lower(), (
+        f"the subject calls the gap count 'open': {sub!r}")
+
+
+def test_the_code_fallback_subject_says_the_same(world):
+    """The inline fallback is the fresh-database path, and a fallback that
+    says the wrong thing is the bug surviving where nobody reads."""
+    import pathlib
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath(
+        "backend/services/venue_digest.py").read_text()
+    i = src.index("fallback_subject = (f\"The next")
+    stmt = src[i:src.index(")", src.index("attention_count", i))]
+    assert "nights open" not in stmt, (
+        "the fallback subject still calls the gap count 'open'")
+
+
+def test_the_gap_heading_does_not_deny_the_artist_who_asked(world):
+    """One of these row kinds reads *"{artist} asked -- waiting on you"*.
+    The heading was "Still without an artist", which filed an artist who
+    was literally waiting under a line saying there was not one -- an
+    accurate-sounding sentence saying the opposite of the truth, inside
+    one table."""
+    from backend.email_templates import TEMPLATES
+    body = TEMPLATES["venue_weekly_update"]["body"]
+    assert "without an artist" not in body.lower(), (
+        "the gap table heading denies the act that asked")
+    assert "Still to fill" in body, "the gap table lost its heading"
+
+
+def test_an_ask_row_reads_correctly_under_that_heading(world):
+    """Behavioural: the ask really does land in that table, so the
+    heading above it really is the one being contradicted."""
+    _ask_row(world, VENUE, _d(9))
+    html = vd.render_attention(vd.gather(_raw(world), VENUE, PT_TODAY))
+    assert "waiting on you" in html
+    assert "The Act" in html
+
+
+def test_every_gap_kind_sits_under_one_heading(world):
+    """All five kinds share the table, which is why its heading has to be
+    true of all five rather than of the common case."""
+    _ask_row(world, VENUE, _d(20))
+    _night(world, 6190, _d(2), draft=1)
+    _night(world, 6191, _d(3))
+    html = vd.render_attention(vd.gather(_raw(world), VENUE, PT_TODAY))
+    assert "Not published" in html          # draft
+    assert "nobody has booked it" in html   # open, artist_books venue
+    assert "waiting on you" in html         # the ask
+    assert html.count("<tr") >= 3
+
+
+# ── the file is canonical and the DB is runtime, so the sync must UPDATE ─
+
+def test_the_template_sync_updates_an_existing_row(world):
+    """Load-bearing, and leaned on all day: `email_templates.py` is
+    canonical and `_populate_email_templates` syncs file -> DB at startup.
+
+    It has to be an UPSERT. As `INSERT OR IGNORE` it would add new keys
+    and silently ignore every EDIT to an existing one -- so a fix to a
+    template body would look applied, pass every file-reading test, and
+    never reach an inbox. That is the same verb mistake
+    `test_the_settlement_also_reaches_the_phone.py` made with
+    `platform_settings` earlier the same week, where `OR IGNORE` lost to
+    `setup_database`'s own seeded defaults.
+    """
+    import ast
+    import pathlib
+    import re
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath(
+        "backend/db.py").read_text()
+    # Sliced by the AST, not from one `def` to the next. This function is
+    # the LAST top-level def in `db.py` -- everything after it is nested
+    # inside `if _IS_POSTGRES:` and therefore indented -- so a `\ndef `
+    # search finds nothing and the slice raises. CLAUDE.md's rule: never
+    # slice def-to-def; it widens or truncates silently, and here it did
+    # both at once.
+    fn = None
+    for node in ast.walk(ast.parse(src)):
+        if (isinstance(node, ast.FunctionDef)
+                and node.name == "_populate_email_templates"):
+            fn = ast.get_source_segment(src, node) or ""
+            break
+    assert fn, "_populate_email_templates is gone -- has the sync moved?"
+    assert "INSERT INTO email_templates" in fn
+    assert "ON CONFLICT(template_key) DO UPDATE" in fn, (
+        "the template sync no longer updates an existing row, so every "
+        "edit to an existing template is silently inert in production")
+    for col in ("subject", "body"):
+        assert re.search(rf"{col}\s*=\s*excluded\.{col}", fn), (
+            f"the sync does not refresh `{col}` on conflict")
+    assert "INSERT OR IGNORE" not in fn

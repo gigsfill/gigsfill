@@ -341,7 +341,7 @@ TEMPLATES = {
 </table>'''
     },
     "venue_weekly_update": {
-        "subject": 'The next {{window_days}} days at {{venue_name}}: {{booked_count}} booked, {{attention_count}} nights open',
+        "subject": 'The next {{window_days}} days at {{venue_name}}: {{booked_count}} booked, {{attention_count}} still to fill',
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
 <tbody>
 <tr>
@@ -362,7 +362,7 @@ TEMPLATES = {
 </table>
 {{/has_booked}}
 {{#has_gaps}}
-<h2 style="margin: 0 0 4px 0; font-size: 15px; font-weight: 600; color: #111827;">Still without an artist</h2>
+<h2 style="margin: 0 0 4px 0; font-size: 15px; font-weight: 600; color: #111827;">Still to fill</h2>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-radius: 6px; margin: 0 0 24px 0;">
 <tbody><tr><td style="padding: 8px 14px;">{{gaps_html}}</td></tr></tbody>
 </table>
