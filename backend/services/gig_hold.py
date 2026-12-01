@@ -831,13 +831,34 @@ def _run_hold_post_book_pipeline(db, gig_id: int, artist_id: int,
          not a waitlist offer).
       2. In-app notifications via notify_gig_booked (fans out across
          multi-user artist/venue entity_users).
-      3. Venue email + in-app via _notify_venue_accept (hold-specific
-         template that mentions the waitlist position).
-      4. Booking confirmation emails via send_booking_emails (the
+      3. Booking confirmation emails via send_booking_emails (the
          standard artist + venue confirmation).
-      5. Transaction row via _create_booking_transaction (the payment
+      4. Transaction row via _create_booking_transaction (the payment
          pipeline reads this to charge the venue's saved card and
          schedule the artist payout).
+
+    THERE IS NO HOLD-SPECIFIC NOTICE (2026-12-01). A third step used to
+    sit between 2 and 3 -- `_notify_venue_accept`, a "Hold Accepted"
+    email plus its own Activity Center row -- so one acceptance gave the
+    venue two emails and two rows. The owner, on both: *"Only need 1.
+    don't need this one, the hold email ... the actual booked email is
+    good"*, then *"activity center has two entries for this gig ... let's
+    get rid of hold confirmation path if gig is booked successfully"*.
+
+    A successful booking is a BOOKING, and `notify_gig_booked` plus
+    `send_booking_emails` describe it better than the hold-flavoured
+    copy did: the slot times, who pays, the distance warning, the
+    free-trial disclosure and the whole WHO'S PLAYING THIS DATE table,
+    with the pay read through `gig_pay.pay_text` rather than formatted
+    inline with `or 0` -- which is why the removed pair printed "$0" for
+    an unpriced night while the survivor printed "TBD".
+
+    What went with it is the rotation sentence, *"the hold is moving to
+    the next artist on your list"*. The booked email's own table already
+    shows the remaining slot as Open, the venue hears again when the next
+    act accepts, and `gig_hold`'s sweeps keep rotating either way -- so
+    the fact survives, the duplicate row does not. The decline and expiry
+    notices are untouched: nothing else announces those.
 
     Each step is try/except so a downstream failure doesn't undo
     earlier work — same defensive pattern as book_slot's tail. Logs
@@ -892,13 +913,6 @@ def _run_hold_post_book_pipeline(db, gig_id: int, artist_id: int,
             db.commit()
         except Exception as e:
             logger.error(f"[HOLD] notify_gig_booked failed gig={gig_id}: {e}")
-
-    # Venue-side hold-acceptance notification (existing helper)
-    try:
-        _notify_venue_accept(db, gig_id=gig_id, artist_id=artist_id,
-                             slot=slot, remaining_open=remaining_open)
-    except Exception as e:
-        logger.error(f"[HOLD] _notify_venue_accept failed gig={gig_id}: {e}")
 
     # Booking confirmation emails (artist + venue) — same template the
     # normal book_slot path uses, so the artist gets the same nicely-
@@ -2071,71 +2085,6 @@ def _create_artist_notification(db, artist_id: int, title: str, body: str,
         db.commit()
     except Exception as e:
         logger.warning(f"[HOLD] artist notification failed for artist={artist_id}: {e}")
-
-
-def _notify_venue_accept(db, gig_id: int, artist_id: int, slot, remaining_open: int):
-    """Email venue + drop in-app notification when an artist accepts."""
-    from sqlalchemy import text
-    gig = db.execute(
-        text("""SELECT g.date, g.venue_id, v.venue_name FROM gigs g
-                JOIN venues v ON v.id = g.venue_id WHERE g.id = :gid"""),
-        {"gid": gig_id}
-    ).mappings().first()
-    artist = db.execute(
-        text("SELECT name FROM artists WHERE id = :aid"), {"aid": artist_id}
-    ).mappings().first()
-    venue_users = _venue_emails(db, gig["venue_id"])
-    if not venue_users:
-        return
-    slot_info = ""
-    slot_info_phrase = ""
-    if slot:
-        time_str = f"{_fmt_time(slot['start_time'])} – {_fmt_time(slot['end_time'])}"
-        slot_info = f"Slot {slot['slot_number']}: {time_str}"
-        slot_info_phrase = f" (Slot {slot['slot_number']}, {time_str})"
-    if remaining_open > 0:
-        remaining_slots_note = (
-            f"This gig still has {remaining_open} open slot{'s' if remaining_open != 1 else ''} — "
-            "the hold is moving to the next artist on your list."
-        )
-    else:
-        remaining_slots_note = "All slots on this gig are now booked. The hold is complete."
-    # Pay rendering — door-deal slots show "$guarantee + door%" rather
-    # than the bare pay value. The pay field on the slot row gets
-    # bumped to the override at book time (for flat slots), so it's
-    # already the correct effective number to display here. Door
-    # slots: keep guarantee + door% as the canonical label.
-    if slot and (slot.get("deal_type") or "flat").lower() == "door":
-        _gua_dollars = float(slot.get("guarantee_cents") or 0) / 100.0
-        _gua_fmt = f"${int(_gua_dollars)}" if _gua_dollars == int(_gua_dollars) else f"${_gua_dollars:.2f}"
-        _pct = int(slot.get("door_pct") or 0)
-        pay_display = f"{_gua_fmt} + {_pct}% door"
-    else:
-        _p = (slot["pay"] if slot else 0) or 0
-        pay_display = f"${int(_p)}" if _p == int(_p) else f"${_p:.2f}"
-    vars_dict = {
-        # The act type and lineup on every gig email (2026-11-15).
-        # One helper, so a hold offer about an open gig names the
-        # lineups on offer and an accept/decline names what was booked.
-        **_gp.email_lineup_vars(db, gig_id, artist_id=artist_id),
-        "artist_name": artist["name"] if artist else "An artist",
-        "date": str(gig["date"]),
-        "venue_id": gig["venue_id"],
-        "slot_info": slot_info,
-        "slot_info_phrase": slot_info_phrase,
-        # Legacy raw pay kept for backward-compat with any template
-        # variable named {{pay}}; the door-aware string lives in
-        # {{pay_display}} which the template renders directly.
-        "pay": int(slot["pay"]) if slot and slot["pay"] and slot["pay"] == int(slot["pay"]) else (slot["pay"] if slot else 0),
-        "pay_display": pay_display,
-        "remaining_slots_note": remaining_slots_note,
-    }
-    for to_email in venue_users:
-        _dispatch_template(db, to_email=to_email, template_key="hold_accept_venue", vars=vars_dict)
-    _create_venue_notification(db, gig["venue_id"],
-        f"{vars_dict['artist_name']} accepted hold",
-        f"Booked {gig['date']}{slot_info_phrase}. {remaining_slots_note}",
-        gig_id=gig_id)
 
 
 def _notify_venue_decline(db, gig_id: int, artist_id: int, reason: str):

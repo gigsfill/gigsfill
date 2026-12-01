@@ -3407,7 +3407,6 @@ def test_an_invited_act_can_accept_through_the_ordinary_door(db, aztec,
     knowledge that a venue invited rather than picked."""
     import backend.services.gig_hold as gh
     monkeypatch.setattr(gh, "_send_hold_offer_email", lambda db, **k: None)
-    monkeypatch.setattr(gh, "_notify_venue_accept", lambda *a, **k: None)
     aid = _nudgeable(db, aztec)
     # The accept door's own gate, unrelated to the invite: without an
     # onboarded payout account the booking would land and the transfer
@@ -3741,3 +3740,84 @@ def test_the_invite_door_is_wired_under_node():
         capture_output=True, text=True, timeout=180)
     assert res.returncode == 0, res.stdout + res.stderr
     assert "FAIL" not in res.stdout, res.stdout
+
+
+# ── where the venue is told the window was shortened ─────────────────────
+#
+# 2026-12-01, the owner, on the Line-up tab's Finalize dialog: *"the popup
+# that comes up has text 'Shortened to fit — an offer cannot still be open
+# after the night it is about.', not sure why this is here but the wording
+# is strange, probably just remove it"*.
+#
+# It was unconditional, and on THAT bar it could only ever be wrong. The
+# dialog finalizes MANY nights at once, so unlike the gig modal's own
+# selector it narrows nothing in advance -- there is no single night to
+# narrow against. It offers every choice, the server clamps per night, and
+# the report AFTER the send names the result per act and per night. So the
+# note announced an adjustment that had not happened, on a selector that
+# had not been narrowed.
+#
+# These three assertions are one rule in three parts: the pre-send note
+# belongs only where something really was narrowed, and the per-row report
+# is what replaces it -- so removing that report later would leave the
+# venue with no indication at all.
+
+def _js(name):
+    import pathlib
+    return pathlib.Path(__file__).resolve().parents[1].joinpath(
+        "app/static/js", name).read_text()
+
+
+def test_the_finalize_bar_carries_no_cap_note():
+    """It narrows nothing, so a note saying it did is noise at best and
+    wrong at worst."""
+    js = _js("venue-lineup.js")
+    assert "sendWindowCapNote" not in js, (
+        "the Line-up Finalize dialog claims the window was shortened, on "
+        "a selector that offers every choice for many nights at once")
+
+
+def test_the_per_night_dialog_still_carries_it_behind_the_flag():
+    """The one surface where it is true: `gig-modal.js` knows the single
+    night, narrows the choices to what fits, and says so only then."""
+    js = _js("gig-modal.js")
+    assert "sendWindowCapNote" in js, (
+        "the per-night dialog no longer tells the venue its choices were "
+        "narrowed")
+    i = js.index("sendWindowCapNote")
+    before = js[max(0, i - 400):i]
+    assert "opts.capped" in before, (
+        "the note is no longer guarded by the capped flag, so it shows on "
+        "a distant night where nothing was narrowed")
+
+
+def test_the_post_send_report_still_names_the_shortened_nights():
+    """What the removed note is replaced BY, and the reason removing it is
+    safe. Per act and per night, at the moment it is true."""
+    js = _js("venue-lineup.js")
+    assert "window_capped_by_date" in js, (
+        "nothing tells the venue a window was shortened any more -- the "
+        "pre-send note was removed on the understanding that this line "
+        "survives")
+    i = js.index("window_capped_by_date")
+    region = js[i:i + 400]
+    assert "offerWindowText" in region, (
+        "the report no longer says how long they actually got")
+    assert "too close for longer" in region, (
+        "the report no longer says WHY it was shortened")
+
+
+def test_the_server_still_reports_the_cap_per_row(db, aztec, no_mail):
+    """And the flag the report reads is really set, so the three source
+    assertions above cannot pass over a field nothing populates."""
+    _move_gig(db, aztec["gig"], aztec["venue"], 3)
+    vl.pick(db, aztec["venue"], aztec["gig"], aztec["head"],
+            slot_id=aztec["slot_head"])
+    db.commit()
+    rep = vl.finalize(db, aztec["venue"], window_hours=336)
+    row = rep["sent"][0]
+    assert row["window_capped_by_date"] is True
+    assert row["window_hours"] == 72
+    assert row.get("artist_name") and row.get("date"), (
+        "the report line names the act and the night, so both have to be "
+        "in the row")

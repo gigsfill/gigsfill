@@ -833,3 +833,194 @@ def test_the_editor_sends_an_empty_ladder_only_when_it_shows_empty_boxes():
 
 # ── the cents a venue typed ───────────────────────────────────────────
 
+
+
+# ── the slot an act confirms from its offer email ───────────────────────
+#
+# 2026-12-01, the owner, on the Confirm-your-slot page an artist reaches
+# by clicking through from the offer email: *"the pay is TBD, so it should
+# say that instead of $0"*.
+#
+# `_hold_slot_picker_page` formatted the figure itself, with
+# `(s.get("pay") or 0)` -- the collapse `gig_pay.pay_text` exists to end.
+# This is the worst surface for it: the act is deciding whether to take
+# the booking, and the page told them it paid nothing.
+
+
+def _picker(pay, effective=None, deal="flat", door=None):
+    from backend.routes.gigs import _hold_slot_picker_page
+    row = {"venue_name": "The Aztec", "date": "2026-12-01",
+           "title": "Test Draft Gig", "artist_name": "The Act",
+           "offer_expires_at": None, "offer_sent_at": None,
+           "gig_id": 1, "recurring_group_id": None,
+           "hold_offer_window_hours": 24}
+    slots = [{"id": 9, "slot_number": 2, "start_time": "21:00",
+              "end_time": "23:00", "pay": pay, "effective_pay": effective,
+              "deal_type": deal, "door_pct": door}]
+    return _hold_slot_picker_page("tok", row, slots, picked=True)
+
+
+def _figure(html):
+    import re
+    m = re.search(r'font-weight:700;">([^<]*)</span>', html)
+    return m.group(1) if m else None
+
+
+def test_a_night_nobody_priced_says_tbd():
+    assert _figure(_picker(None)) == "TBD"
+
+
+def test_a_charity_night_still_says_zero():
+    """The other half, and the one a careless fix breaks: 0 is a figure
+    somebody CHOSE. Mapping it to TBD would hide a real decision."""
+    assert _figure(_picker(0)) == "$0.00"
+
+
+def test_a_real_figure_is_unchanged():
+    assert _figure(_picker(300)) == "$300.00"
+    assert _figure(_picker(312.5)) == "$312.50"
+
+
+def test_an_override_still_wins_over_the_slot_pay():
+    """`effective_pay` is the precomputed per-artist figure and must keep
+    precedence -- including when it is 0 while the slot has a figure."""
+    assert _figure(_picker(300, effective=450)) == "$450.00"
+    assert _figure(_picker(300, effective=0)) == "$0.00"
+
+
+def test_a_door_deal_with_no_guarantee_reads_tbd_plus_the_door():
+    """The door branch appends the percentage to whatever the guarantee
+    formatted as, so an unpriced guarantee must not become "$0 + 20%"."""
+    assert _figure(_picker(None, deal="door", door=20)) == "TBD + 20% door"
+    assert _figure(_picker(0, deal="door", door=20)) == "$0.00 + 20% door"
+
+
+def test_the_page_does_not_format_the_figure_itself():
+    """The durable half. A second copy of the three-state rule is how this
+    drifted in the first place -- a dozen call sites each wrote
+    `f"${float(x or 0):,.2f}"`."""
+    import ast
+    import pathlib
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath(
+        "backend/routes/gigs.py").read_text()
+    fn = None
+    for node in ast.walk(ast.parse(src)):
+        if (isinstance(node, ast.FunctionDef)
+                and node.name == "_hold_slot_picker_page"):
+            fn = ast.get_source_segment(src, node) or ""
+            break
+    assert fn, "_hold_slot_picker_page is gone"
+    assert "_gp.pay_text(" in fn, "the page formats the pay itself again"
+    body = "\n".join(l for l in fn.splitlines()
+                     if not l.strip().startswith("#"))
+    assert 'pay") or 0' not in body, "the `or 0` collapse is back"
+    assert "import gig_pay as _gp" in fn, (
+        "`_gp` is not imported in this function -- every other one in "
+        "this file imports it locally, so relying on module scope is a "
+        "NameError on the page an artist reaches from their offer email")
+
+
+# ── one notice per acceptance, and it is the booking ────────────────────
+#
+# 2026-12-01, the owner, twice: *"after artist confirmed gig, venue user
+# received two emails! Only need 1. don't need this one, the hold email
+# ... the actual booked email is good"*, then *"activity center has two
+# entries for this gig ... let's get rid of hold confirmation path if gig
+# is booked successfully"*.
+#
+# `_run_hold_post_book_pipeline` had a hold-specific step between the
+# booking notification and the booking emails: `_notify_venue_accept`,
+# which sent a "Hold Accepted" email AND wrote its own Activity Center
+# row. So one acceptance produced two of each. The hold-flavoured pair was
+# the weaker one -- it formatted the pay inline with `or 0`, printing "$0"
+# for an unpriced night where the survivor reads `gig_pay.pay_text` and
+# prints "TBD". The whole step is gone.
+
+
+def _hold_src():
+    import pathlib
+    return pathlib.Path(__file__).resolve().parents[1].joinpath(
+        "backend/services/gig_hold.py").read_text()
+
+
+def _hold_fn(name):
+    """A function's source WITHOUT its docstring or comments.
+
+    Both are stripped because the pipeline's docstring now explains the
+    removal by naming what was removed -- so an absence assertion over
+    the raw text matches the prose and fails. CLAUDE.md says this has
+    bitten twice; it bit a third time writing this very file.
+    """
+    import ast
+    src = _hold_src()
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            clean = ast.parse(ast.get_source_segment(src, node))
+            fn = clean.body[0]
+            if (fn.body and isinstance(fn.body[0], ast.Expr)
+                    and isinstance(fn.body[0].value, ast.Constant)
+                    and isinstance(fn.body[0].value.value, str)):
+                fn.body = fn.body[1:]           # drop the docstring
+            return ast.unparse(fn)              # comments go with unparse
+    raise AssertionError(f"{name} is gone")
+
+
+def test_the_hold_confirmation_path_is_gone():
+    """Not merely silenced: the function itself, so nothing can call it
+    back by accident."""
+    import ast
+    src = _hold_src()
+    names = {n.name for n in ast.walk(ast.parse(src))
+             if isinstance(n, ast.FunctionDef)}
+    assert "_notify_venue_accept" not in names, (
+        "the hold-acceptance notifier is back, so a booked gig gives the "
+        "venue two emails and two Activity Center rows again")
+
+
+def test_the_pipeline_does_not_call_it():
+    fn = _hold_fn("_run_hold_post_book_pipeline")
+    assert "_notify_venue_accept" not in fn
+    assert "hold_accept_venue" not in fn
+
+
+def test_the_booking_notice_and_emails_are_what_survive():
+    """What the venue is left with. If either of these goes, removing the
+    hold pair leaves an acceptance announced by nothing at all."""
+    fn = _hold_fn("_run_hold_post_book_pipeline")
+    # Matched as CALLS, not as substrings. Renaming
+    # `send_booking_emails` to `send_booking_emails_DISABLED` satisfies a
+    # plain `in` -- the original is a prefix of the new name -- and that
+    # mutation survived the first draft of this test.
+    import ast
+    called = set()
+    for n in ast.walk(ast.parse(fn)):
+        if isinstance(n, ast.Call):
+            f = n.func
+            called.add(getattr(f, "id", None) or getattr(f, "attr", None))
+    assert "notify_gig_booked" in called, (
+        f"no in-app notification on a hold acceptance any more: {sorted(c for c in called if c)}")
+    assert "send_booking_emails" in called, (
+        f"no booking email on a hold acceptance any more: {sorted(c for c in called if c)}")
+
+
+def test_the_decline_and_expiry_notices_are_untouched():
+    """Only the SUCCESS path was duplicated. Nothing else announces a
+    decline or a lapse, so those notifiers must stay."""
+    import ast
+    src = _hold_src()
+    names = {n.name for n in ast.walk(ast.parse(src))
+             if isinstance(n, ast.FunctionDef)}
+    assert "_notify_venue_decline" in names, (
+        "a declined offer is now silent on the venue side")
+
+
+def test_no_hold_sender_formats_a_pay_figure_itself():
+    """The collapse that printed "$0" went with the removed step, and it
+    must not come back anywhere in this module: `gig_pay.pay_text` is the
+    three-state rule's one home."""
+    import re
+    src = _hold_src()
+    body = "\n".join(l for l in src.splitlines()
+                      if not l.strip().startswith("#"))
+    hits = re.findall(r"""f["']\$\{?[^"']*\bpay\b""", body)
+    assert not hits, f"a hold sender formats pay inline again: {hits}"

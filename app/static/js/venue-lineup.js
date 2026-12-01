@@ -1684,10 +1684,29 @@
         + 'font-size:0.8rem;padding:3px 7px;border-radius:5px;'
         + 'border:1px solid var(--border,rgba(255,255,255,0.18));'
         + 'background:var(--bg-input,rgba(255,255,255,0.04));'
-        + 'color:inherit;">' + opts + '</select></p>'
-        + '<p style="margin:0;font-size:0.72rem;'
-        + 'color:var(--text-gray,#94a3b8);line-height:1.5;">'
-        + _esc(R0.TEXT.sendWindowCapNote) + '</p>';
+        + 'color:inherit;">' + opts + '</select></p>';
+      /* NO CAP NOTE HERE (2026-12-01, the owner: *"the popup that comes
+         up has text 'Shortened to fit...', not sure why this is here but
+         the wording is strange"*). It was shown unconditionally, and on
+         this bar it could only ever be wrong in one of two ways.
+
+         This dialog finalizes MANY NIGHTS at once, so unlike the gig
+         modal's own selector it narrows nothing in advance -- there is no
+         single night to narrow against. It offers every choice, the
+         server clamps each night through `clamp_offer_window`, and the
+         report after the send names the result per act and per night:
+         *"X on Fri Dec 12 has 2 days to answer - the night is too close
+         for longer."* That line is specific, it is true, and it arrives
+         at the moment it is true.
+
+         The note said "Shortened to fit" BEFORE anything had been
+         shortened, on a selector that had not been shortened either --
+         so for the usual case, a night far enough out for any window, it
+         announced an adjustment that never happened. The text key stays:
+         `gig-modal.js` shows it behind `if (opts.capped)`, where the
+         choices really were narrowed for one known night, and
+         `tests/js/the_send_offers_dialog_says_what_it_does.js` pins it
+         present there and absent on a distant night. */
     })();
     /* The site's own dialog, not the browser's (2026-11-22, the owner on
        the Offer Slot confirmation: *"make it look like all other modals

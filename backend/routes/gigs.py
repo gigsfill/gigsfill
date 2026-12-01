@@ -11431,8 +11431,27 @@ def _hold_slot_picker_page(token: str, row, open_slots, picked: bool = False) ->
         # effective_pay (which already applies the override to both
         # flat and door slots) as the dollar amount. Door slots
         # additionally append the door%.
-        eff = float(s.get("effective_pay") if s.get("effective_pay") is not None else (s.get("pay") or 0))
-        eff_fmt = f"${int(eff)}" if eff == int(eff) else f"${eff:.2f}"
+        # Imported HERE, not relied on from module scope: every `_gp` in
+        # this file is a LOCAL import inside its own function, and this
+        # one had none -- `_gp.pay_text` would have raised NameError and
+        # 500'd the page an artist reaches from their offer email, which
+        # is worse than the figure it was added to fix.
+        from backend.services import gig_pay as _gp
+        # THREE STATES, ONE FORMATTER (2026-12-01, the owner on the
+        # Confirm-your-slot page: *"the pay is TBD, so it should say that
+        # instead of $0"*). `(s.get("pay") or 0)` is the collapse
+        # `gig_pay.pay_text` exists to end: NULL means nobody has priced
+        # the night, 0 means a charity night somebody chose, and `or 0`
+        # turned the first into the second -- telling an act deciding
+        # whether to take a booking that it paid nothing.
+        #
+        # `pay_text` carries its own "$" for a figure and answers "TBD"
+        # WITHOUT one, which is why the trimming it replaces is gone too:
+        # "$TBD" is not a thing, and every other gig-detail surface on
+        # the platform already reads "$300.00" from this same helper.
+        _raw = (s.get("effective_pay") if s.get("effective_pay") is not None
+                else s.get("pay"))
+        eff_fmt = _gp.pay_text(_raw)
         if (s.get("deal_type") or "flat").lower() == "door":
             pay_html = f"{eff_fmt} + {int(s.get('door_pct') or 0)}% door"
         else:
