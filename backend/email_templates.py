@@ -186,6 +186,60 @@ TEMPLATES = {
 </tbody>
 </table>'''
     },
+    # 2026-12-01: the venue's quiet week. The owner: *"venue user should
+    # also get a weekly update email even if nothing happening...again,
+    # keep gigsfill in front of them"* -- the artist side's rule applied to
+    # the venue, and the same deliberate break from `daily_digest.py`, where
+    # silence is correct because it mails one operator.
+    #
+    # A venue reaches this state only with NOTHING in the next 30 days: no
+    # bookings, no drafts, no open nights, no picks. So the message is not
+    # "here is your week", it is "there is nothing for an artist to book",
+    # and the action is putting dates up. `{{mode_note}}` says what happens
+    # once they do, which differs completely by booking mode and is the
+    # sentence a `venue_books` venue most needs (nothing publishes itself).
+    "venue_weekly_nothing_new": {
+        "subject": 'Nothing on the calendar at {{venue_name}}',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Nothing on the calendar</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{venue_name}} &mdash; there is nothing on your calendar for the next {{window_days}} days: no bookings, no open nights, no drafts. Nothing reaches an artist until a date is up there, so this is the one thing worth five minutes.</p>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">{{mode_note}}</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 28px 0;">
+<tbody><tr><td style="background-color:#10b981;border-radius:6px;">
+<a href="{{calendar_url}}" target="_blank" style="display:block;padding:12px 24px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">Add dates to my calendar</a>
+</td></tr></tbody>
+</table>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-radius: 6px; margin: 0 0 8px 0;">
+<tbody><tr><td style="padding: 16px 20px;">
+<p style="margin: 0 0 8px 0; font-size: 14px; font-weight: 600; color: #111827;">Know another venue that books live music?</p>
+<p style="margin: 0; font-size: 14px; line-height: 1.6; color: #4b5563;">More rooms means more acts worth booking, for all of us. Open the menu under your name in the top right of any page and choose <strong>Recommend GigsFill</strong> &mdash; we send them an invite that explains what it is, so they do not need to know us already.</p>
+</td></tr></tbody>
+</table>
+<p style="margin: 20px 0 0 0; font-size: 13px; color: #6b7280; line-height: 1.5;">To change which notifications you receive &mdash; including turning this weekly update off &mdash; go to <a href="{{prefs_url}}" style="color: #3b82f6;">your notification preferences</a>.</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
     "venue_weekly_update": {
         "subject": 'The next {{window_days}} days at {{venue_name}}: {{booked_count}} booked, {{attention_count}} nights open',
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">

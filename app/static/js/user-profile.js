@@ -898,6 +898,12 @@ async function loadEmailPreferences() {
     };
     
     const venueLabels = {
+      // 2026-12-01: the venue's weekly update. It shipped with no toggle
+      // anywhere and no entry in the settings API, which is the fourth
+      // instance this week of a feature whose backend was verified and
+      // whose control was assumed. It arrives every Monday whether or not
+      // anything is happening, so an opt-out is not optional.
+      'venue_weekly_digest':           { title: 'Weekly Venue Update',      desc: 'One email every Monday morning: what is booked over the next 30 days and the nights still without an artist. On a quiet week it still arrives, saying so.' },
       'venue_gig_booked':              { title: 'Gig Booked',               desc: 'When an Artist books a gig at your Venue' },
       'venue_gig_cancelled':           { title: 'Gig Cancelled',            desc: 'When an Artist cancels a gig at your Venue' },
       // 2026-08-10: 'venue_booking_approval_request' row removed. This

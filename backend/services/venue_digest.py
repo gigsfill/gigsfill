@@ -58,6 +58,7 @@ WINDOW_DAYS = 30
 BODY_RETENTION_DAYS = 120
 
 TEMPLATE_KEY = "venue_weekly_update"
+EMPTY_TEMPLATE_KEY = "venue_weekly_nothing_new"
 NOTIFICATION_TYPE = "venue_weekly_digest"
 
 # `gig_slots.status` values that mean somebody has the slot. Imported rather
@@ -420,6 +421,46 @@ def gather(conn, venue_id, today, window_days=WINDOW_DAYS):
     }
 
 
+def _venue_name(conn, venue_id):
+    try:
+        row = conn.execute("SELECT venue_name FROM venues WHERE id = ?",
+                           (venue_id,)).fetchone()
+        return (row[0] if row else "") or "your venue"
+    except Exception:
+        return "your venue"
+
+
+def _site():
+    from backend.email_service import site_base_url
+    try:
+        return site_base_url()
+    except Exception:
+        return "https://gigsfill.com"
+
+
+def _empty_calendar_email(conn, venue_id, data):
+    """The venue update for a calendar with nothing on it at all.
+
+    Its own template rather than the main one with both sections collapsed:
+    "0 booked, 0 nights open" is a true sentence that tells the reader
+    nothing, and the thing worth saying here -- nothing reaches an artist
+    until a date is up -- is not a smaller version of the normal email.
+    """
+    site = _site()
+    calendar_url = f"{site}/app/venue-create-gigs.html?venue_id={venue_id}"
+    variables = {
+        "venue_name": _venue_name(conn, venue_id),
+        "window_days": str(data["window_days"]),
+        "mode_note": (HIDDEN_NOTE if data.get("hidden")
+                      else EMPTY_NOTE[bool(data["hand_booked"])]),
+        "calendar_url": calendar_url,
+        "prefs_url": f"{site}/app/user-profile.html?tab=email",
+    }
+    return {"ok": True, "reason": "empty calendar", "data": data,
+            "variables": variables, "empty": True,
+            "counts": {"booked": 0, "attention": 0}}
+
+
 def _row(cells, muted=False):
     color = "#9ca3af" if muted else "#e5e7eb"
     tds = "".join(
@@ -484,6 +525,21 @@ HIDDEN_NOTE = ("Your venue is currently HIDDEN, so none of these nights is "
                "of the artist calendar, and out of every blast and digest. "
                "Switch your venue back on when you are ready to be found.")
 
+# What happens once a date IS up there, for the venue whose calendar is
+# empty. MODE_NOTE below answers a different question -- what becomes of a
+# night that exists and has nobody on it -- and reads oddly when there is
+# no night at all.
+EMPTY_NOTE = {
+    True: ("You pick who plays, so a date goes up and then waits for you: "
+           "artists in range can mark themselves available for it, you "
+           "choose one, and the offer goes out when you press Finalize. "
+           "Nothing is published to whoever books first."),
+    False: ("Once a night is up and published, artists in range can see it "
+            "and book it themselves \u2014 you only hear from us when "
+            "somebody does. A night left as a DRAFT is invisible to them, "
+            "so publishing is the step that matters."),
+}
+
 MODE_NOTE = {
     True: ("Nothing happens to a night with nobody picked. Artists cannot "
            "book your dates directly, and the automatic blasts and the "
@@ -528,17 +584,33 @@ def attention_count(data):
             + len(data["unpicked"]) + len(data["open"]))
 
 
-def build(conn, venue_id, today, window_days=WINDOW_DAYS):
+def build(conn, venue_id, today, window_days=WINDOW_DAYS,
+          allow_empty=True):
     """Render one venue's update. `{"ok": False}` when there is nothing to say.
 
     Returns the same shape as `open_gig_digest.build_digest_for_user` so the
     two digests can be previewed and reasoned about the same way.
+
+    **`allow_empty` defaults True since 2026-12-01.** The owner: *"venue
+    user should also get a weekly update email even if nothing
+    happening...again, keep gigsfill in front of them"* -- the artist side's
+    rule applied here. A venue reaches the empty state only with NOTHING in
+    the window: no bookings, no drafts, no open nights, no picks. That is a
+    venue nothing can happen for, which is exactly when hearing from us is
+    worth something, so the quiet version says so and asks for dates.
+
+    It stays a parameter rather than being dropped, because the preview and
+    admin paths want to ask "is there anything to report" without rendering
+    an email, and because a future daily mode would need the artist side's
+    answer (silence) rather than this one.
     """
     data = gather(conn, venue_id, today, window_days)
     n_booked = sum(len(g["acts"]) for g in data["booked"])
     n_att = attention_count(data)
     if not n_booked and not n_att:
-        return {"ok": False, "reason": "nothing to say", "data": data}
+        if not allow_empty:
+            return {"ok": False, "reason": "nothing to say", "data": data}
+        return _empty_calendar_email(conn, venue_id, data)
 
     try:
         row = conn.execute(
@@ -636,7 +708,7 @@ def _wants_it(conn, user_id):
     return True if row is None else bool(row[0])
 
 
-def _render(conn, variables):
+def _render(conn, variables, empty=False):
     """The template row, with the inline body as the fresh-database fallback.
 
     Every email to a user is a template so the operator can read what is
@@ -652,6 +724,17 @@ def _render(conn, variables):
     # module escapes its own values (`_esc`), because those include ARTIST
     # names, which reach a different party.
     from backend.payout_scheduler import _render_template
+    if empty:
+        return _render_template(
+            conn, EMPTY_TEMPLATE_KEY, variables,
+            f"Nothing on the calendar at {variables['venue_name']}",
+            f"<p>Hi {_esc(variables['venue_name'])} — there is nothing on "
+            f"your calendar for the next {_esc(variables['window_days'])} "
+            f"days: no bookings, no open nights, no drafts. Nothing reaches "
+            f"an artist until a date is up there.</p>"
+            f"<p>{_esc(variables['mode_note'])}</p>"
+            f'<p><a href="{_esc(variables["calendar_url"])}">'
+            f"Add dates to my calendar</a></p>")
     fallback_subject = (f"The next {variables['window_days']} days at "
                         f"{variables['venue_name']}: "
                         f"{variables['booked_count']} booked, "
@@ -742,14 +825,17 @@ def send_weekly_venue_digest(conn, smtp_config=None, today=None, clock=None,
                             "claim already taken", venue_id)
                 continue
 
-            subject, body = _render(conn, built["variables"])
+            subject, body = _render(conn, built["variables"],
+                                    empty=bool(built.get("empty")))
             ok = 0
             for uid, addr in recipients:
                 try:
                     if send_email(smtp_config, addr, subject, body,
                                   unsub_user_id=uid,
                                   unsub_type=NOTIFICATION_TYPE,
-                                  template_key=TEMPLATE_KEY):
+                                  template_key=(EMPTY_TEMPLATE_KEY
+                                                if built.get("empty")
+                                                else TEMPLATE_KEY)):
                         ok += 1
                 except Exception as e:
                     logger.warning("[VENUE_DIGEST] send to %s failed: %s",

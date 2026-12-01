@@ -156,6 +156,53 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
      !!wrap2 && wrap2.style.display === 'none',
      wrap2 ? 'display=' + wrap2.style.display : 'n/a');
 
+  console.log('\n— a VENUE user, for the venue weekly update —');
+  {
+    const w4 = boot(ARTIST_ROUTES.map(r =>
+      r[0] === '/api/my/artists' ? [r[0], { json: [] }]
+      : r[0] === '/api/my/venues' ? [r[0], { json: [{ id: 19, venue_name: 'The Room' }] }]
+      : r));
+    await w4.loadEmailPreferences();
+    await wait(0);
+    const pane = w4.document.getElementById('venueEmailPreferences')
+              || w4.document.getElementById('artistEmailPreferences');
+    const html = pane ? pane.innerHTML : '';
+    ok('the venue notifications pane was filled', html.length > 100,
+       html.length + ' chars');
+    ok('a row named "Weekly Venue Update" is on the page',
+       html.indexOf('Weekly Venue Update') > -1,
+       'the venue has no switch for the email it gets every Monday');
+    const inputs = Array.from(pane ? pane.querySelectorAll('input[type="checkbox"]') : []);
+    const vd = inputs.find(i =>
+      (i.getAttribute('onchange') || '').indexOf("'venue_weekly_digest'") > -1);
+    ok('it is a working checkbox wired to venue_weekly_digest', !!vd,
+       'found ' + inputs.length + ' checkboxes, none for the venue update');
+    ok('with no stored preference it shows ON', !!vd && vd.checked === true,
+       vd ? 'checked=' + vd.checked : 'n/a');
+    ok('and it says a quiet week still arrives',
+       /quiet week it still arrives/i.test(html),
+       'the description does not warn that it comes every Monday regardless');
+  }
+
+  console.log('\n— the same venue user with it switched OFF —');
+  {
+    const w5 = boot(ARTIST_ROUTES.map(r =>
+      r[0] === '/api/my/artists' ? [r[0], { json: [] }]
+      : r[0] === '/api/my/venues' ? [r[0], { json: [{ id: 19, venue_name: 'The Room' }] }]
+      : r[0] === '/api/user-email-preferences' ? [r[0], { json: [
+          { notification_type: 'venue_weekly_digest', enabled: false }] }]
+      : r));
+    await w5.loadEmailPreferences();
+    await wait(0);
+    const pane = w5.document.getElementById('venueEmailPreferences')
+              || w5.document.getElementById('artistEmailPreferences');
+    const off = Array.from(pane.querySelectorAll('input[type="checkbox"]'))
+      .find(i => (i.getAttribute('onchange') || '')
+                   .indexOf("'venue_weekly_digest'") > -1);
+    ok('a stored OFF shows as OFF', !!off && off.checked === false,
+       off ? 'checked=' + off.checked : 'no input');
+  }
+
   console.log('\n— a user with no act at all —');
   const w3 = boot(ARTIST_ROUTES.map(r =>
     r[0] === '/api/my/artists' ? [r[0], { json: [] }] : r));

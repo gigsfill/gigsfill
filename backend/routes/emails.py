@@ -101,6 +101,12 @@ def get_user_email_preferences(user=Depends(get_current_user), db=Depends(get_db
         # it would silently re-enable the update for everyone opted out.
         BLAST_DEFAULTS = {
             'open_gig_daily_digest':          True,
+            # Same reason as the line above: `venue_weekly_digest` is the
+            # venue update's notification type and is NOT a template key
+            # (`venue_weekly_update` and `venue_weekly_nothing_new` are), so
+            # the `venue_`-prefix sweep above never picked it up and the
+            # endpoint could not report a venue's choice back to them.
+            'venue_weekly_digest':            True,
             'venue_open_gig_4w':              False,
             'venue_open_gig_2w':              False,
             'venue_open_gig_1w':              True,

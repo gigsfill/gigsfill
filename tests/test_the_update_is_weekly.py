@@ -155,6 +155,24 @@ def _send(db, now=MON_8AM_PT, **kw):
         _raw(db), smtp_config={"username": "x"}, clock=_clock(db, now), **kw)
 
 
+
+def _send_only(db, venue_id, now=MON_8AM_PT, **kw):
+    """Send, with every OTHER venue's week already claimed.
+
+    Since 2026-12-01 a venue with an EMPTY calendar gets an email too, so
+    the fixture's second venue sends on every run and a bare `== 1` counts
+    something these tests are not about. Claiming the others first keeps
+    the assertion on the venue under test.
+    """
+    raw = _raw(db)
+    clock = _clock(db, now)
+    for other in (VENUE, HAND):
+        if other != venue_id:
+            vd._claim_week(raw, other, vd.iso_week(raw, other, clock=clock))
+    return vd.send_weekly_venue_digest(
+        raw, smtp_config={"username": "x"}, clock=clock, **kw)
+
+
 # ── which list the venue gets, and why it depends on the mode ────────────
 
 def test_an_artist_books_venue_hears_that_nobody_has_booked(world):
@@ -328,7 +346,7 @@ def test_a_venue_with_no_readable_zone_is_not_skipped_for_ever(world):
 
 def test_two_runs_in_one_week_send_one_email(world, mail):
     _night(world, 6113, _d(5), booked_artist=61)
-    assert _send(world) == 1
+    assert _send_only(world, VENUE) == 1
     first = len(mail)
     assert first == 2, "one per venue USER: %r" % [m[0] for m in mail]
     assert _send(world) == 0, "the second run sent again"
@@ -340,9 +358,9 @@ def test_the_catch_up_day_does_not_send_a_second_copy(world, mail):
     the owner asked to avoid: the Tuesday tail exists for a lost Monday,
     not for a second helping."""
     _night(world, 6114, _d(5), booked_artist=61)
-    assert _send(world) == 1
+    assert _send_only(world, VENUE) == 1
     tue = MON_8AM_PT + timedelta(days=1)
-    assert _send(world, now=tue) == 0
+    assert _send_only(world, VENUE, now=tue) == 0
     assert len({m[0] for m in mail}) == 2
 
 
@@ -351,9 +369,9 @@ def test_next_week_it_sends_again(world, mail):
     # night five days away is in the PAST by then, and a build with nothing
     # to say would make this pass for the wrong reason.
     _night(world, 6115, _d(20), booked_artist=61)
-    assert _send(world) == 1
+    assert _send_only(world, VENUE) == 1
     nxt = MON_8AM_PT + timedelta(days=7)
-    assert _send(world, now=nxt) == 1, "the week never rolled over"
+    assert _send_only(world, VENUE, now=nxt) == 1, "the week never rolled over"
     assert len(mail) == 4
     assert world.execute(text(
         "SELECT COUNT(DISTINCT week) FROM venue_digest_log")).scalar() == 2
@@ -369,22 +387,35 @@ def test_the_week_is_claimed_before_anything_is_mailed(world, monkeypatch):
     vd.send_weekly_venue_digest(_raw(world), smtp_config={"username": "x"},
                                 clock=_clock(world))
     rows = world.execute(text(
-        "SELECT venue_id, week FROM venue_digest_log")).fetchall()
+        "SELECT venue_id, week FROM venue_digest_log WHERE venue_id = :v"),
+        {"v": VENUE}).fetchall()
     assert len(rows) == 1, "the claim was not taken: %r" % (rows,)
     assert _send(world) == 0, "a failed send left the week open to a retry"
 
 
 # ── a quiet week, and who gets it ────────────────────────────────────────
 
-def test_a_quiet_week_is_silent(world, mail):
-    """Nothing booked and nothing outstanding sends nothing. An email that
-    says "0 and 0" teaches you to stop opening it, and then the one that
-    matters goes unread with the rest."""
-    assert _send(world) == 0
-    assert mail == []
+def test_a_quiet_week_is_NOT_silent_for_a_venue_either(world, mail):
+    """This test used to assert the opposite, and it was right at the time:
+    *"an email that says 0 and 0 teaches you to stop opening it"*.
+
+    The owner reversed it on 2026-12-01, for the venue the same way he had
+    for the artist: *"venue user should also get a weekly update email even
+    if nothing happening...again, keep gigsfill in front of them"*. So the
+    rule is now reach, not reporting, and `services/daily_digest.py` is the
+    only one of the three where silence stands -- it mails one operator.
+    Kept as a renamed test rather than deleted, because the old rule is
+    still the right instinct and the reason it was overridden is worth
+    finding here.
+    """
+    assert _send(world) == 2, "both venues have empty calendars"
+    assert sorted(m[0] for m in mail) == ["hand@v.test", "mgr@v.test",
+                                          "owner@v.test"], [m[0] for m in mail]
+    for m in mail:
+        assert "Nothing on the calendar" in m[1], m[1]
     assert world.execute(text(
-        "SELECT COUNT(*) FROM venue_digest_log")).scalar() == 0, (
-        "a silent week burned the claim")
+        "SELECT COUNT(*) FROM venue_digest_log")).scalar() == 2, (
+        "the week was not claimed, so the next tick would send again")
 
 
 def test_every_venue_user_gets_it_paired_with_their_own_id(world, mail):
@@ -394,7 +425,8 @@ def test_every_venue_user_gets_it_paired_with_their_own_id(world, mail):
     owner's id answers for people it never asked."""
     _night(world, 6117, _d(5), booked_artist=61)
     _send(world)
-    by_addr = {m[0]: m[3] for m in mail}
+    by_addr = {m[0]: m[3] for m in mail
+               if m[0] in ("owner@v.test", "mgr@v.test")}
     assert set(by_addr) == {"owner@v.test", "mgr@v.test"}
     assert by_addr["owner@v.test"]["unsub_user_id"] == 61
     assert by_addr["mgr@v.test"]["unsub_user_id"] == 62
@@ -408,7 +440,8 @@ def test_one_user_opting_out_does_not_silence_their_colleague(world, mail):
         {"t": vd.NOTIFICATION_TYPE})
     world.commit()
     _send(world)
-    assert [m[0] for m in mail] == ["mgr@v.test"], [m[0] for m in mail]
+    mine = [m[0] for m in mail if m[0] in ("owner@v.test", "mgr@v.test")]
+    assert mine == ["mgr@v.test"], mine
 
 
 def test_it_carries_the_template_key_for_the_email_log(world, mail):
@@ -1551,3 +1584,121 @@ def test_the_copy_never_names_a_setting_that_does_not_exist(world):
         assert banned not in body.lower(), (
             f"the email promises a travel setting again ({banned!r}) and "
             f"there is still no column for one")
+
+
+# ── the venue's quiet week, which is NOT silent either now ──────────────
+
+def test_a_venue_with_an_empty_calendar_still_hears_from_us(world, mail):
+    """2026-12-01, the owner: *"venue user should also get a weekly update
+    email even if nothing happening...again, keep gigsfill in front of
+    them"* -- the artist side's rule applied here.
+
+    A venue reaches this state only with NOTHING in the window: no
+    bookings, no drafts, no open nights, no picks. That is a venue nothing
+    can happen for, which is exactly when hearing from us is worth
+    something.
+    """
+    assert _send_only(world, VENUE) == 1, (
+        "a venue with an empty calendar got nothing")
+    assert len(mail) == 2, [m[0] for m in mail]
+    subject, body = mail[0][1], mail[0][2]
+    assert "Nothing on the calendar" in subject, subject
+    assert "nothing reaches an artist until a date is up" in body.lower()
+    assert mail[0][3]["template_key"] == vd.EMPTY_TEMPLATE_KEY, (
+        "logged as a normal update, so 'how many venues had an empty "
+        "calendar' is unanswerable from the Email Log")
+
+
+def test_the_empty_email_says_what_happens_once_a_date_is_up(world, mail):
+    """And it differs by mode. MODE_NOTE answers what becomes of a night
+    that EXISTS with nobody on it, which reads oddly when there is no night
+    at all -- so the empty case has its own pair."""
+    _send(world)
+    body = mail[0][2]
+    assert "book it themselves" in body, body[:200]
+
+    mail.clear()
+    # The hand-booking venue's calendar is empty too.
+    world.execute(text("UPDATE venue_digest_log SET week = 'x' "
+                       "WHERE venue_id = :v"), {"v": HAND})
+    world.commit()
+    built = vd.build(_raw(world), HAND, _d(0))
+    assert built["ok"] and built.get("empty")
+    note = built["variables"]["mode_note"]
+    assert "You pick who plays" in note, note
+    assert "books first" in note, (
+        "the hand-booking venue is not told its dates are not published to "
+        "whoever books first -- the expensive instinct")
+
+
+def test_a_hidden_venue_with_an_empty_calendar_is_told_it_is_hidden(world):
+    """Two true things, and being hidden is the one that matters: adding
+    dates to a hidden venue changes nothing."""
+    world.execute(text("UPDATE venues SET is_live = 0 WHERE id = :v"),
+                  {"v": VENUE})
+    world.commit()
+    built = vd.build(_raw(world), VENUE, PT_TODAY)
+    assert built["ok"] and built.get("empty")
+    assert "HIDDEN" in built["variables"]["mode_note"]
+
+
+def test_a_venue_with_something_to_report_gets_the_normal_email(world, mail):
+    """The empty path must not swallow the real one."""
+    _night(world, 6160, _d(5), booked_artist=61)
+    _send(world)
+    assert mail[0][3]["template_key"] == vd.TEMPLATE_KEY
+    assert "The next 30 days" in mail[0][1], mail[0][1]
+
+
+def test_allow_empty_false_still_reports_nothing_to_say(world):
+    """The preview and admin paths ask "is there anything to report"
+    without rendering an email."""
+    built = vd.build(_raw(world), VENUE, PT_TODAY, allow_empty=False)
+    assert built["ok"] is False
+    assert built["reason"] == "nothing to say"
+
+
+def test_the_venue_update_has_an_opt_out_the_api_reports(world):
+    """It shipped with no toggle anywhere and no entry in the settings API
+    -- the fourth instance this week of a verified backend and an assumed
+    control. An email that arrives every Monday whether or not anything
+    happened is the last one that should be unavoidable."""
+    import re
+    import pathlib as _pl
+    from backend.routes import emails as _em
+
+    class _U:
+        id = 61
+        is_admin = "false"
+
+    reported = {p["notification_type"]
+                for p in _em.get_user_email_preferences(user=_U(), db=world)}
+    assert vd.NOTIFICATION_TYPE in reported, (
+        f"{vd.NOTIFICATION_TYPE} is not reported by the settings API, so a "
+        f"venue's choice cannot be shown back to them")
+
+    js = (_pl.Path(__file__).resolve().parents[1]
+          / "app/static/js/user-profile.js").read_text()
+    # venueLabels is the LAST of the three blocks, so slice forward from it
+    # rather than to blastLabels, which sits above it.
+    start = js.index("const venueLabels")
+    block = js[start:js.index("\n    };", start)]
+    assert f"'{vd.NOTIFICATION_TYPE}'" in block, (
+        "the venue preferences section draws no row for the weekly update")
+    assert "Weekly Venue Update" in block
+
+
+def test_the_empty_template_hint_matches_its_body(world):
+    import re
+    import pathlib as _pl
+    from backend.email_templates import TEMPLATES
+    root = _pl.Path(__file__).resolve().parents[1]
+    js = (root / "app/static/js/admin-templates.js").read_text()
+    m = re.search(r"venue_weekly_nothing_new:\s*'([^']*)'", js)
+    assert m, "no TEMPLATE_VARS hint for the venue quiet-week template"
+    hinted = set(re.findall(r"\{\{(\w+)\}\}", m.group(1)))
+    t = TEMPLATES[vd.EMPTY_TEMPLATE_KEY]
+    declared = set(re.findall(r"\{\{[#/]?(\w+)\}\}", t["body"] + t["subject"]))
+    assert declared == hinted, (
+        f"body-only {sorted(declared - hinted)}, "
+        f"hint-only {sorted(hinted - declared)}")
