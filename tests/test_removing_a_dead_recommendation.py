@@ -206,3 +206,136 @@ def test_the_confirm_says_what_the_removal_does_not_do():
     assert "reached that address first" in fn, (
         "the confirm does not say the attribution is kept")
     assert "recommend them again later" in fn
+
+
+# ── Show Deleted ──────────────────────────────────────────────────────────
+
+def test_removed_rows_are_served_only_when_asked_for(world):
+    """2026-12-01, the owner: *"recommend, hide deleted. but have button
+    upper right of section Show Deleted"*. The removal is a tidy-up and not
+    an erasure, so it has to be reviewable."""
+    rid = _row(world, 701, "cold@room.test", "2026-11-01 10:00:00")
+    _row(world, 701, "warm@room.test", "2026-11-02 10:00:00")
+    aff.delete_recommend_email(email_id=rid, user=A, db=world)
+
+    live = aff.get_my_recommend_emails(user=A, db=world)
+    assert [r["recipient_email"] for r in live] == ["warm@room.test"]
+    assert all(r["deleted"] is False for r in live), (
+        "a live row is not flagged as deleted")
+
+    both = aff.get_my_recommend_emails(include_deleted=True, user=A, db=world)
+    by = {r["recipient_email"]: r for r in both}
+    assert set(by) == {"cold@room.test", "warm@room.test"}
+    assert by["cold@room.test"]["deleted"] is True
+    assert by["cold@room.test"]["deleted_at"] is not None
+    assert by["warm@room.test"]["deleted"] is False
+
+
+def test_the_flag_is_always_present_so_absent_never_means_live(world):
+    _row(world, 701, "warm@room.test", "2026-11-02 10:00:00")
+    for rows in (aff.get_my_recommend_emails(user=A, db=world),
+                 aff.get_my_recommend_emails(include_deleted=True, user=A,
+                                             db=world)):
+        for r in rows:
+            assert "deleted" in r, r
+
+
+def test_asking_for_deleted_does_not_widen_the_scope(world):
+    """`include_deleted` must not become a way to read another sender's
+    rows."""
+    _row(world, 702, "bobs@room.test", "2026-11-01 10:00:00")
+    rows = aff.get_my_recommend_emails(include_deleted=True, user=A, db=world)
+    assert rows == [], rows
+
+
+# ── Restore ───────────────────────────────────────────────────────────────
+
+def test_a_removed_row_can_be_put_back(world):
+    """The companion to the delete, and the reason it is soft: nothing was
+    destroyed, so this is clearing a flag."""
+    rid = _row(world, 701, "cold@room.test", "2026-11-01 10:00:00")
+    aff.delete_recommend_email(email_id=rid, user=A, db=world)
+    assert "cold@room.test" not in _statuses(world, A)
+
+    out = aff.restore_recommend_email(email_id=rid, user=A, db=world)
+    assert out == {"ok": True}
+    assert "cold@room.test" in _statuses(world, A)
+    assert world.execute(text(
+        "SELECT deleted_at FROM affiliate_recommend_emails WHERE id = :i"),
+        {"i": rid}).scalar() is None
+
+
+def test_restoring_a_live_row_is_a_404_not_a_silent_success(world):
+    rid = _row(world, 701, "cold@room.test", "2026-11-01 10:00:00")
+    with pytest.raises(HTTPException) as e:
+        aff.restore_recommend_email(email_id=rid, user=A, db=world)
+    assert e.value.status_code == 404
+
+
+def test_you_cannot_restore_somebody_elses_row(world):
+    rid = _row(world, 702, "cold@room.test", "2026-11-01 10:00:00")
+    aff.delete_recommend_email(email_id=rid, user=B, db=world)
+    with pytest.raises(HTTPException) as e:
+        aff.restore_recommend_email(email_id=rid, user=A, db=world)
+    assert e.value.status_code == 404
+    assert "cold@room.test" not in _statuses(world, B), "it came back anyway"
+
+
+def test_a_round_trip_leaves_the_row_exactly_as_it_was(world):
+    rid = _row(world, 701, "cold@room.test", "2026-11-01 10:00:00",
+               name="Cold", clicked=1)
+    before = _statuses(world, A)["cold@room.test"]
+    aff.delete_recommend_email(email_id=rid, user=A, db=world)
+    aff.restore_recommend_email(email_id=rid, user=A, db=world)
+    assert _statuses(world, A)["cold@room.test"] == before, (
+        "the round trip changed the row's status")
+
+
+# ── the control in the page ───────────────────────────────────────────────
+
+def _js():
+    import pathlib
+    return pathlib.Path(__file__).resolve().parents[1].joinpath(
+        "app/static/js/user-affiliate.js").read_text()
+
+
+def test_the_loader_always_asks_for_the_removed_rows(world):
+    """The COUNT decides whether the Show Deleted button exists, so the
+    rows have to be in hand before it is pressed -- a button that only
+    appears after you press it is no use."""
+    js = _js()
+    assert "my-emails?include_deleted=1" in js, (
+        "the toggle cannot know how many removed rows there are")
+
+
+def test_the_button_hides_itself_when_there_is_nothing_to_show(world):
+    """A toggle that reveals nothing is a dead control."""
+    js = _js()
+    fn = js[js.index("function _renderAffEmails"):]
+    fn = fn[:fn.index("function affEmailsSort")]
+    assert "affShowDeletedBtn" in fn
+    assert "removed.length ? '' : 'none'" in fn, (
+        "the button is drawn whether or not anything was removed")
+    assert "'Show Deleted (' + removed.length" in fn, (
+        "the button does not say how many, so pressing it is a guess")
+
+
+def test_a_removed_row_offers_restore_and_not_delete(world):
+    js = _js()
+    assert "restoreAffRecommend" in js
+    i = js.index("${e.deleted ? `")
+    cell = js[i:i + 700]
+    assert "restoreAffRecommend" in cell
+    assert cell.index("restoreAffRecommend") < cell.index("resendAffRecommend"), (
+        "a removed row still leads with Resend")
+
+
+def test_the_empty_state_does_not_claim_nothing_was_ever_sent(world):
+    """"No recommendations sent yet. Send one above!" is wrong when the
+    sender has sent some and removed them all -- it reads as though the
+    record is gone."""
+    js = _js()
+    fn = js[js.index("function _renderAffEmails"):]
+    fn = fn[:fn.index("function affEmailsSort")]
+    assert "Show Deleted</strong> above" in fn, (
+        "an all-removed list still says nothing was ever sent")

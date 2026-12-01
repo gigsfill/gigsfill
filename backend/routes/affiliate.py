@@ -419,12 +419,20 @@ async def send_recommend_email(request: Request, user=Depends(get_current_user),
 # ── My Recommend Emails ───────────────────────────────────────────────────────
 
 @router.get("/api/affiliate/my-emails")
-def get_my_recommend_emails(user=Depends(get_current_user), db=Depends(get_db)):
-    """Get all recommend emails sent by this user, with already-claimed flags."""
+def get_my_recommend_emails(include_deleted: bool = False,
+                            user=Depends(get_current_user),
+                            db=Depends(get_db)):
+    """Get all recommend emails sent by this user, with already-claimed flags.
+
+    `include_deleted` adds the rows this sender has cleared off their list,
+    each flagged `deleted`. 2026-12-01, the owner: *"recommend, hide
+    deleted. but have button upper right of section Show Deleted"* -- the
+    removal is a tidy-up, not an erasure, so it has to be reviewable.
+    """
     rows = db.execute(text("""
         SELECT
             are.id, are.recipient_email, are.recipient_name, are.sent_at, are.clicked, are.clicked_at,
-            are.bounce_reason, are.bounced_at,
+            are.bounce_reason, are.bounced_at, are.deleted_at,
             -- Check if someone else sent a rec to this email BEFORE this send
             (SELECT COUNT(*) FROM affiliate_recommend_emails are2
              WHERE LOWER(are2.recipient_email) = LOWER(are.recipient_email)
@@ -452,9 +460,14 @@ def get_my_recommend_emails(user=Depends(get_current_user), db=Depends(get_db)):
           -- `prior_sender_count` subquery above: that one answers "did
           -- somebody else reach this address first", and a sender tidying
           -- their own list must not hand their claim to the next sender.
-          AND are.deleted_at IS NULL
+          --
+          -- `include_deleted` brings them back into view, flagged, for the
+          -- Show Deleted toggle. Bound rather than interpolated, and the
+          -- clause still scopes to this sender either way.
+          AND (are.deleted_at IS NULL OR :incl = 1)
         ORDER BY are.sent_at DESC
-    """), {"uid": user.id}).mappings().all()
+    """), {"uid": user.id,
+           "incl": 1 if include_deleted else 0}).mappings().all()
 
     result = []
     for r in rows:
@@ -489,6 +502,11 @@ def get_my_recommend_emails(user=Depends(get_current_user), db=Depends(get_db)):
             "bounce_reason": r["bounce_reason"],
             "bounced_at": r["bounced_at"],
             "status": status,
+            # The flag the table reads to mute the row and swap Delete for
+            # Restore. Always present, so a caller cannot mistake "absent"
+            # for "live".
+            "deleted": bool(r["deleted_at"]),
+            "deleted_at": r["deleted_at"],
         })
     return result
 
@@ -543,6 +561,34 @@ def delete_recommend_email(email_id: int, user=Depends(get_current_user),
                {"now": utcnow_naive(), "eid": email_id, "uid": user.id})
     db.commit()
     logger.info("[AFFILIATE] user %s removed recommend row %s from their list",
+                user.id, email_id)
+    return {"ok": True}
+
+
+@router.post("/api/affiliate/recommend-email/{email_id}/restore")
+def restore_recommend_email(email_id: int, user=Depends(get_current_user),
+                            db=Depends(get_db)):
+    """Put a cleared recommendation back on this sender's list.
+
+    The companion to the delete, and the reason the delete is soft: nothing
+    was destroyed, so putting it back is clearing a flag. Scoped to the
+    sender. Restoring a row that is already live is a 404 rather than a
+    silent success, so a double-click says so.
+    """
+    hit = db.execute(text("""
+        SELECT id FROM affiliate_recommend_emails
+         WHERE id = :eid AND sender_user_id = :uid
+           AND deleted_at IS NOT NULL"""),
+        {"eid": email_id, "uid": user.id}).first()
+    if not hit:
+        raise HTTPException(404,
+                            "That removed recommendation isn't one of yours.")
+    db.execute(text("""UPDATE affiliate_recommend_emails
+                          SET deleted_at = NULL
+                        WHERE id = :eid AND sender_user_id = :uid"""),
+               {"eid": email_id, "uid": user.id})
+    db.commit()
+    logger.info("[AFFILIATE] user %s restored recommend row %s to their list",
                 user.id, email_id)
     return {"ok": True}
 

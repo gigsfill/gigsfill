@@ -358,13 +358,18 @@ window.addEventListener('affRecommendSent', () => {
 
 // Shared state for the Emails table — sort key/dir, current page, search.
 // Defaults: sort by Sent DESC (most recent first); 10 per page.
-const _affEmails = { all: [], sortKey: 'sent_at', sortDir: 'desc', page: 1, perPage: 10, q: '' };
+const _affEmails = { all: [], sortKey: 'sent_at', sortDir: 'desc', page: 1, perPage: 10, q: '', showDeleted: false };
 
 async function loadAffMyEmails() {
   const el = document.getElementById('affEmailsList');
   if (!el) return;
   try {
-    const r = await fetch('/api/affiliate/my-emails', { credentials: 'include' });
+    // Always ask for the removed rows, whatever the toggle says. The COUNT
+    // is what decides whether the Show Deleted button exists at all, and a
+    // button that only appears after you have pressed it is no use. The
+    // table filters them out when the toggle is off.
+    const r = await fetch('/api/affiliate/my-emails?include_deleted=1',
+                          { credentials: 'include' });
     if (!r.ok) { el.innerHTML = ''; _affEmails.all = []; return; }
     _affEmails.all = await r.json();
     // Reset to page 1 on fresh load (after a send / resend etc.) so the
@@ -380,10 +385,37 @@ async function loadAffMyEmails() {
 function _renderAffEmails() {
   const el = document.getElementById('affEmailsList');
   if (!el) return;
-  const all = _affEmails.all || [];
+  const everything = _affEmails.all || [];
+  const removed = everything.filter(e => e.deleted);
+
+  // The toggle lives in the section header, outside this element, so it is
+  // updated here rather than rendered: hidden with nothing to show, and
+  // carrying the count so pressing it is a decision.
+  const tBtn = document.getElementById('affShowDeletedBtn');
+  if (tBtn) {
+    tBtn.style.display = removed.length ? '' : 'none';
+    tBtn.textContent = _affEmails.showDeleted
+      ? 'Hide Deleted'
+      : 'Show Deleted (' + removed.length + ')';
+    tBtn.style.color = _affEmails.showDeleted ? 'var(--cyan)' : 'var(--text-gray)';
+    tBtn.style.borderColor = _affEmails.showDeleted
+      ? 'rgba(6,182,212,0.4)' : 'var(--border)';
+  }
+
+  const all = _affEmails.showDeleted
+    ? everything
+    : everything.filter(e => !e.deleted);
 
   if (!all.length) {
-    el.innerHTML = '<div style="font-size:0.78rem;color:var(--text-gray);text-align:center;padding:8px 0;">No recommendations sent yet. Send one above!</div>';
+    // "Send one above!" is wrong when the sender HAS sent some and removed
+    // them all -- it reads as though the record is gone.
+    el.innerHTML = '<div style="font-size:0.78rem;color:var(--text-gray);text-align:center;padding:8px 0;">'
+      + (removed.length
+          ? 'Nothing on your list. ' + removed.length + ' removed '
+            + (removed.length === 1 ? 'recommendation is' : 'recommendations are')
+            + ' still here \u2014 press <strong>Show Deleted</strong> above.'
+          : 'No recommendations sent yet. Send one above!')
+      + '</div>';
     return;
   }
 
@@ -467,7 +499,7 @@ function _renderAffEmails() {
         <th style="padding:5px 8px;text-align:left;font-size:0.68rem;color:var(--text-gray);font-weight:600;">Action</th>
       </tr></thead>
       <tbody>${emptyFiltered || pageRows.map(e => `
-        <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
+        <tr style="border-bottom:1px solid rgba(255,255,255,0.04);${e.deleted ? 'opacity:0.55;' : ''}">
           <td style="padding:6px 8px;text-align:left;color:var(--text);font-size:0.78rem;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
               title="${esc(e.recipient_name || e.signed_up_venue_name || '')}">
             ${
@@ -484,8 +516,17 @@ function _renderAffEmails() {
           <td style="padding:6px 8px;text-align:left;color:var(--text-gray);font-size:0.72rem;white-space:nowrap;">
             ${formatUTC(e.sent_at, 'date', false)}
           </td>
-          <td style="padding:6px 8px;text-align:left;"${e.bounce_reason ? ` title="${esc(e.bounce_reason)}"` : ''}>${badge(e.status)}</td>
+          <td style="padding:6px 8px;text-align:left;"${e.bounce_reason ? ` title="${esc(e.bounce_reason)}"` : ''}>${badge(e.status)}${
+            e.deleted
+              ? ' <span style="font-size:0.62rem;padding:2px 6px;border-radius:9px;border:1px solid var(--border);color:var(--text-muted);">removed</span>'
+              : ''}</td>
           <td style="padding:6px 8px;text-align:left;white-space:nowrap;">
+            ${e.deleted ? `
+            <button onclick="window.restoreAffRecommend(${e.id}, this)"
+              title="Put this back on your list."
+              style="padding:3px 10px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);border-radius:4px;color:#10b981;font-size:0.68rem;cursor:pointer;white-space:nowrap;">
+              Restore
+            </button>` : `
             <button onclick="window.resendAffRecommend(${e.id}, this)"
               style="padding:3px 10px;background:rgba(6,182,212,0.12);border:1px solid rgba(6,182,212,0.3);border-radius:4px;color:var(--cyan);font-size:0.68rem;cursor:pointer;white-space:nowrap;">
               Resend
@@ -495,7 +536,7 @@ function _renderAffEmails() {
               title="Remove this from your list. It stays counted for who reached this address first, so nobody else gains a claim."
               style="margin-left:4px;padding:3px 9px;background:transparent;border:1px solid rgba(239,68,68,0.35);border-radius:4px;color:#f87171;font-size:0.68rem;cursor:pointer;white-space:nowrap;">
               Delete
-            </button>`}
+            </button>`}`}
           </td>
         </tr>`).join('')}
       </tbody>
@@ -588,6 +629,45 @@ async function deleteAffRecommend(emailId, btn) {
   }
 }
 window.deleteAffRecommend = deleteAffRecommend;
+
+
+// The Show Deleted / Hide Deleted button in the section header. No refetch:
+// the loader always asks for the removed rows, so this is a redraw.
+function affToggleDeleted() {
+  _affEmails.showDeleted = !_affEmails.showDeleted;
+  _affEmails.page = 1;
+  _renderAffEmails();
+}
+window.affToggleDeleted = affToggleDeleted;
+
+
+// Put a removed row back. The reason the delete is soft is that nothing was
+// destroyed, so this is clearing a flag.
+async function restoreAffRecommend(emailId, btn) {
+  const orig = btn.textContent;
+  btn.textContent = '…'; btn.disabled = true;
+  try {
+    const r = await fetch(`/api/affiliate/recommend-email/${emailId}/restore`,
+                          { method: 'POST', credentials: 'include' });
+    let d = {};
+    try { d = await r.json(); } catch (_) {}
+    if (r.ok && d.ok) {
+      await loadAffMyEmails();
+      return;
+    }
+    const reason = (d && d.detail) ? String(d.detail) : 'Could not restore';
+    btn.textContent = reason.length > 36 ? reason.slice(0, 34) + '…' : reason;
+    btn.title = reason;
+    btn.style.color = '#ef4444';
+    setTimeout(() => {
+      btn.textContent = orig; btn.style.color = ''; btn.title = '';
+      btn.disabled = false;
+    }, 4500);
+  } catch (e) {
+    btn.textContent = orig; btn.disabled = false;
+  }
+}
+window.restoreAffRecommend = restoreAffRecommend;
 
 
 async function resendAffRecommend(emailId, btn) {

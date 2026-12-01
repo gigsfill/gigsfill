@@ -664,6 +664,17 @@
           <input id="affEmailsSearchInput" type="search" placeholder="Search emails…"
             oninput="affEmailsSearch(this.value)"
             style="padding:6px 10px;background:#0f1116;border:1px solid var(--border);border-radius:5px;color:var(--text);font-size:0.74rem;width:180px;">
+          <!-- 2026-12-01, the owner: *"recommend, hide deleted. but have
+               button upper right of section Show Deleted"*. The removal is a
+               tidy-up and not an erasure -- the row is kept, flagged -- so it
+               has to be reviewable, and a restore has somewhere to live.
+               Hidden until there is at least one removed row, because a
+               toggle that reveals nothing is a dead control; shown with the
+               count, so pressing it is a decision rather than a guess. -->
+          <button onclick="affToggleDeleted()" id="affShowDeletedBtn"
+            style="display:none;padding:6px 12px;background:transparent;border:1px solid var(--border);border-radius:6px;color:var(--text-gray);font-size:0.74rem;cursor:pointer;">
+            Show Deleted
+          </button>
           <button onclick="openRecommendModal(event)" id="affRecommendToggle"
             style="padding:6px 16px;background:rgba(6,182,212,0.15);border:1px solid rgba(6,182,212,0.4);border-radius:6px;color:var(--cyan);font-size:0.78rem;cursor:pointer;font-weight:600;">
             Recommend GigsFill
@@ -1150,7 +1161,7 @@
        Add Artist modal's checkboxes from it. -->
   <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
   <script src="/app/static/js/user-profile.js?v=39"></script>
-  <script src="/app/static/js/user-affiliate.js?v=15"></script>
+  <script src="/app/static/js/user-affiliate.js?v=16"></script>
   <script src="/app/static/js/band-calendar.js?v=43"></script>
   <script>
     // Days marked here are global (artist_id 0 server-side), which is
