@@ -3310,7 +3310,7 @@ def _attach_self_pay_status(db, txns, artist_id: int):
     """
     if not txns:
         return
-    from backend.services.billing_mode import TXN_TYPES_SELF_PAID
+    from backend.services.billing_mode import row_is_self_paid
     # How far along the band's own split is for each gig -- Pending until
     # every member line is ticked. Owned by routes/band_splits.py, which owns
     # the table.
@@ -3334,7 +3334,14 @@ def _attach_self_pay_status(db, txns, artist_id: int):
         # simply reads Pending, which is its default anyway.
         logger.warning("[artist_txns] payment-status table unreadable: %s", e)
     for t in txns:
-        self_paid = t.get("transaction_type") in TXN_TYPES_SELF_PAID
+        # TYPE **and** STATUS, through the one predicate the gate uses.
+        # A gig the venue self-paid AT GIG END leaves the artist an
+        # `artist_payout` row in `suspended`: the `self_pay_fee` row is
+        # the PARENT and carries no `artist_id`, so it never reaches this
+        # list. Reading the type alone drew no dropdown for exactly the
+        # nights the dropdown exists for.
+        self_paid = row_is_self_paid(t.get("transaction_type"),
+                                     t.get("status"))
         t["self_paid"] = bool(self_paid)
         t["splits_state"] = splits.get(int(t.get("gig_id") or 0), "pending")
         if self_paid:

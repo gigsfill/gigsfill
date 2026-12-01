@@ -295,6 +295,44 @@ TXN_TYPES_SELF_PAID = ("self_pay_fee", "free_trial")
 TXN_TYPES_GIGSFILL_PAID = ("artist_payout", "single")
 
 
+#: Statuses an `artist_payout` row carries when **no platform money moved
+#: for it**. `payout_scheduler.convert_to_self_pay`'s own docstring names
+#: `suspended` as *"the status this codebase already uses for 'no money
+#: moves for this'"*, and `payment_cancelled` is the admin's version of the
+#: same fact.
+#:
+#: 2026-12-01, found on the dive and the sharper half of the morning's bug.
+#: `convert_to_self_pay` retypes only the PARENT to `self_pay_fee` -- and a
+#: parent venue charge has `artist_id` NULL -- while the children keep
+#: `transaction_type = 'artist_payout'` and go to `suspended`. So on a gig
+#: the venue self-paid at gig end, the only row the ARTIST can see still
+#: says `artist_payout`, and every reader that treats that type as evidence
+#: of a payout concluded GigsFill had paid a night the venue paid directly.
+TXN_STATUSES_NO_MONEY = ("suspended", "payment_cancelled")
+
+
+def row_is_self_paid(transaction_type, status=None):
+    """Does this ONE transaction row mean "no platform money moved"?
+
+    The single copy of the rule, because the Payments tab draws its
+    Pending / Mark-as-Paid dropdown from it and `band_splits.
+    gigsfill_is_paying` gates writing to that dropdown: the two answered
+    differently for six weeks, and a page offering a control the server
+    then refuses is worse than a page offering nothing. Keeping them on one
+    predicate is the only thing that stops the next divergence.
+
+    Two shapes mean it. A row TYPED as self-paid (`self_pay_fee`,
+    `free_trial`) is the booking-time answer. An `artist_payout` row left
+    in a no-money STATUS is the gig-end answer, which the type alone
+    cannot express -- see `TXN_STATUSES_NO_MONEY`.
+    """
+    t = str(transaction_type or "").strip().lower()
+    st = str(status or "").strip().lower()
+    if t in TXN_TYPES_SELF_PAID:
+        return True
+    return t in TXN_TYPES_GIGSFILL_PAID and st in TXN_STATUSES_NO_MONEY
+
+
 def recorded_payer(db, gig_id, artist_id=None):
     """Who the transaction rows say paid for this gig, or None if nothing is.
 
@@ -307,16 +345,32 @@ def recorded_payer(db, gig_id, artist_id=None):
     direction -- a row saying GigsFill paid is a payout that may really have
     gone out, and the harm of believing it runs the safer way.
     """
-    sql = ("SELECT DISTINCT transaction_type FROM transactions "
+    # STATUS comes back too, because a row's type alone does not say
+    # whether money moved for it: `convert_to_self_pay` leaves the
+    # children typed `artist_payout` and merely suspends them.
+    sql = ("SELECT DISTINCT transaction_type, status FROM transactions "
            "WHERE gig_id = :g")
     params = {"g": gig_id}
     if artist_id is not None:
         sql += " AND artist_id = :a"
         params["a"] = artist_id
-    types = {str(r[0] or "").strip().lower()
-             for r in db.execute(text(sql), params).fetchall()}
-    if types & set(TXN_TYPES_GIGSFILL_PAID):
+    rows = [(str(r[0] or "").strip().lower(), str(r[1] or "").strip().lower())
+            for r in db.execute(text(sql), params).fetchall()]
+    types = {t for t, _ in rows}
+    # A payout row in a no-money status is not evidence of a payout. Asked
+    # BEFORE the full-service test, or a suspended child outvotes the
+    # `self_pay_fee` parent it hangs from.
+    paid_out = {t for t, st in rows
+                if t in TXN_TYPES_GIGSFILL_PAID
+                and st not in TXN_STATUSES_NO_MONEY}
+    if paid_out:
         return FULL_SERVICE
+    # The no-money shapes, and a suspended payout counts as one: its parent
+    # is the `self_pay_fee` row, which carries no `artist_id` and so is
+    # invisible to anything scoped to one act.
+    if any(row_is_self_paid(t, st) and t in TXN_TYPES_GIGSFILL_PAID
+           for t, st in rows) and "free_trial" not in types:
+        return SELF_PAY
     if "free_trial" in types:
         return FREE_TRIAL
     if "self_pay_fee" in types:
