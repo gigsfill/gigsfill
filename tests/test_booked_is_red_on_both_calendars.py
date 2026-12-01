@@ -163,3 +163,89 @@ def test_the_other_booked_mine_sites_carry_no_colour():
     assert len(coloured) == 1, (
         f"{len(coloured)} of the booked-mine sites name a colour; the "
         f"accent map should be the only one")
+
+
+# ── a partially booked night is red, and says a slot is open ────────────
+#
+# 2026-12-01, the owner: *"yes partially booked red too"*.
+#
+# It was AMBER for a documented reason. The May 2026 audit (part 9) found
+# a half-booked night painted red *"making it look fully sold to artists
+# who could still book the open slots"*, and this bubble's text is only an
+# icon, a time and the venue name -- so the COLOUR was its entire
+# availability signal. Red on its own reproduces that bug exactly.
+#
+# So: red as asked, with the open slot said out loud on the bubble and in
+# its title, and the amber EDGE kept so a partial night is still tellable
+# from a full one at a glance.
+
+PUBLIC_HTML = (ROOT / "app/public-gigs.html").read_text()
+PUBLIC_JS = (ROOT / "app/static/js/public-gigs.js").read_text()
+
+
+def test_the_partial_bubble_is_the_same_red():
+    rule = _rule(PUBLIC_HTML, ".calendar .gig.partial {")
+    for col in ("#ef4444", "#b91c1c"):
+        assert col in rule, f"partial is missing {col}"
+    assert "#f59e0b" not in rule and "#b45309" not in rule, "amber is back"
+
+
+def test_it_matches_the_venues_booked_bubble_exactly():
+    """Copied, not chosen again -- the same contract the artist calendar
+    is held to."""
+    partial = _rule(PUBLIC_HTML, ".calendar .gig.partial {")
+    booked = _rule(VENUE_HTML, ".calendar .gig.booked {")
+    pat = r"box-shadow:\s*([^;!]+)"
+    assert re.search(pat, partial).group(1).strip() == \
+        re.search(pat, booked).group(1).strip()
+
+
+def test_the_black_text_went_with_the_amber():
+    rule = _rule(PUBLIC_HTML, ".calendar .gig.partial {")
+    assert "#000000" not in rule, "black text on a dark red bubble"
+
+
+def test_the_open_slot_is_named_on_the_bubble():
+    """The half that makes red safe. Without it this is the May 2026 bug
+    restored: a bookable night that reads as sold out."""
+    assert "' open'" in PUBLIC_JS or "` open`" in PUBLIC_JS or "open`" in PUBLIC_JS, (
+        "the partial bubble no longer says how many slots are open")
+    i = PUBLIC_JS.index("_cls === 'partial'")
+    block = PUBLIC_JS[i:i + 700]
+    assert "total_slots_count" in block and "booked_slots_count" in block, (
+        "the count is not derived from the slot counts")
+    assert "div.title" in block, (
+        "no tooltip -- a bare count could read as '1 booked'")
+    assert "can book one" in block, (
+        "the tooltip does not say the slot is bookable")
+
+
+def test_only_a_partial_night_gets_that_label():
+    """A fully booked night must not advertise an open slot, and an open
+    night does not need telling."""
+    i = PUBLIC_JS.index("_cls === 'partial'")
+    block = PUBLIC_JS[i:i + 700]
+    assert "_open > 0" in block, (
+        "a zero count would print ' · 0 open' on a full night")
+
+
+def test_the_partial_edge_stays_distinct():
+    """Same fill as booked, different edge: that is what keeps a
+    half-booked night tellable from a sold-out one."""
+    i = PUBLIC_HTML.index(".calendar .gig.partial { --gig-edge")
+    edge = PUBLIC_HTML[i:i + 60]
+    assert "#fcd34d" in edge, edge
+    j = VENUE_HTML.index(".calendar .gig.booked,")
+    assert "#fca5a5" in VENUE_HTML[j:j + 200]
+    assert "#fcd34d" != "#fca5a5"
+
+
+def test_the_class_is_computed_once():
+    """`getGigClass` was called for the class and would have been called
+    again for the label. One call, one answer -- the two cannot disagree
+    about whether this night is partial."""
+    i = PUBLIC_JS.index("const _cls = getGigClass(g);")
+    block = PUBLIC_JS[i:i + 900]
+    assert block.count("getGigClass(g)") == 1, (
+        "getGigClass is called more than once per bubble")
+    assert "div.className = `gig ${_cls}`" in block

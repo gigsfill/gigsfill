@@ -218,10 +218,29 @@ document.addEventListener("DOMContentLoaded", async () => {
         
         dayGigs.forEach(g => {
           const div = document.createElement("div");
-          div.className = `gig ${getGigClass(g)}`;
           const icons = { 'Live Band': '🎸', 'DJ': '🎧', 'Comedian': '🎤', 'Trivia Host': '🧠', 'Open Mic MC':'🎙️', 'Karaoke MC':'🎶' };
           const icon = (icons[g.artist_type] || '🎵') + ' ';
-          div.textContent = `${icon}${formatTime12Hour(g.start_time)} · ${g.venue_name}`;
+          /* A PARTIAL night is red now (the owner, 2026-12-01), and red was
+             amber for a reason: the May 2026 audit found a half-booked
+             night painted red "making it look fully sold to artists who
+             could still book the open slots". Colour was this bubble's
+             only availability signal, so the open slot is named instead --
+             and the title says it in words, because a count alone could
+             read as "1 booked". */
+          const _cls = getGigClass(g);
+          div.className = `gig ${_cls}`;
+          let _label = `${icon}${formatTime12Hour(g.start_time)} · ${g.venue_name}`;
+          if (_cls === 'partial') {
+            const _open = Math.max(0, (g.total_slots_count || 0)
+                                      - (g.booked_slots_count || 0));
+            if (_open > 0) {
+              _label += ` · ${_open} open`;
+              div.title = `${_open} of ${g.total_slots_count} slot`
+                + `${g.total_slots_count === 1 ? '' : 's'} still open — you `
+                + `can book one.`;
+            }
+          }
+          div.textContent = _label;
           div.onclick = e => {
             e.stopPropagation();
             openGigModal(g);

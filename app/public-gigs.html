@@ -229,7 +229,7 @@
     .gig.booked { background: #dc3545; }
     /* Audit fix (May 2026 part 9): multi-slot gig with some slots open and
        some booked — was indistinguishable from fully-booked red before. */
-    .gig.partial { background: #f59e0b; }
+    .gig.partial { background: #dc3545; }
     /* No `.gig.showcase` rule here. A showcase that has not found a room
        is not drawn on this page at all (2026-11-11, owner) -- see
        isUnconfirmedShowcase in public-gigs.js and the WHERE clause in
@@ -469,14 +469,29 @@
     }
 
     /* PARTIAL (multi-slot, some open + some booked) — amber */
+    /* PARTIALLY BOOKED IS RED TOO (2026-12-01, the owner: *"yes partially
+       booked red too"*), the same red as a fully booked night and as the
+       venue's own calendar -- these values are copied from
+       `venue-create-gigs.html`.
+
+       It was AMBER for a documented reason: the May 2026 audit found a
+       half-booked night painted red *"making it look fully sold to artists
+       who could still book the open slots"*. The colour was the only
+       availability signal this bubble had -- its text is just an icon, a
+       time and the venue name -- so red on its own would reproduce that
+       bug exactly.
+
+       So red, and the open slot is said OUT LOUD instead: `public-gigs.js`
+       appends "· N open" to a partial bubble and gives it a title saying a
+       slot can still be booked. The amber EDGE stays, so a partial night
+       is still tellable from a full one at a glance. */
     .calendar .gig.partial {
       background: linear-gradient(
         135deg,
-        #f59e0b,
-        #b45309
+        #ef4444,
+        #b91c1c
       ) !important;
-      box-shadow: 0 4px 12px rgba(245, 158, 11, 0.35) !important;
-      color: #000000 !important;
+      box-shadow: 0 4px 12px rgba(239, 68, 68, 0.35) !important;
     }
 
     /* =========================================
@@ -897,7 +912,7 @@
 
 <script src="/app/static/js/city-autocomplete.js?v=3"></script>
 <script src="/app/static/js/gf-analytics.js?v=2"></script>
-<script src="/app/static/js/public-gigs.js?v=33"></script>
+<script src="/app/static/js/public-gigs.js?v=34"></script>
 
 <script src="/app/static/js/gf-modals.js?v=15"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
