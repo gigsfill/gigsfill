@@ -10073,7 +10073,35 @@ window._showNewGigBlastPrompt = async function(gigEntries, blastSettings, _venue
   }).join('');
 
   const bodyHtml =
-    '<p>These gigs fall within your Email Center blast windows. Choose which to blast:</p>' +
+    /* THE OLD SENTENCE WAS FALSE, and this file already said so.
+       It read *"These gigs fall within your Email Center blast
+       windows"* while the comment on `windowForGig` twenty lines up
+       reads *"Manual blast - show ALL created gigs regardless of
+       Email Center window settings"*. 2026-12-01, the owner, having
+       just made a gig for April: *"the text above says 'These gigs
+       fall within your Email Center blast windows'. Not sure why
+       this is here, i am creating another gig in April that is out
+       of the 4 week blast window."*
+
+       It also explains the dash. A Radius Blast is offered only
+       inside 36h/1w, so every other row showed a bare '-' with no
+       reason -- the same report: *"radius blast is blank"*. That
+       limit is deliberate: a mail to every act within the radius
+       about a night four months out is not something anyone can act
+       on, and the automatic windows cover the near dates.
+
+       A sentence is not a code path and nothing fails when it lies,
+       which is why this one outlived the filter it described. */
+    '<p>Choose who to email about these dates. Your Email Center '
+    + 'blast windows govern the AUTOMATIC reminders; this is a '
+    + 'manual send, so every date you just created is listed, '
+    + 'however far out it is.</p>'
+    + '<p style="font-size:0.82rem;color:var(--text-gray);'
+    + 'margin:6px 0 0;">A Radius Blast is offered only for dates '
+    + 'within a week &mdash; further out it shows &mdash; because a '
+    + 'mail to every artist in range about a night months away is '
+    + 'not something they can act on. Preferred artists can be '
+    + 'emailed about any date.</p>' +
     '<div class="gf-panel" style="padding:0;margin-top:12px;overflow-x:auto;">' +
       '<table style="width:100%;border-collapse:collapse;min-width:400px;">' +
         '<thead><tr style="border-bottom:1px solid var(--border);">' +
