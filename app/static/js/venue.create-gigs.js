@@ -4461,7 +4461,7 @@ async function renderCalendar() {
     if (window.gfGigPay) window.gfGigPay.load(gig || {}, (gig || {}).slots);
     // Purge any leftover CANCELLED watermark from a previous modal
     // open — the cancelled-gig branch re-adds it below.
-    document.querySelectorAll('#modalOverlay .gf-modal-cancelled-watermark')
+    document.querySelectorAll('#gigModal .gf-modal-cancelled-watermark')
             .forEach(el => el.remove());
     // 2026-09-10: reset the recurring-options "end" row so the
     // "After N weeks" option is visible again by default. The
@@ -4709,7 +4709,7 @@ async function renderCalendar() {
               throw new Error(j.detail || `Server returned ${r.status}`);
             }
             invalidateGigs(); await renderCalendar();
-            document.getElementById('modalOverlay').classList.add('hidden');
+            modal.classList.add('hidden');
           } catch (e) {
             alert('Restore failed: ' + e.message);
             _restoreBtn.disabled = false;
@@ -4719,7 +4719,7 @@ async function renderCalendar() {
       }
       // Diagonal CANCELLED watermark overlaid on the modal. Pointer
       // events off so clicks on Close / Restore still work.
-      const _modalRoot = document.querySelector('#modalOverlay .modal');
+      const _modalRoot = modal.querySelector('.modal');
       if (_modalRoot) {
         const existingWm = _modalRoot.querySelector('.gf-modal-cancelled-watermark');
         if (existingWm) existingWm.remove();
@@ -4739,7 +4739,41 @@ async function renderCalendar() {
           </div>`;
         _modalRoot.appendChild(wm);
       }
-      document.getElementById('modalOverlay').classList.remove('hidden');
+      /* `modal` (#gigModal), not `#modalOverlay`.
+         2026-12-01, the owner, about Aztec's cancelled Dec 1 night:
+         *"now the user can't do anything with this gig bubble. they
+         should still be able to open it and permanently delete it if
+         they want."*
+
+         THERE IS NO `#modalOverlay` ON THIS PAGE. That id belongs to
+         `artist-book-gigs.html`; this file's whole cancelled branch was
+         written against it, so `document.getElementById('modalOverlay')`
+         was null and `.classList` threw a TypeError RIGHT HERE -- after
+         the banner had been inserted and the title set, and before
+         anything was ever shown. `#gigModal` stayed hidden, so the
+         bubble looked inert.
+
+         The journal is the clearest record of how that reads to a
+         person: `GET /api/gigs/776/hold-status` four times inside four
+         seconds, because the click DID fire, fetched, threw, and
+         changed nothing on screen. Same signature as the revoke-offer
+         report of 11-25 -- the work lands, nothing moves, the user
+         presses again.
+
+         Three sibling derefs in this branch had the same id: the
+         watermark cleanup and the watermark's host (both
+         `querySelector`, so they failed SILENTLY and the CANCELLED
+         watermark simply never drew) and the Restore button's own close,
+         which would have thrown after a successful restore. All four now
+         use `modal`, which is what every other branch in this function
+         already does.
+
+         The bad id came from `openVenueDayGigsModal` above, which is
+         dead code -- nothing calls it -- copied from the artist page
+         along with `#modalBody` and `#modalActions`, neither of which
+         exists here either. It is left alone rather than half-fixed,
+         but it is why this mistake was available to make. */
+      modal.classList.remove('hidden');
       return;
     }
 
