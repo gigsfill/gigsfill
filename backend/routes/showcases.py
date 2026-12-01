@@ -423,10 +423,33 @@ def update_showcase(showcase_id: int, payload: dict = Body(...),
     if not fields:
         raise HTTPException(400, "Nothing to update")
 
+    # Was it already cancelled? Read BEFORE the update, or a second save
+    # of an already-cancelled showcase mails every venue again.
+    _was = ""
+    if params.get("status") == "cancelled":
+        _was = str(db.execute(
+            text("SELECT status FROM artist_showcases WHERE id = :i"),
+            {"i": showcase_id}).scalar() or "")
+
     fields.append("updated_at = CURRENT_TIMESTAMP")
     db.execute(text(f"UPDATE artist_showcases SET {', '.join(fields)} "
                     "WHERE id = :i AND artist_id = :a"), params)
     db.commit()
+
+    # 2026-12-01, found on the dive. The act could withdraw a showcase and
+    # no venue was told -- including one that had said YES and agreed a pay
+    # figure, which kept the night on its calendar banner with a Confirm
+    # button that refuses. The mirror of `notify_offers_date_removed`, and
+    # it runs after the commit so the cancellation is real before anybody
+    # is told it happened.
+    if params.get("status") == "cancelled" and _was != "cancelled":
+        try:
+            from backend.services import venue_pitch as _vp
+            _vp.notify_asked_venues_of_cancellation(db, showcase_id)
+        except Exception as err:
+            logger.warning("[Showcase] %s cancelled but the venues were not "
+                           "told: %s", showcase_id, err)
+
     return dict(_owned(db, artist_id, showcase_id))
 
 
@@ -903,7 +926,21 @@ def _venue_for_email(db, email):
     "this venue's people" -- a booker invited onto the team is as much
     the venue as the account that created it. Tombstoned venues do not
     count, and a hidden one does: its own team can still reach it.
+
+    A BLANK ADDRESS MATCHES NOTHING (2026-12-01, found on the dive).
+    `send_member_ask` stores `venue_email = ''` on purpose -- an artist
+    must not be handed a venue person's address, and the column is NOT
+    NULL -- so every member ask on the platform carries the same empty
+    string AND a `claimed_venue_id`. Without this, the claim query below
+    matched them all and `ORDER BY p.id DESC` returned the newest ONE: the
+    most recent member ask anywhere, by anybody, to anybody. That resolved
+    a member ask's reply screen to somebody else's venue, which drove the
+    next-step URL and prefilled the pay field from that venue's rate card.
+    The guard sits above BOTH queries, because the first one would equally
+    match a user row whose own email is empty.
     """
+    if not (email or "").strip():
+        return None
     row = db.execute(text("""
         SELECT v.id, v.venue_name
           FROM users u
@@ -960,6 +997,21 @@ def _venue_for_email(db, email):
     return {"id": row["id"], "name": row["venue_name"]} if row else None
 
 
+def _venue_by_id(db, venue_id):
+    """The claimed venue, in `_venue_for_email`'s shape.
+
+    Same `deleted_at IS NULL` rule: a tombstoned venue is nobody's, and a
+    hidden one is still its own team's.
+    """
+    if not venue_id:
+        return None
+    row = db.execute(
+        text("SELECT id, venue_name FROM venues "
+             "WHERE id = :v AND deleted_at IS NULL"),
+        {"v": int(venue_id)}).mappings().first()
+    return {"id": row["id"], "name": row["venue_name"]} if row else None
+
+
 def _pitch_default_pay(db, venue, artist_id):
     """{line-up: dollars} this venue normally pays, or {} when unknown.
 
@@ -1010,7 +1062,15 @@ def _pitch_reply_view(db, row):
                  WHERE id = :a"""),
         {"a": row["artist_id"]}).mappings().first()
     sc = dict(sc) if sc else {}
-    venue = _venue_for_email(db, row["venue_email"])
+    # The CLAIM outranks the address. `claimed_venue_id` is the venue that
+    # opened this token (or, on a member ask, the one the artist picked out
+    # of our own search); the email match is the older question, for a cold
+    # pitch nobody has claimed yet, and it answers by guessing which
+    # account owns an address. Asking it first is what made the blank-email
+    # collision above reachable at all.
+    venue = (_venue_by_id(db, row["claimed_venue_id"])
+             if row["claimed_venue_id"]
+             else _venue_for_email(db, row["venue_email"]))
     return {
         "artist_name": (artist["name"] if artist else None) or "The band",
         "artist_id": row["artist_id"],
@@ -1104,6 +1164,47 @@ def public_pitch_reply(token: str, request: Request, payload: dict = Body(...),
         raise HTTPException(400, "Answer yes or no")
     note = str(payload.get("note") or "").strip()[:2000]
 
+    # A YES from a SUSPENDED venue is a promise GigsFill cannot keep.
+    #
+    # 2026-12-01, found on the dive, and the sequence is the realistic one:
+    # the ask goes out while the venue is active (`/api/venues/public`
+    # already hides a suspended venue from the artist's search), its card
+    # then fails three times, and it presses Approve. This endpoint would
+    # record the yes and `notify_artist_of_reply` would mail the act *"they
+    # said yes"* -- and the very next step, `venue_pitch_confirm`, refuses
+    # with the suspension. The act has been told yes about a night that
+    # cannot be created.
+    #
+    # Only on a YES, and only for a CLAIMED pitch. A no must stay open for
+    # the reason the UNGATED list gives: declining strands nobody, while a
+    # venue that cannot decline is a venue that never answers. A cold pitch
+    # has no venue to ask about -- an email is not an identity.
+    if reply == "yes" and row["claimed_venue_id"]:
+        from backend.services.venue_suspension import block_if_suspended
+        block_if_suspended(db, int(row["claimed_venue_id"]),
+                           action="say yes to this night")
+
+    # Changing the answer is allowed on purpose (see above) -- right up
+    # until the night exists. Past that a NO is not a correction, it is a
+    # cancellation, and this endpoint cannot do one: the gig, its slot and
+    # the live offer to the act would all stand while
+    # `notify_artist_of_reply` mailed them that the venue had passed. The
+    # act would be told no about a date it is holding an offer for.
+    #
+    # 2026-12-01, found on the dive. The member ask makes it reachable in
+    # one click: the Activity Center keeps its Approve / Not-this-one pair
+    # until the ask is answered, and nothing used to clear it when the
+    # answer came from the email instead.
+    if reply == "no":
+        _booked = db.execute(text(
+            "SELECT gig_id FROM artist_showcases WHERE id = :i"),
+            {"i": row["showcase_id"]}).scalar()
+        if _booked:
+            raise HTTPException(
+                409, "This night is already on your calendar, so passing on "
+                     "it here would leave the act holding an offer for it. "
+                     "Cancel the gig from your calendar instead.")
+
     # ── the gig form, on a YES ───────────────────────────────────────
     #
     # The owner chose "collect terms first, then send the yes", so the
@@ -1166,6 +1267,18 @@ def public_pitch_reply(token: str, request: Request, payload: dict = Body(...),
     else:
         logger.info("[VenuePitch] pitch %s answered %s again; the artist was "
                     "not mailed twice", row["id"], reply)
+
+    # A yes taken back takes the venue's name off the act's calendar with
+    # it. `write_pending_gig` put it there and nothing reversed it, so the
+    # act was emailed "they passed" while their own calendar still said the
+    # night was at that room -- and a calendar is what somebody drives to.
+    if reply == "no" and (row["reply"] or "") == "yes":
+        venue_pitch.clear_pending_gig(db, dict(row))
+
+    # The ask is answered, so its buttons come off the whole venue team's
+    # Activity Center -- not just the row of whoever pressed one, and not
+    # only when the answer arrives through the in-app button.
+    venue_pitch.clear_ask_notifications(db, row["reply_token"])
 
     view = _pitch_reply_view(db, _pitch_by_token(db, token))
     if reply == "no":

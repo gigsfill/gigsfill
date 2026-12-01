@@ -253,6 +253,42 @@ TEMPLATES = {
 </tbody>
 </table>'''
     },
+    "showcase_cancelled_venue": {
+        "subject": '{{artist_name}} cancelled {{when}}',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">{{artist_name}} cancelled {{when}}</h1>
+{{#said_yes}}
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{venue_name}} &mdash; <strong>{{artist_name}}</strong> has cancelled the {{when}} showcase you said yes to. We have taken it off your calendar so you are not left holding a date for it.</p>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Nothing was booked and you owe nothing &mdash; no gig was created, so there is no charge and no payout.</p>
+{{/said_yes}}
+{{#not_answered}}
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{venue_name}} &mdash; <strong>{{artist_name}}</strong> has cancelled the {{when}} showcase they asked you about, so there is nothing left to answer. We have taken the request out of your Activity Center.</p>
+{{/not_answered}}
+<p style="margin: 0 0 8px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">They can ask you about another night, and you can book them any time from your own calendar.</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
     "venue_weekly_nothing_new": {
         "subject": 'Nothing on the calendar at {{venue_name}}',
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
@@ -267,13 +303,22 @@ TEMPLATES = {
 <tr>
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Nothing on the calendar</h1>
-<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{venue_name}} &mdash; there is nothing on your calendar for the next {{window_days}} days: no bookings, no open nights, no drafts. Nothing reaches an artist until a date is up there, so this is the one thing worth five minutes.</p>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{venue_name}} &mdash; there is nothing on your calendar for the next {{window_days}} days: no bookings, no open nights, no drafts.{{#not_suspended}} Nothing reaches an artist until a date is up there, so this is the one thing worth five minutes.{{/not_suspended}}</p>
 <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">{{mode_note}}</p>
+{{#not_suspended}}
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 28px 0;">
 <tbody><tr><td style="background-color:#10b981;border-radius:6px;">
 <a href="{{calendar_url}}" target="_blank" style="display:block;padding:12px 24px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">Add dates to my calendar</a>
 </td></tr></tbody>
 </table>
+{{/not_suspended}}
+{{#suspended}}
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 28px 0;">
+<tbody><tr><td style="background-color:#dc2626;border-radius:6px;">
+<a href="{{payments_url}}" target="_blank" style="display:block;padding:12px 24px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">Sort out payment</a>
+</td></tr></tbody>
+</table>
+{{/suspended}}
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-radius: 6px; margin: 0 0 8px 0;">
 <tbody><tr><td style="padding: 16px 20px;">
 <p style="margin: 0 0 8px 0; font-size: 14px; font-weight: 600; color: #111827;">Know another venue that books live music?</p>

@@ -325,8 +325,14 @@ def test_the_confirmation_mail_is_labelled_separately_from_the_pitch():
     # job here is telling these apart, and a cold pitch and a member ask
     # are different enough that counting them together would hide which
     # one the platform is actually sending.
+    # `showcase_cancelled_venue` joined on the same day's dive: the act
+    # withdrawing a night it had asked about. Its own label because it is
+    # the only one of the four that is NOT the platform reaching out --
+    # counting it with the asks would read as outbound volume the platform
+    # never generated.
     assert labels == {"showcase_venue_pitch", "showcase_venue_confirmed",
-                      "showcase_member_ask"}, labels
+                      "showcase_member_ask",
+                      "showcase_cancelled_venue"}, labels
 
 
 def test_a_label_reaches_the_log_row(logdb, monkeypatch):

@@ -374,6 +374,10 @@ def _unanswered_showcase_asks(conn, venue_id, today, cutoff):
     on the calendar), and the venue's calendar banner already shows that
     one. Scoped to `claimed_venue_id` like everything else venue-side: a
     pitch is addressed to an email and an email is not an identity.
+
+    A cancelled showcase is not waiting on anybody: the act withdrew it,
+    and a weekly email naming it as something to answer would be the same
+    confidently-wrong sentence this helper exists to stop.
     """
     try:
         cur = conn.execute(
@@ -386,6 +390,7 @@ def _unanswered_showcase_asks(conn, venue_id, today, cutoff):
                   AND p.reply IS NULL
                   AND a.deleted_at IS NULL
                   AND s.gig_id IS NULL
+                  AND COALESCE(s.status, '') != 'cancelled'
                   AND s.target_date >= ? AND s.target_date <= ?
                 ORDER BY s.target_date ASC, p.id ASC""",
             (int(venue_id), today, cutoff))
@@ -412,12 +417,24 @@ def gather(conn, venue_id, today, window_days=WINDOW_DAYS):
 
     try:
         row = conn.execute(
-            "SELECT COALESCE(is_live, 1) FROM venues WHERE id = ?",
-            (venue_id,)).fetchone()
+            "SELECT COALESCE(is_live, 1), COALESCE(payment_status, 'active') "
+            "FROM venues WHERE id = ?", (venue_id,)).fetchone()
         hidden = bool(row) and not row[0]
+        # 2026-12-01, found on the dive. A suspended venue cannot post a
+        # date, publish a draft, blast or start a hold -- `create_gig`,
+        # `update_gig`, `new_gig_blast` and `start_hold` are all behind
+        # `block_if_suspended` -- so the weekly email's advice *"this is
+        # the one thing worth five minutes"* and its Add-dates button were
+        # both refused by the server. The gate and the control asking
+        # different questions, and the email is the control here.
+        suspended = bool(row) and str(row[1] or "") == "suspended"
     except Exception as e:
-        logger.warning("[VENUE_DIGEST] is_live for venue %s: %s", venue_id, e)
+        logger.warning("[VENUE_DIGEST] venue %s flags: %s", venue_id, e)
         hidden = False
+        # Falls to NOT suspended: the note is a correction to otherwise
+        # true copy, and telling an active venue its account is suspended
+        # is the worse of the two errors.
+        suspended = False
     try:
         mode = mode_of(conn, venue_id)
     except Exception as e:
@@ -449,6 +466,7 @@ def gather(conn, venue_id, today, window_days=WINDOW_DAYS):
         "mode": mode,
         "hand_booked": hand_booked,
         "hidden": hidden,
+        "suspended": suspended,
         # A night an act has asked about and nobody has answered. Waiting on
         # the venue like everything else in the gap list, and the only one
         # with somebody actively waiting at the other end.
@@ -498,9 +516,16 @@ def _empty_calendar_email(conn, venue_id, data):
     variables = {
         "venue_name": _venue_name(conn, venue_id),
         "window_days": str(data["window_days"]),
-        "mode_note": (HIDDEN_NOTE if data.get("hidden")
+        "mode_note": (SUSPENDED_NOTE if data.get("suspended")
+                      else HIDDEN_NOTE if data.get("hidden")
                       else EMPTY_NOTE[bool(data["hand_booked"])]),
         "calendar_url": calendar_url,
+        # Two POSITIVE flags from one condition: there is no `{{^var}}`
+        # inverted pass in any renderer, so an inverted section would mail
+        # as literal text.
+        "suspended": "1" if data.get("suspended") else "",
+        "not_suspended": "" if data.get("suspended") else "1",
+        "payments_url": f"{calendar_url}&tab=payments",
         "prefs_url": f"{site}/app/user-profile.html?tab=email",
     }
     return {"ok": True, "reason": "empty calendar", "data": data,
@@ -567,6 +592,19 @@ def render_upcoming(data):
 # "visible to artists in range" describes nothing. An accurate-sounding
 # sentence saying the opposite of the truth is the failure this codebase keeps
 # finding, so it gets its own answer.
+# Precedence over HIDDEN_NOTE, deliberately: a suspended venue told to
+# switch itself back on has been given advice that will not work, and the
+# suspension is the blocker underneath either way. It names Payments
+# rather than a reason string, because `payment_suspension_reason` holds
+# operator text ("Payment failed: card_declined") that is not a sentence
+# for the venue.
+SUSPENDED_NOTE = (
+    "Your venue is SUSPENDED over a payment problem, so nothing new can go "
+    "up until it is sorted \u2014 posting a date, publishing a draft and "
+    "sending a blast are all switched off, and your nights are out of the "
+    "artist calendar. Open the Payments tab and fix the card on file; "
+    "everything comes straight back, including any charge that was waiting.")
+
 HIDDEN_NOTE = ("Your venue is currently HIDDEN, so none of these nights is "
                "visible to artists \u2014 they are out of public search, out "
                "of the artist calendar, and out of every blast and digest. "
@@ -688,7 +726,8 @@ def build(conn, venue_id, today, window_days=WINDOW_DAYS,
         "window_days": str(data["window_days"]),
         "upcoming_html": render_upcoming(data),
         "gaps_html": render_attention(data),
-        "mode_note": (HIDDEN_NOTE if data.get("hidden")
+        "mode_note": (SUSPENDED_NOTE if data.get("suspended")
+                      else HIDDEN_NOTE if data.get("hidden")
                       else MODE_NOTE[bool(data["hand_booked"])]),
         # Two POSITIVE flags, carrying "1" or "". There is no `{{^var}}`
         # inverted pass in any renderer, and `{{#booked_count}}` would not do
@@ -779,16 +818,26 @@ def _render(conn, variables, empty=False):
     # names, which reach a different party.
     from backend.payout_scheduler import _render_template
     if empty:
+        # The fallback branches on the suspension for the same reason the
+        # template does: it is the degraded path, not a different audience,
+        # and "add some dates" is refused by `create_gig` either way. A
+        # fallback that tells a suspended venue the wrong thing is the bug
+        # surviving in the one place nobody reads.
+        _susp = bool(variables.get("suspended"))
+        _advice = ("" if _susp else
+                   " Nothing reaches an artist until a date is up there.")
+        _cta = ((variables.get("payments_url") or "", "Sort out payment")
+                if _susp else (variables["calendar_url"],
+                               "Add dates to my calendar"))
         return _render_template(
             conn, EMPTY_TEMPLATE_KEY, variables,
             f"Nothing on the calendar at {variables['venue_name']}",
             f"<p>Hi {_esc(variables['venue_name'])} — there is nothing on "
             f"your calendar for the next {_esc(variables['window_days'])} "
-            f"days: no bookings, no open nights, no drafts. Nothing reaches "
-            f"an artist until a date is up there.</p>"
+            f"days: no bookings, no open nights, no drafts."
+            f"{_advice}</p>"
             f"<p>{_esc(variables['mode_note'])}</p>"
-            f'<p><a href="{_esc(variables["calendar_url"])}">'
-            f"Add dates to my calendar</a></p>")
+            f'<p><a href="{_esc(_cta[0])}">{_cta[1]}</a></p>')
     fallback_subject = (f"The next {variables['window_days']} days at "
                         f"{variables['venue_name']}: "
                         f"{variables['booked_count']} booked, "

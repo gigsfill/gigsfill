@@ -233,6 +233,14 @@ def pending_for_venue(db, venue_id):
     What the calendar banner reads. Scoped to `claimed_venue_id`, so it
     lists only pitches this venue has actually opened -- a pitch is
     addressed to an email and an email is not an identity.
+
+    A CANCELLED showcase is excluded, 2026-12-01. `confirm` refuses one
+    with *"The act has cancelled this showcase"*, so without this the
+    banner kept offering a Confirm button for a night the act had
+    withdrawn -- the gate and the control asking different questions,
+    which is this repo's dead-button shape. The venue is also told now
+    (`venue_pitch.notify_asked_venues_of_cancellation`), rather than
+    finding out by pressing a button that refuses.
     """
     rows = db.execute(
         text("""SELECT p.id, p.reply_token, p.agreed_pay, p.agreed_at,
@@ -246,6 +254,7 @@ def pending_for_venue(db, venue_id):
                  WHERE p.claimed_venue_id = :v
                    AND p.reply = 'yes'
                    AND s.gig_id IS NULL
+                   AND COALESCE(s.status, '') != 'cancelled'
                    AND a.deleted_at IS NULL
                  ORDER BY s.target_date ASC, p.id ASC"""),
         {"v": int(venue_id)}).mappings().all()

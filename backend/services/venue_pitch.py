@@ -519,7 +519,8 @@ def send_member_ask(db, artist_id, showcase_id, venue_id, message,
 
     venue = db.execute(text("""
         SELECT id, venue_name, COALESCE(is_live, 1) AS is_live,
-               COALESCE(is_test, 0) AS is_test
+               COALESCE(is_test, 0) AS is_test,
+               COALESCE(payment_status, 'active') AS payment_status
           FROM venues WHERE id = :v AND deleted_at IS NULL"""),
         {"v": int(venue_id)}).mappings().first()
     if not venue:
@@ -534,6 +535,15 @@ def send_member_ask(db, artist_id, showcase_id, venue_id, message,
     # found anywhere except for me."* Same sentence as the hidden case, so
     # the refusal says nothing about why.
     if venue["is_test"]:
+        raise ValueError("That venue is not taking enquiries right now.")
+    # A suspended venue cannot create the night the ask is for --
+    # `venue_pitch_confirm` refuses it -- so an ask it could only answer
+    # with a promise GigsFill cannot keep is worse than no button.
+    # `/api/venues/public` already hides one from the artist's search, so
+    # this closes the crafted request, the same hole the `is_test` check
+    # above closes. The sentence is deliberately the same as both: whether
+    # a business is behind on a card is not an artist's business.
+    if str(venue["payment_status"] or "") == "suspended":
         raise ValueError("That venue is not taking enquiries right now.")
 
     # One ask per venue per night. The cold path leaves a duplicate to the
@@ -633,6 +643,218 @@ def send_member_ask(db, artist_id, showcase_id, venue_id, message,
             "venue_name": venue["venue_name"], "subject": subject,
             "yes_count": yes, "maybe_count": maybe,
             "reply_token": reply_token, "in_app": True}
+
+
+def notify_asked_venues_of_cancellation(db, showcase_id):
+    """Tell every venue the act asked that the act has withdrawn the night.
+
+    The mirror of `notify_offers_date_removed`, and the same oversight on
+    the other side: the act could set a showcase to `cancelled` and no
+    venue was told. A venue that had said YES -- and may have agreed a pay
+    figure on the reply page -- kept the night on its calendar banner with
+    a Confirm button, and learned the act had gone by pressing it and
+    reading a refusal. A venue holding an unanswered ask kept a live
+    Approve pair for a date that no longer existed.
+
+    Four constraints, borrowed from the notice this mirrors:
+
+    WHO IS TOLD
+        Any venue that has CLAIMED a pitch for this showcase. An
+        unclaimed pitch was sent to a cold address and the act's own
+        withdrawal is theirs to mention -- there is nobody on GigsFill to
+        notify, and mailing a stranger again about a night they never
+        answered is the pitch sending itself twice.
+
+    WHO IS NOT
+        A venue whose night is already a real gig (`s.gig_id`). The gig is
+        the source of truth from that point and its own cancel path sends
+        the notices; telling this venue the night is off while the gig,
+        its slot and the act's booking all stand is the
+        accurate-sentence-saying-the-opposite failure. Same reason
+        `notify_offers_date_removed` skips an act already booked.
+
+    NO LINK
+        There is no gig to point at and the showcase is withdrawn, so a
+        button here is a 404 -- the exact failure the notice exists to
+        end.
+
+    THE ASK'S BUTTONS GO WITH IT
+        Approve on a withdrawn night leads to a reply page for a showcase
+        `confirm` refuses. Cleared by token, so the whole venue team loses
+        them, not whoever happens to read the row.
+
+    Returns the number of venues told. Never raises: the cancellation is
+    already recorded and must not be lost to a notification.
+    """
+    try:
+        rows = db.execute(text("""
+            SELECT p.id, p.reply, p.reply_token, p.claimed_venue_id,
+                   p.agreed_pay, s.target_date, a.id AS artist_pk,
+                   a.name AS artist_name
+              FROM showcase_venue_pitches p
+              JOIN artist_showcases s ON s.id = p.showcase_id
+              JOIN artists a ON a.id = p.artist_id
+             WHERE p.showcase_id = :s
+               AND p.claimed_venue_id IS NOT NULL
+               AND s.gig_id IS NULL
+             ORDER BY p.id ASC"""), {"s": int(showcase_id)}).mappings().all()
+    except Exception as err:
+        logger.warning("[VenuePitch] cancellation notice: could not read the "
+                       "pitches for showcase %s: %s", showcase_id, err)
+        return 0
+
+    if not rows:
+        return 0
+
+    from backend.services import notification_service as _ns
+    told = 0
+    seen = set()
+    for r in rows:
+        vid = int(r["claimed_venue_id"])
+        # One notice per venue, not one per pitch: an act who asked the
+        # same room about the night twice has still only cancelled once.
+        if vid in seen:
+            clear_ask_notifications(db, r["reply_token"])
+            continue
+        seen.add(vid)
+        when = _pretty_date(r["target_date"]) or "a date soon"
+        act = r["artist_name"] or "The act"
+        said_yes = (r["reply"] or "") == "yes"
+        if said_yes:
+            body = (f"{act} has cancelled the {when} showcase you said yes "
+                    f"to, so there is nothing to put on your calendar for "
+                    f"it. Nothing was booked and you owe nothing. They can "
+                    f"ask you about another night, and you can book them "
+                    f"any time.")
+        else:
+            body = (f"{act} has cancelled the {when} showcase they asked you "
+                    f"about, so there is nothing to answer. They can ask you "
+                    f"about another night, and you can book them any time.")
+        try:
+            _ns.notify_venue_team(
+                db, vid, "showcase_cancelled",
+                f"{act} cancelled {when}", body,
+                # The act is named in the title because the title is
+                # rendered with no substitution, and carried as a column
+                # too so `/api/notifications` can hyperlink it -- a user
+                # with three bands otherwise cannot tell which cancelled.
+                artist_id=int(r["artist_pk"]))
+            db.commit()
+            told += 1
+        except Exception as err:
+            logger.warning("[VenuePitch] cancellation notice to venue %s "
+                           "failed: %s", vid, err)
+        # Email as well, and not as a nicety: the fix above takes the
+        # night OFF the calendar banner, so in-app alone would be a night
+        # that silently disappeared between one login and the next.
+        _email_venue_cancellation(db, vid, {
+            "artist_name": act,
+            "venue_name": _venue_display_name(db, vid),
+            "when": when,
+            "said_yes": "1" if said_yes else "",
+            "not_answered": "" if said_yes else "1",
+        }, f"{act} cancelled {when}", body)
+        clear_ask_notifications(db, r["reply_token"])
+
+    logger.info("[VenuePitch] showcase %s cancelled; %d venue(s) told",
+                showcase_id, told)
+    return told
+
+
+def _venue_display_name(db, venue_id):
+    try:
+        return db.execute(text("SELECT venue_name FROM venues WHERE id = :v"),
+                          {"v": int(venue_id)}).scalar() or "there"
+    except Exception:
+        return "there"
+
+
+def _email_venue_cancellation(db, venue_id, variables, fallback_subject,
+                              fallback_body):
+    """Mail the venue's whole team that the act withdrew the night.
+
+    A template, like everything else that reaches a user. `said_yes` and
+    `not_answered` are TWO POSITIVE flags from one condition, because
+    there is no `{{^var}}` pass -- an inverted section mails as literal
+    text -- and template sections do not nest.
+
+    Carries no link: the showcase is withdrawn and there is no gig, so a
+    button here is a 404.
+
+    Never fatal: the cancellation is recorded and the in-app row is
+    already written.
+    """
+    try:
+        from backend.utils import get_all_entity_users
+        people = get_all_entity_users(db, "venue", int(venue_id)) or []
+    except Exception as err:
+        logger.warning("[VenuePitch] cancellation: no recipients for venue "
+                       "%s: %s", venue_id, err)
+        return
+    if not people:
+        return
+    try:
+        from backend.scheduler import send_email as _send, smtp_config_from_settings
+        settings = {r[0]: r[1] for r in db.execute(
+            text("SELECT setting_key, setting_value FROM platform_settings")
+        ).fetchall()}
+        cfg = smtp_config_from_settings(settings)
+        from backend.payout_scheduler import _render_template
+        subject, html = _render_template(
+            db, "showcase_cancelled_venue", variables,
+            fallback_subject, f"<p>{_esc(fallback_body)}</p>")
+        for person in people:
+            addr = (person or {}).get("email")
+            if not addr:
+                continue
+            _send(cfg, addr, subject, html,
+                  template_key="showcase_cancelled_venue")
+    except Exception as err:
+        logger.warning("[VenuePitch] cancellation: email to venue %s failed: "
+                       "%s", venue_id, err)
+
+
+def clear_ask_notifications(db, reply_token):
+    """Take the ask's Approve / Not-this-one buttons off every venue
+    person's Activity Center, the ask having been answered.
+
+    Scoped to the TOKEN, which is the thing decided. Two traps this
+    closes, both found on the 2026-12-01 dive:
+
+    A DELETE scoped to one notification id is scoped to one person.
+    `notify_venue_team` writes a row per member, so the client deleting
+    "the row I am looking at" left every colleague a live pair of buttons
+    on a settled ask -- the same shape as `preferred_artists`' pending
+    row, which was scoped `WHERE user_id` and left the whole venue team
+    holding APPROVE and DENY for a decision already made. CLAUDE.md's
+    rule: scope such a DELETE to the thing decided, not to a user.
+
+    And a member ask has TWO doors -- the in-app button and the
+    `reply_url` in the email -- so the cleanup cannot live in either one.
+    Answering from the inbox left the in-app buttons live, and "Not this
+    one" pressed afterwards records a NO on a night that may by then be
+    booked.
+
+    Never fatal: the answer is recorded and the row is cosmetic.
+    """
+    tok = (reply_token or "").strip()
+    if not tok:
+        return 0
+    try:
+        res = db.execute(
+            text("""DELETE FROM notifications
+                     WHERE notification_type = 'showcase_ask'
+                       AND action_token = :t"""), {"t": tok})
+        db.commit()
+        return int(getattr(res, "rowcount", 0) or 0)
+    except Exception as err:
+        logger.warning("[VenuePitch] could not clear the ask's in-app rows "
+                       "for token ...%s: %s", tok[-6:], err)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return 0
 
 
 def _email_member_ask(db, venue_id, variables, fallback_subject,
@@ -822,6 +1044,63 @@ def write_pending_gig(db, pitch, terms):
          "g": gid, "a": pitch["artist_id"]})
     db.commit()
     return gid
+
+
+def clear_pending_gig(db, pitch):
+    """Take a retracted venue's name back off the act's own calendar.
+
+    `write_pending_gig` puts the venue onto `artist_external_gigs` the
+    moment the venue says yes -- that is the "pending state" the owner
+    asked for. Nothing reversed it, and `public_pitch_reply` allows the
+    answer to be CHANGED on purpose: *"somebody who clicked the wrong
+    button has no other way back to the band."* So a venue that took its
+    yes back left its name on the act's calendar for that night, while the
+    same endpoint emailed the act that it had passed. The email and the
+    calendar disagreeing about who is playing is the worse half -- a
+    calendar is what somebody drives to.
+
+    Only the NAME, and only while it is still this venue's:
+
+    - the times and the town stay. The act may have edited them since, and
+      a time is not a claim about who is playing. Overwriting an agreed
+      time with a blank is how a gig loses its clock
+      (`write_pending_gig`'s own COALESCE exists for that).
+    - the row itself stays. It is the act's own calendar entry and the
+      showcase's anchor; deleting it would take the night off their
+      calendar because a venue changed its mind.
+    - a name that no longer matches is left alone: the act has typed
+      something else, or another venue has since said yes, and in both
+      cases this pitch is not the authority on it any more.
+
+    Never fatal: the answer is already recorded.
+    """
+    try:
+        sc = db.execute(
+            text("SELECT external_gig_id FROM artist_showcases WHERE id = :i"),
+            {"i": pitch["showcase_id"]}).mappings().first()
+        gid = (sc or {}).get("external_gig_id")
+        if not gid:
+            return False
+        name = pitch["venue_name"] or ""
+        if not name:
+            return False
+        res = db.execute(
+            text("""UPDATE artist_external_gigs
+                       SET venue_name = '', updated_at = CURRENT_TIMESTAMP
+                     WHERE id = :g AND artist_id = :a
+                       AND venue_name = :v"""),
+            {"g": gid, "a": pitch["artist_id"], "v": name})
+        db.commit()
+        return bool(getattr(res, "rowcount", 0) or 0)
+    except Exception as err:
+        logger.warning("[VenuePitch] pitch %s retracted but the act's "
+                       "calendar still names the venue: %s",
+                       pitch.get("id"), err)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return False
 
 
 def reply_vars(db, pitch, reply, note=""):

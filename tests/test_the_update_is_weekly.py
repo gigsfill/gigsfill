@@ -1793,3 +1793,171 @@ def test_a_missing_table_is_no_asks_rather_than_an_error(world):
     world.commit()
     data = vd.gather(_raw(world), VENUE, PT_TODAY)
     assert data["showcase_asks"] == []
+
+
+# ── a suspended venue is not told to add dates ──────────────────────────
+#
+# Found on the dive, 2026-12-01. `create_gig`, `update_gig`,
+# `new_gig_blast` and `start_hold` all sit behind `block_if_suspended`, so
+# a suspended venue cannot do the one thing this email asks of it -- and
+# the empty-calendar email asked twice, in a sentence (*"this is the one
+# thing worth five minutes"*) and in a green Add-dates button that opens a
+# page `venue-payment-guard.js` walls off in non-dismissible `block` mode.
+# The gate and the control asking different questions, and here the email
+# IS the control.
+
+
+def _render_nothing_new(variables):
+    """The template as the renderer leaves it, so a section that mails as
+    literal text is visible to the assertion."""
+    from backend.email_templates import TEMPLATES
+    from backend.payout_scheduler import _render_vars
+    tpl = TEMPLATES["venue_weekly_nothing_new"]
+    _subj, body = _render_vars(tpl["subject"], tpl["body"], variables)
+    return body
+
+
+def _suspend(db, venue_id=VENUE, reason="Payment failed: card_declined"):
+    db.execute(text("""UPDATE venues SET payment_status = 'suspended',
+                              payment_suspension_reason = :r
+                        WHERE id = :v"""), {"r": reason, "v": venue_id})
+    db.commit()
+
+
+def test_gather_reports_the_suspension(world):
+    assert vd.gather(_raw(world), VENUE, PT_TODAY)["suspended"] is False
+    _suspend(world)
+    assert vd.gather(_raw(world), VENUE, PT_TODAY)["suspended"] is True
+
+
+def test_the_empty_email_names_the_real_blocker(world):
+    """Not "add some dates": the dates are not the blocker."""
+    _suspend(world)
+    built = vd.build(_raw(world), VENUE, PT_TODAY)
+    note = built["variables"]["mode_note"]
+    assert "SUSPENDED" in note
+    assert "Payments" in note, "it does not say where to go"
+    assert "worth five minutes" not in note
+
+
+def test_the_add_dates_button_is_replaced_not_merely_annotated(world):
+    """A correct sentence above a button that walls the reader is still a
+    dead button."""
+    _suspend(world)
+    v = vd.build(_raw(world), VENUE, PT_TODAY)["variables"]
+    assert v["suspended"] == "1" and v["not_suspended"] == ""
+    assert v["payments_url"].endswith("&tab=payments"), v["payments_url"]
+    html = _render_nothing_new(v)
+    assert "Add dates to my calendar" not in html, (
+        "a suspended venue cannot post a date; the server refuses it")
+    assert "Sort out payment" in html
+    assert "worth five minutes" not in html, (
+        "the advice survived even though the button did not")
+
+
+def test_an_active_venue_still_gets_the_add_dates_button(world):
+    """The half a careless fix breaks. Walling off a page the server
+    allows is worse than saying nothing."""
+    v = vd.build(_raw(world), VENUE, PT_TODAY)["variables"]
+    assert v["suspended"] == "" and v["not_suspended"] == "1"
+    html = _render_nothing_new(v)
+    assert "Add dates to my calendar" in html
+    assert "Sort out payment" not in html
+    assert "worth five minutes" in html
+
+
+def test_the_suspension_outranks_the_hidden_note(world):
+    """A suspended venue told to switch itself back on has been given
+    advice that will not work: the suspension is the blocker underneath
+    either way, and it hides the venue regardless."""
+    world.execute(text("UPDATE venues SET is_live = 0 WHERE id = :v"),
+                  {"v": VENUE})
+    world.commit()
+    assert "HIDDEN" in vd.build(_raw(world), VENUE,
+                                PT_TODAY)["variables"]["mode_note"]
+    _suspend(world)
+    note = vd.build(_raw(world), VENUE, PT_TODAY)["variables"]["mode_note"]
+    assert "SUSPENDED" in note and "Switch your venue back on" not in note
+
+
+def test_the_populated_email_says_it_too(world):
+    """The note is on both paths. A venue with nights on the calendar is
+    the likelier suspension case -- that is how a charge failed."""
+    _night(world, 6180, _d(3), draft=1)
+    _suspend(world)
+    note = vd.build(_raw(world), VENUE, PT_TODAY)["variables"]["mode_note"]
+    assert "SUSPENDED" in note
+
+
+def test_an_unreadable_row_falls_to_not_suspended(world):
+    """The note is a correction to otherwise-true copy, so the safe
+    direction is the opposite of the clock helpers': telling an ACTIVE
+    venue its account is suspended is the worse of the two errors."""
+    class Boom:
+        def execute(self, *a, **k):
+            raise RuntimeError("no such column")
+    data = vd.gather(Boom(), VENUE, PT_TODAY)
+    assert data["suspended"] is False
+
+
+def test_no_inverted_section_in_either_venue_template():
+    """There is no `{{^var}}` pass, and sections do not nest."""
+    from backend.email_templates import TEMPLATES
+    import re
+    for key in ("venue_weekly_update", "venue_weekly_nothing_new"):
+        body = TEMPLATES[key]["body"]
+        assert "{{^" not in body, key
+        depth = 0
+        for tag, name in re.findall(r"\{\{(#|/)(\w+)\}\}", body):
+            depth += 1 if tag == "#" else -1
+            assert depth in (0, 1), f"{key}: sections nest around {name}"
+        assert depth == 0, f"{key}: an unclosed section"
+        assert body.count("<table") == body.count("</table>"), (
+            f"{key}: unbalanced table markup")
+
+
+def test_the_hint_matches_what_the_sender_supplies():
+    """A hint naming a variable the sender never passes tells admin to use
+    something that mails as literal {{text}}."""
+    import pathlib
+    import re
+    from backend.email_templates import TEMPLATES
+    js = pathlib.Path(__file__).resolve().parents[1].joinpath(
+        "app/static/js/admin-templates.js").read_text()
+    for key in ("venue_weekly_update", "venue_weekly_nothing_new"):
+        line = [l for l in js.splitlines() if l.strip().startswith(key + ":")]
+        assert line, f"{key} has no variable hint"
+        hinted = set(re.findall(r"\{\{(\w+)\}\}", line[0]))
+        tpl = TEMPLATES[key]
+        declared = set(re.findall(r"\{\{#?/?(\w+)\}\}",
+                                  tpl["body"] + tpl["subject"]))
+        assert hinted <= declared, (
+            f"{key}: the hint promises {hinted - declared}, which the "
+            f"template does not use")
+
+
+def test_the_fallback_body_branches_too(world):
+    """The fresh-database / blanked-row path. A fallback that tells a
+    suspended venue the wrong thing is the bug surviving in the one place
+    nobody reads -- and `create_gig` refuses it either way."""
+    world.execute(text("DELETE FROM email_templates WHERE template_key = :k"),
+                  {"k": vd.EMPTY_TEMPLATE_KEY})
+    world.commit()
+    _suspend(world)
+    v = vd.build(_raw(world), VENUE, PT_TODAY)["variables"]
+    _subj, body = vd._render(_raw(world), v, empty=True)
+    assert "Sort out payment" in body
+    assert "Add dates to my calendar" not in body
+    assert "Nothing reaches an artist" not in body
+    assert "tab=payments" in body
+
+
+def test_the_fallback_still_says_add_dates_to_an_active_venue(world):
+    world.execute(text("DELETE FROM email_templates WHERE template_key = :k"),
+                  {"k": vd.EMPTY_TEMPLATE_KEY})
+    world.commit()
+    v = vd.build(_raw(world), VENUE, PT_TODAY)["variables"]
+    _subj, body = vd._render(_raw(world), v, empty=True)
+    assert "Add dates to my calendar" in body
+    assert "Sort out payment" not in body
+    assert "Nothing reaches an artist" in body

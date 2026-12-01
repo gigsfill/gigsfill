@@ -248,6 +248,14 @@ GATED = {
     # not cover -- the rule is about what an endpoint COMMITS, not which
     # file it is in.
     "venue_pitch_confirm",
+    # 2026-12-01, the same dive, one step EARLIER in the same flow. The
+    # gate on `venue_pitch_confirm` is at the LAST step, and the yes two
+    # steps before it is where the ACT gets told: `public_pitch_reply`
+    # recorded the yes and mailed the act *"they said yes"*, and Confirm
+    # then refused. A promise GigsFill cannot keep. Gated on a YES from a
+    # CLAIMED venue only -- a no must stay open (declining strands
+    # nobody), and a cold pitch has no venue to ask about.
+    "public_pitch_reply",
 }
 
 # Blocking these would strand the other side rather than protect them.

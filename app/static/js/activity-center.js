@@ -14,6 +14,17 @@ function _ac_esc(s) {
     .replace(/'/g, '&#39;');
 }
 
+// A name is not a pattern. `new RegExp(name)` on a venue called
+// "Mickey's (Downtown)" builds a capture group, and on one holding an
+// unclosed `[` it THROWS -- which blanks the whole Activity Center, every
+// row, for anybody with a notification naming that room. Six sites spelled
+// this escape out inline; the four in `formatNotificationMessage`'s
+// `default:` branch -- the catch-all that renders every type with no case
+// of its own -- spelled it nowhere (2026-12-01).
+function _ac_re(s) {
+  return String(s == null ? '' : s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 class ActivityCenter {
   constructor(containerId, entityId = null, entityType = null) {
     this.container = document.getElementById(containerId);
@@ -273,7 +284,7 @@ class ActivityCenter {
         actionButtons = `
           <div style="display: flex; gap: 4px;">
             <button onclick="event.stopPropagation(); window.${instanceName}.openShowcaseAsk('${n.action_token}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #22c55e; border: 1px solid #22c55e; line-height: 1.4; font-weight: 500;" title="See the night and set the pay">Approve</button>
-            <button onclick="event.stopPropagation(); window.${instanceName}.declineShowcaseAsk('${n.action_token}', ${n.id})" class="btn ghost" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500;">Not this one</button>
+            <button onclick="event.stopPropagation(); window.${instanceName}.declineShowcaseAsk('${n.action_token}')" class="btn ghost" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500;">Not this one</button>
           </div>
         `;
       }
@@ -436,11 +447,11 @@ class ActivityCenter {
       msg = _ac_esc(msg);
       if (n.artist_name && n.artist_id) {
         const _aesc = _ac_esc(n.artist_name);
-        msg = msg.replace(new RegExp(_aesc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), artistLink);
+        msg = msg.replace(new RegExp(_ac_re(_aesc), 'g'), artistLink);
       }
       if (n.venue_name && n.venue_id) {
         const _vesc = _ac_esc(n.venue_name);
-        msg = msg.replace(new RegExp(_vesc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), venueLink);
+        msg = msg.replace(new RegExp(_ac_re(_vesc), 'g'), venueLink);
       }
       return msg;
     };
@@ -625,48 +636,66 @@ class ActivityCenter {
           const summary = `${count} slot payments ${verb}${this.isVenue ? '' : ' by ' + (n.venue_name || 'venue')}`;
           const detail = n._groupMembers.map(m => {
             let mm = m.message || '';
-            if (m.artist_name && m.artist_id) mm = mm.replace(new RegExp(m.artist_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), artistLink);
-            if (m.venue_name && m.venue_id) mm = mm.replace(new RegExp(m.venue_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), venueLink);
+            if (m.artist_name && m.artist_id) mm = mm.replace(new RegExp(_ac_re(m.artist_name), 'g'), artistLink);
+            if (m.venue_name && m.venue_id) mm = mm.replace(new RegExp(_ac_re(m.venue_name), 'g'), venueLink);
             return `<div style="font-size:0.78rem;color:var(--text-muted);padding:3px 0 3px 14px;border-left:2px solid rgba(255,255,255,0.08);margin-top:4px;">${mm}</div>`;
           }).join('');
           return `<strong>${summary}</strong>${detail}`;
         }
         let pmsg = n.message || '';
-        if (n.artist_name && n.artist_id) pmsg = pmsg.replace(new RegExp(n.artist_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), artistLink);
-        if (n.venue_name && n.venue_id) pmsg = pmsg.replace(new RegExp(n.venue_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), venueLink);
+        if (n.artist_name && n.artist_id) pmsg = pmsg.replace(new RegExp(_ac_re(n.artist_name), 'g'), artistLink);
+        if (n.venue_name && n.venue_id) pmsg = pmsg.replace(new RegExp(_ac_re(n.venue_name), 'g'), venueLink);
         return pmsg;
       }
       
       default:
-        // Fall back to the original message with name replacements
-        let messageWithLinks = n.message || '';
-        
+        // Fall back to the original message with name replacements.
+        //
+        // ESCAPE FIRST (2026-12-01). The row builder's own comment says
+        // *"mainText/detail come from formatNotificationMessage which now
+        // escapes its own outputs"* -- and this branch, which renders every
+        // notification_type with no case of its own, escaped nothing. The
+        // stored message is composed from venue and artist names, both
+        // user-supplied, so a venue named `<img src=x onerror=...>` ran in
+        // the session of every artist holding a notification that named
+        // that room: exactly the blast radius the May 2026 audit describes,
+        // left open in the one branch that handles the majority of rows.
+        //
+        // Same order as `linkify` above: escape the message, then swap the
+        // ESCAPED plain-text name for the link HTML, so the link survives
+        // and anything in the message does not. Every name reaching a
+        // RegExp goes through `_ac_re` as well -- an unclosed `[` in a
+        // venue name threw and blanked the whole list.
+        let messageWithLinks = _ac_esc(n.message || '');
+        const _dAesc = _ac_esc(n.artist_name || '');
+        const _dVesc = _ac_esc(n.venue_name || '');
+
         // Replace artist name with hyperlink if available
         if (n.artist_name && n.artist_id) {
-          messageWithLinks = messageWithLinks.replace(new RegExp(n.artist_name, 'g'), artistLink);
+          messageWithLinks = messageWithLinks.replace(new RegExp(_ac_re(_dAesc), 'g'), artistLink);
         }
-        
+
         // Replace venue name with hyperlink if available
         if (n.venue_name && n.venue_id) {
-          messageWithLinks = messageWithLinks.replace(new RegExp(n.venue_name, 'g'), venueLink);
+          messageWithLinks = messageWithLinks.replace(new RegExp(_ac_re(_dVesc), 'g'), venueLink);
         }
-        
+
         // Replace "You" and "Your" with actual names
         if (this.isVenue && n.venue_name) {
-          messageWithLinks = messageWithLinks.replace(/\bYou\b/g, n.venue_name);
+          messageWithLinks = messageWithLinks.replace(/\bYou\b/g, _dVesc);
           messageWithLinks = messageWithLinks.replace(/\bYour\b/g, venueLink + "'s");
-          messageWithLinks = messageWithLinks.replace(new RegExp(`\\b${n.venue_name}\\b`, 'g'), venueLink);
+          messageWithLinks = messageWithLinks.replace(new RegExp('\\b' + _ac_re(_dVesc) + '\\b', 'g'), venueLink);
         } else if (!this.isVenue && n.artist_name) {
           // For notifications where the viewer IS the subject (e.g. waitlist_offer sent to the artist),
           // keep "You/Your" as-is. Only replace for cross-entity notifications.
           const _firstPersonTypes = ['waitlist_offer', 'waitlist_gig_available', 'gig_cancelled'];
           if (!_firstPersonTypes.includes(n.notification_type)) {
-            messageWithLinks = messageWithLinks.replace(/\bYou\b/g, n.artist_name);
+            messageWithLinks = messageWithLinks.replace(/\bYou\b/g, _dAesc);
             messageWithLinks = messageWithLinks.replace(/\bYour\b/g, artistLink + "'s");
           }
-          messageWithLinks = messageWithLinks.replace(new RegExp(`\\b${n.artist_name}\\b`, 'g'), artistLink);
+          messageWithLinks = messageWithLinks.replace(new RegExp('\\b' + _ac_re(_dAesc) + '\\b', 'g'), artistLink);
         }
-        
+
         return messageWithLinks;
     }
   }
@@ -859,10 +888,15 @@ class ActivityCenter {
   }
 
   /* A decline carries no terms, so this is a genuine one-click answer.
-     The notification is deleted rather than left read: the decision is
-     made, and a dead Approve button on a settled ask is the shape this
-     repo keeps finding. */
-  async declineShowcaseAsk(token, notificationId) {
+
+     The row is NOT deleted from here. `notify_venue_team` writes one per
+     venue person, so deleting "the row I am looking at" left every
+     colleague a live Approve / Not-this-one pair on a settled ask -- and
+     the ask has a second door anyway, the reply link in the email, which
+     this handler never sees. The server clears them by TOKEN, the thing
+     decided, in `venue_pitch.clear_ask_notifications`; the reload below
+     is what makes them go. */
+  async declineShowcaseAsk(token) {
     if (!token) return;
     const go = await new Promise(resolve => {
       if (typeof window.showConfirm !== 'function') { resolve(true); return; }
@@ -885,13 +919,6 @@ class ActivityCenter {
         try { d = await r.json(); } catch (_) {}
         this.showResultModal('error', (d && d.detail) || 'Could not send that.');
         return;
-      }
-      if (notificationId) {
-        try {
-          await fetch(`/api/notifications/${notificationId}`, {
-            method: 'DELETE', credentials: 'include'
-          });
-        } catch (_) { /* the answer is recorded; the row is cosmetic */ }
       }
       await this.loadNotifications();
     } catch (e) {
