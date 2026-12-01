@@ -88,10 +88,32 @@ def fresh():
 
 def _seed_cast(path):
     """The settings, the venue and the two acts -- everything shared by the
-    whole module, so it is all `INSERT OR IGNORE` and safe to re-run."""
+    whole module, and safe to re-run.
+
+    **The settings are REPLACE, not IGNORE, and that is the whole of a
+    four-test ordering bug (2026-12-01).** `setup_database` seeds
+    `platform_settings` itself, including `platform_email` and
+    `platform_email_password` as EMPTY STRINGS -- which is correct in
+    production (see the blank-password rule) and fatal to `INSERT OR
+    IGNORE`: the rows already exist, so the insert is silently dropped and
+    `SmsService.enabled` stays False for want of an SMTP username. No text
+    is ever sent and the assertions read as a bug in the sender.
+
+    The module passed anyway, because
+    `test_the_master_switch_turns_the_sending_off_not_just_the_setup_form`
+    runs first and uses `INSERT OR REPLACE` on those same keys. So four
+    later tests were resting on another test's leftover state: green as a
+    file, red whenever one was run alone or caught in a `-k` selection,
+    which is how this surfaced.
+
+    `setting_key` is UNIQUE, so REPLACE is the right verb for a value this
+    fixture means to FORCE. The rows below stay IGNORE: nothing else seeds
+    a user, a venue or an artist, and re-running must not disturb ids other
+    tests hold.
+    """
     conn = sqlite3.connect(path, timeout=20)
     conn.executescript("""
-        INSERT OR IGNORE INTO platform_settings (setting_key, setting_value) VALUES
+        INSERT OR REPLACE INTO platform_settings (setting_key, setting_value) VALUES
             ('platform_smtp_server', 'smtp.test'),
             ('platform_smtp_port',   '587'),
             ('platform_email',       'mail@gigsfill.test'),
@@ -196,6 +218,45 @@ def night(fresh, monkeypatch):
 
 def _session(fresh):
     return fresh["Session"]()
+
+
+# ── the fixture's own settings have to stick ─────────────────────────────
+
+def test_the_seeded_settings_survive_setup_databases_defaults(fresh):
+    """The guard for a four-test ordering bug (2026-12-01).
+
+    `setup_database` seeds `platform_settings` itself, `platform_email` and
+    `platform_email_password` as EMPTY STRINGS -- correct in production,
+    fatal to `INSERT OR IGNORE`, which then silently drops this module's
+    values and leaves `SmsService.enabled` False for want of an SMTP
+    username. Four tests asserted on texts that were never sent and passed
+    only because `test_the_master_switch...` runs earlier and uses `INSERT
+    OR REPLACE` on the same keys: green as a file, red whenever one was run
+    alone or caught in a `-k` selection.
+
+    This asserts the fixture's intent directly and FIRST, so a revert to
+    `OR IGNORE` fails here -- with the reason -- instead of four tests
+    failing somewhere else with an empty list.
+    """
+    from sqlalchemy import text as sa_text
+    _seed_cast(fresh["path"]).close()
+    db = _session(fresh)
+    try:
+        got = dict(db.execute(sa_text(
+            "SELECT setting_key, setting_value FROM platform_settings "
+            " WHERE setting_key IN ('platform_email', "
+            "'platform_email_password', 'platform_smtp_server', "
+            "'texting_enabled')")).fetchall())
+        assert got.get("platform_email") == "mail@gigsfill.test", got
+        assert got.get("platform_email_password") == "pw", (
+            "the fixture's password lost to setup_database's empty default, "
+            "so every SMS assertion in this file is vacuous: %r" % (got,))
+        assert got.get("texting_enabled") == "true", got
+        assert ss.SmsService(db).enabled is True, (
+            "SMS is off with the master switch on, which means the SMTP "
+            "settings this fixture forces did not take")
+    finally:
+        db.close()
 
 
 # ── the admin master switch ───────────────────────────────────────────────
