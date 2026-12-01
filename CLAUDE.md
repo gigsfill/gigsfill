@@ -279,6 +279,23 @@ spells out `endswith(sfx)` instead of calling the helper. Naming a
 composed key `*_html` is therefore enough; adding it to the named set is
 not required.
 
+**A quiet period is silent for the operator and the venue, and NOT for
+an artist.** `services/daily_digest.py` and `venue_digest` both send
+nothing when there is nothing — an email saying "0 and 0" trains you to
+stop opening it. The artist digest is the deliberate exception
+(2026-12-01): an act with nothing matching gets `artist_weekly_nothing_new`
+anyway, because that email is reach, not reporting — *"this way all
+artists see gigsfill weekly even if not using it"*. It is gated on the
+WEEKLY beat (`build_digest_for_user(allow_empty=)`, passed only when a
+weekday is configured): reverting the platform to `daily` must not mail
+an empty page every morning, and that distinction is invisible to a test
+of `build_digest_for_user` alone. Every weekly digest carries the
+Recommend block, which names a **VENUE** (the only signup affiliate
+credit follows) and promises no commission (the program is retired
+behind a switch); its two copies — the template's and
+`open_gig_digest.RECOMMEND_BLOCK_HTML` — are pinned against each other.
+The digest also now passes an unsubscribe header, which it never had.
+
 **Both update emails are weekly, Monday at the READER's 6am.** The artist
 digest (`open_gig_digest.send_daily_artist_digest`) was daily until
 2026-12-01; the venue had none at all, which is the honest answer to "are

@@ -84,7 +84,14 @@ TEMPLATES = {
 </tbody>
 </table>'''
     },
-    # 2026-12-01: the venue's Monday-morning update. The owner, after asking
+    # 2026-12-01: the venue's Monday-morning update. It is SENT weekly and
+    # REPORTS 30 days, which the first draft's "Your week at ..." got wrong
+    # in both the subject and the h1 -- the owner: *"venue update says Your
+    # week at...but then says the next 30 days...change wording."* The
+    # cadence now lives in a sentence of its own ("This lands every Monday
+    # morning") and the headings name the window they actually cover.
+    #
+    # The owner, after asking
     # whether the venue was being mailed every night: *"ONce a week, update on
     # things, like the artist gets, gigs coming up over the next month, and, a
     # list of gigs that are unpublished or unbooked depending on the venue
@@ -97,8 +104,24 @@ TEMPLATES = {
     # `upcoming_html` / `gaps_html` end in `_html`, which is how
     # `email_html_safe.HTML_SAFE_SUFFIXES` knows not to escape them in any of
     # the four renderers.
-    "venue_weekly_update": {
-        "subject": 'Your week at {{venue_name}}: {{booked_count}} booked, {{attention_count}} nights open',
+    # 2026-12-01: the quiet week. The owner: *"artist update, should we send a
+    # weekly update also, even when nothing is booked? add a reminder text in
+    # it saying, if you know any venues that would benefit from gigsfill,
+    # recommend them using the Recommend Gigsfill button... this way all
+    # artists see gigsfill weekly even if not using it."*
+    #
+    # So an artist with nothing matching gets this instead of silence. It is a
+    # real template, unlike the populated digest's hand-built body, precisely
+    # because this is the one whose wording the owner said "or something like
+    # that" about -- it has to be editable in admin without a deploy.
+    #
+    # What it recommends is always a VENUE. "Recommend GigsFill" sits in the
+    # dropdown for every user, and a venue signup is the only one affiliate
+    # credit has ever followed, so the copy must never say "or artists". It
+    # also promises no commission: the affiliate program is retired behind a
+    # switch, and the modal's own perk callout is hidden while it is.
+    "artist_weekly_nothing_new": {
+        "subject": 'No new gigs near {{artist_name}} this week',
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
 <tbody>
 <tr>
@@ -110,8 +133,50 @@ TEMPLATES = {
 </tr>
 <tr>
 <td style="padding: 32px 40px;">
-<h1 style="margin: 0 0 8px 0; font-size: 22px; font-weight: 600; color: #111827;">Your week at {{venue_name}}</h1>
-<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">The next {{window_days}} days: <strong>{{booked_count}}</strong> booked, <strong>{{attention_count}}</strong> night(s) with nobody on them yet.</p>
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Nothing new this week</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}} &mdash; no open gigs matched you in the next four weeks, and nothing new has been booked. We check every Monday morning and will tell you the moment that changes.</p>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">If you have been getting quiet weeks, it is worth a look at your profile: your artist type, the styles you play, the line-ups you can bring and how far you will travel all decide which gigs reach you.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 28px 0;">
+<tbody><tr><td style="background-color:#10b981;border-radius:6px;">
+<a href="{{profile_url}}" target="_blank" style="display:block;padding:12px 24px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">Check my profile</a>
+</td></tr></tbody>
+</table>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-radius: 6px; margin: 0 0 8px 0;">
+<tbody><tr><td style="padding: 16px 20px;">
+<p style="margin: 0 0 8px 0; font-size: 14px; font-weight: 600; color: #111827;">Know a venue that should be on GigsFill?</p>
+<p style="margin: 0; font-size: 14px; line-height: 1.6; color: #4b5563;">More rooms means more gigs for everyone playing them. Open the menu under your name in the top right of any page and choose <strong>Recommend GigsFill</strong> &mdash; we send them an invite that explains what it is, so they do not need to know us already. You can add a line of your own.</p>
+</td></tr></tbody>
+</table>
+<p style="margin: 20px 0 0 0; font-size: 13px; color: #6b7280; line-height: 1.5;">To change which notifications you receive &mdash; including turning this weekly update off &mdash; go to <a href="{{prefs_url}}" style="color: #3b82f6;">your notification preferences</a>.</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
+    "venue_weekly_update": {
+        "subject": 'The next {{window_days}} days at {{venue_name}}: {{booked_count}} booked, {{attention_count}} nights open',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 8px 0; font-size: 22px; font-weight: 600; color: #111827;">The next {{window_days}} days at {{venue_name}}</h1>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>{{booked_count}}</strong> booked, and <strong>{{attention_count}}</strong> night(s) with nobody on them yet. This lands every Monday morning.</p>
 {{#has_booked}}
 <h2 style="margin: 0 0 4px 0; font-size: 15px; font-weight: 600; color: #111827;">Coming up</h2>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-radius: 6px; margin: 0 0 24px 0;">
@@ -2923,7 +2988,7 @@ TEMPLATES = {
 </tr>
 </tbody>
 </table>
-<p style="margin: 14px 0 0 0; font-size: 13px; line-height: 1.6; color: #9ca3af;">&#8220;Can&#8217;t play this one&#8221; stops every further email about this date &#8212; from this reminder, the automatic ones and the daily digest. It won&#8217;t affect any other gig.</p>
+<p style="margin: 14px 0 0 0; font-size: 13px; line-height: 1.6; color: #9ca3af;">&#8220;Can&#8217;t play this one&#8221; stops every further email about this date &#8212; from this reminder, the automatic ones and the weekly update. It won&#8217;t affect any other gig.</p>
 </td>
 </tr>
 <tr>

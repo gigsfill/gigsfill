@@ -713,3 +713,378 @@ def test_the_no_config_fallback_builds_the_shape_send_email_wants(world,
     for key in ("username", "password", "server", "port", "from_email"):
         assert key in seen[0], f"the fallback config has no {key!r}"
     assert seen[0]["username"] == "booking@gigsfill.test"
+
+
+def test_the_venue_headings_name_the_window_not_the_week(world):
+    """It is SENT weekly and REPORTS 30 days, and the first draft's "Your
+    week at ..." said the first about the second. The owner: *"venue update
+    says Your week at...but then says the next 30 days...change wording."*
+    The cadence gets a sentence of its own instead."""
+    from backend.email_templates import TEMPLATES
+    t = TEMPLATES[vd.TEMPLATE_KEY]
+    assert "Your week" not in t["subject"], t["subject"]
+    assert "Your week" not in t["body"]
+    assert "{{window_days}}" in t["subject"], (
+        "the subject should name the window it covers")
+    assert "every Monday" in t["body"], (
+        "nothing tells the reader how often this arrives")
+
+    # And the fallback, which is what a fresh database mails, says the same.
+    _night(world, 6150, _d(5), booked_artist=61)
+    v = vd.build(_raw(world), VENUE, PT_TODAY)["variables"]
+    subject, body = vd._render(_raw(world), v)
+    assert "Your week" not in subject and "Your week" not in body
+    assert "30 days" in subject, subject
+
+
+# ── a quiet week is silent for a VENUE and not for an ARTIST ─────────────
+
+def test_an_artist_with_nothing_still_hears_from_us(world, monkeypatch):
+    """2026-12-01, the owner: *"should we send a weekly update also, even
+    when nothing is booked? ... this way all artists see gigsfill weekly
+    even if not using it."*
+
+    Deliberately the opposite rule from the venue's update and from
+    `services/daily_digest.py`, where a quiet period is silent. Those go to
+    one operator and to a venue looking at its own calendar; this one is
+    reach, to artists who would otherwise never hear from the platform.
+    """
+    _artist_digest_setup(world)           # no gigs at all for this act
+    sent = []
+    monkeypatch.setattr(sched, "send_email",
+                        lambda cfg, to, subj, body, **k:
+                            (sent.append((to, subj, body, k)) or True))
+    built = ogd.build_digest_for_user(_raw(world), 63, allow_empty=True)
+    assert built["ok"] is True, built.get("reason")
+    assert built.get("quiet") is True
+    assert "Nothing new" in built["body"] or "no open gigs" in built["body"].lower()
+
+
+def test_a_quiet_artist_week_is_still_silent_on_the_daily_beat(world):
+    """`allow_empty` is only passed when a weekday is configured. An empty
+    email every single morning is a different product."""
+    _artist_digest_setup(world)
+    built = ogd.build_digest_for_user(_raw(world), 63)        # the default
+    assert built["ok"] is False
+    assert built["reason"] == "nothing to send"
+
+
+def test_the_quiet_week_email_points_at_the_recommend_button(world):
+    """The owner's own ask, and the two things the copy must not do: name
+    artists as the thing being recommended (a venue signup is the only one
+    affiliate credit has ever followed), or promise a commission (the
+    affiliate program is retired behind a switch)."""
+    _artist_digest_setup(world)
+    built = ogd.build_digest_for_user(_raw(world), 63, allow_empty=True)
+    body = built["body"]
+    assert "Recommend GigsFill" in body
+    assert "under your name in the top right" in body, (
+        "it has to say WHERE the button is")
+    assert "commission" not in body.lower(), (
+        "the affiliate program is paused; this must not promise a cut")
+    low = body.lower()
+    assert "recommend" in low and "venue" in low
+    assert "or artists" not in low and "or an artist" not in low
+
+
+def test_a_populated_digest_carries_the_recommend_block_too(world):
+    """"add a reminder text in IT" -- every weekly digest, not only the
+    empty ones."""
+    real_today = _artist_digest_setup(world)
+    soon = (real_today + timedelta(days=9)).strftime("%Y-%m-%d")
+    _night(world, 6410, soon, booked_artist=61)
+    world.commit()
+    built = ogd.build_digest_for_user(_raw(world), 63, allow_empty=True)
+    assert built["ok"] and not built.get("quiet"), built.get("reason")
+    assert "Recommend GigsFill" in built["body"]
+    assert ogd.RECOMMEND_BLOCK_HTML in built["body"], (
+        "the block was re-typed rather than shared")
+
+
+def test_the_two_recommend_wordings_say_the_same_thing(world):
+    """One is a template (admin-editable), one is a constant inside a
+    hand-built body. Two wordings for one feature drift, so the pair is
+    pinned on the facts that matter: the button's name, where it is, and
+    that it is a VENUE being recommended."""
+    from backend.email_templates import TEMPLATES
+    tpl = TEMPLATES["artist_weekly_nothing_new"]["body"]
+    const = ogd.RECOMMEND_BLOCK_HTML
+    for phrase in ("Recommend GigsFill",
+                   "under your name in the top right",
+                   "Know a venue that should be on GigsFill?"):
+        assert phrase in tpl, f"template is missing {phrase!r}"
+        assert phrase in const, f"the constant is missing {phrase!r}"
+
+
+def test_the_artist_digest_carries_an_unsubscribe_header(world, monkeypatch):
+    """`send_email`'s own docstring: any bulk notification MUST pass one.
+    Gmail and Yahoo have required a working one-click unsubscribe from bulk
+    senders since Feb 2024, and the penalty lands on the domain that also
+    carries contracts and payout notices. This sender had never passed it,
+    which matters more now that it reaches artists with nothing matching
+    them -- the likeliest people to mark it spam."""
+    real_today = _artist_digest_setup(world)
+    soon = (real_today + timedelta(days=9)).strftime("%Y-%m-%d")
+    _night(world, 6411, soon, booked_artist=61)
+    world.commit()
+    sent = []
+    monkeypatch.setattr(sched, "send_email",
+                        lambda cfg, to, subj, body, **k:
+                            (sent.append((to, k)) or True))
+    real_dt = ogd.datetime
+    inst = (datetime.combine(real_today, datetime.min.time(),
+                             tzinfo=timezone.utc) + timedelta(hours=15))
+
+    class _Clock(real_dt):
+        @classmethod
+        def now(cls, tz=None):
+            return inst.astimezone(tz) if tz else inst.replace(tzinfo=None)
+
+    ogd.datetime = _Clock
+    try:
+        assert ogd.send_daily_artist_digest(_raw(world), {"username": "x"}) == 1
+    finally:
+        ogd.datetime = real_dt
+    to, kw = sent[0]
+    assert kw["unsub_user_id"] == 63, kw
+    assert kw["unsub_type"] == "open_gig_daily_digest", kw
+
+
+def test_the_quiet_email_is_logged_under_its_own_template_key(world,
+                                                              monkeypatch):
+    """Otherwise the admin Email Log cannot tell a real digest from a
+    nothing-happened one, and "how many artists heard nothing this week" is
+    exactly the number worth watching."""
+    real_today = _artist_digest_setup(world)
+    sent = []
+    monkeypatch.setattr(sched, "send_email",
+                        lambda cfg, to, subj, body, **k:
+                            (sent.append(k.get("template_key")) or True))
+    real_dt = ogd.datetime
+    inst = (datetime.combine(real_today, datetime.min.time(),
+                             tzinfo=timezone.utc) + timedelta(hours=15))
+
+    class _Clock(real_dt):
+        @classmethod
+        def now(cls, tz=None):
+            return inst.astimezone(tz) if tz else inst.replace(tzinfo=None)
+
+    ogd.datetime = _Clock
+    try:
+        ogd.send_daily_artist_digest(_raw(world), {"username": "x"})
+    finally:
+        ogd.datetime = real_dt
+    assert sent == ["artist_weekly_nothing_new"], sent
+
+
+def test_no_user_facing_copy_still_calls_the_digest_daily(world):
+    """The weekly email points the artist at their notification
+    preferences, where the toggle used to read "Daily Open-Gig Digest" and
+    "one consolidated email per day". A sentence is not a code path and
+    nothing fails when it lies -- the literal "24 hours" survived four
+    places for two days after the offer window became venue-chosen.
+
+    The preference KEY stays `open_gig_daily_digest` on purpose: it is
+    written into every existing `email_preferences` row, and renaming it
+    would silently re-enable the digest for everyone who had switched it
+    off. So this reads the VISIBLE strings and ignores the key.
+    """
+    import re
+    from tests.conftest import code_only
+    import pathlib as _pl
+    root = _pl.Path(__file__).resolve().parents[1]
+
+    js = (root / "app/static/js/user-profile.js").read_text()
+    # Strip JS line comments, which legitimately quote the old label while
+    # explaining why the key keeps it.
+    js_code = "\n".join(l for l in js.splitlines()
+                        if not l.strip().startswith("//"))
+    for bad in ("Daily Open-Gig Digest", "daily digest", "daily summary",
+                "email per day"):
+        assert bad not in js_code, (
+            f"the preferences UI still says {bad!r}, which the weekly "
+            f"email now contradicts")
+
+    html = (root / "app/user-profile.html").read_text()
+    assert "Daily Digest" not in html and "daily open-gig digest" not in html
+
+    tpl = code_only((root / "backend/email_templates.py").read_text())
+    assert "daily digest" not in tpl.lower(), (
+        "a template still promises a daily digest")
+
+    # And the key itself is untouched, which is the other half of the rule.
+    assert "'open_gig_daily_digest'" in js, "the preference key was renamed"
+
+
+def test_the_sender_only_allows_an_empty_one_on_the_weekly_beat(world,
+                                                                monkeypatch):
+    """The mutation that survived the first draft.
+
+    `test_a_quiet_artist_week_is_still_silent_on_the_daily_beat` pins
+    `build_digest_for_user`'s default, which says nothing about whether the
+    SENDER passes `allow_empty` conditionally -- so hard-coding it to True
+    passed every other test here. Flip the platform setting to `daily` and
+    the quiet email must not go out at all, or reverting to daily would
+    mail every artist an empty page every morning.
+    """
+    real_today = _artist_digest_setup(world)        # no gigs for this act
+    # INSERT, not UPDATE: `_artist_digest_setup` does not create this row,
+    # so an UPDATE matches nothing and the test passes against the weekly
+    # beat it is meant to be contrasting with.
+    world.execute(text("""INSERT INTO platform_settings
+            (setting_key, setting_value)
+            VALUES ('open_gig_digest_frequency', 'daily')"""))
+    # On the daily beat the gate is `== hour`, so the clock has to land on
+    # it exactly; the hour is set from the patched instant rather than
+    # guessed, because the artist is in Pacific and the offset moves with
+    # DST.
+    from zoneinfo import ZoneInfo
+    inst = (datetime.combine(real_today, datetime.min.time(),
+                             tzinfo=timezone.utc) + timedelta(hours=15))
+    local_hour = inst.astimezone(ZoneInfo("America/Los_Angeles")).hour
+    world.execute(text("""UPDATE platform_settings SET setting_value = :h
+             WHERE setting_key = 'open_gig_daily_digest_hour'"""),
+        {"h": str(local_hour)})
+    world.commit()
+    assert ogd._digest_weekday(_raw(world)) is None, "still on the weekly beat"
+
+    sent = []
+    monkeypatch.setattr(sched, "send_email",
+                        lambda cfg, to, subj, body, **k: (sent.append(to)
+                                                          or True))
+    real_dt = ogd.datetime
+
+    class _Clock(real_dt):
+        @classmethod
+        def now(cls, tz=None):
+            return inst.astimezone(tz) if tz else inst.replace(tzinfo=None)
+
+    ogd.datetime = _Clock
+    try:
+        # The user IS due (the hour matches), so nothing else is holding
+        # this back -- which is what makes the assertion mean something.
+        assert 63 in ogd._due_users_live(_raw(world), local_hour, None)
+        assert ogd.send_daily_artist_digest(_raw(world), {"username": "x"}) == 0
+    finally:
+        ogd.datetime = real_dt
+    assert sent == [], (
+        "a quiet artist was mailed on the DAILY beat -- reverting to daily "
+        "would send an empty page every morning: %r" % sent)
+
+
+# ── the artist can still switch it off, including the empty one ──────────
+
+def test_switching_the_preference_off_stops_the_quiet_email_too(world,
+                                                                monkeypatch):
+    """The owner, after the quiet-week email went in: *"does artist still
+    have preference in settings to turn off update emails? they should if
+    not."*
+
+    They do, and the gate sits BEFORE `build_digest_for_user`, so it
+    catches the new empty version as well as a populated one. That ordering
+    is the whole of it: a preference checked after the body is built would
+    read as working on every populated digest and leak the quiet one, which
+    is the email an artist who is not using GigsFill is most likely to want
+    stopped.
+    """
+    real_today = _artist_digest_setup(world)        # nothing booked
+    world.execute(text("""INSERT INTO email_preferences
+            (user_id, notification_type, enabled)
+            VALUES (63, 'open_gig_daily_digest', 0)"""))
+    world.commit()
+    sent = []
+    monkeypatch.setattr(sched, "send_email",
+                        lambda cfg, to, subj, body, **k: (sent.append(to)
+                                                          or True))
+    real_dt = ogd.datetime
+    inst = (datetime.combine(real_today, datetime.min.time(),
+                             tzinfo=timezone.utc) + timedelta(hours=15))
+
+    class _Clock(real_dt):
+        @classmethod
+        def now(cls, tz=None):
+            return inst.astimezone(tz) if tz else inst.replace(tzinfo=None)
+
+    ogd.datetime = _Clock
+    try:
+        assert 63 in ogd._due_users_live(_raw(world), 6,
+                                         ogd._digest_weekday(_raw(world))), (
+            "the user is not even due, so this would pass for the wrong "
+            "reason")
+        assert ogd.send_daily_artist_digest(_raw(world), {"username": "x"}) == 0
+    finally:
+        ogd.datetime = real_dt
+    assert sent == [], "an opted-out artist was mailed anyway: %r" % sent
+
+
+def test_switching_it_off_stops_a_populated_digest_as_well(world, monkeypatch):
+    real_today = _artist_digest_setup(world)
+    soon = (real_today + timedelta(days=9)).strftime("%Y-%m-%d")
+    _night(world, 6420, soon, booked_artist=61)
+    world.execute(text("""INSERT INTO email_preferences
+            (user_id, notification_type, enabled)
+            VALUES (63, 'open_gig_daily_digest', 0)"""))
+    world.commit()
+    sent = []
+    monkeypatch.setattr(sched, "send_email",
+                        lambda cfg, to, subj, body, **k: (sent.append(to)
+                                                          or True))
+    real_dt = ogd.datetime
+    inst = (datetime.combine(real_today, datetime.min.time(),
+                             tzinfo=timezone.utc) + timedelta(hours=15))
+
+    class _Clock(real_dt):
+        @classmethod
+        def now(cls, tz=None):
+            return inst.astimezone(tz) if tz else inst.replace(tzinfo=None)
+
+    ogd.datetime = _Clock
+    try:
+        assert ogd.send_daily_artist_digest(_raw(world), {"username": "x"}) == 0
+    finally:
+        ogd.datetime = real_dt
+    assert sent == []
+
+
+def test_no_row_means_the_update_is_ON(world):
+    """The default has to be ON for a digest -- but it is answered in two
+    places with two different rules, so they are checked against each
+    other. `email_service.user_has_email_enabled` defaults a type OFF when
+    it is in `BLAST_OFF_DEFAULTS`, while this sender's own raw check
+    defaults ON; if the digest were ever added to that frozenset the two
+    would disagree and the sender would win, mailing people the preferences
+    page says are opted out."""
+    from backend.email_service import BLAST_OFF_DEFAULTS
+    assert "open_gig_daily_digest" not in BLAST_OFF_DEFAULTS, (
+        "the digest is default-OFF to email_service and default-ON to its "
+        "own sender -- the two have to agree")
+
+
+def test_the_toggle_is_actually_rendered_in_the_preferences_page(world):
+    """A preference nothing draws is not a preference. The master row is
+    built from `blastLabels` / `blastDefaults`, and the email now sends the
+    artist to this page by name."""
+    import pathlib as _pl
+    js = (_pl.Path(__file__).resolve().parents[1]
+          / "app/static/js/user-profile.js").read_text()
+    assert "var DIGEST_KEY = 'open_gig_daily_digest';" in js
+    assert "buildRow(DIGEST_KEY, blastLabels[DIGEST_KEY]" in js, (
+        "the master toggle row is no longer drawn")
+    assert "'open_gig_daily_digest': { title: 'Weekly Gig Update'" in js
+    assert "'open_gig_daily_digest': true," in js, (
+        "the UI default no longer matches the sender's")
+
+
+def test_the_unsubscribe_header_type_is_the_one_the_sender_honors(world):
+    """The one-click endpoint flips `email_preferences` for whatever type
+    the TOKEN carries, so the type in the header has to be the same string
+    the sender gates on -- otherwise the recipient unsubscribes from
+    something nobody sends and keeps getting this."""
+    import pathlib as _pl
+    src = (_pl.Path(__file__).resolve().parents[1]
+           / "backend/services/open_gig_digest.py").read_text()
+    i = src.index("def send_daily_artist_digest")
+    fn = src[i:]
+    assert 'unsub_type="open_gig_daily_digest"' in fn
+    assert "notification_type = 'open_gig_daily_digest'" in fn, (
+        "the sender's own gate reads a different type than it advertises")

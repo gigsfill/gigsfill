@@ -1665,6 +1665,7 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
 {avail_section_html}
 {open_section_html}
 {nearby_section_html}
+{RECOMMEND_BLOCK_HTML}
 <p style="margin: 20px 0 0 0; font-size: 13px; color: #6b7280; line-height: 1.5;">To change which notifications you receive — including turning this digest off — go to <a href="https://gigsfill.com/app/user-profile.html?tab=email" style="color: #3b82f6;">your notification preferences</a>.</p>
 </td>
 </tr>
@@ -1909,6 +1910,37 @@ def _render_digest_email(*, artist_name: str, rows: list[dict],
     return subj, body
 
 
+#: What "Recommend GigsFill" is and where it lives, for the foot of every
+#: populated digest. 2026-12-01, the owner: *"add a reminder text in it
+#: saying, if you know any venues that would benefit from gigsfill, recommend
+#: them using the Recommend Gigsfill button in the upper right pulldown on
+#: site... this way all artists see gigsfill weekly even if not using it."*
+#:
+#: It recommends a VENUE, always. "Recommend GigsFill" is in the dropdown for
+#: every user, and a venue signup is the only one affiliate credit has ever
+#: followed, so this must never say "or artists". It promises no commission
+#: either: the affiliate program is retired behind a switch and the modal's
+#: own perk callout is hidden while it is.
+#:
+#: The QUIET week's version of this lives in the `artist_weekly_nothing_new`
+#: template, where admin can edit it. This copy cannot, because the populated
+#: digest's body is hand-built HTML that predates the template rule -- a
+#: standing exception, not a licence to add more.
+RECOMMEND_BLOCK_HTML = (
+    '<table role="presentation" cellspacing="0" cellpadding="0" border="0" '
+    'width="100%" style="background-color:#f9fafb;border-radius:6px;'
+    'margin:24px 0 0 0;"><tbody><tr><td style="padding:16px 20px;">'
+    '<p style="margin:0 0 8px 0;font-size:14px;font-weight:600;'
+    'color:#111827;">Know a venue that should be on GigsFill?</p>'
+    '<p style="margin:0;font-size:14px;line-height:1.6;color:#4b5563;">'
+    'More rooms means more gigs for everyone playing them. Open the menu '
+    'under your name in the top right of any page and choose '
+    '<strong>Recommend GigsFill</strong> &mdash; we send them an invite that '
+    'explains what it is, so they do not need to know us already.'
+    '</p></td></tr></tbody></table>'
+)
+
+
 def _digest_weekday(cursor):
     """The weekday the artist digest goes out, or None when it is daily.
 
@@ -2097,7 +2129,42 @@ def _finalize_variant_gigs(bucket: dict) -> list[dict]:
     return out
 
 
-def build_digest_for_user(cursor, user_id: int) -> dict:
+def _quiet_week_email(cursor, user_id, salutation):
+    """The email an artist with nothing matching gets, instead of silence.
+
+    2026-12-01, the owner: *"should we send a weekly update also, even when
+    nothing is booked? ... this way all artists see gigsfill weekly even if
+    not using it."* So a quiet week is no longer silent on the ARTIST side --
+    deliberately unlike `services/daily_digest.py` and the venue's update,
+    where silence is the rule, because those go to one operator and to a
+    venue looking at its own calendar. This one is reach.
+
+    It is only ever sent on the WEEKLY beat (`send_daily_artist_digest`
+    passes `allow_empty` only when a weekday is configured). An empty email
+    every morning is a different product.
+    """
+    from backend.email_service import site_base_url
+    try:
+        site = site_base_url()
+    except Exception:
+        site = "https://gigsfill.com"
+    variables = {
+        "artist_name": salutation or "there",
+        "profile_url": f"{site}/app/artist-edit.html",
+        "prefs_url": f"{site}/app/user-profile.html?tab=email",
+    }
+    from backend.payout_scheduler import _render_template
+    return _render_template(
+        cursor, "artist_weekly_nothing_new", variables,
+        f"No new gigs near {variables['artist_name']} this week",
+        f"<p>Hi {variables['artist_name']} — no open gigs matched you in the "
+        f"next four weeks, and nothing new has been booked. We check every "
+        f"Monday morning.</p>" + RECOMMEND_BLOCK_HTML +
+        f'<p><a href="{variables["prefs_url"]}">Notification preferences</a>'
+        f"</p>")
+
+
+def build_digest_for_user(cursor, user_id: int, allow_empty: bool = False) -> dict:
     """Build (but don't send) the live digest for one user. Returns
     {"ok": bool, "reason": str|None, "email": str|None, "subject": str|None,
      "body": str|None, "counts": {"open","booked","nearby"}}.
@@ -2212,9 +2279,20 @@ def build_digest_for_user(cursor, user_id: int) -> dict:
     # under-inclusive failure CLAUDE.md warns runs in the dangerous
     # direction: nobody gets told anything and nothing looks broken.
     if not all_open and not all_booked and not all_nearby and not avail_calls:
-        return {"ok": False, "reason": "nothing to send", "email": artist_email,
-                "subject": None, "body": None,
-                "counts": {"open": 0, "booked": 0, "nearby": 0}}
+        if not allow_empty:
+            return {"ok": False, "reason": "nothing to send",
+                    "email": artist_email, "subject": None, "body": None,
+                    "counts": {"open": 0, "booked": 0, "nearby": 0}}
+        # A quiet week still gets an email on the weekly beat. The
+        # salutation is the act's own name rather than the contributing
+        # list, which is empty by definition here.
+        _quiet_name = artists[0][1] or "there"
+        _subj, _body = _quiet_week_email(cursor, user_id, _quiet_name)
+        return {"ok": True, "reason": "quiet week", "email": artist_email,
+                "subject": _subj, "body": _body,
+                "counts": {"open": 0, "booked": 0, "nearby": 0,
+                           "availability": 0},
+                "quiet": True, "venue_ids": set()}
 
     # Salutation: list the artists whose qualified gigs are in this
     # digest (may differ from "all of the user's artists").
@@ -2353,12 +2431,28 @@ def send_daily_artist_digest(cursor, smtp_config) -> int:
             # is a safety net, not a hard gate.
             logger.warning(f"[DIGEST] duplicate-send check failed user={user_id}: {_dg}")
 
-        result = build_digest_for_user(cursor, user_id)
+        # A quiet week is only sent on the WEEKLY beat; an empty email every
+        # morning is a different product (2026-12-01).
+        result = build_digest_for_user(cursor, user_id,
+                                       allow_empty=(weekday is not None))
         if not result["ok"]:
             continue
         try:
+            # The unsubscribe header, which this sender had never passed.
+            # `send_email`'s own docstring says any bulk notification MUST:
+            # Gmail and Yahoo have required a working one-click unsubscribe
+            # from bulk senders since Feb 2024, and the penalty lands on the
+            # domain that also carries contracts and payout notices. It
+            # matters more now that the digest reaches artists with nothing
+            # matching them, who are the likeliest to mark it spam. The type
+            # is the one this sender already honors as an opt-out.
             ok = send_email(smtp_config, result["email"], result["subject"],
-                            result["body"], template_key="open_gig_digest")
+                            result["body"],
+                            unsub_user_id=user_id,
+                            unsub_type="open_gig_daily_digest",
+                            template_key=("artist_weekly_nothing_new"
+                                          if result.get("quiet")
+                                          else "open_gig_digest"))
         except Exception as e:
             logger.error(
                 f"[DIGEST] EXCEPTION sending to user={user_id} email={result['email']} "

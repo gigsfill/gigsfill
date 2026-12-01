@@ -652,14 +652,16 @@ def _render(conn, variables):
     # module escapes its own values (`_esc`), because those include ARTIST
     # names, which reach a different party.
     from backend.payout_scheduler import _render_template
-    fallback_subject = (f"Your week at {variables['venue_name']}: "
+    fallback_subject = (f"The next {variables['window_days']} days at "
+                        f"{variables['venue_name']}: "
                         f"{variables['booked_count']} booked, "
                         f"{variables['attention_count']} nights open")
     fallback_body = (
-        f"<p>Your week at {_esc(variables['venue_name'])}: "
-        f"{_esc(variables['booked_count'])} booked over the next "
-        f"{_esc(variables['window_days'])} days, "
-        f"{_esc(variables['attention_count'])} night(s) still needing you.</p>"
+        f"<p>The next {_esc(variables['window_days'])} days at "
+        f"{_esc(variables['venue_name'])}: "
+        f"{_esc(variables['booked_count'])} booked, "
+        f"{_esc(variables['attention_count'])} night(s) with nobody on them "
+        f"yet. This lands every Monday morning.</p>"
         f"{variables['upcoming_html']}{variables['gaps_html']}"
         f'<p><a href="{_esc(variables["calendar_url"])}">'
         f"Open my calendar</a></p>")

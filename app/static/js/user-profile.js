@@ -864,16 +864,20 @@ async function loadEmailPreferences() {
     };
 
     // Blast notification types — separate group, different defaults.
-    // The first entry is the master "daily digest" toggle (Jun 2026):
+    // The first entry is the master digest toggle (Jun 2026). The KEY
+    // stays `open_gig_daily_digest` even though the digest went WEEKLY on
+    // 2026-12-01: it is written into every existing `email_preferences`
+    // row, and renaming it would silently re-enable the digest for
+    // everyone who had switched it off. Only the visible copy changes.
     // when OFF, no consolidated digest email is sent regardless of the
     // per-window toggles below. Per-window toggles still gate what
     // gets ENQUEUED — the master toggle gates what gets SENT.
     const blastLabels = {
-      'open_gig_daily_digest': { title: 'Daily Open-Gig Digest', desc: 'One consolidated email per day listing your upcoming booked gigs and open gigs you are eligible to book in the next 4 weeks. Turn off if you prefer not to receive a daily summary.' },
-      'venue_open_gig_36h':  { title: '36-Hour Gig Notice',   desc: 'Include last-minute open gigs (within 36 hours) in your daily digest' },
-      'venue_open_gig_1w':   { title: '1-Week Gig Notice',    desc: 'Include open gigs 1 week out in your daily digest' },
-      'venue_open_gig_2w':   { title: '2-Week Gig Notice',    desc: 'Include open gigs 2 weeks out in your daily digest' },
-      'venue_open_gig_4w':   { title: '4-Week Gig Notice',    desc: 'Include open gigs 4 weeks out in your daily digest' },
+      'open_gig_daily_digest': { title: 'Weekly Gig Update', desc: 'One email every Monday morning listing your upcoming booked gigs and the open gigs you are eligible to book in the next 4 weeks. On a quiet week it still arrives, saying so. Turn off if you prefer not to receive it.' },
+      'venue_open_gig_36h':  { title: '36-Hour Gig Notice',   desc: 'Include last-minute open gigs (within 36 hours) in your weekly update' },
+      'venue_open_gig_1w':   { title: '1-Week Gig Notice',    desc: 'Include open gigs 1 week out in your weekly update' },
+      'venue_open_gig_2w':   { title: '2-Week Gig Notice',    desc: 'Include open gigs 2 weeks out in your weekly update' },
+      'venue_open_gig_4w':   { title: '4-Week Gig Notice',    desc: 'Include open gigs 4 weeks out in your weekly update' },
       'cancelled_gig_preferred_blast': { title: 'Cancellation Blast (Preferred)',  desc: 'When a booked gig is cancelled and re-opened for preferred artists. Sent immediately, not via digest.' },
       'cancelled_gig_radius_blast':    { title: 'Cancellation Blast (All Artists)', desc: 'When a booked gig is cancelled and blasted to all nearby artists. Sent immediately, not via digest.' },
       'venue_gig_reminder':  { title: 'Venue Reminders', desc: 'When a venue sends a reminder about one of their open gigs. Each one also has a "can\u2019t play this one" button that stops emails about that date only.' },
@@ -962,7 +966,7 @@ async function loadEmailPreferences() {
         html += buildRow(type, artistLabels[type], emailOn, smsOn, smsReady);
       });
       // Blast notifications section. Restructured (Jun 19 2026):
-      //   Daily Open-Gig Digest          ← master parent toggle
+      //   Weekly Gig Update              ← master parent toggle
       //     ↳ 36-hour notice              ← children indented under
       //     ↳ 1-week notice               ← only shown when master is ON
       //     ↳ 2-week notice
@@ -1004,7 +1008,7 @@ async function loadEmailPreferences() {
         var masterEp = emailPrefs.find(function(p) { return p.notification_type === DIGEST_KEY; });
         var masterOn = masterEp ? !!masterEp.enabled : blastDefaults[DIGEST_KEY];
         html += '<div id="digestChildrenWrap" style="padding-left:32px;border-left:2px solid rgba(245,158,11,0.25);margin-left:6px;margin-bottom:6px;' + (masterOn ? '' : 'display:none;') + '">' +
-          '<p style="font-size:0.72rem;color:var(--text-gray);margin:6px 0 8px 0;font-style:italic;">Which notices feed your daily digest:</p>';
+          '<p style="font-size:0.72rem;color:var(--text-gray);margin:6px 0 8px 0;font-style:italic;">Which notices feed your weekly update:</p>';
         DIGEST_CHILDREN.forEach(function(type) {
           var ep = emailPrefs.find(function(p) { return p.notification_type === type; });
           var sp = smsPrefs.find(function(p) { return p.notification_type === type; });
@@ -1059,7 +1063,7 @@ async function loadEmailPreferences() {
   }
 }
 
-// Digest history — last 30 daily digests this user received, with a
+// Digest history — the last 30 updates this user received, with a
 // per-row Resend button that re-sends the historical batch identified
 // by sent_at minute. Backend: /api/me/digest-history + /api/me/digest-resend.
 async function loadDigestHistory() {
