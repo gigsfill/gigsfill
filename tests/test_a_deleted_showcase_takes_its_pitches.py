@@ -474,3 +474,132 @@ def test_only_one_place_reads_a_pitch_by_its_token():
             offenders.append(rel)
     assert not offenders, (
         "a second reader of a pitch by its token: " + ", ".join(offenders))
+
+
+# ── the warning before Delete (2026-12-01) ────────────────────────────────
+#
+# The owner: *"deleting a showcase gig by artist, if offer is out to venue
+# or venue agreed to it, we need to alert artist with a popup, youre
+# deleting a gig that you asked abc venue about or that abc venue agreed
+# to, are you sure you want to delete?"*
+#
+# The server's half is one read: who is waiting on this night. The two
+# dialogs are driven in tests/js/deleting_a_showcase_names_the_venue.js.
+
+def test_the_impact_names_the_venue_that_agreed(db, act, room):
+    from backend.routes import showcases as scr
+
+    sid, _ext = _showcase(db, act, date="2027-04-01")
+    _pitch(db, act, sid, room=room, reply="yes")
+
+    out = scr.showcase_delete_impact(showcase_id=sid, user=act["user"], db=db)
+    assert out["needs_warning"] is True
+    assert out["agreed"] == ["The Aztec"], out
+    assert out["waiting"] == [], out
+    assert out["asked"] == ["The Aztec"], out
+
+
+def test_an_unanswered_ask_is_a_warning_too(db, act, room):
+    """The owner's first case: *"if offer is out to venue"*. Nothing has
+    been agreed, and the question is still in somebody's inbox."""
+    from backend.routes import showcases as scr
+
+    sid, _ext = _showcase(db, act, date="2027-04-02")
+    _pitch(db, act, sid, room=room, reply=None)
+
+    out = scr.showcase_delete_impact(showcase_id=sid, user=act["user"], db=db)
+    assert out["needs_warning"] is True
+    assert out["waiting"] == ["The Aztec"], out
+    assert out["agreed"] == [], out
+
+
+def test_a_venue_that_passed_is_not_a_warning(db, act, room):
+    """Nothing is being taken from a room that already said no, and a
+    warning about it trains the artist to click through the one that
+    matters."""
+    from backend.routes import showcases as scr
+
+    sid, _ext = _showcase(db, act, date="2027-04-03")
+    _pitch(db, act, sid, room=room, reply="no")
+
+    out = scr.showcase_delete_impact(showcase_id=sid, user=act["user"], db=db)
+    assert out["needs_warning"] is False, out
+    assert out["passed"] == ["The Aztec"], out
+    assert out["asked"] == [], out
+
+
+def test_a_send_that_failed_is_not_a_warning(db, act):
+    """`sent = 0` is a send that never left. There is nothing to withdraw
+    and nobody to surprise."""
+    from backend.routes import showcases as scr
+
+    sid, _ext = _showcase(db, act, date="2027-04-04")
+    db.execute(text("""INSERT INTO showcase_venue_pitches
+                         (artist_id, showcase_id, venue_name, venue_email,
+                          sent, failure_reason, reply_token)
+                       VALUES (:a, :s, 'Bar None', 'b@x.example', 0,
+                               'mailbox full', 'tk' || :s)"""),
+               {"a": act["artist_id"], "s": sid})
+    db.commit()
+
+    out = scr.showcase_delete_impact(showcase_id=sid, user=act["user"], db=db)
+    assert out["needs_warning"] is False, out
+
+
+def test_a_showcase_nobody_was_asked_about_warns_about_nothing(db, act):
+    from backend.routes import showcases as scr
+
+    sid, _ext = _showcase(db, act, date="2027-04-05")
+    out = scr.showcase_delete_impact(showcase_id=sid, user=act["user"], db=db)
+    assert out == {"asked": [], "agreed": [], "waiting": [], "passed": [],
+                   "needs_warning": False}, out
+
+
+def test_a_member_ask_falls_back_to_the_venues_own_name(db, act, room):
+    """`send_member_ask` stores NO `venue_name` and no address -- an artist
+    must not be handed a venue person's email, and the artist picked the
+    room out of our own search rather than typing it. So the name comes
+    off the `venues` row, or the dialog says "a venue" about a room it
+    could have named."""
+    from backend.routes import showcases as scr
+
+    sid, _ext = _showcase(db, act, date="2027-04-06")
+    db.execute(text("""INSERT INTO showcase_venue_pitches
+                         (artist_id, showcase_id, venue_name, venue_email,
+                          sent, reply_token, claimed_venue_id)
+                       VALUES (:a, :s, NULL, '', 1, 'mk' || :s, :v)"""),
+               {"a": act["artist_id"], "s": sid, "v": room["venue_id"]})
+    db.commit()
+
+    out = scr.showcase_delete_impact(showcase_id=sid, user=act["user"], db=db)
+    assert out["waiting"] == ["The Aztec"], out
+
+
+def test_one_room_asked_twice_is_named_once(db, act, room):
+    from backend.routes import showcases as scr
+
+    sid, _ext = _showcase(db, act, date="2027-04-07")
+    _pitch(db, act, sid, room=room, reply=None)
+    _pitch(db, act, sid, room=room, reply="yes")
+
+    out = scr.showcase_delete_impact(showcase_id=sid, user=act["user"], db=db)
+    assert out["asked"] == ["The Aztec"], out
+
+
+def test_another_artist_cannot_read_the_impact(db, act, room):
+    """Showcase ids are sequential and guessable, and this answers with
+    the names of rooms an act is talking to."""
+    from backend.routes import showcases as scr
+
+    sid, _ext = _showcase(db, act, date="2027-04-08")
+    _pitch(db, act, sid, room=room, reply="yes")
+
+    other_uid = _user(db, "other")
+    db.execute(text("INSERT INTO artists (user_id, name, city, state) "
+                    "VALUES (:u, 'Driftwood', 'Ojai', 'CA')"), {"u": other_uid})
+    db.commit()
+
+    with pytest.raises(HTTPException) as err:
+        scr.showcase_delete_impact(showcase_id=sid, user=FakeUser(other_uid),
+                                   db=db)
+    assert err.value.status_code == 404, err.value.status_code

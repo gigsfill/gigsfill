@@ -453,6 +453,86 @@ def update_showcase(showcase_id: int, payload: dict = Body(...),
     return dict(_owned(db, artist_id, showcase_id))
 
 
+@router.get("/api/showcases/{showcase_id}/delete-impact")
+def showcase_delete_impact(showcase_id: int, user=Depends(get_current_user),
+                           db=Depends(get_db)):
+    """Who is waiting on this night, for the confirmation before Delete.
+
+    2026-12-01, the owner: *"deleting a showcase gig by artist, if offer
+    is out to venue or venue agreed to it, we need to alert artist with a
+    popup, youre deleting a gig that you asked abc venue about or that abc
+    venue agreed to, are you sure you want to delete?"*
+
+    Two states, because the owner named two:
+
+      `agreed`  -- the venue said YES. The expensive one: a room has
+                   committed a night and, on a member ask, has it on its
+                   calendar banner with a Confirm button. Whether terms
+                   were settled (`agreed_at`) is not a third state -- a
+                   yes without a pay figure is still a room holding the
+                   night, and a sentence per shade of yes is a warning
+                   nobody reads.
+      `waiting` -- the ask went out and has not been answered. The offer
+                   is OUT, which is the owner's first case.
+
+    A pitch that was answered NO is counted but named separately: nothing
+    is being taken from that venue, so warning about it would train the
+    artist to click through the warning that matters.
+
+    `venue_name` is what the ARTIST typed into the ask dialog, falling
+    back to the GigsFill venue's own name for a member ask (where the
+    artist picked a room out of our search and the column is blank by
+    design -- `send_member_ask` stores no address, because an artist must
+    not be handed a venue person's email).
+
+    Reads only. Deleting is still `DELETE /api/showcases/{id}`, which
+    tells these venues itself -- the popup is so the artist is not
+    surprised by that email going out.
+    """
+    artist_id, _row = _owned_showcase(db, showcase_id, user)
+    rows = db.execute(text("""
+        SELECT p.venue_name, p.reply, p.agreed_at, p.sent,
+               v.venue_name AS claimed_name
+          FROM showcase_venue_pitches p
+          LEFT JOIN venues v ON v.id = p.claimed_venue_id
+         WHERE p.showcase_id = :s AND p.artist_id = :a
+         ORDER BY p.id ASC"""),
+        {"s": showcase_id, "a": artist_id}).mappings().all()
+
+    asked, agreed, waiting, passed = [], [], [], []
+    for r in rows:
+        name = ((r["venue_name"] or "").strip()
+                or (r["claimed_name"] or "").strip()
+                or "a venue")
+        reply = (r["reply"] or "").strip().lower()
+        if reply == "no":
+            passed.append(name)
+            continue
+        # `sent = 0` is a send that FAILED -- the venue never saw it, so
+        # there is nothing to withdraw and nothing to warn about.
+        if reply != "yes" and not r["sent"]:
+            continue
+        asked.append(name)
+        # Two states, because the owner named two: *"that you asked abc
+        # venue about or that abc venue agreed to"*. `agreed_at` (the
+        # terms settled on the YES screen) is deliberately NOT a third --
+        # a yes without a pay figure is still a room holding the night,
+        # and a sentence per shade of yes is a warning nobody reads.
+        (agreed if reply == "yes" else waiting).append(name)
+
+    def _uniq(seq):
+        seen, out = set(), []
+        for x in seq:
+            if x not in seen:
+                seen.add(x)
+                out.append(x)
+        return out
+
+    return {"asked": _uniq(asked), "agreed": _uniq(agreed),
+            "waiting": _uniq(waiting), "passed": _uniq(passed),
+            "needs_warning": bool(asked)}
+
+
 @router.delete("/api/showcases/{showcase_id}")
 def delete_showcase(showcase_id: int, user=Depends(get_current_user),
                     db=Depends(get_db)):

@@ -1797,7 +1797,7 @@
   // pattern: title + red-highlighted "cannot be undone" body, Keep it (ghost)
   // + red danger button. Falls back to native confirm if gf-modals isn't
   // loaded for some reason.
-  function _confirmDelete(_id, doDelete) {
+  async function _confirmDelete(_id, doDelete) {
     // A showcase gig is two things -- this date, and the showcase page
     // with the replies on it -- and deleting the date now deletes both.
     // The confirmation has to say so: the replies came from the artist's
@@ -1810,8 +1810,28 @@
                      : 'Delete this external gig? This cannot be undone.')) doDelete();
       return;
     }
-    window.showStyledModal(
-      sc ? 'Delete This Showcase?' : 'Delete This Gig?',
+    /* Who is waiting on this night (2026-12-01). Deleting the CALENDAR
+       row purges the showcase through the same `showcase_cleanup`
+       chokepoint, so this door needs the same warning as the Showcases
+       page's own button -- a warning on one of two doors is the half-fix
+       this module was created for on 11-11. The sentence itself lives in
+       `showcase-actions.js`, the only script both pages load.
+
+       Asked only when there IS a showcase, and failing open: an ordinary
+       external gig has no pitches and must not pay for a round trip. */
+    let warn = '';
+    let impact = null;
+    if (sc && sc.id && window.GfShowcase &&
+        typeof window.GfShowcase.deleteImpact === 'function') {
+      impact = await window.GfShowcase.deleteImpact(sc.id);
+      warn = window.GfShowcase.deleteWarningHtml(impact);
+    }
+
+    const tail =
+      '<p style="margin:0;color:var(--text-gray,#94a3b8);font-size:0.82rem;line-height:1.5;">' +
+        '<strong style="color:#fca5a5;">This cannot be undone.</strong>' +
+      '</p>';
+    const main =
       '<p style="margin:0 0 12px;color:var(--text-gray,#94a3b8);font-size:0.9rem;line-height:1.5;">' +
         (sc
           ? 'This removes the date and the showcase itself — the share page stops '
@@ -1819,15 +1839,43 @@
             + ' with it. They were given for this show, so we don\'t keep them '
             + 'attached to nothing.'
           : 'Remove this external gig from your calendar? It will no longer appear on your public profile.') +
-      '</p>' +
-      '<p style="margin:0;color:var(--text-gray,#94a3b8);font-size:0.82rem;line-height:1.5;">' +
-        '<strong style="color:#fca5a5;">This cannot be undone.</strong>' +
-      '</p>',
-      [
-        { text: 'Keep it', style: 'ghost' },
-        // Sync fire-and-forget wrapper — see admin-init.js:691 comment for why.
-        { text: '🗑 Delete', style: 'danger', onClick: function () { doDelete(); } },
-      ],
+      '</p>';
+
+    /* The second press, when a room is waiting. The owner: *"if they
+       click delete again, remove it completely and alert the venue
+       also."* The alert is sent by the DELETE itself, so this step is
+       there to stop the artist being surprised by that email. */
+    const buttons = warn
+      ? [
+          { text: 'Keep it', style: 'ghost' },
+          { text: 'Delete anyway', style: 'danger', onClick: function () {
+              if (window.closeAllModals) window.closeAllModals();
+              const who = window.GfShowcase.joinNames((impact || {}).asked || []);
+              window.showStyledModal(
+                'Delete and Tell ' +
+                  (((impact || {}).asked || []).length === 1
+                     ? 'The Venue' : 'The Venues') + '?',
+                '<p style="margin:0 0 10px;color:var(--text,#e2e8f0);font-size:0.9rem;line-height:1.5;">'
+                  + who + ' will be emailed that this night is off, and the '
+                  + 'date, the showcase, its page and its replies are all '
+                  + 'removed.</p>' + tail,
+                [{ text: 'Keep it', style: 'ghost' },
+                 { text: '🗑 Delete', style: 'danger',
+                   onClick: function () { doDelete(); } }],
+                { size: 'sm', tone: 'error' });
+            } },
+        ]
+      : [
+          { text: 'Keep it', style: 'ghost' },
+          // Sync fire-and-forget wrapper — see admin-init.js:691 comment for why.
+          { text: '🗑 Delete', style: 'danger', onClick: function () { doDelete(); } },
+        ];
+
+    window.showStyledModal(
+      warn ? 'A Venue Is Waiting On This Night'
+           : (sc ? 'Delete This Showcase?' : 'Delete This Gig?'),
+      warn + main + tail,
+      buttons,
       { size: 'sm', tone: 'error' }
     );
   }

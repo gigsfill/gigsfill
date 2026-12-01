@@ -1498,7 +1498,93 @@
     return false;
   }
 
+  /* ── the warning before a showcase with an offer out is deleted ─────
+   *
+   * 2026-12-01, the owner: *"deleting a showcase gig by artist, if offer
+   * is out to venue or venue agreed to it, we need to alert artist with a
+   * popup, youre deleting a gig that you asked abc venue about or that
+   * abc venue agreed to, are you sure you want to delete? if they click
+   * delete again, remove it completely and alert the venue also."*
+   *
+   * It lives here because there are TWO delete doors and `showcase-
+   * actions.js` is the only script both pages load: the Showcases page's
+   * own button and the calendar's Delete on the gig itself. Both reach
+   * the same `showcase_cleanup` chokepoint, so a warning on one door and
+   * not the other is the same half-fix this module was created for on
+   * 11-11.
+   *
+   * The sentence names the ROOM. "A venue is waiting on this" is the
+   * version that gets clicked through; "The Aztec agreed to this night"
+   * is the one that stops someone.
+   */
+
+  /* The server's answer, or null when it cannot be had.
+   *
+   * Fails OPEN -- a network blip must not block an artist from deleting
+   * their own showcase. The cost of the two directions is not symmetric:
+   * a missed warning is one surprised venue getting an accurate
+   * cancellation email, and a false block is a Delete button that does
+   * nothing, which is the dead-button failure this repo keeps finding. */
+  async function deleteImpact(showcaseId) {
+    if (!showcaseId) return null;
+    try {
+      if (typeof window.apiGetSafe !== "function") return null;
+      return await window.apiGetSafe(
+        "/api/showcases/" + encodeURIComponent(showcaseId) + "/delete-impact");
+    } catch (e) { return null; }
+  }
+
+  /* "The Aztec", "The Aztec and Bar None", "A, B and C" -- an Oxford-less
+   * join, because this is one sentence and not a list. */
+  function joinNames(names) {
+    var a = (names || []).filter(function (x) { return !!x; });
+    if (!a.length) return "";
+    if (a.length === 1) return a[0];
+    return a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
+  }
+
+  /* The warning's HTML, or "" when nobody is waiting on this night.
+   *
+   * "" is the signal to skip the extra step entirely: a showcase nobody
+   * has been asked about should delete in one confirmation, exactly as
+   * it always has. */
+  function deleteWarningHtml(impact) {
+    if (!impact || !impact.needs_warning) return "";
+    var agreed = impact.agreed || [];
+    var waiting = impact.waiting || [];
+    var lines = [];
+    /* A venue is referred to as "they" either way, so only the ONE
+     * genuinely plural word varies. The first draft of this had three
+     * ternaries whose two arms were identical -- pluralization started
+     * and not finished, which reads as deliberate and is not. */
+    if (agreed.length) {
+      lines.push("<strong style=\"color:#fca5a5;\">" + esc(joinNames(agreed))
+        + " agreed to this night.</strong> Deleting it takes the date away "
+        + "from " + (agreed.length === 1 ? "them" : "all of them") + ".");
+    }
+    if (waiting.length) {
+      lines.push("<strong style=\"color:#fcd34d;\">You asked "
+        + esc(joinNames(waiting)) + " about this night</strong> and "
+        + "they have not answered yet. Deleting it withdraws the question.");
+    }
+    lines.push("We will email them to say the night is off, so nobody is "
+      + "left holding a date that does not exist.");
+    return '<div style="margin:0 0 12px;padding:10px 12px;border-radius:8px;'
+      + 'background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.3);">'
+      + lines.map(function (l) {
+          return '<p style="margin:0 0 8px;color:var(--text,#e2e8f0);'
+            + 'font-size:0.88rem;line-height:1.5;">' + l + "</p>";
+        }).join("")
+      + "</div>";
+  }
+
+  /* `esc` already exists above for the tally markup; a venue name is
+   * artist-typed free text and reaches this as HTML. */
+
   window.GfShowcase = {
+    deleteImpact: deleteImpact,
+    deleteWarningHtml: deleteWarningHtml,
+    joinNames: joinNames,
     TALLY_CSS: TALLY_CSS,
     counts: counts,
     tallyHtml: tallyHtml,

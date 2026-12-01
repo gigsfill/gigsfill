@@ -20,7 +20,7 @@
      gig modal on the calendar. Both degrade to plain text if absent. -->
 <script src="/app/static/js/us-states.js?v=1"></script>
 <script src="/app/static/js/city-autocomplete.js?v=5"></script>
-<script src="/app/static/js/showcase-actions.js?v=15"></script>
+<script src="/app/static/js/showcase-actions.js?v=16"></script>
 <!-- Branded tooltips. Every other app page loads this; without it the
      title= attributes on this page drew the browser's own white box. -->
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
@@ -466,7 +466,7 @@
     window.GfShowcase.lockIn(id, sc || {}, load);
   };
 
-  window.shDelete = function (id) {
+  window.shDelete = async function (id) {
     // The date on the artist's calendar goes too (2026-11-11) -- left
     // behind it read as an ordinary gig at a venue called "TBD". Except
     // once the room is confirmed: that row is a real gig now, and
@@ -476,19 +476,62 @@
       if (state.showcases[k].id === id) { row = state.showcases[k]; break; }
     }
     var keepsGig = !!row && row.status === "confirmed";
-    window.showStyledModal("Delete This Showcase?",
+
+    // Who is waiting on this night, asked BEFORE the dialog opens so the
+    // warning is in the first screen the artist reads rather than
+    // appearing underneath one they have already decided about. Fails
+    // open -- `deleteWarningHtml("")` is the ordinary single-step
+    // confirmation this has always been.
+    var impact = await window.GfShowcase.deleteImpact(id);
+    var warn = window.GfShowcase.deleteWarningHtml(impact);
+
+    var body = warn +
       '<p style="margin:0;">The page stops working and the replies go with it. ' +
       "They were given for this show, so we don't keep them attached to nothing." +
       (keepsGig
         ? " The gig itself stays on your calendar."
-        : " The date comes off your calendar too.") + "</p>",
-      [{ text: "Cancel", style: "ghost" },
-       { text: "Delete", style: "danger", onClick: async function () {
-           if (window.closeAllModals) window.closeAllModals();
-           try { await window.apiDeleteSafe("/api/showcases/" + id); }
-           catch (e) { window.showErrorModal("Could Not Delete", e.message); }
-           load();
-         } }], { size: "sm", tone: "warning" });
+        : " The date comes off your calendar too.") + "</p>";
+
+    function reallyDelete() {
+      // `closeAllModals` BEFORE the first await: gf-modals keeps a dialog
+      // open when a handler returns a Promise, and the failure path opens
+      // its own. (CLAUDE.md: an async gf-modal handler owns the close.)
+      if (window.closeAllModals) window.closeAllModals();
+      return (async function () {
+        try { await window.apiDeleteSafe("/api/showcases/" + id); }
+        catch (e) { window.showErrorModal("Could Not Delete", e.message); }
+        load();
+      })();
+    }
+
+    // A second press when a room is waiting on the night -- the owner:
+    // *"are you sure you want to delete? if they click delete again,
+    // remove it completely and alert the venue also."* The venue is
+    // alerted by the DELETE itself (`showcase_cleanup._asked_venues`), so
+    // this step exists to stop the artist being surprised by that email,
+    // not to send it.
+    var buttons = warn
+      ? [{ text: "Keep it", style: "ghost" },
+         { text: "Delete anyway", style: "danger", onClick: function () {
+             if (window.closeAllModals) window.closeAllModals();
+             window.showStyledModal(
+               "Delete and Tell " + (impact && impact.asked &&
+                 impact.asked.length === 1 ? "The Venue" : "The Venues") + "?",
+               '<p style="margin:0 0 10px;">' +
+               window.GfShowcase.joinNames((impact || {}).asked || []) +
+               " will be emailed that this night is off, and the showcase, " +
+               "its page and its replies are removed. This cannot be undone.</p>",
+               [{ text: "Keep it", style: "ghost" },
+                { text: "Delete", style: "danger",
+                  onClick: reallyDelete }],
+               { size: "sm", tone: "error" });
+           } }]
+      : [{ text: "Cancel", style: "ghost" },
+         { text: "Delete", style: "danger", onClick: reallyDelete }];
+
+    window.showStyledModal(
+      warn ? "A Venue Is Waiting On This Night" : "Delete This Showcase?",
+      body, buttons, { size: "sm", tone: warn ? "error" : "warning" });
   };
 
   // ── where "Back to my calendar" actually goes ───────────────────

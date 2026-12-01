@@ -300,11 +300,47 @@ def test_the_calendar_confirmation_says_the_replies_go(db):
     assert "Remove this external gig from your calendar?" in fn
 
 
+def _sh_delete(src):
+    """`shDelete`'s body, anchored WITHOUT the function keyword.
+
+    It became `async function` on 2026-12-01 (it asks the server who is
+    waiting on the night before it opens the dialog) and this anchor was
+    `window.shDelete = function`, so the test failed claiming the handler
+    had been removed. CLAUDE.md names this exact trap for a leading
+    `async`; here it sits after the `=`. Anchor on the NAME.
+    """
+    at = src.index("window.shDelete")
+    fn = src[at:]
+    return fn[:fn.index("// \u2500\u2500 where \"Back to my calendar\"")]
+
+
 def test_the_showcase_page_confirmation_says_the_date_goes():
     src = SHOWCASE_PAGE.read_text()
-    fn = src[src.index("window.shDelete = function"):]
-    fn = fn[:fn.index("// ── where \"Back to my calendar\"")]
+    fn = _sh_delete(src)
     assert "The date comes off your calendar too." in fn
     # Confirmed: the gig stays, and it says that instead.
     assert 'row.status === "confirmed"' in fn
     assert "The gig itself stays on your calendar." in fn
+
+
+def test_the_showcase_page_warns_when_a_room_is_waiting():
+    """The owner, 2026-12-01: *"if offer is out to venue or venue agreed
+    to it, we need to alert artist with a popup ... if they click delete
+    again, remove it completely and alert the venue also."*
+
+    The sentence lives in `showcase-actions.js` -- the only script both
+    delete doors' pages load -- and the two dialogs are driven for real in
+    `tests/js/deleting_a_showcase_names_the_venue.js`. What is asserted
+    here is that this door CONSULTS it, because a door that builds its own
+    sentence is how the calendar and this page drifted apart on 11-11.
+    """
+    fn = _sh_delete(SHOWCASE_PAGE.read_text())
+    assert "GfShowcase.deleteImpact(" in fn, (
+        "this door never asks who is waiting on the night")
+    assert "GfShowcase.deleteWarningHtml(" in fn, (
+        "it does not use the shared sentence")
+    # The warning goes in the FIRST dialog, not one opened after the
+    # artist has already decided.
+    assert "var body = warn +" in fn, fn[:200]
+    # And a second press is required, rather than the first one deleting.
+    assert "Delete anyway" in fn
