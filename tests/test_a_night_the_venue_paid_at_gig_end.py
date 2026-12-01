@@ -302,3 +302,54 @@ def test_convert_to_self_pay_still_leaves_the_shape_this_assumes(world):
                 "shape this file is about may no longer occur -- re-read it")
             return
     raise AssertionError("convert_to_self_pay is gone")
+
+
+def test_the_payments_table_treats_a_suspended_row_as_terminal(world):
+    """The symptom this bug actually produced on screen.
+
+    `artist-stripe-payment.js` maps a status to a label and then, for a
+    PAST row in a non-terminal status, overrides it with "Processing".
+    `suspended` was in neither map, so a night the venue self-paid read
+    *"Processing"* for ever -- which that file's own comment forbids in so
+    many words: *"'Processing' would claim GigsFill is doing something
+    with money it never touches."*
+
+    The `self_paid` branch already skips the override, so this is
+    belt-and-braces for a row the server fails to flag -- and it is the
+    cheaper of the two guards to keep honest.
+    """
+    import pathlib
+    import re
+    js = pathlib.Path(__file__).resolve().parents[1].joinpath(
+        "app/static/js/artist-stripe-payment.js").read_text()
+    i = js.index("var TERMINAL = {")
+    block = js[i:js.index("}", i)]
+    assert "suspended:1" in block.replace(" ", ""), (
+        "a suspended payout is not terminal here, so a past one falls "
+        "through to the lifecycle override and reads Processing")
+    # And the override really is gated on that map, or the line above is
+    # decoration.
+    gate = js[js.index("skipLifecycleOverride"):]
+    gate = gate[:gate.index("if (!skipLifecycleOverride)")]
+    assert "TERMINAL[t.status]" in gate, (
+        "the override no longer consults TERMINAL -- re-read what gates it")
+    assert "t.self_paid" in gate, (
+        "the server's own flag no longer skips the override either")
+
+
+def test_the_control_names_the_predicate_it_calls(world):
+    """The docstring said the rule *"lives in
+    `billing_mode.TXN_TYPES_SELF_PAID`"* after it had stopped being a type
+    list at all. A comment pointing at the wrong thing is how the next
+    reader reintroduces the bug -- the same reason this repo greps a name
+    before writing it into prose.
+    """
+    import pathlib
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath(
+        "backend/routes/stripe_connect.py").read_text()
+    fn = src[src.index("def _attach_self_pay_status"):]
+    doc = fn[:fn.index('"""', fn.index('"""') + 3)]
+    assert "row_is_self_paid" in doc, (
+        "the docstring does not name the predicate this function calls")
+    assert "TXN_TYPES_SELF_PAID`, not here" not in doc, (
+        "the docstring still describes a type list")

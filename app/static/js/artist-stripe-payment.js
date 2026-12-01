@@ -305,7 +305,13 @@ async function loadArtistEarningsHistory() {
       // this row. The Upcoming/Processing override doesn't apply; the label
       // says who pays instead (and never that the venue is on a trial, which
       // is between GigsFill and them).
-      var TERMINAL = { paid:1, payment_cancelled:1, payment_failed:1, transfer_failed:1, free_trial:1, fee_accrued:1 };
+      // `suspended` is terminal too (2026-12-01): `convert_to_self_pay`
+      // leaves the artist's row typed `artist_payout` and suspended --
+      // "no money moves for this" -- and without it here a past row fell
+      // through to the lifecycle override and read "Processing" for ever.
+      // The `self_paid` branch below already skips that override, so this
+      // is belt-and-braces for a row the server fails to flag.
+      var TERMINAL = { paid:1, payment_cancelled:1, payment_failed:1, transfer_failed:1, free_trial:1, fee_accrued:1, suspended:1 };
       var displayStatus = statusMap[t.status] || 'Pending';
       var displayColor  = colorMap[t.status] || '#f59e0b';
       // 2026-11-17: on a gig the VENUE pays, the only true status is the

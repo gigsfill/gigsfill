@@ -3298,15 +3298,24 @@ def get_artist_transactions(artist_id: int, user=Depends(get_current_user), db=D
 def _attach_self_pay_status(db, txns, artist_id: int):
     """Mark the rows GigsFill does not pay, and attach the act's own status.
 
-    The transaction row itself is the signal -- `self_pay_fee` / `free_trial`
-    are written precisely when no platform money moves -- so this needs no
-    billing-mode lookup per row and cannot disagree with what was booked.
+    The transaction row itself is the signal, so this needs no billing-mode
+    lookup per row and cannot disagree with what was booked.
 
-    The list of types lives in `billing_mode.TXN_TYPES_SELF_PAID`, not here,
-    because `band_splits.gigsfill_is_paying` gates the dropdown this draws
-    and the two answered differently for six weeks (2026-12-01): a page that
-    offers a control the server then refuses is worse than a page that
-    offers nothing.
+    **TYPE and STATUS, through `billing_mode.row_is_self_paid`** -- not a
+    type list here, and not a type list at all. `self_pay_fee` /
+    `free_trial` are the booking-time answer; a gig the venue self-paid at
+    GIG END leaves the artist an `artist_payout` row in `suspended`,
+    because `convert_to_self_pay` retypes only the parent and a parent
+    carries no `artist_id`. Reading the type alone drew no dropdown for
+    exactly the nights the dropdown exists for, and the row then fell
+    through this module's own status map to "Processing" -- a claim that
+    GigsFill was doing something with money it never touched.
+
+    The predicate is shared with `band_splits.gigsfill_is_paying`, which
+    gates writing to the dropdown this draws, because the two answered
+    differently for six weeks (2026-12-01): a page that offers a control
+    the server then refuses is worse than a page that offers nothing, and
+    one predicate is the only thing that stops the next divergence.
     """
     if not txns:
         return
