@@ -183,31 +183,42 @@ PUBLIC_HTML = (ROOT / "app/public-gigs.html").read_text()
 PUBLIC_JS = (ROOT / "app/static/js/public-gigs.js").read_text()
 
 
-def test_the_partial_bubble_is_the_same_red():
-    rule = _rule(PUBLIC_HTML, ".calendar .gig.partial {")
-    for col in ("#ef4444", "#b91c1c"):
-        assert col in rule, f"partial is missing {col}"
-    assert "#f59e0b" not in rule and "#b45309" not in rule, "amber is back"
-
-
-def test_it_matches_the_venues_booked_bubble_exactly():
-    """Copied, not chosen again -- the same contract the artist calendar
-    is held to."""
+def test_the_three_states_are_three_colours():
+    """GREEN nobody booked, BLUE somebody booked and a slot still free,
+    RED the night is full (2026-12-01: *"half booked gig, make blue now?
+    we just flipped the colors"*). The point is that no two of them share
+    a fill -- a half-booked night reading as either extreme is the bug."""
     partial = _rule(PUBLIC_HTML, ".calendar .gig.partial {")
-    booked = _rule(VENUE_HTML, ".calendar .gig.booked {")
-    pat = r"box-shadow:\s*([^;!]+)"
-    assert re.search(pat, partial).group(1).strip() == \
-        re.search(pat, booked).group(1).strip()
+    booked = _rule(PUBLIC_HTML, ".calendar .gig.booked {")
+    assert "#00d9ff" in partial and "#00a8cc" in partial, partial
+    assert "#ef4444" not in partial, "half booked reads as full again"
+    assert "#f59e0b" not in partial, "amber is back"
+    assert "#ef4444" in booked or "#dc3545" in booked, (
+        "a FULL night is no longer red, so the pair no longer contrasts")
 
 
-def test_the_black_text_went_with_the_amber():
+def test_blue_is_the_shade_booked_mine_vacated():
+    """Nothing new was invented and nothing is used twice: the artist
+    calendar's booked-mine gave up this exact gradient when booked went
+    red."""
+    partial = _rule(PUBLIC_HTML, ".calendar .gig.partial {")
+    mine = _rule(ARTIST_HTML, ".calendar .gig.booked-mine {")
+    assert "#00d9ff" in partial and "#00d9ff" not in mine, (
+        "both surfaces claim the cyan, or neither does")
+
+
+def test_the_light_fill_keeps_its_black_text():
+    """It is a light cyan, as it was on the artist calendar. Light text on
+    it is what the red rule needed, not this one."""
     rule = _rule(PUBLIC_HTML, ".calendar .gig.partial {")
-    assert "#000000" not in rule, "black text on a dark red bubble"
+    assert "#000000" in rule, "light-on-light text"
 
 
 def test_the_open_slot_is_named_on_the_bubble():
-    """The half that makes red safe. Without it this is the May 2026 bug
-    restored: a bookable night that reads as sold out."""
+    """It was what made RED safe; with blue it is no longer load-bearing
+    and is kept because "· 1 open" is useful to somebody scanning for
+    work. The May 2026 audit is the reason to keep caring: colour plus
+    this count are the only availability signals this bubble has."""
     assert "' open'" in PUBLIC_JS or "` open`" in PUBLIC_JS or "open`" in PUBLIC_JS, (
         "the partial bubble no longer says how many slots are open")
     i = PUBLIC_JS.index("_cls === 'partial'")
@@ -229,15 +240,16 @@ def test_only_a_partial_night_gets_that_label():
         "a zero count would print ' · 0 open' on a full night")
 
 
-def test_the_partial_edge_stays_distinct():
-    """Same fill as booked, different edge: that is what keeps a
-    half-booked night tellable from a sold-out one."""
-    i = PUBLIC_HTML.index(".calendar .gig.partial { --gig-edge")
-    edge = PUBLIC_HTML[i:i + 60]
-    assert "#fcd34d" in edge, edge
-    j = VENUE_HTML.index(".calendar .gig.booked,")
-    assert "#fca5a5" in VENUE_HTML[j:j + 200]
-    assert "#fcd34d" != "#fca5a5"
+def test_every_edge_on_the_page_is_its_own():
+    """The edge paired with the amber fill and would clash with cyan, so
+    it moved too. Asserted as a SET so no two states share one -- the
+    edge is the fallback signal when two fills are close."""
+    edges = dict(re.findall(
+        r"\.calendar \.gig\.(\w+)\s*\{ --gig-edge:(#[0-9a-fA-F]{3,8})",
+        PUBLIC_HTML))
+    assert edges.get("partial") == "#a5f3fc", edges
+    assert len(set(edges.values())) == len(edges), (
+        f"two states share an edge colour: {edges}")
 
 
 def test_the_class_is_computed_once():

@@ -437,6 +437,7 @@ def respond_to_hold_offer(db, token: str, action: str, slot_id: Optional[int] = 
         )
         db.commit()
         logger.info(f"[HOLD] gig={row['gig_id']} artist={row['artist_id']} declined")
+        _clear_hold_offer_notification(db, row)
         _notify_venue_decline(db, gig_id=row["gig_id"], artist_id=row["artist_id"],
                               reason="declined")
         send_next_hold_offer(db, row["gig_id"])
@@ -880,6 +881,19 @@ def _run_hold_post_book_pipeline(db, gig_id: int, artist_id: int,
         try:
             from backend.routes.waitlist import _clear_waitlist_offer_notification as _cwon
             _cwon(db, gig_id, artist_id)
+        except Exception:
+            pass
+        # ...and the HOLD offer's own row, for the same reason and in the
+        # same breath (2026-12-01). Hooked here rather than in the token
+        # handler because every accept door runs this pipeline -- the
+        # token link, the one-click fast-book and `invite_to_slot`'s
+        # acceptance -- so none of them can answer an offer and leave its
+        # Respond link standing.
+        try:
+            from backend.services.notification_service import clear_actioned
+            clear_actioned(db, "hold_offer", artist_id=artist_id, gig_id=gig_id)
+            clear_actioned(db, "hold_offer", artist_id=artist_id,
+                           gig_is_null=True)
         except Exception:
             pass
         db.commit()
@@ -2057,6 +2071,39 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
             f"{_ven}'s offer for {_date_display}.",
             gig_id=gig_id, venue_id=gig["venue_id"]
         )
+
+
+def _clear_hold_offer_notification(db, row):
+    """The act has answered, so the offer's own row goes.
+
+    2026-12-01, the owner: *"artist user addressed this, no need to keep
+    this notice as it is now irrelevant."* The `hold_offer` row carries a
+    *"Respond to this offer"* link, and it was written in four places and
+    deleted in none -- so after booking it pointed at a night the act had
+    already taken, and after declining at an offer that no longer existed.
+
+    A SERIES offer carries no `gig_id` (one token spans every night in the
+    group, and naming one of them would offer a date the act was never
+    offered alone), so the scope follows the offer's own shape.
+
+    The VENUE's copies are left alone. `venue_lineup` writes `hold_offer`
+    rows to the venue team as well, and theirs is a record of what was
+    sent rather than a prompt -- the Respond link is gated on
+    `!this.isVenue`. They are cleared when the night itself is, by
+    `gig_cleanup`.
+    """
+    try:
+        from backend.services.notification_service import clear_actioned
+        # Bracket-indexed, never `.get`: this is a raw row and `.get`
+        # belongs to dicts (CLAUDE.md). The absence of a `gig_id` IS the
+        # series discriminator -- it is what `_create_artist_notification`
+        # leaves off for a series offer -- so no second lookup is needed.
+        gid = row["gig_id"]
+        clear_actioned(db, "hold_offer", artist_id=row["artist_id"],
+                       gig_id=gid or None, gig_is_null=not gid)
+    except Exception as err:
+        logger.warning("[HOLD] offer answered but its notification stayed: "
+                       "%s", err)
 
 
 def _create_artist_notification(db, artist_id: int, title: str, body: str,

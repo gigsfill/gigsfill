@@ -1024,3 +1024,31 @@ def test_no_hold_sender_formats_a_pay_figure_itself():
                       if not l.strip().startswith("#"))
     hits = re.findall(r"""f["']\$\{?[^"']*\bpay\b""", body)
     assert not hits, f"a hold sender formats pay inline again: {hits}"
+
+
+def test_editing_a_booked_gig_offers_a_save_button_under_node():
+    """`tests/js/editing_a_booked_gig_offers_a_save_button.js`.
+
+    2026-12-01: `addBookedSlotRow` used `repertoireRow` without declaring
+    it, while its three sibling rows are each declared from `lastRow`.
+    Reading an undeclared identifier is a ReferenceError, so the function
+    threw on EVERY booked gig and `openBookedGigEdit` aborted two lines
+    before the code that shows Save Changes -- after the slot rows were
+    built, which is why the venue could change the time and had nothing
+    to save it with.
+
+    Behavioural, because nothing static catches it: `node --check` parses
+    the file happily, and a grep finds `repertoireRow` declared elsewhere
+    in the same file.
+    """
+    import pathlib
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    root = pathlib.Path(__file__).resolve().parents[1]
+    res = subprocess.run(
+        ["node", "tests/js/editing_a_booked_gig_offers_a_save_button.js"],
+        capture_output=True, text=True, timeout=120, cwd=str(root))
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "FAIL" not in res.stdout, res.stdout

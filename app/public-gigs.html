@@ -229,7 +229,7 @@
     .gig.booked { background: #dc3545; }
     /* Audit fix (May 2026 part 9): multi-slot gig with some slots open and
        some booked — was indistinguishable from fully-booked red before. */
-    .gig.partial { background: #dc3545; }
+    .gig.partial { background: #00a8cc; }
     /* No `.gig.showcase` rule here. A showcase that has not found a room
        is not drawn on this page at all (2026-11-11, owner) -- see
        isUnconfirmedShowcase in public-gigs.js and the WHERE clause in
@@ -469,29 +469,36 @@
     }
 
     /* PARTIAL (multi-slot, some open + some booked) — amber */
-    /* PARTIALLY BOOKED IS RED TOO (2026-12-01, the owner: *"yes partially
-       booked red too"*), the same red as a fully booked night and as the
-       venue's own calendar -- these values are copied from
-       `venue-create-gigs.html`.
+    /* HALF BOOKED IS BLUE (2026-12-01, the owner: *"half booked gig, make
+       blue now? we just flipped the colors, makes sense i think"* -- and
+       it does).
 
-       It was AMBER for a documented reason: the May 2026 audit found a
-       half-booked night painted red *"making it look fully sold to artists
-       who could still book the open slots"*. The colour was the only
-       availability signal this bubble had -- its text is just an icon, a
-       time and the venue name -- so red on its own would reproduce that
-       bug exactly.
+       The three states now read as a progression rather than a palette:
+       GREEN nobody booked, BLUE somebody booked and a slot is still free,
+       RED the night is full. Blue is the shade the artist calendar's
+       `booked-mine` vacated when booked went red, so nothing new was
+       invented and nothing is used twice.
 
-       So red, and the open slot is said OUT LOUD instead: `public-gigs.js`
-       appends "· N open" to a partial bubble and gives it a title saying a
-       slot can still be booked. The amber EDGE stays, so a partial night
-       is still tellable from a full one at a glance. */
+       It also settles a documented hazard properly. This bubble was amber
+       because the May 2026 audit found a half-booked night painted red
+       *"making it look fully sold to artists who could still book the open
+       slots"*, and the bubble's text is only an icon, a time and the venue
+       name -- colour is its whole availability signal. Briefly it WAS red,
+       with the open count spelled out to compensate. Blue needs no
+       compensating: it cannot be mistaken for the red of a full night. The
+       count stays anyway, because "· 1 open" is useful to somebody
+       scanning for work, not merely a guard.
+
+       Black text, as the cyan carried on the artist calendar: this fill is
+       light. */
     .calendar .gig.partial {
       background: linear-gradient(
         135deg,
-        #ef4444,
-        #b91c1c
+        #00d9ff,
+        #00a8cc
       ) !important;
-      box-shadow: 0 4px 12px rgba(239, 68, 68, 0.35) !important;
+      box-shadow: 0 4px 12px rgba(0, 217, 255, 0.35) !important;
+      color: #000000 !important;
     }
 
     /* =========================================
@@ -502,7 +509,7 @@
        blanket calendar reset this page copies from artist-book-gigs. */
     .calendar .gig.open    { --gig-edge:#6ee7b7 }
     .calendar .gig.booked  { --gig-edge:#fca5a5 }
-    .calendar .gig.partial { --gig-edge:#fcd34d }
+    .calendar .gig.partial { --gig-edge:#a5f3fc }
 
     .calendar .gig {
       border: 1px solid var(--gig-edge, rgba(255,255,255,0.22)) !important;

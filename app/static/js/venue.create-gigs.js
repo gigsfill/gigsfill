@@ -5805,6 +5805,22 @@ async function renderCalendar() {
         // Hide styles row
         const stylesRow = lastRow.querySelector('.slot-styles-row');
         if (stylesRow) stylesRow.style.display = 'none';
+        // DECLARED, like its three siblings (2026-12-01). It was not, and
+        // reading an undeclared identifier is a ReferenceError -- so this
+        // function threw on EVERY booked gig, aborting
+        // `openBookedGigEdit` before the two lines that show Save Changes
+        // and hide Edit Gig. The slot rows had already rendered by then,
+        // which is why the venue could edit the time and then had no
+        // button to save it with: *"changes the time, but the modal
+        // doesn't have a Save Gig button, still only has Edit Gig and
+        // Cancel Gig and Close"*.
+        //
+        // Live since the repertoire field shipped on 2026-11-19: the
+        // pattern was copied from `stylesRow` above and the `const` was
+        // left behind. The only other `repertoireRow` in this file is
+        // scoped to a different function's `row`, so nothing here could
+        // ever have resolved it.
+        const repertoireRow = lastRow.querySelector('.slot-repertoire-row');
         if (repertoireRow) repertoireRow.style.display = 'none';
         // Hide lineup row
         const lineupRow = lastRow.querySelector('.slot-lineup-row');

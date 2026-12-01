@@ -28,6 +28,74 @@ def format_time_12hr(time_str):
         return time_str
 
 
+def clear_actioned(db, notification_type, artist_id=None, venue_id=None,
+                   gig_id=None, gig_is_null=False):
+    """Take an ANSWERED prompt off everybody's Activity Center.
+
+    2026-12-01, the owner, on a hold offer the act had already booked:
+    *"we should auto remove the activity center notification as it's
+    confusing and clutters up the actual messages that are important.
+    artist user addressed this, no need to keep this notice as it is now
+    irrelevant."*
+
+    Three call sites already did this by hand, each correctly scoped to
+    the thing decided rather than to a person -- `waitlist.
+    _clear_waitlist_offer_notification` (gig + artist),
+    `preferred_artists` (artist + venue) and `contracts` (gig +
+    types). This is the same rule with one speller, because the scope is
+    where it goes wrong: a DELETE narrowed to `user_id` clears the row
+    for whoever pressed the button and leaves every teammate holding a
+    live control for a settled question, which is exactly what
+    `preferred_artists` did until it was scoped to the pair.
+
+    At least one of `artist_id` / `venue_id` / `gig_id` is required: a
+    bare `notification_type` would wipe that prompt for the whole
+    platform.
+
+    `gig_is_null=True` is for a SERIES offer. One token covers every night
+    in a `recurring_group_id`, so `gig_hold` deliberately writes those
+    rows with NO `gig_id` -- pointing the link at one night would offer a
+    date the act was never offered alone. There is nothing else on the row
+    to scope by, so the series case clears this act's gig-less rows of
+    that type.
+
+    Never raises: the answer is already recorded and the row is cosmetic.
+    Returns the number of rows removed.
+    """
+    where = ["notification_type = :t"]
+    params = {"t": notification_type}
+    if artist_id is not None:
+        where.append("artist_id = :aid")
+        params["aid"] = int(artist_id)
+    if venue_id is not None:
+        where.append("venue_id = :vid")
+        params["vid"] = int(venue_id)
+    if gig_id is not None:
+        where.append("gig_id = :gid")
+        params["gid"] = int(gig_id)
+    elif gig_is_null:
+        where.append("gig_id IS NULL")
+    if len(where) == 1:
+        logger.warning("[NOTIFY] clear_actioned called with no scope for %r "
+                       "-- refusing to clear it platform-wide",
+                       notification_type)
+        return 0
+    try:
+        res = db.execute(
+            text("DELETE FROM notifications WHERE " + " AND ".join(where)),
+            params)
+        db.commit()
+        return int(getattr(res, "rowcount", 0) or 0)
+    except Exception as err:
+        logger.warning("[NOTIFY] could not clear %r rows: %s",
+                       notification_type, err)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return 0
+
+
 def notify_venue_team(db, venue_id: int, notification_type: str, title: str,
                       message: str, gig_id: int = None, artist_id: int = None,
                       cancellation_reason: str = None,
