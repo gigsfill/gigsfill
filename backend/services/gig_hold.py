@@ -1228,6 +1228,18 @@ def process_hold_offers(db):
             {"tok": r["offer_token"]}
         )
         db.commit()
+        # The prompt goes with the offer (2026-12-01). An expired offer is
+        # answered by the clock, and the act was left a "Respond to this
+        # offer" link for a window that had shut. Scoped by the offer's own
+        # shape: a series offer carries no `gig_id`.
+        try:
+            from backend.services.notification_service import clear_actioned
+            clear_actioned(db, "hold_offer", artist_id=r["artist_id"],
+                           gig_id=None if is_series else r["gig_id"],
+                           gig_is_null=is_series)
+        except Exception as _ce:
+            logger.warning("[HOLD] offer expired but its notification "
+                           "stayed: %s", _ce)
         logger.info(
             f"[HOLD] {'series' if is_series else 'per-gig'} offer expired "
             f"token={r['offer_token'][:8]} artist={r['artist_id']} — advancing"
@@ -2214,6 +2226,28 @@ def _mark_series_exhausted_and_notify(db, recurring_group_id: str):
         {"rgid": recurring_group_id}
     )
     db.commit()
+    # Nobody is being asked any more, so no act keeps a Respond link
+    # (2026-12-01). Each decline and each expiry already clears its own
+    # row, so by the time a series is exhausted this is usually a no-op --
+    # it is here for the paths that mark a series spent WITHOUT going
+    # through one of those, and because "exhausted" is the state in which
+    # a live prompt is most obviously wrong.
+    try:
+        from backend.services.notification_service import clear_actioned
+        for _r in db.execute(
+                text("""SELECT DISTINCT wl.artist_id, wl.gig_id
+                          FROM gig_waitlist wl JOIN gigs g ON g.id = wl.gig_id
+                         WHERE g.recurring_group_id = :rgid
+                           AND wl.source = 'hold'
+                           AND wl.artist_id IS NOT NULL"""),
+                {"rgid": recurring_group_id}).mappings().all():
+            clear_actioned(db, "hold_offer", artist_id=_r["artist_id"],
+                           gig_id=_r["gig_id"])
+            clear_actioned(db, "hold_offer", artist_id=_r["artist_id"],
+                           gig_is_null=True)
+    except Exception as _ce:
+        logger.warning("[HOLD] series %s exhausted but offer prompts stayed: "
+                       "%s", recurring_group_id, _ce)
     venue_row = db.execute(
         text("""SELECT v.id as venue_id, v.venue_name,
                        MIN(g.date) as first_date, MAX(g.date) as last_date,

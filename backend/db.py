@@ -2370,6 +2370,113 @@ def setup_database():
             f"[MIGRATION] rate_card_enabled backfill skipped: {_rc_err}"
         )
 
+    # 2026-12-01: one-shot cleanup of `hold_offer` rows whose offer is
+    # already settled. The owner: *"artist user addressed this, no need to
+    # keep this notice as it is now irrelevant."*
+    #
+    # Those rows draw a "Respond to this offer" link on the artist's
+    # Activity Center. Nothing deleted them, so every answered offer left
+    # one behind -- three on one night alone. The code now clears them at
+    # every door (accept, decline, expiry, revoke, series exhaustion), but
+    # a fix that only stops NEW ones leaves the ones the owner is looking
+    # at, so the existing rows go here.
+    #
+    # Settled means: the act is booked on that night, or its offer is
+    # marked declined, or the gig is gone or cancelled. Rows with NO
+    # `gig_id` are left alone -- a series offer spans a whole group and
+    # there is nothing on the row to test it by, so clearing one would be
+    # a guess.
+    try:
+        _ho_marker = cursor.execute(
+            "SELECT setting_value FROM platform_settings WHERE setting_key = 'backfill_settled_hold_offers_done'"
+        ).fetchone()
+        if not _ho_marker:
+            cursor.execute("""
+                DELETE FROM notifications
+                 WHERE notification_type = 'hold_offer'
+                   AND gig_id IS NOT NULL
+                   AND artist_id IS NOT NULL
+                   AND (
+                        EXISTS (SELECT 1 FROM gig_slots gs
+                                 WHERE gs.gig_id = notifications.gig_id
+                                   AND gs.artist_id = notifications.artist_id
+                                   AND gs.status = 'booked')
+                     OR EXISTS (SELECT 1 FROM gig_waitlist w
+                                 WHERE w.gig_id = notifications.gig_id
+                                   AND w.artist_id = notifications.artist_id
+                                   AND w.offer_declined = 1)
+                     OR NOT EXISTS (SELECT 1 FROM gigs g
+                                     WHERE g.id = notifications.gig_id)
+                     OR EXISTS (SELECT 1 FROM gigs g
+                                 WHERE g.id = notifications.gig_id
+                                   AND g.status = 'cancelled')
+                   )
+            """)
+            _ho_n = cursor.rowcount or 0
+            cursor.execute(
+                "INSERT INTO platform_settings (setting_key, setting_value) VALUES ('backfill_settled_hold_offers_done', 'true')"
+            )
+            conn.commit()
+            import logging as _lg
+            _lg.getLogger("gigsfill.db").info(
+                f"[MIGRATION] cleared {_ho_n} settled hold_offer notification(s)"
+            )
+    except Exception as _ho_err:
+        import logging as _lg
+        _lg.getLogger("gigsfill.db").warning(
+            f"[MIGRATION] settled hold_offer cleanup skipped: {_ho_err}"
+        )
+
+    # 2026-12-01, second pass: the `hold_offer` rows the first one could
+    # not reach. It was scoped to `artist_id IS NOT NULL`, and the oldest
+    # rows predate this notification carrying an `artist_id` at all -- so
+    # six from late June survived, four of them series offers with no
+    # `gig_id` either. Two still read *"You've got 24 hours to accept or
+    # decline"* on gig 539, which COMPLETED in July. Unstamped, so they
+    # showed on both sides' Activity Centers.
+    #
+    # Two bounds, neither a guess. A gig that is completed, cancelled or
+    # deleted cannot have an offer outstanding. And an offer prompt cannot
+    # legitimately be older than the longest window the platform allows:
+    # `venue_lineup.MAX_OFFER_WINDOW_HOURS` is 720, thirty days, so sixty
+    # days is double the maximum. `date()` is used rather than a string
+    # compare because `created_at` is written both naive and with a
+    # `+00:00` suffix, and `date()` parses either.
+    try:
+        _ho2_marker = cursor.execute(
+            "SELECT setting_value FROM platform_settings WHERE setting_key = 'backfill_old_hold_offers_done'"
+        ).fetchone()
+        if not _ho2_marker:
+            cursor.execute("""
+                DELETE FROM notifications
+                 WHERE notification_type = 'hold_offer'
+                   AND (
+                        date(created_at) < date('now', '-60 days')
+                     OR (gig_id IS NOT NULL
+                         AND (NOT EXISTS (SELECT 1 FROM gigs g
+                                           WHERE g.id = notifications.gig_id)
+                           OR EXISTS (SELECT 1 FROM gigs g
+                                       WHERE g.id = notifications.gig_id
+                                         AND g.status IN ('completed','cancelled'))))
+                   )
+            """)
+            _ho2_n = cursor.rowcount or 0
+            cursor.execute(
+                "INSERT INTO platform_settings (setting_key, setting_value) VALUES ('backfill_old_hold_offers_done', 'true')"
+            )
+            conn.commit()
+            import logging as _lg
+            _lg.getLogger("gigsfill.db").info(
+                f"[MIGRATION] cleared {_ho2_n} stale hold_offer notification(s) "
+                f"(finished/cancelled gigs, or older than twice the longest "
+                f"offer window)"
+            )
+    except Exception as _ho2_err:
+        import logging as _lg
+        _lg.getLogger("gigsfill.db").warning(
+            f"[MIGRATION] stale hold_offer cleanup skipped: {_ho2_err}"
+        )
+
     # 2026-11-19: one-shot backfill for `artists.repertoire`. The owner:
     # *"for all existing bands that are signed up, you can auto-select
     # 'Covers' so we don't have any bands that are without a required

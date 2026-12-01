@@ -1888,6 +1888,23 @@ def revoke_offer(db, venue_id, gig_id, artist_id):
                      WHERE id = :gid AND hold_status = 'active'"""),
             {"gid": gig_id})
 
+    # The act's PROMPT goes with the offer (2026-12-01). `notify_offer_
+    # revoked` tells them it was withdrawn, and leaving the original row
+    # beside that notice gives them a live "Respond to this offer" link
+    # for an offer the server will now refuse -- which is the dead-button
+    # shape, with a contradiction next to it.
+    #
+    # The caller commits, and this is a DELETE of a cosmetic row rather
+    # than part of the revoke, so it is fine either side of that commit;
+    # `clear_actioned` commits its own statement and never raises.
+    try:
+        from backend.services.notification_service import clear_actioned
+        clear_actioned(db, "hold_offer", artist_id=int(artist_id),
+                       gig_id=int(gig_id))
+    except Exception as _ce:
+        logger.warning("[LINEUP] offer revoked but the act's prompt stayed "
+                       "(gig=%s artist=%s): %s", gig_id, artist_id, _ce)
+
     logger.info("[LINEUP] venue=%s revoked offer to artist=%s on gig=%s",
                 venue_id, artist_id, gig_id)
     return {"ok": True, "gig_id": int(gig_id), "artist_id": int(artist_id),
