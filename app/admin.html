@@ -37,7 +37,7 @@
         });
     })();
   </script>
-  <link href="/app/static/css/gigsfill.css?v=22" rel="stylesheet">
+  <link href="/app/static/css/gigsfill.css?v=23" rel="stylesheet">
 
   <link href="/app/static/css/mobile.css?v=7" rel="stylesheet">
   <link href="/app/static/css/modals.css?v=4" rel="stylesheet">
@@ -78,39 +78,50 @@
          whose fallback is unreadable content.
 
          THAT WAS NOT THE WHOLE CAUSE, and the measurement is the useful
-         part. There is a THIRD bar: `.ps-subtabs` is fixed at top:110 with
-         height:38 + a 1px border, z-index 85, opaque -- and Platform
-         Settings, the default tab, has one. So:
+         part. There was a THIRD bar: `.ps-subtabs` was fixed at top:110
+         with height:38 (border included -- `* { box-sizing: border-box }`
+         is global), z-index 85, opaque -- and Platform Settings, the
+         default tab, has one. So:
 
              header       sticky   0 - 61    (in flow)
              .tabs        fixed   60 - 110
-             .ps-subtabs  fixed  110 - 149
+             .ps-subtabs  fixed  110 - 148   <- GONE, 2026-12-01
 
          The container starts at 61, so 66px of padding put the banner's top
-         at 127 -- twenty-two pixels INSIDE the band the sub-tab bar paints
-         over, which eats the card's top padding and half of the CRITICAL
-         row. `.tab-content:has(.ps-subtabs)` reserves 48px for that bar,
+         at 127 -- twenty-one pixels INSIDE the band the sub-tab bar painted
+         over, which ate the card's top padding and half of the CRITICAL
+         row. `.tab-content:has(.ps-subtabs)` reserved 48px for that bar,
          but the alert banner is not inside a `.tab-content`: it sits above
          `.tabs`, so it got no sub-tab clearance at all. Exactly what the
          2026-11-23 note predicted -- *"gone entirely on a tab that also has
          a sub-tab row"*.
 
-         88px clears 149 from a container starting at 61; 104 adds the same
-         ~16px of breathing room the shared rule uses. Unconditional rather
-         than scoped to "the active tab has sub-tabs", because that is not
-         something CSS can ask reliably and the cost of being wrong is this
-         bug again. The five tabs without sub-tabs get 37px of extra space
-         at the top, which is invisible next to an unreadable alert. */
-      padding: 104px 20px 40px;
+         THE CAUSE IS NOW GONE, so this workaround went with it. The
+         padding was 104 (88 to clear 149, plus the same ~16px of breathing
+         room the shared rule uses), which cost the five sub-tab-less tabs
+         38px of dead space -- accepted then only because the alternative
+         was an unreadable alert. On 2026-12-01 the owner's in-flow
+         sub-tab design was swept across all four bars, so `.ps-subtabs`
+         renders inside its own panel and paints over nothing. The only
+         out-of-flow bar left above the container is `.tabs` (60 - 110),
+         which 66px clears from a start of 61 with the usual 16px to
+         spare -- the same number every other page in this tree uses.
+
+         It is still declared HERE rather than left to the shared
+         `:has()` rule, and that half of the fix stands on its own: a
+         browser without `:has()` support drops that rule and falls back
+         to the 40px that used to be here, which is NOT enough to clear
+         `.tabs`. Layout clearance should not depend on selector support
+         whose fallback is unreadable content. */
+      padding: 66px 20px 40px;  /* 50 tabs + ~16px, matching gigsfill.css */
     }
 
-    /* Beats `gigsfill.css`'s `.admin-container:has(> .tabs)
-       { padding-top: 66px !important }` -- same specificity, declared
-       later, so this wins. Without it the shared rule's !important puts the
-       banner back under the sub-tab bar. */
-    .admin-container:has(> .tabs) {
-      padding-top: 104px !important;
-    }
+    /* 2026-12-01: the `padding-top: 104px !important` override that used
+       to sit here is GONE with the fixed sub-tab bar it was clearing.
+       `gigsfill.css`'s `.admin-container:has(> .tabs) { padding-top: 66px
+       !important }` now says the same thing the base rule above says, so
+       restating it here would be two copies of one number. The base rule
+       is the fallback for a browser without `:has()`, and it agrees. */
     
     .admin-title {
       font-size: 2rem;

@@ -2430,13 +2430,18 @@
   gap: 2px;
   margin-bottom: 20px;
   border-bottom: 1px solid var(--border);
-  /* 2026-08-11: nested sticky bar. Stacks below the outer .tabs bar
-     which itself sticks at --app-header-height. Offset accounts for
-     header + outer tabs so both stay visible on scroll. z-index 80
-     sits under .tabs (90) which sits under .app-header (100). */
-  position: sticky;
-  top: calc(var(--app-header-height, 60px) + var(--app-tabs-height, 48px));
-  z-index: 80;
+  /* 2026-08-11: nested sticky bar, stacking below the outer .tabs bar.
+     2026-12-01: `position` / `top` / `z-index` deliberately REMOVED and
+     left to the one rule in `gigsfill.css`, which now puts every sub-tab
+     bar in flow and sticky at 110px (the bottom of `.tabs`).
+
+     Two reasons, not one. The shared rule had been overriding this one
+     with `position: fixed !important` since 2026-11-23, so the page's
+     own design was dead code -- two answers to one question, with the
+     losing one still carrying the explanatory comment. And the formula
+     here resolved to `60 + 48 = 108`, 2px above `.tabs`' real bottom
+     edge (fixed at 60, 50 tall), so content slid under its border when
+     the bar pinned. Layout below is still this page's to own. */
   background: var(--bg);
   padding: 6px 0 0;
 }
@@ -2736,7 +2741,7 @@
 <script src="/app/static/js/timezone-utils.js?v=3"></script>
 <script src="/app/static/js/auth.guard.js?v=5"></script>
 <script src="/app/static/js/time-format.js?v=1"></script>
-<link href="/app/static/css/gigsfill.css?v=22" rel="stylesheet"/>
+<link href="/app/static/css/gigsfill.css?v=23" rel="stylesheet"/>
 
 <link href="/app/static/css/gig-hover-card.css?v=12" rel="stylesheet"/>
   <link href="/app/static/css/mobile.css?v=7" rel="stylesheet"/>

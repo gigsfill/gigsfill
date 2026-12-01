@@ -278,12 +278,77 @@ def test_the_retired_page_is_a_redirect_and_carries_the_act():
 
 
 def test_the_redirect_still_resolves_an_act_when_the_link_has_none():
-    """A bookmark saved before this was a tab has no `?artist_id=`. It
-    resolves the account's first act -- which is the SERVER's own fallback
-    too, so the two cannot disagree about whose list appears."""
+    """A bookmark saved before this was a tab has no `?artist_id=`, so the
+    redirect resolves the account's first act rather than landing on a
+    calendar with no id -- which bounces the visitor to the login screen.
+
+    THIS IS A GUESS AND THE FILE NOW SAYS SO. The original comment argued
+    it was safe because `artists[0]` is "the SERVER's own fallback too, so
+    the two cannot disagree". That is agreement with `_artist_for_user`,
+    not correctness, and the same sentence would have excused the
+    unscoped `/api/showcases` fetch the panel was fixed for the same day.
+    It is tolerable only for a bookmark, where no act is available, and
+    only because the destination prints the act it resolved and offers the
+    switcher. Anything that can know the act must stamp it -- which is
+    what `test_every_link_to_the_showcases_page_carries_the_act` enforces.
+    """
     src = REDIRECT.read_text()
     assert "/api/me" in src
     assert "artists" in src
+    # The file must not re-acquire the claim that the guess is safe.
+    assert "cannot disagree" not in src, (
+        "the redirect is arguing that matching the server's lowest-id "
+        "fallback makes the guess correct; it does not")
+
+
+def test_every_link_to_the_showcases_page_carries_the_act():
+    """One user owns several acts, so a link to one act's showcases must
+    name it.
+
+    Found 2026-12-01 while answering *"not sure about artist-showcases
+    .html, is this an issue?"*. The redirect itself was fine; ONE inbound
+    link was not. `venue_pitch._artist_reply_vars` built
+    `showcases_url` as the bare path, and that email goes to the **artist**
+    (its buttons read "Open my showcases" and "Email another venue") and is
+    ABOUT one specific act -- a room replied to one of them. With no id the
+    redirect falls back to `/api/me` -> `artists[0]`, the account's LOWEST
+    artist id, so a user with three bands could be told a venue had replied
+    and then be shown another band's list. Every other link in the tree
+    stamped the id already; this was the only one that could not be fixed
+    by the visitor, because it is in mail already sent.
+
+    Asserting on the SOURCE and not on a rendered email on purpose: the
+    bug is a missing query string in one expression, and a template render
+    would also pass with the id supplied by some other var.
+    """
+    import pathlib as _pl
+    import re
+    root = _pl.Path(__file__).resolve().parents[1]
+    bare = []
+    for rel in ("backend/services/venue_pitch.py",
+                "app/static/js/artist-external-gigs.js",
+                "app/static/js/artist-edit-init.js",
+                "app/static/js/venue-discovery-init.js",
+                "app/static/js/artist-book-gigs-init.js"):
+        src = (root / rel).read_text()
+        # Strip comments first: the redirect reasoning is quoted in prose
+        # in several of these, bare path included. The same
+        # comments-are-not-code trap that bit this file's own sweep twice.
+        code = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+        code = re.sub(r"^\s*(#|//|\*).*$", "", code, flags=re.M)
+        # Close JS string-concatenation seams, or the window below ends at
+        # a `' +` and reports a link that DOES stamp the act.
+        # `artist-external-gigs.js` writes it as
+        #     '...artist-showcases.html' + '?artist_id=' + _artistId
+        # which is correct and was the first thing this test accused.
+        code = re.sub(r"['\"]\s*\+\s*['\"]", "", code)
+        for m in re.finditer(r"artist-showcases\.html(.{0,16})", code):
+            tail = m.group(1)
+            if "artist_id" not in tail:
+                bare.append("%s: ...artist-showcases.html%s" % (rel, tail))
+    assert not bare, (
+        "these link to the showcases page without naming the act, so the "
+        "redirect falls back to the account's lowest artist id: %s" % bare)
 
 
 def test_the_panel_is_reachable_and_loads_nothing_until_it_is_opened():

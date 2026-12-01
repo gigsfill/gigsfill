@@ -18,6 +18,16 @@
  * 127 clears `.tabs`, which is why the banner was fine on eight tabs and
  * lost its top 21px on Legal/Taxes.
  *
+ * THAT THIRD ROW NO LONGER EXISTS ANYWHERE. Later the same day the owner
+ * said *"yes do the sweep on others"*, so all four sub-tab bars left the
+ * fixed stack. This suite is about THIS banner on THIS page and keeps
+ * only what that needs; the four-bar sweep is
+ * `tests/js/every_subtab_row_is_in_flow.js`, which also walks the
+ * overflow ancestry that decides whether `sticky` works at all. Two
+ * checks here used to pin the other three bars AS FIXED -- that is a
+ * test pinning the leftovers of the bug (the shape `test_review_gate.py`
+ * had when it pinned `date('now')`), so they are repointed, not kept.
+ *
  * **The first fix was a 30px offset on that one tab, and the owner's
  * answer was better:** *"how about on the Legal/Taxes page, we put the
  * two tabs under the banner, so the banner never moves"*. So
@@ -81,7 +91,9 @@ function rule(sel) {
 
 {
   const sub = rule('.artist-legal-subtabs');
-  ok('the artist Legal/Taxes sub-tabs have their own rule', !!sub);
+  /* Since the sweep this resolves to the SHARED four-bar rule, which is
+     the point: there is no artist-only rule left to drift. */
+  ok('the artist Legal/Taxes sub-tabs are placed by a rule at all', !!sub);
   ok('and are NOT fixed -- that is what moved the banner',
      sub && !/position:\s*fixed/.test(sub),
      sub ? sub.replace(/\s+/g, ' ').slice(0, 70) : '-');
@@ -95,12 +107,12 @@ function rule(sel) {
   ok('with an opaque background, since content scrolls under a pinned bar',
      sub && /background:/.test(sub));
 
-  /* The fixed stack must no longer claim it, in either rule. */
-  const fixedStack = rule('.ec-subtabs,\n.legal-subtabs,\n.ps-subtabs');
-  ok('the fixed stack no longer lists it',
-     fixedStack && /position:\s*fixed/.test(fixedStack)
-     && !/artist-legal-subtabs[^{]*\{[^}]*position:\s*fixed/.test(CSS),
-     fixedStack ? 'fixed rule found, without it' : 'fixed rule gone');
+  /* Nothing may pull THIS bar out of flow -- and since the sweep, there
+     is no fixed sub-tab rule left for it to be folded back into. */
+  const anyFixedSubtab = /\.(ec|legal|ps|artist-legal)-subtabs[^{}]*\{[^}]*position:\s*fixed/
+                           .test(CSS);
+  ok('no sub-tab bar is pulled out of flow any more', !anyFixedSubtab,
+     anyFixedSubtab ? 'a fixed sub-tab rule is back' : 'none fixed');
 
   /* A bar IN FLOW occupies its own space, so reserving 48px more would
      leave a 48px hole above the tax forms. */
@@ -149,8 +161,12 @@ function rule(sel) {
   ok('.tabs is still fixed at top:60, 50px tall',
      tabs && /top:\s*60px/.test(tabs) && /height:\s*50px/.test(tabs),
      tabs ? tabs.replace(/\s+/g, ' ').slice(0, 60) : 'rule gone');
-  const stack = rule('.ec-subtabs,\n.legal-subtabs,\n.ps-subtabs');
-  ok('the remaining sub-tab bars are still fixed at top:110, 38px tall',
-     stack && /top:\s*110px/.test(stack) && /height:\s*38px/.test(stack),
-     stack ? stack.replace(/\s+/g, ' ').slice(0, 70) : 'rule gone');
+  /* `.tabs` above is the ONLY out-of-flow bar left over the container,
+     which is why 66px of clearance is enough again everywhere. This bar
+     is no longer a special case: it shares one rule with the other
+     three, and that rule's own regressions are the other suite's job. */
+  const shared = rule('.ec-subtabs,\n.legal-subtabs,\n.ps-subtabs,\n.artist-legal-subtabs');
+  ok('this bar now shares ONE in-flow rule with the other three',
+     shared && /position:\s*sticky/.test(shared) && /top:\s*110px/.test(shared),
+     shared ? shared.replace(/\s+/g, ' ').trim().slice(0, 60) : 'rule gone');
 }

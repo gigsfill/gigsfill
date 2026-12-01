@@ -343,17 +343,46 @@ with three bands got an email about one of them picked arbitrarily (the
 on the GREETING: the gig rows name each act anyway for a multi-act user,
 so a body-wide search for the names passes while the greeting names one.
 
-**The admin page's top is THREE out-of-flow bars, not two.** `.app-header`
-sticky 0–61 (in flow), `.tabs` fixed 60–110, and `.ps-subtabs` fixed
-110–149 — opaque, and the DEFAULT tab (Platform Settings) has one. So
-anything in normal flow above `.tabs` needs ~88px of container clearance,
-not the shared rule's 66px: the system-alerts banner sat at 127 and lost
-its top 22px (2026-12-01, the second banner to land under these bars
-after the hidden-venue one on 11-23). `.tab-content:has(.ps-subtabs)`
-reserves 48px, but only for content INSIDE a tab panel. There is no
-browser here and jsdom has no layout engine, so pin the geometry
-(`top`/`height` of each bar) and the arithmetic, and say plainly that
-neither measures rendering.
+**No sub-tab bar is out of flow, and that is the whole fix for a class of
+bug that got three different patches.** The top of these pages is
+`.app-header` sticky 0–61 (in flow) and `.tabs` fixed 60–110. A sub-tab
+bar used to be a THIRD, fixed 110–148 and opaque (148, not 149: global
+`* { box-sizing: border-box }` puts the 1px border inside the declared
+38px). A container starting at 61 with the shared 66px of padding puts
+its first child at 127 — clear of `.tabs`, 21px inside the sub-tab band —
+so **a banner in normal flow above `.tabs` was fine on a tab with no
+sub-tabs and clipped on a tab with them**. It happened three times, to
+three banners, and each got a different patch: admin raised its own
+container padding to 104; the hidden-venue banner pushed every bar down
+by a measured `--hidden-banner-h`; and the artist "requested you" banner
+got the owner's design — *"put the two tabs under the banner, so the
+banner never moves"* — swept across all four bars on *"yes do the sweep
+on others"* (2026-12-01). The first two were workarounds and are gone
+(admin is back to 66px); the third is the cause, so `.ec-subtabs`,
+`.legal-subtabs`, `.ps-subtabs` and `.artist-legal-subtabs` share ONE
+rule, `position: sticky; top: 110px`, and the 48px
+`.tab-content:has(...)` reservation died with them — an in-flow bar
+occupies its own space, so reserving more leaves a 48px hole. The
+`body.venue-hidden` push STAYS: it moves `.tabs` too, and a sticky `top`
+must clear `.tabs` wherever that is. Three traps. **A page may not place
+these bars** — `venue-create-gigs.html` had declared `.ec-subtabs`
+sticky at `60 + 48 = 108` since Aug 2026, 2px above `.tabs`' real bottom
+edge, kept alive and invisible because the shared rule's `!important`
+beat it; a page `<style>` wins against everything that is not
+`!important`, so the drift returns the moment the shared rule stops
+shouting. **`sticky` degrades to `static` silently** inside any ancestor
+whose `overflow` is not `visible`; `body` here is NOT one, because `html`
+sets no overflow in this tree so the body's value propagates to the
+viewport and the body's own used value becomes `visible` — add an
+`overflow` to `html` and all four bars quietly stop pinning while every
+banner still looks right. **A test that pins the old numbers is pinning
+the leftovers**: two checks asserting the other three bars AS FIXED, and
+a `>= 88` admin floor, all had to be repointed the same day (the shape
+`test_review_gate.py` had when it pinned `date('now')`). There is no
+browser here and jsdom has no layout engine, so
+`tests/js/every_subtab_row_is_in_flow.js` pins declarations, document
+order and the overflow ancestry, and says plainly that none of it
+measures rendering.
 
 **A quiet period is silent for the operator and the venue, and NOT for
 an artist.** `services/daily_digest.py` and `venue_digest` both send

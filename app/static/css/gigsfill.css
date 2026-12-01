@@ -117,68 +117,62 @@
    subtab bar is ever visible at a time (each lives inside its own
    .tab-content which is display:none when inactive), so no stacking
    conflicts. */
-.ec-subtabs,
-.legal-subtabs,
-.ps-subtabs {
-  position: fixed !important;
-  top: 110px !important;
-  left: 0 !important;
-  right: 0 !important;
-  z-index: 85 !important;
-  background: var(--bg) !important;
-  height: 38px !important;  /* smaller than main tabs (50) for subordinate hierarchy */
-  padding-left: calc((100vw - var(--container-max)) / 2 + 20px) !important;
-  padding-right: calc((100vw - var(--container-max)) / 2 + 20px) !important;
-  margin: 0 !important;
-  box-sizing: border-box;
-  align-items: center;
-  border-bottom: 1px solid var(--border);
-}
-
-/* Reserve vertical space in the tab-content that contains a subtab
-   bar, since the subtabs are pulled out of flow by position:fixed.
-   Without this, the following panel content would slide up under
-   the fixed subtabs. Descendant match (not direct-child) because
-   .ec-subtabs sits nested inside <section class="panel"> on the
-   Email Center tab. */
-.tab-content:has(.ec-subtabs),
-.tab-content:has(.legal-subtabs),
-.tab-content:has(.ps-subtabs) {
-  padding-top: 48px;  /* matches new 38px subtab bar height + gap */
-}
-
-/* ── the artist Legal/Taxes sub-tabs stay IN FLOW ─────────────────────
+/* ── every sub-tab bar stays IN FLOW ───────────────────────
  *
  * 2026-12-01. The first answer to *"clicking 'Legal/Taxes' tab, has
  * another row of tabs under it so this banner gets hidden"* was to push
  * the banner down 30px on that one tab. The owner's answer was better:
  * *"how about on the Legal/Taxes page, we put the two tabs under the
- * banner, so the banner never moves"*.
+ * banner, so the banner never moves"*. Applied to the artist bar first,
+ * then to the other three on the owner's *"yes do the sweep on others"*.
  *
- * So this bar is not in the fixed stack at all. It renders where it sits
- * in the document -- after the banner, after `.tabs`, at the top of its
- * own panel -- which means the banner is in the same place on all nine
- * tabs and there is no special case to keep in step. The 48px
- * reservation above is for bars pulled OUT of flow; this one occupies
- * its own space, so reserving more would leave a 48px hole.
+ * So NO sub-tab bar is in the fixed stack. Each renders where it sits in
+ * the document -- after any banner, after `.tabs`, at the top of its own
+ * panel -- which means a banner in normal flow is in the same place on
+ * every tab and there is no per-tab special case to keep in step.
+ *
+ * Three workarounds died with the fixed rule, and that is the whole
+ * point of the sweep -- each was a different patch for ONE bug:
+ *
+ *   * the 48px `.tab-content:has(...)` reservation, which existed only
+ *     because a fixed bar leaves no space of its own. An in-flow bar
+ *     occupies its own space, so keeping it would leave a 48px hole.
+ *   * `admin.html`'s container padding, which was raised 66 -> 104 on
+ *     2026-11-23 to clear a bar that is no longer there, costing five
+ *     sub-tab-less admin tabs 38px of dead space at the top.
+ *   * `venue-create-gigs.html`'s own `.ec-subtabs` rule, which had
+ *     declared this bar `position: sticky` since 2026-08-11 -- the
+ *     shared rule was OVERRIDING the page's own design with
+ *     `!important`. Its page-local `position`/`top`/`z-index` are gone
+ *     now, so there is one answer instead of two; note its formula
+ *     (`60 + 48`) put the bar at 108, 2px under `.tabs`' bottom edge.
  *
  * `sticky` rather than `static` for the pinning the fixed rule was added
  * for (*"so nested navigation stays visible when scrolling long
  * panels"*), and it is the safe choice precisely because of how it
  * fails: a sticky element that cannot stick behaves as a static one, so
- * the worst case is this bar scrolling away with its content. Both
- * outcomes satisfy "the banner never moves". `top` is 110px, the bottom
- * of `.tabs`, so when it does pin it lands directly under it.
+ * the worst case is a bar scrolling away with its content. Both outcomes
+ * satisfy "the banner never moves". `top` is 110px, the bottom of
+ * `.tabs`, so when it does pin it lands directly under it.
  *
- * It needs its own opaque background for the same reason the fixed bars
- * do: content scrolls UNDER a pinned bar.
+ * Each needs its own opaque background for the same reason the fixed
+ * bars did: content scrolls UNDER a pinned bar.
  *
- * The three other sub-tab bars are deliberately left fixed. The same
- * class of overlap is possible on each (CLAUDE.md records it for admin's
- * system alerts and the hidden-venue banner), but changing four bars on
- * four surfaces with no browser to look at is not a thing to do on the
- * way past.
+ * WHAT MAKES STICKY SILENTLY DEGRADE, and why it does not here: an
+ * ancestor with a non-visible `overflow`. All eight bar instances were
+ * walked (`tests/js/every_subtab_row_is_in_flow.js` does it again on
+ * every run) and the only such ancestor is `body` itself, which declares
+ * `overflow-y: scroll` here and `overflow-x: hidden` on two of the three
+ * pages. That one is NOT a breaker: `html` sets no overflow anywhere in
+ * this tree, so the body's value propagates to the viewport and -- per
+ * the same rule -- the body's own used value becomes `visible`. Were an
+ * `overflow` ever added to `html`, that propagation would stop and all
+ * four bars would quietly stop pinning. The banners would still be
+ * fine, which is exactly why nobody would notice.
  */
+.ec-subtabs,
+.legal-subtabs,
+.ps-subtabs,
 .artist-legal-subtabs {
   position: sticky;
   top: 110px;

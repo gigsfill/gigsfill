@@ -1232,33 +1232,44 @@ def test_a_populated_digest_names_every_contributing_act(world):
             f"name it: {intro.strip()!r}")
 
 
-def test_the_admin_banner_clears_all_three_fixed_bars(world):
+def test_the_admin_banner_clears_the_tab_bar(world):
     """2026-12-01, the owner: *"admin page has an alert at top but its cut
     off, cant read top of it"*.
 
-    The admin page's top is a stack of out-of-flow bars: `.app-header`
-    sticky at top:0 (61px rendered, in flow) and `.tabs` FIXED at top:60,
-    height:50px, z-index:90 with an opaque background. The viewport band
-    60-110 is therefore painted over.
+    The admin page's top WAS a stack of three out-of-flow bars:
+    `.app-header` sticky at top:0 (61px rendered, in flow), `.tabs` FIXED
+    at top:60 height:50 z-index:90 opaque, and `.ps-subtabs` fixed at
+    top:110 height:38 (border included -- `* { box-sizing: border-box }`
+    is global) z-index 85 opaque, on Platform Settings, the DEFAULT tab.
+    So the painted-over band ran 60-148, the container started at 61, and
+    66px of clearance put the banner's top at 127: twenty-one pixels
+    inside it. `.tab-content:has(.ps-subtabs)` reserved 48px for that bar,
+    but the alert banner is not inside a `.tab-content` -- it sits above
+    `.tabs` -- so it got no sub-tab clearance at all. The 2026-11-23 note
+    predicted this in words: *"gone entirely on a tab that also has a
+    sub-tab row"*.
 
-    There is a THIRD bar, and it is the one that actually did it:
-    `.ps-subtabs` is fixed at top:110, height:38 plus a 1px border, z-index
-    85, opaque -- and Platform Settings, the DEFAULT tab, has one. So the
-    painted-over band runs 60-149, the container starts at 61, and the
-    66px of clearance put the banner's top at 127: twenty-two pixels inside
-    it. `.tab-content:has(.ps-subtabs)` reserves 48px for that bar, but the
-    alert banner is not inside a `.tab-content` -- it sits above `.tabs` --
-    so it got no sub-tab clearance at all. The 2026-11-23 note predicted
-    this in words: *"gone entirely on a tab that also has a sub-tab row"*.
+    The fix then was to raise this page's own padding 66 -> 104, which
+    cleared the bar at the cost of 38px of dead space on the five tabs
+    with no sub-tabs. Later the same day the owner's in-flow sub-tab
+    design was swept across all four bars (*"yes do the sweep on
+    others"*), so **the third bar no longer exists** and the workaround
+    went with it: the padding is back to the shared 66px and the `:has()`
+    override is gone.
 
-    The first attempt at this fixed a different, real dependency -- the
-    clearance came only from a `:has()` rule, whose fallback on Firefox
-    before 121 or Safari before 15.4 is the page's own padding -- and it was
-    not enough, because 66px is wrong with or without `:has()`.
+    THIS TEST THEREFORE CHANGED SHAPE, deliberately. It used to assert a
+    `>= 88` floor, which is the leftover of a bug once its cause is gone
+    -- the same trap `test_review_gate.py` fell into when it pinned the
+    literal `date('now')` and broke the day that bug was fixed. What it
+    pins now is the cause: `.tabs` is the only out-of-flow bar left above
+    the container, so the floor is its bottom edge (110) minus the
+    container's start (61), and NO sub-tab bar may be fixed again.
 
-    This reads the stylesheet, which proves nothing about RENDERING -- there
-    is no browser here and jsdom has no layout engine. What it does pin is
-    the dependency, which is the part that was actually wrong.
+    This reads the stylesheet, which proves nothing about RENDERING --
+    there is no browser here and jsdom has no layout engine. The
+    behavioral half (document order, and the overflow ancestry that
+    decides whether `sticky` works at all) is
+    `tests/js/every_subtab_row_is_in_flow.js`.
     """
     import pathlib as _pl
     import re
@@ -1270,6 +1281,8 @@ def test_the_admin_banner_clears_all_three_fixed_bars(world):
     # draft of this test failed against correct code. The same
     # comments-are-not-code trap as `code_only`, one language over.
     html = re.sub(r"/\*.*?\*/", "", html, flags=re.S)
+    css = (root / "app/static/css/gigsfill.css").read_text()
+    css_code = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
 
     m = re.search(r"\.admin-container\s*\{(.*?)\}", html, re.S)
     assert m, "the .admin-container rule is gone"
@@ -1277,36 +1290,51 @@ def test_the_admin_banner_clears_all_three_fixed_bars(world):
     pad = re.search(r"padding:\s*(\d+)px", block)
     assert pad, f"no padding shorthand on .admin-container: {block!r}"
     top = int(pad.group(1))
-    #  header 61  +  padding  >=  the bottom of the deepest fixed bar (149)
-    assert top >= 88, (
-        f".admin-container's own padding-top is {top}px. The deepest fixed "
-        f"bar (.ps-subtabs) ends at 149 and the container starts at 61, so "
-        f"anything under 88px puts the alert banner behind it.")
+    #  header 61  +  padding  >=  the bottom of .tabs (110), the only
+    #  out-of-flow bar left above the container.
+    assert top >= 49, (
+        f".admin-container's own padding-top is {top}px. `.tabs` is fixed "
+        f"and ends at 110 while the container starts at 61, so anything "
+        f"under 49px puts the alert banner behind the tab bar. This is the "
+        f"page's own value, which is what a browser without `:has()` "
+        f"support falls back to.")
 
-    # The shared rule's 66px carries !important, so the page has to beat it
-    # or the banner goes straight back under the sub-tab bar.
-    css = (root / "app/static/css/gigsfill.css").read_text()
-    assert ".admin-container:has(> .tabs)" in css
+    # No sub-tab bar may rejoin the fixed stack: that is what painted over
+    # the banner, and it is the one regression this page cannot see coming
+    # (the five tabs without sub-tabs would still look perfect).
+    refixed = re.search(
+        r"\.(?:ec|legal|ps|artist-legal)-subtabs[^{}]*\{[^}]*position:\s*fixed",
+        css_code)
+    assert not refixed, (
+        "a sub-tab bar is fixed again, which is what cut this banner off: "
+        + refixed.group(0)[:120])
+
+    # And the 48px reservation that only an out-of-flow bar needs.
+    assert ".tab-content:has(.ps-subtabs)" not in css_code, (
+        "the 48px reservation is back; with the bar in flow that is a "
+        "48px hole above the Platform Settings content")
+
+    # The page no longer restates the shared clearance. Two copies of one
+    # number is how 104 outlived the bar it was clearing.
+    assert ".admin-container:has(> .tabs)" in css, \
+        "the shared clearance rule is gone"
     override = re.search(
-        r"\.admin-container:has\(>\s*\.tabs\)\s*\{[^}]*padding-top:\s*(\d+)px"
-        r"\s*!important", html)
-    assert override, (
-        "admin.html does not override the shared :has() rule, whose "
-        "!important 66px wins over the padding above")
-    assert int(override.group(1)) >= 88, override.group(1)
+        r"\.admin-container:has\(>\s*\.tabs\)\s*\{[^}]*padding-top:\s*(\d+)px",
+        html)
+    assert not override, (
+        f"admin.html overrides the shared :has() rule again with "
+        f"{override.group(1) if override else ''}px; the shared 66px and "
+        f"the page's own padding already agree")
 
-    # And the geometry those numbers come from, so a bar changing height
+    # And the geometry the floor comes from, so a bar changing height
     # fails here rather than in somebody's browser.
-    for selector, top_px, height in ((r"\.tabs", 60, 50),
-                                     (r"\.ps-subtabs", 110, 38)):
-        rule = re.search(selector + r"\s*\{(.*?)\}", css, re.S)
-        assert rule, selector
-        assert f"top: {top_px}px" in rule.group(1), (
-            f"{selector} no longer sits at {top_px}px; the 88px floor above "
-            f"was derived from it")
-        assert f"height: {height}px" in rule.group(1), (
-            f"{selector} is no longer {height}px tall; recompute the floor")
-
+    rule = re.search(r"\.tabs\s*\{(.*?)\}", css, re.S)
+    assert rule, ".tabs"
+    assert "top: 60px" in rule.group(1), (
+        ".tabs no longer sits at 60px; the 49px floor above was derived "
+        "from it")
+    assert "height: 50px" in rule.group(1), (
+        ".tabs is no longer 50px tall; recompute the floor")
 
 def test_the_toggle_renders_in_a_real_dom():
     """`tests/js/the_weekly_update_toggle_is_findable.js` drives the real

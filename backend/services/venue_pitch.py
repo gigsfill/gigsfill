@@ -1170,7 +1170,20 @@ def reply_vars(db, pitch, reply, note=""):
         # Empty string, not None: `{{#note}}` has to evaluate falsy and
         # leave nothing behind when the venue wrote nothing.
         "note": str(note or "").strip(),
-        "showcases_url": "https://gigsfill.com/app/artist-showcases.html",
+        # STAMPED WITH THE ACT, 2026-12-01. This was the one link to
+        # that page in the whole tree carrying no `artist_id` -- and it
+        # is the worst place for the omission, because this email goes
+        # to the ARTIST ("Open my showcases" / "Email another venue")
+        # and is ABOUT one specific act. `artist-showcases.html` is a
+        # redirect to the calendar's Showcases tab now, and its bare
+        # path falls back to `/api/me` -> `artists[0]`, i.e. the
+        # account's LOWEST artist id: the `_artist_for_user` trap. So a
+        # user with three bands, told by mail that a room had replied
+        # about one of them, could land on another one's list. The id is
+        # known right here, so there is nothing to guess.
+        "showcases_url": (
+            "https://gigsfill.com/app/artist-showcases.html?artist_id=%s"
+            % pitch["artist_id"]),
     }
     out.update(_gp.artist_lineup_vars(db, pitch["artist_id"]))
 

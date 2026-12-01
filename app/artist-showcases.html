@@ -8,7 +8,7 @@
 <link rel="icon" type="image/svg+xml" href="/app/static/img/GIGSFILL-LOGO-BRANDMARK-FULLCOLOR.svg">
 <link rel="apple-touch-icon" href="/app/static/img/gigsfill-logo_square.png">
 <meta name="theme-color" content="#0f1419">
-<link href="/app/static/css/gigsfill.css?v=22" rel="stylesheet">
+<link href="/app/static/css/gigsfill.css?v=23" rel="stylesheet">
 <link href="/app/static/css/mobile.css?v=7" rel="stylesheet">
 <script src="/app/static/js/auth.guard.js?v=5"></script>
 </head>
@@ -33,12 +33,25 @@
   bookmarked. All of them land on the tab.
 
   THE ACT IS CARRIED THROUGH. `?artist_id=` is passed straight on when it
-  is there, which is the normal case -- all four inbound links stamp it.
-  Only a bare link pays for the `/api/me` lookup, and it resolves the act
-  the same way the panel would. Arriving at the calendar with no
+  is there, and every inbound link in this tree now stamps it -- the
+  `showcases_url` in the showcase-reply email did NOT until 2026-12-01,
+  which mattered more than the others because that mail goes to the
+  ARTIST and is about one specific act. Arriving at the calendar with no
   `artist_id` bounces the visitor to the login screen -- which is exactly
   how this page's own "Back to my calendar" button used to strand people
   -- so the id is never dropped on the floor here.
+
+  THE BARE-LINK FALLBACK IS STILL A GUESS, and saying otherwise was wrong:
+  this comment used to argue that `artists[0]` is safe because "the
+  account's first act is the server's own fallback too, so the two cannot
+  disagree". Agreeing with `_artist_for_user` is not correctness -- it is
+  consistency with the bug this session spent the day removing, and the
+  same sentence would have excused the unscoped `/api/showcases` fetch the
+  panel was fixed for. It stays only because a BOOKMARK carries no act and
+  there is no better answer available here; what makes it tolerable is at
+  the destination, which prints "Showcases for <act>" and offers the
+  switcher, so a multi-act user can see the guess and correct it. Do not
+  add a new link that leans on this path.
 -->
 <body style="background:#0f1419;color:#94a3b8;font:400 0.9rem/1.6 'Inter',system-ui,sans-serif;margin:0;">
   <p style="padding:28px 20px;">Opening your showcases&hellip;
@@ -66,10 +79,16 @@
      to somebody else is a 403 rather than a leak. */
   if (/^[0-9]{1,9}$/.test(raw) && +raw > 0) { go(+raw); return; }
 
-  /* No id: resolve the act the same way the panel would, so a bookmark
-     saved before this became a tab still opens the right one. The
-     account's first act is the server's own fallback too, so the two
-     cannot disagree about whose list appears. */
+  /* No id: resolve the act so a bookmark saved before this became a tab
+     still opens something, rather than landing on a calendar with no id
+     and being bounced to the login screen.
+
+     THIS IS A GUESS -- `artists[0]` is the account's LOWEST artist id,
+     the `_artist_for_user` trap. The comment here used to argue it was
+     safe because the server's fallback picks the same one; agreeing with
+     that fallback is not correctness. See the block comment above. Every
+     link that CAN know the act stamps it, so this path is reached only
+     by a bookmark, and the destination names the act it resolved. */
   fetch("/api/me", { credentials: "include" })
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (me) {
