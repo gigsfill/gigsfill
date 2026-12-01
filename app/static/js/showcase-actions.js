@@ -153,12 +153,28 @@
 
   function field(id, label, placeholder, opts) {
     opts = opts || {};
-    return '<div class="gfsc-f"><label>' + label +
+    // `opts.autocomplete` adds the two slots the venue-name box needs: an
+    // absolutely-positioned dropdown and a notice line under the input.
+    // Both empty and hidden until something is typed, so a field without
+    // the option renders exactly as before.
+    return '<div class="gfsc-f"' +
+      (opts.autocomplete ? ' style="position:relative;"' : "") +
+      '><label>' + label +
       (opts.required ? ' <span class="gfsc-req">*</span>' : "") + "</label>" +
       '<input id="' + id + '" type="' + (opts.type || "text") + '"' +
       (opts.maxlength ? ' maxlength="' + opts.maxlength + '"' : "") +
       ' placeholder="' + esc(placeholder) + '"' +
-      ' value="' + esc(opts.value || "") + '"></div>';
+      ' value="' + esc(opts.value || "") + '"' +
+      (opts.autocomplete ? ' autocomplete="off"' : "") + ">" +
+      (opts.autocomplete
+        ? '<div id="' + id + '-dd" style="display:none;position:absolute;' +
+          'left:0;right:0;z-index:30;background:#0f172a;border:1px solid ' +
+          'var(--border,rgba(255,255,255,0.14));border-radius:6px;' +
+          'margin-top:2px;max-height:190px;overflow-y:auto;"></div>' +
+          '<div id="' + id + '-note" style="display:none;margin-top:6px;' +
+          'font-size:0.76rem;line-height:1.5;"></div>'
+        : "") +
+      "</div>";
   }
 
   function stateOptions(selected) {
@@ -805,7 +821,7 @@
         : "") +
       field("gfsc-vemail", "Venue Booking Email", "booking@thevenue.com",
             { required: true, type: "email" }) +
-      field("gfsc-vname", "Venue Name", "The Mint") +
+      field("gfsc-vname", "Venue Name", "The Mint", { autocomplete: true }) +
       field("gfsc-vcontact", "Who You Are Writing To", "Dana") +
       '<div class="gfsc-f"><label>Your Message</label>' +
       '<textarea id="gfsc-vmessage" class="tall">' + esc(d.message) +
@@ -864,7 +880,146 @@
       em.addEventListener("input", function () { fail("gfsc-err", ""); });
       em.focus();
     }
+    wireVenueNameLookup("gfsc-vname", redraw);
   }
+
+  /* ── The venue-name box, against our own venues ──────────────────────
+   *
+   * 2026-12-01, the owner: *"when the artist starts typing a venue name,
+   * we need to auto fill venue names based on our database if it exists.
+   * Hopefully the artist doesn't send this email out unless the venue has
+   * signed up. Maybe we can have a check for this so the button is not
+   * active until the venue actually signs up"*.
+   *
+   * The suggestions, yes. The gate, deliberately NOT: `venue_pitch.py`
+   * opens by explaining that this email exists FOR venues that have never
+   * heard of GigsFill -- *"a venue that has never heard of the platform
+   * will not sign up to read a message"* -- so a send blocked until the
+   * venue joins would switch the feature off for every venue it was
+   * written for. What the instinct is really about is the awkward case it
+   * points at: cold-pitching a room that is ALREADY a member. So a match
+   * warns and offers the in-platform route, and Send stays live, because
+   * a name can legitimately belong to a different room in another town.
+   *
+   * `/api/venues/public?q=` is the right source and not a new one: it is
+   * already the artist-facing search (the external-gig venue box uses
+   * it), it is rate-limited, it hides demo venues from everybody but
+   * their own people, and it returns a name and a town and nothing else.
+   * The booker's email and contact name are NOT filled in from it -- an
+   * artist must not be handed a venue person's address, which is the one
+   * leak `venues.booking_contact` exists to have closed. The artist still
+   * types the address they already have.
+   */
+  var _venueLookupCache = {};
+
+  async function _lookupVenues(q) {
+    var key = q.toLowerCase();
+    if (_venueLookupCache[key]) return _venueLookupCache[key];
+    var rows = [];
+    try {
+      var r = await fetch("/api/venues/public?q=" + encodeURIComponent(q),
+                          { credentials: "include" });
+      if (r.ok) rows = await r.json();
+    } catch (e) { rows = []; }
+    if (!Array.isArray(rows)) rows = [];
+    _venueLookupCache[key] = rows;
+    return rows;
+  }
+
+  function wireVenueNameLookup(inputId, onPick) {
+    var input = $(inputId);
+    var dd = $(inputId + "-dd");
+    var note = $(inputId + "-note");
+    if (!input || !dd || !note) return;
+
+    var rows = [];
+    var timer = null;
+
+    function hideDd() { dd.style.display = "none"; dd.innerHTML = ""; }
+
+    function showNoteFor(v) {
+      // The whole point of the lookup: this room is already here, so the
+      // cold pitch is the wrong tool. Named, with the town, so the artist
+      // can tell it from a same-named room elsewhere.
+      var loc = [v.city, v.state].filter(Boolean).join(", ");
+      note.style.display = "";
+      note.style.color = "#fbbf24";
+      note.innerHTML =
+        "\u26a0\ufe0f <strong>" + esc(v.venue_name || "That venue") +
+        "</strong>" + (loc ? " (" + esc(loc) + ")" : "") +
+        " is already on GigsFill. You can ask them for dates directly " +
+        'instead of pitching them \u2014 <a href="/venues/' +
+        encodeURIComponent(v.id) + '" target="_blank" ' +
+        'style="color:var(--cyan);">open their page</a>. ' +
+        "Sending is still fine if you mean a different room.";
+    }
+
+    function clearNote() { note.style.display = "none"; note.innerHTML = ""; }
+
+    function exactMatch(typed) {
+      var t = (typed || "").trim().toLowerCase();
+      if (!t) return null;
+      for (var i = 0; i < rows.length; i++) {
+        if (String(rows[i].venue_name || "").trim().toLowerCase() === t) {
+          return rows[i];
+        }
+      }
+      return null;
+    }
+
+    function render() {
+      if (!rows.length) { hideDd(); return; }
+      dd.innerHTML = rows.slice(0, 8).map(function (v, i) {
+        var loc = [v.city, v.state].filter(Boolean).join(", ");
+        return '<div data-i="' + i + '" style="padding:7px 10px;cursor:pointer;' +
+          'font-size:0.82rem;">' +
+          '<span style="color:var(--cyan);font-weight:700;">' +
+          esc(v.venue_name || "") + "</span>" +
+          (loc ? ' <span style="color:var(--text-muted);font-size:0.76rem;">(' +
+                 esc(loc) + ")</span>" : "") +
+          "<span style=\"color:#fbbf24;font-size:0.7rem;margin-left:6px;\">" +
+          "on GigsFill</span></div>";
+      }).join("");
+      dd.style.display = "block";
+    }
+
+    dd.addEventListener("mousedown", function (ev) {
+      var cell = ev.target.closest("[data-i]");
+      if (!cell) return;
+      ev.preventDefault();
+      var v = rows[parseInt(cell.getAttribute("data-i"), 10)];
+      if (!v) return;
+      input.value = v.venue_name || "";
+      hideDd();
+      showNoteFor(v);
+      // The message rewrites itself off the venue name, same as typing.
+      if (typeof onPick === "function") onPick();
+    });
+
+    input.addEventListener("input", function () {
+      clearNote();
+      var q = input.value.trim();
+      if (timer) clearTimeout(timer);
+      if (q.length < 2) { rows = []; hideDd(); return; }
+      timer = setTimeout(async function () {
+        rows = await _lookupVenues(q);
+        // Only offer the dropdown while the box still holds what we asked
+        // about -- a slow answer must not reopen over newer typing.
+        if (input.value.trim() !== q) return;
+        var hit = exactMatch(q);
+        if (hit) { hideDd(); showNoteFor(hit); } else { render(); }
+      }, 220);
+    });
+
+    input.addEventListener("blur", function () {
+      setTimeout(hideDd, 120);
+    });
+  }
+
+  // Exported so `tests/js/the_pitch_box_knows_our_venues.js` can drive the
+  // real lookup against a bare input, rather than opening the whole pitch
+  // dialog (which needs a showcase, a tally and a signature to render).
+  window.gfShowcaseWireVenueLookup = wireVenueNameLookup;
 
   // ── Email My List ───────────────────────────────────────────────────
 

@@ -485,11 +485,17 @@ function _renderAffEmails() {
             ${formatUTC(e.sent_at, 'date', false)}
           </td>
           <td style="padding:6px 8px;text-align:left;"${e.bounce_reason ? ` title="${esc(e.bounce_reason)}"` : ''}>${badge(e.status)}</td>
-          <td style="padding:6px 8px;text-align:left;">
+          <td style="padding:6px 8px;text-align:left;white-space:nowrap;">
             <button onclick="window.resendAffRecommend(${e.id}, this)"
               style="padding:3px 10px;background:rgba(6,182,212,0.12);border:1px solid rgba(6,182,212,0.3);border-radius:4px;color:var(--cyan);font-size:0.68rem;cursor:pointer;white-space:nowrap;">
               Resend
             </button>
+            ${e.status === 'converted' ? '' : `
+            <button onclick="window.deleteAffRecommend(${e.id}, this)"
+              title="Remove this from your list. It stays counted for who reached this address first, so nobody else gains a claim."
+              style="margin-left:4px;padding:3px 9px;background:transparent;border:1px solid rgba(239,68,68,0.35);border-radius:4px;color:#f87171;font-size:0.68rem;cursor:pointer;white-space:nowrap;">
+              Delete
+            </button>`}
           </td>
         </tr>`).join('')}
       </tbody>
@@ -530,6 +536,59 @@ function affEmailsSearch(value) {
     if (inp) { inp.focus(); inp.setSelectionRange(value.length, value.length); }
   }, 150);
 }
+
+// Remove a dead row from this sender's own list. 2026-12-01, the owner:
+// *"we need a delete button so users can remove dead weight"*.
+//
+// A CONVERTED row gets no button at all -- the server refuses it, and
+// drawing a control the server refuses is the dead-button shape this repo
+// keeps finding. The confirm says what the removal does and does not do,
+// because "delete" reads as "erase the record" and this one deliberately
+// keeps the part that decides who reached the address first.
+async function deleteAffRecommend(emailId, btn) {
+  const row = (_affEmails.all || []).find(e => e.id === emailId) || {};
+  const who = row.recipient_name || row.recipient_email || 'this recipient';
+  const go = await new Promise(resolve => {
+    if (typeof window.showConfirm !== 'function') {
+      resolve(true);   // no modal module on this page: do not block the action
+      return;
+    }
+    window.showConfirm(
+      'Remove from your list?',
+      'This takes the recommendation to ' + who + ' off your list. It stays '
+      + 'counted for who reached that address first, so nobody else gains a '
+      + 'claim to it. You can recommend them again later.',
+      () => resolve(true), () => resolve(false));
+  });
+  if (!go) return;
+
+  const orig = btn.textContent;
+  btn.textContent = '…'; btn.disabled = true;
+  try {
+    const r = await fetch(`/api/affiliate/recommend-email/${emailId}`,
+                          { method: 'DELETE', credentials: 'include' });
+    let d = {};
+    try { d = await r.json(); } catch (_) {}
+    if (r.ok && d.ok) {
+      await loadAffMyEmails();
+      return;                       // the row is gone; nothing to restore
+    }
+    // Surface the server's own reason -- a converted row, somebody else's
+    // row -- rather than a generic failure.
+    const reason = (d && d.detail) ? String(d.detail) : 'Could not remove';
+    btn.textContent = reason.length > 40 ? reason.slice(0, 38) + '…' : reason;
+    btn.title = reason;
+    btn.style.color = '#ef4444';
+    setTimeout(() => {
+      btn.textContent = orig; btn.style.color = ''; btn.title = '';
+      btn.disabled = false;
+    }, 4500);
+  } catch (e) {
+    btn.textContent = orig; btn.disabled = false;
+  }
+}
+window.deleteAffRecommend = deleteAffRecommend;
+
 
 async function resendAffRecommend(emailId, btn) {
   const orig = btn.textContent;

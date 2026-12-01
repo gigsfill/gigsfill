@@ -4979,6 +4979,20 @@ def setup_database():
         # already-recommended check in routes/affiliate.py.
         "bounce_reason TEXT",
         "bounced_at DATETIME",
+        # 2026-12-01: the sender hiding a dead row from their own list. The
+        # owner: *"we need a delete button so users can remove dead
+        # weight"*.
+        #
+        # SOFT, and that is the whole point. A row's EXISTENCE is what makes
+        # another sender's row read "Claimed by other" -- the
+        # `prior_sender_count` subquery in routes/affiliate.py counts earlier
+        # sends to the same address by anyone else -- so a hard delete
+        # silently promotes somebody else's claim to an address this sender
+        # reached first. That is the attribution trap, and it runs in the
+        # direction nobody would notice. Hidden from the owner's list,
+        # counted for ever by everything that reasons about who got there
+        # first.
+        "deleted_at DATETIME",
     ])
     _add_columns(c_aff, "entity_payment_settings", [
         "affiliate_stripe_connect_account_id TEXT",

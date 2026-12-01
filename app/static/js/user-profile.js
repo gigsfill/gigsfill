@@ -396,6 +396,25 @@ async function loadArtistsCount() {
     });
     var availPanel = document.getElementById('availability-tab');
     if (availPanel && !hasArtists) availPanel.style.display = 'none';
+
+    // The "out for ONE band only" instruction is noise to the common case.
+    // 2026-12-01, the owner: *"most users wont have multiple bands, so can
+    // we only show this if user has multiple bands or remove completely"*.
+    // Two or more acts is the only configuration where "that band's own
+    // calendar" names something the reader can act on -- with one act it
+    // sends them looking for a choice they do not have.
+    var multiNote = document.getElementById('availMultiBandNote');
+    if (multiNote) multiNote.style.display = artists.length > 1 ? '' : 'none';
+
+    // The how-it-works sentence has two branches, and only one is the
+    // reader's. Both start hidden: with one act the multi-band text is
+    // noise, and with several the one-act text ("click it again to undo")
+    // is actively wrong, because a marked day OPENS instead. So a failed
+    // fetch shows neither rather than guessing.
+    var oneHow = document.getElementById('availOneBandHow');
+    var manyHow = document.getElementById('availManyBandsHow');
+    if (oneHow) oneHow.style.display = artists.length === 1 ? '' : 'none';
+    if (manyHow) manyHow.style.display = artists.length > 1 ? '' : 'none';
   } catch (error) {
     console.error('Error loading artists count:', error);
   }

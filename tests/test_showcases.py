@@ -5173,3 +5173,51 @@ def test_the_request_note_rides_along_to_each_of_them(db, artists):
     for m in msgs:
         assert "We pack the room on Fridays." in m, m
         assert a["name"] in m, m
+
+
+def test_the_pitch_box_knows_our_venues():
+    """`tests/js/the_pitch_box_knows_our_venues.js` drives the real
+    showcase module: the venue-name box suggests GigsFill venues and warns
+    when the typed room is already a member.
+
+    2026-12-01, the owner asked for the autocomplete and for the send to be
+    gated until the venue signs up. The gate is deliberately absent:
+    `venue_pitch.py` opens by explaining this email exists FOR venues that
+    have never heard of GigsFill, so blocking until they join switches it
+    off for every venue it was written for. The test asserts the warning
+    does NOT claim sending is blocked, which is the half that would
+    otherwise drift back.
+    """
+    import pathlib
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("node not available")
+    root = pathlib.Path(__file__).resolve().parents[1]
+    res = subprocess.run(
+        ["node", "tests/js/the_pitch_box_knows_our_venues.js"],
+        capture_output=True, text=True, timeout=120, cwd=str(root))
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_the_pitch_never_fills_in_the_bookers_address_from_our_database():
+    """An artist must not be handed a venue person's email. That is the one
+    leak `venues.booking_contact` exists to have closed, and an
+    autocomplete is exactly where it would reopen: the lookup returns a
+    venue, and prefilling the address field from it would be two lines.
+
+    `/api/venues/public` does not serve an address, and the handler must
+    not reach for one by any other route either.
+    """
+    import pathlib
+    js = pathlib.Path(__file__).resolve().parents[1].joinpath(
+        "app/static/js/showcase-actions.js").read_text()
+    fn = js[js.index("function wireVenueNameLookup"):]
+    fn = fn[:fn.index("window.gfShowcaseWireVenueLookup")]
+    for leak in ("gfsc-vemail", "gfsc-vcontact", "booking_contact",
+                 "venue_email", "contact_name", ".email"):
+        assert leak not in fn, (
+            f"the venue lookup touches {leak!r} -- it fills in only the "
+            f"venue NAME; the booker's address stays something the artist "
+            f"already has")

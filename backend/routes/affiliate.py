@@ -447,6 +447,12 @@ def get_my_recommend_emails(user=Depends(get_current_user), db=Depends(get_db)):
                AND ar.affiliate_user_id = :uid LIMIT 1) as referral_id
         FROM affiliate_recommend_emails are
         WHERE are.sender_user_id = :uid
+          -- Soft-deleted rows leave the sender's list and nothing else
+          -- (2026-12-01). Deliberately NOT added to the
+          -- `prior_sender_count` subquery above: that one answers "did
+          -- somebody else reach this address first", and a sender tidying
+          -- their own list must not hand their claim to the next sender.
+          AND are.deleted_at IS NULL
         ORDER BY are.sent_at DESC
     """), {"uid": user.id}).mappings().all()
 
@@ -485,6 +491,60 @@ def get_my_recommend_emails(user=Depends(get_current_user), db=Depends(get_db)):
             "status": status,
         })
     return result
+
+
+@router.delete("/api/affiliate/recommend-email/{email_id}")
+def delete_recommend_email(email_id: int, user=Depends(get_current_user),
+                           db=Depends(get_db)):
+    """Hide one of this sender's recommend rows from their own list.
+
+    2026-12-01, the owner: *"we need a delete button so users can remove
+    dead weight"*.
+
+    **Soft, and refused on a converted row.** Two reasons, both about
+    money rather than tidiness:
+
+      * a row's EXISTENCE is what makes another sender's row read "Claimed
+        by other" (`prior_sender_count` above counts earlier sends to the
+        same address by anyone else), so a hard delete would silently
+        promote somebody else's claim to an address this sender reached
+        first -- in the direction nobody would notice;
+      * a CONVERTED row is the live link between a venue signup and this
+        affiliate's credit. It is the opposite of dead weight, and letting
+        it be cleared on a tidy-up is how a commission goes missing.
+
+    Everything else is fair game: Sent, Opened link, Bounced, Claimed by
+    other. Scoped to the sender, so nobody can touch another's rows.
+    """
+    row = db.execute(text("""
+        SELECT are.id,
+               (SELECT v.id FROM users u2 JOIN venues v ON v.user_id = u2.id
+                 WHERE LOWER(u2.email) = LOWER(are.recipient_email)
+                 LIMIT 1) AS signed_up_venue_id,
+               (SELECT ar.id FROM affiliate_referrals ar
+                  JOIN venues v2 ON v2.id = ar.venue_id
+                  JOIN users u3 ON u3.id = v2.user_id
+                 WHERE LOWER(u3.email) = LOWER(are.recipient_email)
+                   AND ar.affiliate_user_id = :uid LIMIT 1) AS referral_id
+          FROM affiliate_recommend_emails are
+         WHERE are.id = :eid AND are.sender_user_id = :uid
+           AND are.deleted_at IS NULL"""),
+        {"eid": email_id, "uid": user.id}).mappings().first()
+    if not row:
+        raise HTTPException(404, "That recommendation isn't one of yours.")
+    if row["signed_up_venue_id"] and row["referral_id"]:
+        raise HTTPException(
+            409,
+            "This one converted — the venue signed up through it and your "
+            "credit is linked to it, so it can't be removed.")
+    db.execute(text("""UPDATE affiliate_recommend_emails
+                          SET deleted_at = :now
+                        WHERE id = :eid AND sender_user_id = :uid"""),
+               {"now": utcnow_naive(), "eid": email_id, "uid": user.id})
+    db.commit()
+    logger.info("[AFFILIATE] user %s removed recommend row %s from their list",
+                user.id, email_id)
+    return {"ok": True}
 
 
 @router.post("/api/affiliate/resend-recommend/{email_id}")

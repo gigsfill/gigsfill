@@ -148,3 +148,26 @@ def test_the_deliberately_centered_dropdowns_are_still_centered():
     for cls in (".tight-select", ".arrival-select"):
         block = re.search(re.escape(cls) + r"\s*\{[^}]*\}", css)
         assert block and "text-align: center" in block.group(0), cls
+
+
+def test_the_multi_band_note_knows_your_bands():
+    """`tests/js/the_multi_band_note_knows_your_bands.js` drives the real
+    profile page: the "out for ONE band only" instruction on the
+    Availability tab appears only at two or more acts.
+
+    2026-12-01, the owner: *"most users wont have multiple bands, so can we
+    only show this if user has multiple bands or remove completely"*. With
+    one act, "that band's own calendar" names a choice the reader does not
+    have.
+    """
+    import pathlib
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("node not available")
+    root = pathlib.Path(__file__).resolve().parents[1]
+    res = subprocess.run(
+        ["node", "tests/js/the_multi_band_note_knows_your_bands.js"],
+        capture_output=True, text=True, timeout=120, cwd=str(root))
+    assert res.returncode == 0, res.stdout + res.stderr
