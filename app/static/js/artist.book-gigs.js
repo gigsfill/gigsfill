@@ -1751,7 +1751,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       // of the site so text stays light-on-dark and readable.
       const _accent = (
         gigClass === 'open'                   ? '#10b981' :
-        gigClass === 'booked-mine'            ? '#06b6d4' :
+        gigClass === 'booked-mine'            ? '#ef4444' :
         gigClass === 'pending-contract-mine'  ? '#3b82f6' :
         gigClass === 'pending-venue-approval' ? '#06b6d4' :
         gigClass === 'booked-other'           ? '#ef4444' :

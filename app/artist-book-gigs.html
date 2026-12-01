@@ -679,14 +679,22 @@
     }
 
     /* BOOKED BY ME — electric cyan (my gigs) */
+    /* BOOKED IS RED, the same red the venue calendar paints (2026-12-01,
+       the owner: *"on the artist calendar pages, we should also show
+       booked gigs as Red gig bubbles instead of blue currently. this keeps
+       artist and venue colors in sync"*). The values are COPIED from
+       `venue-create-gigs.html`'s `.calendar .gig.booked` rather than
+       picked again, so "in sync" is a fact about one pair of numbers.
+       `color: #000000` went with the cyan: black on #b91c1c is unreadable,
+       and the venue's own rule sets no text colour, leaving the light
+       default. */
     .calendar .gig.booked-mine {
       background: linear-gradient(
         135deg,
-        #00d9ff,
-        #00a8cc
+        #ef4444,
+        #b91c1c
       ) !important;
-      box-shadow: 0 4px 12px rgba(0, 217, 255, 0.35) !important;
-      color: #000000 !important;
+      box-shadow: 0 4px 12px rgba(239, 68, 68, 0.35) !important;
     }
 
     /* BOOKED BY OTHER — same as .booked (red) */
@@ -829,9 +837,6 @@
       animation: none;
       opacity: 1;
     }
-    .gig-row.booked-mine {
-      color: #000000;
-    }
     .gig-row.pending-venue-approval {
       color: #000000;
     }
@@ -885,7 +890,7 @@
     .calendar .gig.booked,
     .calendar .gig.booked-other,
     .calendar .gig.pending-contract      { --gig-edge:#fca5a5 }
-    .calendar .gig.booked-mine,
+    .calendar .gig.booked-mine           { --gig-edge:#fca5a5 }
     .calendar .gig.pending-venue-approval{ --gig-edge:#a5f3fc }
     .calendar .gig.pending-contract-mine,
     .calendar .gig.waitlisted-mine       { --gig-edge:#93c5fd }
@@ -1431,7 +1436,7 @@
   })();
 </script>
     <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-    <script src="/app/static/js/artist.book-gigs.js?v=208" type="module"></script>
+    <script src="/app/static/js/artist.book-gigs.js?v=209" type="module"></script>
 <script src="/app/static/js/profile-analytics.js?v=1"></script>
 <script src="/app/static/js/preferred-note.js?v=2"></script>
     <style>

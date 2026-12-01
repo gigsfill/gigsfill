@@ -2239,7 +2239,31 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                   -- Hide active/exhausted holds from artist search.
                   -- They become visible (and bookable) only after the
                   -- venue resolves the hold (accept → 'booked', open → NULL).
-                  AND (g.hold_status IS NULL OR g.hold_status NOT IN ('active','exhausted'))
+                  -- A HOLD HIDES AN UNBOOKED NIGHT, NOT A BOOKED ONE
+                  -- (2026-12-01, the owner: *"the gig for tonight that is
+                  -- now booked, is not showing on the public calendar as a
+                  -- red gig bubble. it isn't showing up at all!"*).
+                  --
+                  -- The hold filter is about BOOKABILITY: while a night is
+                  -- offered privately to a list it must not appear as open
+                  -- to all. But `hold_status` is not cleared when somebody
+                  -- accepts -- `exhausted` means the rotation ended, and it
+                  -- stays on the row -- so a gig booked THROUGH a hold was
+                  -- dropped from a page whose own docstring says it returns
+                  -- gigs "open and booked". The venue could not see its own
+                  -- booked night, and neither could anybody else.
+                  --
+                  -- So: anybody booked on the night makes it public again,
+                  -- single-slot (`g.artist_id`) or per-slot. An UNBOOKED
+                  -- night under a live or spent hold stays hidden, which is
+                  -- the case this predicate was added for.
+                  AND (g.hold_status IS NULL
+                       OR g.hold_status NOT IN ('active','exhausted')
+                       OR g.artist_id IS NOT NULL
+                       OR EXISTS (SELECT 1 FROM gig_slots gs3
+                                   WHERE gs3.gig_id = g.id
+                                     AND gs3.status IN ('booked','pending_contract',
+                                          'awaiting_venue_contract','pending_venue_approval')))
                   -- Drafts too (2026-11-20). Same reason the line
                   -- above exists: a gig the venue has not published yet
                   -- must not reach an artist. One definition, in
