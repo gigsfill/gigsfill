@@ -251,7 +251,22 @@ def test_a_paid_out_gig_stays_paid_out_when_tips_change(world):
 def test_the_status_follows_the_arrangement_not_the_other_way(world):
     """A gig's billing mode can change until it ends. A status recorded while
     the venue was self-pay must not become editable-or-not retroactively in a
-    way that contradicts the money: the refusal is computed per call."""
+    way that contradicts the money: the refusal is computed per call.
+
+    What a switch to full service does to a night already booked self-pay is
+    `billing_mode.reconcile_ended_self_pay_gigs`: it DELETEs the
+    `self_pay_fee` row and rebuilds the booking as a real venue charge, so
+    GigsFill does not "quietly not pay their artist" (its own words). That
+    rebuilt row is what makes the status non-editable, and it is staged here
+    directly, in the sweep's own two statements -- the sweep itself needs
+    slot times these fixture gigs do not carry.
+
+    Deleting the arrangement rows ALONE, which is how this test staged it
+    until 2026-12-01, leaves the `self_pay_fee` row behind. That is not a
+    full-service night: it is a night the venue really did pay for in cash
+    with its arrangement since forgotten, and refusing the status there was
+    the bug -- a 409 on the one control the Payments tab had just drawn.
+    """
     bs.set_payment_status(artist_id=A1, gig_id=GIG_SP,
                           data={"status": "paid"}, user=OWNER, db=world)
     assert bs.get_payment_statuses(
@@ -264,6 +279,15 @@ def test_the_status_follows_the_arrangement_not_the_other_way(world):
                   {"v": VEN})
     world.execute(text("DELETE FROM venue_billing_mode_history WHERE venue_id=:v"),
                   {"v": VEN})
+    world.execute(text("DELETE FROM transactions WHERE gig_id = :g "
+                       "AND transaction_type = 'self_pay_fee'"), {"g": GIG_SP})
+    world.execute(text("""INSERT INTO transactions
+            (gig_id, artist_id, from_user_id, to_user_id, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents,
+             transaction_type, status)
+            VALUES (:g, :a, 962, 960, 20000, 21000, 19000, 2000,
+                    'artist_payout', 'scheduled')"""),
+                  {"g": GIG_SP, "a": A1})
     world.commit()
     with pytest.raises(HTTPException) as e:
         bs.set_payment_status(artist_id=A1, gig_id=GIG_SP,

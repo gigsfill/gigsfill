@@ -294,7 +294,7 @@ def set_payment_status(artist_id: int, gig_id: int, data: dict,
     if status not in ("pending", "paid"):
         raise HTTPException(400, "Status has to be pending or paid.")
 
-    if gigsfill_is_paying(db, gig_id):
+    if gigsfill_is_paying(db, gig_id, artist_id):
         raise HTTPException(
             409,
             "GigsFill pays you for this gig, so its status comes from the "
@@ -323,17 +323,36 @@ def set_payment_status(artist_id: int, gig_id: int, data: dict,
     return {"ok": True, "status": status}
 
 
-def gigsfill_is_paying(db, gig_id: int) -> bool:
-    """Is GigsFill the one paying the artist for this gig?
+def gigsfill_is_paying(db, gig_id: int, artist_id: int = None) -> bool:
+    """Is GigsFill the one paying this artist for this gig?
 
-    `billing_mode.mode_for_gig` is the authority -- the arrangement in force
-    when the gig ENDED governs it. Fails CLOSED (True), because the harm runs
-    one way: refusing an editable status on a gig GigsFill pays costs a
-    manager nothing, while allowing one invites a ledger that disagrees with
-    the money.
+    **The transaction row is asked first, because it is the same thing the
+    Payments tab asks.** The dropdown this gate guards is drawn when
+    `transaction_type` is `self_pay_fee` or `free_trial`
+    (`stripe_connect._attach_self_pay_status`), and until 2026-12-01 the gate
+    asked a different question -- `mode_for_gig` alone -- so the two could
+    and did disagree. The owner, on a free-trial night from 11-17: *"the gig
+    says 'Venue Pays you' under the dropdown 'pending' or 'Mark as Paid'
+    ...so this is wrong."* It was: a trial leaves no row in
+    `venue_billing_mode_history`, so once it ended `mode_at` called that
+    night full service, and the act got a 409 on the one status the page had
+    just offered it. A refusal the UI contradicts reads as a broken button,
+    and this one came with a sentence denying what the same row had said two
+    inches away.
+
+    `mode_for_gig` stays the fallback for a gig with nothing recorded, where
+    the arrangement is the only answer there is.
+
+    Fails CLOSED (True) either way, because the harm runs one way: refusing
+    an editable status on a gig GigsFill pays costs a manager nothing, while
+    allowing one invites a ledger that disagrees with the money.
     """
     try:
-        from backend.services.billing_mode import mode_for_gig, FULL_SERVICE
+        from backend.services.billing_mode import (
+            FULL_SERVICE, mode_for_gig, recorded_payer)
+        recorded = recorded_payer(db, gig_id, artist_id)
+        if recorded is not None:
+            return recorded == FULL_SERVICE
         return mode_for_gig(db, gig_id) == FULL_SERVICE
     except Exception as e:                                  # pragma: no cover
         logger.warning("[SPLITS] billing mode for gig %s: %s -- treating it "

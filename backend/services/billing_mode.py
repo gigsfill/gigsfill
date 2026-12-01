@@ -75,6 +75,11 @@ def is_free_trial(db, venue_id):
     It shares `payments_suspended` with self-pay and is told apart by
     `billing_mode` being NULL. It is never in the history table, and it is
     not something a venue can switch itself into or out of.
+
+    Which makes this a PRESENT-TENSE answer only. There is no
+    `mode_at`-style version of it, so nothing can ask "was this venue on a
+    trial last November" -- `recorded_payer` is the way to answer that for
+    one gig, off the `free_trial` transaction row the booking left behind.
     """
     row = db.execute(text(
         "SELECT payments_suspended, billing_mode FROM venue_payment_overrides "
@@ -272,12 +277,71 @@ def mode_sql(venue_col="g.venue_id", alias="pays_mode"):
     )
 
 
+# ── what the money itself recorded ───────────────────────────────────────
+#
+# A booking writes one `transactions` row per act, and its `transaction_type`
+# is chosen from the arrangement in force -- then REWRITTEN by
+# `payout_scheduler.convert_to_self_pay` if a late switch is settled that way.
+# So for a gig that has already happened the row is the durable record of who
+# paid, and for a FREE TRIAL it is the ONLY record: a trial is never appended
+# to `venue_billing_mode_history` (see `is_free_trial`), so once it is over
+# `mode_at` answers `full_service` for every night played under it.
+#
+# These two tuples are the same lists `routes/stripe_connect.py` draws the
+# artist's Payments tab from. They live here, once, because the tab and the
+# gate on editing it must not be able to answer differently -- which is
+# exactly what they did until 2026-12-01.
+TXN_TYPES_SELF_PAID = ("self_pay_fee", "free_trial")
+TXN_TYPES_GIGSFILL_PAID = ("artist_payout", "single")
+
+
+def recorded_payer(db, gig_id, artist_id=None):
+    """Who the transaction rows say paid for this gig, or None if nothing is.
+
+    `FULL_SERVICE`, `SELF_PAY`, `FREE_TRIAL`, or None when the gig carries no
+    row of a type that answers the question. `artist_id` narrows it to one
+    act's own row, which is the right scope for anything in that act's
+    ledger: a multi-act night carries one row per act and they need not agree.
+
+    Precedence on a mixed set is `full_service` first, the fail-CLOSED
+    direction -- a row saying GigsFill paid is a payout that may really have
+    gone out, and the harm of believing it runs the safer way.
+    """
+    sql = ("SELECT DISTINCT transaction_type FROM transactions "
+           "WHERE gig_id = :g")
+    params = {"g": gig_id}
+    if artist_id is not None:
+        sql += " AND artist_id = :a"
+        params["a"] = artist_id
+    types = {str(r[0] or "").strip().lower()
+             for r in db.execute(text(sql), params).fetchall()}
+    if types & set(TXN_TYPES_GIGSFILL_PAID):
+        return FULL_SERVICE
+    if "free_trial" in types:
+        return FREE_TRIAL
+    if "self_pay_fee" in types:
+        return SELF_PAY
+    return None
+
+
 def mode_for_gig(db, gig_id, venue_id=None):
     """The arrangement that governs this gig: the one in force when it ended.
 
     Before the gig has ended there is no settled answer, so the venue's
     CURRENT mode is returned -- which is what the day-of reminder should
     say, because it is what will happen if nothing changes.
+
+    Once it HAS ended, `is_free_trial` is the wrong question in both
+    directions, because it is a reading of the override row as it stands
+    today and a trial leaves no history (2026-12-01). A trial that has since
+    ended re-labelled every night played under it `full_service`, so the gig
+    modal told the artist *"GigsFill paid you the day after the gig"* about a
+    night GigsFill comped and the venue paid in cash -- and a venue on a
+    trial NOW would have re-labelled, the other way, every night GigsFill
+    really did pay. The recorded transaction answers both: it is asked only
+    for the trial question, because `mode_at` is already historical across
+    the full-service/self-pay axis and the row can lag a late switch by a day
+    (the sweep converts it the morning after).
     """
     from backend.utils import utcnow_naive
     if venue_id is None:
@@ -286,11 +350,20 @@ def mode_for_gig(db, gig_id, venue_id=None):
         if not row:
             return FULL_SERVICE
         venue_id = row["venue_id"]
-    if is_free_trial(db, venue_id):
-        return FREE_TRIAL
     end = gig_end_utc(db, gig_id)
     now = utcnow_naive()
-    return mode_at(db, venue_id, end if (end and end <= now) else now)
+    settled = bool(end and end <= now)
+    if settled:
+        recorded = recorded_payer(db, gig_id)
+        if recorded == FREE_TRIAL:
+            return FREE_TRIAL
+        if recorded is not None:
+            # Something is on the record and it is not a trial, so this night
+            # was not comped however the override row reads today.
+            return mode_at(db, venue_id, end)
+    if is_free_trial(db, venue_id):
+        return FREE_TRIAL
+    return mode_at(db, venue_id, end if settled else now)
 
 
 # ── telling people ────────────────────────────────────────────────────────

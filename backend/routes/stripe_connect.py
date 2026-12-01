@@ -3301,9 +3301,16 @@ def _attach_self_pay_status(db, txns, artist_id: int):
     The transaction row itself is the signal -- `self_pay_fee` / `free_trial`
     are written precisely when no platform money moves -- so this needs no
     billing-mode lookup per row and cannot disagree with what was booked.
+
+    The list of types lives in `billing_mode.TXN_TYPES_SELF_PAID`, not here,
+    because `band_splits.gigsfill_is_paying` gates the dropdown this draws
+    and the two answered differently for six weeks (2026-12-01): a page that
+    offers a control the server then refuses is worse than a page that
+    offers nothing.
     """
     if not txns:
         return
+    from backend.services.billing_mode import TXN_TYPES_SELF_PAID
     # How far along the band's own split is for each gig -- Pending until
     # every member line is ticked. Owned by routes/band_splits.py, which owns
     # the table.
@@ -3327,7 +3334,7 @@ def _attach_self_pay_status(db, txns, artist_id: int):
         # simply reads Pending, which is its default anyway.
         logger.warning("[artist_txns] payment-status table unreadable: %s", e)
     for t in txns:
-        self_paid = t.get("transaction_type") in ("self_pay_fee", "free_trial")
+        self_paid = t.get("transaction_type") in TXN_TYPES_SELF_PAID
         t["self_paid"] = bool(self_paid)
         t["splits_state"] = splits.get(int(t.get("gig_id") or 0), "pending")
         if self_paid:

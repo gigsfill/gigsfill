@@ -176,6 +176,30 @@ Two other places write `payment_status = 'active'` and both are safe **only** be
 
 **Any loop that moves money needs a per-iteration handler.** `process_payouts_now`'s `for txn in pending` body is wrapped in one `try` calling `_isolate_txn_failure`; before 2026-11-18 a defect on one venue's row skipped every venue after it for that hour. The handler must **not** change the transaction's status — the row stays `processing` and the 15-minute reaper reverts it using the deterministic per-(gig, txn) idempotency key, which is the only safe replay. A decline is not a defect: `_handle_charge_failure` runs inside the try and never reaches the isolator.
 
+**A gate must ask the same question as the control it guards, and "who
+paid" is answered by the ROW.** The artist Payments tab draws its
+Pending / Mark as Paid dropdown from the `transactions` row
+(`transaction_type` in `self_pay_fee` / `free_trial` — the recorded fact
+that no platform money moved), while the gate on writing to it asked
+`billing_mode.mode_for_gig`, the venue's ARRANGEMENT. Those diverge for a
+reason worth remembering: **a free trial is never appended to
+`venue_billing_mode_history`**, because `is_free_trial` reads the current
+override row and nothing else — so the instant a trial ends, every night
+played under it reads `full_service` for ever, and the tab offered a
+control the server then refused (gig 759, 2026-12-01). A refusal the UI
+contradicts reads as a dead button. The same line inverted is worse: a
+venue on a trial TODAY re-labelled every night GigsFill really did pay,
+which is the ledger-against-the-money contradiction the gate exists to
+prevent, and it reached `billing_mode.disclosure` too — the gig modal
+told the act *"GigsFill paid you the day after the gig"* about a comped
+night. `recorded_payer(db, gig_id, artist_id=None)` is the shared answer
+and `TXN_TYPES_SELF_PAID` / `TXN_TYPES_GIGSFILL_PAID` are its one copy of
+the lists. For a night that has ENDED the row is trustworthy because both
+switch paths keep it in step — `payout_scheduler.convert_to_self_pay` one
+way, `billing_mode.reconcile_ended_self_pay_gigs` the other — so a test
+that stages "a gig GigsFill pays" by deleting the arrangement rows from
+under a `self_pay_fee` row is staging the BUG, which two did.
+
 **Anything describing one gig's room spec must resolve it through `services/gig_spec`.** The sixteen `ovr_*` fields are an all-or-nothing per-gig snapshot, and reading `venues.has_sound_equipment` (or any sibling) directly silently ignores it. Two resolvers exist and are pinned against each other: `select_sql()` for queries and `apply_to_venue()` in Python. Call sites that must pass a gig: `email_dispatch._fetch_venue_detail_vars(..., gig_id=)` (seven per-gig senders), both contract builders, and `GET /api/venues/{id}/public?gig_id=` which feeds the shared "Venue Gig Details" modal. Venue-level surfaces — the multi-date blast, the venue profile's own Gig Details tab, `preview_auto_contract` — correctly pass no gig, because they describe the room rather than a night. The modal caches **per (venue, gig)**; a per-venue key serves one gig's overrides as the venue's standing answers everywhere else.
 
 **`venue-payment-guard.js` has two modes.** Default `block` (non-dismissible) belongs only on pages where the server really refuses things — `venue-create-gigs.html`. A page that gates nothing sets `window.VENUE_GUARD_MODE = 'notice'` before loading it (`venue-edit.html`, where profile editing stays permitted while suspended). Walling off a page the server allows is worse than saying nothing. `venue-prospects.html` is an admin tab, `venue-discovery.html` is artist-facing, and `venue-email-center.html` is dead — none takes a `venue_id`, so the guard is inert there by design.

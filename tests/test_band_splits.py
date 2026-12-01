@@ -22,6 +22,34 @@ from tests.conftest import create_real_table
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+
+def _code_only(src: str) -> str:
+    """`src` with every comment and docstring removed.
+
+    A `"x" not in source` assertion that skips this step is asserting about
+    prose, and in this repo that mistake has now shipped three times.
+    """
+    import ast
+    import io
+    import tokenize
+    out = []
+    for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+        if tok.type == tokenize.COMMENT:
+            continue
+        out.append(tok)
+    stripped = tokenize.untokenize(out)
+    tree = ast.parse(stripped)
+    docs = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef,
+                             ast.ClassDef)):
+            doc = ast.get_docstring(node, clean=False)
+            if doc is not None:
+                docs.add(doc)
+    for doc in docs:
+        stripped = stripped.replace(doc, "")
+    return stripped
+
 MGR = type("U", (), {"id": 910, "is_admin": "false", "email": "mgr@x.test"})()
 MATE = type("U", (), {"id": 911, "is_admin": "false", "email": "mate@x.test"})()
 OUTSIDER = type("U", (), {"id": 912, "is_admin": "false",
@@ -168,17 +196,46 @@ def test_it_can_be_put_back_to_pending(seeded):
 
 def test_a_gig_gigsfill_pays_refuses_an_assigned_status(seeded):
     """Letting it through would put a contradiction inside the band's own
-    records -- the one thing a ledger must not contain."""
+    records -- the one thing a ledger must not contain.
+
+    Staged the way production stages it: the night carries the payout row
+    `_create_booking_transaction` writes for a full-service booking. Until
+    2026-12-01 this test staged it by DELETING the venue's arrangement rows
+    from under a gig whose transaction row still said `self_pay_fee` -- which
+    is not a full-service gig at all. It is the forgotten-arrangement state
+    that produced the bug this gate now avoids, and asserting a 409 on it was
+    pinning the bug (the same mistake `test_review_gate.py` made with
+    `date('now')`).
+    """
+    seeded.execute(text("""INSERT INTO transactions
+            (gig_id, artist_id, from_user_id, to_user_id, amount_cents,
+             venue_charge_cents, artist_payout_cents, commission_cents,
+             transaction_type, status)
+            VALUES (:g, :a, 910, 910, 30000, 31000, 29000, 2000,
+                    'artist_payout', 'scheduled')"""),
+        {"g": FS_GIG, "a": ARTIST})
+    seeded.commit()
+    with pytest.raises(HTTPException) as e:
+        bs.set_payment_status(artist_id=ARTIST, gig_id=FS_GIG,
+                              data={"status": "paid"}, user=MGR, db=seeded)
+    assert e.value.status_code == 409
+    assert "GigsFill pays you" in str(e.value.detail)
+
+
+def test_a_gig_with_nothing_recorded_falls_back_to_the_arrangement(seeded):
+    """No transaction row means nothing has been recorded about the money, so
+    the venue's arrangement is the only answer there is -- and it fails
+    CLOSED, to full service."""
     seeded.execute(text("DELETE FROM venue_payment_overrides "
                         "WHERE venue_id = :v"), {"v": VENUE})
     seeded.execute(text("DELETE FROM venue_billing_mode_history "
                         "WHERE venue_id = :v"), {"v": VENUE})
     seeded.commit()
+    assert bs.gigsfill_is_paying(seeded, FS_GIG, ARTIST) is True
     with pytest.raises(HTTPException) as e:
-        bs.set_payment_status(artist_id=ARTIST, gig_id=GIG,
+        bs.set_payment_status(artist_id=ARTIST, gig_id=FS_GIG,
                               data={"status": "paid"}, user=MGR, db=seeded)
     assert e.value.status_code == 409
-    assert "GigsFill pays you" in str(e.value.detail)
 
 
 def test_the_payer_check_fails_closed(seeded):
@@ -570,8 +627,16 @@ def test_the_module_says_no_money_moves_through_it():
     src = pathlib.Path(ROOT, "backend/routes/band_splits.py").read_text()
     head = src[:src.index('"""', src.index('"""') + 3)]
     assert "No money moves" in head
-    # And no payment rail is reached from here.
-    assert "stripe" not in src.lower()
+    # And no payment rail is reached from here. Comments and docstrings
+    # are stripped first: prose about a rail is not a rail, and a bare
+    # `not in src` has now broken three times on a docstring quoting the
+    # very thing it forbids (CLAUDE.md). This one broke on
+    # `gigsfill_is_paying` naming `stripe_connect._attach_self_pay_status`
+    # as the surface it must agree with.
+    code = _code_only(src)
+    assert "stripe" not in code.lower(), (
+        "a payment rail is reached from band_splits.py")
+
 
 
 def test_the_panel_runs_against_a_real_dom():
