@@ -55,7 +55,61 @@
     .admin-container {
       max-width: var(--container-max);
       margin: 0 auto;
-      padding: 40px 20px;
+      /* 2026-12-01, the owner: *"admin page has an alert at top but its cut
+         off, cant read top of it"*.
+
+         This page's top is a stack of bars pulled OUT of flow -- see the
+         long note in gigsfill.css. `.app-header` is sticky at top:0 (61px
+         rendered, in flow) and `.tabs` is FIXED at top:60 with
+         height:50px, so the viewport band 60-110 is painted over by the
+         tab bar at z-index 90.
+
+         The clearance that keeps content below it came only from
+         `.admin-container:has(> .tabs) { padding-top: 66px }`. A browser
+         without `:has()` -- Firefox before 121, Safari before 15.4 -- drops
+         that rule and falls back to the 40px that used to be here, which
+         puts the first child's top at 61+40 = 101 and slides the top ~9px
+         of the system-alerts banner under the tab bar. That is the reported
+         symptom, and it is the second time a banner on this page family has
+         ended up under these bars (the hidden-venue banner, 2026-11-23).
+
+         So the floor is set HERE, unconditionally, and the `:has()` rule is
+         left alone. Layout clearance should not depend on selector support
+         whose fallback is unreadable content.
+
+         THAT WAS NOT THE WHOLE CAUSE, and the measurement is the useful
+         part. There is a THIRD bar: `.ps-subtabs` is fixed at top:110 with
+         height:38 + a 1px border, z-index 85, opaque -- and Platform
+         Settings, the default tab, has one. So:
+
+             header       sticky   0 - 61    (in flow)
+             .tabs        fixed   60 - 110
+             .ps-subtabs  fixed  110 - 149
+
+         The container starts at 61, so 66px of padding put the banner's top
+         at 127 -- twenty-two pixels INSIDE the band the sub-tab bar paints
+         over, which eats the card's top padding and half of the CRITICAL
+         row. `.tab-content:has(.ps-subtabs)` reserves 48px for that bar,
+         but the alert banner is not inside a `.tab-content`: it sits above
+         `.tabs`, so it got no sub-tab clearance at all. Exactly what the
+         2026-11-23 note predicted -- *"gone entirely on a tab that also has
+         a sub-tab row"*.
+
+         88px clears 149 from a container starting at 61; 104 adds the same
+         ~16px of breathing room the shared rule uses. Unconditional rather
+         than scoped to "the active tab has sub-tabs", because that is not
+         something CSS can ask reliably and the cost of being wrong is this
+         bug again. The five tabs without sub-tabs get 37px of extra space
+         at the top, which is invisible next to an unreadable alert. */
+      padding: 104px 20px 40px;
+    }
+
+    /* Beats `gigsfill.css`'s `.admin-container:has(> .tabs)
+       { padding-top: 66px !important }` -- same specificity, declared
+       later, so this wins. Without it the shared rule's !important puts the
+       banner back under the sub-tab bar. */
+    .admin-container:has(> .tabs) {
+      padding-top: 104px !important;
     }
     
     .admin-title {
@@ -808,7 +862,10 @@
          innerHTML); each active alert renders a red-bordered card
          with a Dismiss button. Auto-clears when the underlying
          condition resolves (e.g. stripe webhook succeeds). -->
-    <div id="systemAlertsBanner" style="margin-bottom: 20px;"></div>
+    <!-- `scroll-margin-top` so anything scrolling this into view clears
+         the sticky header AND the fixed tab bar above it (61 + 50 + a
+         little), rather than landing it behind them. -->
+    <div id="systemAlertsBanner" style="margin-bottom: 20px; scroll-margin-top: 120px;"></div>
 
     <div class="tabs">
       <button class="tab active" onclick="switchTab('platform')">Platform Settings</button>
@@ -2951,7 +3008,7 @@ function switchTemplatesSubTab(tab) {
 <script src="/app/static/js/admin-platform.js?v=41"></script>
 <script src="/app/static/js/admin-payments.js?v=40"></script>
 <script src="/app/static/js/email-template-shield.js?v=2"></script>
-<script src="/app/static/js/admin-templates.js?v=24"></script>
+<script src="/app/static/js/admin-templates.js?v=25"></script>
 <script src="/app/static/js/admin-affiliate.js?v=3"></script>
 <script src="/app/static/js/admin-flags.js?v=5"></script>
 <script src="/app/static/js/admin-digest.js?v=3"></script>

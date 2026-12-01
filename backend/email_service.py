@@ -235,6 +235,54 @@ def _log_email(msg, status, transport, error=None, template_key=None, user_id=No
         logger.warning("email_log write failed: %s", err)
 
 
+def _apply_dev_hold(msg, template_key=None, user_id=None):
+    """Divert automated mail to the admin while the hold is on.
+
+    The companion to `_apply_demo_redirect`, in the same place and for the
+    same reason: a guard belongs on every send path, not on the senders
+    somebody remembered. 2026-12-01, after a scheduler restart mailed
+    seventeen real artists a brand-new weekly email before the owner had
+    read it -- *"make sure this never happens again while we're
+    deve[loping]"*.
+
+    It sits at the transport rather than in the digests because the thing
+    that went wrong was not a digest. The venue digest WAS held back by
+    hand; the artist digest was not, because it was not new -- and the
+    change shipped with it turned seventeen people who had always received
+    nothing into recipients. Any future sender has the same shape, so the
+    guard cannot be per-sender.
+
+    Returns False when the message must NOT be sent; True otherwise, with
+    `msg` rewritten in place if a redirect applied. See
+    `services/dev_mail_hold.py` for the setting and what is exempt.
+    """
+    try:
+        from backend.services import dev_mail_hold as _hold
+        _to = _hold.redirect_for(template_key)
+    except Exception as err:                         # pragma: no cover
+        logger.warning("automated-mail hold skipped: %s", err)
+        return True
+    if _to is None:
+        return True
+    _orig = msg.get("To") if msg else None
+    if _to is False:
+        _log_email(msg, "failed", "held",
+                   "automated mail is held and there is no admin address",
+                   template_key, user_id)
+        logger.warning("HELD: not sending to %s — no admin address", _orig)
+        return False
+    if str(_orig or "").strip().lower() == str(_to).strip().lower():
+        return True                                  # already the admin
+    del msg["To"]
+    msg["To"] = _to
+    _subj = msg.get("Subject") or ""
+    del msg["Subject"]
+    msg["Subject"] = _hold.label(_orig) + _subj
+    logger.info("HELD: %s would have gone to %s — delivering to %s",
+                template_key or "(no template)", _orig, _to)
+    return True
+
+
 def _apply_demo_redirect(msg, template_key=None, user_id=None):
     """Point mail addressed to a demo account at the admin instead.
 
@@ -293,6 +341,8 @@ def pooled_send(pool, msg, template_key=None, user_id=None):
     """
     if not _apply_demo_redirect(msg, template_key, user_id):
         return False
+    if not _apply_dev_hold(msg, template_key, user_id):
+        return False
     try:
         pool.send_message(msg)
     except Exception as err:
@@ -321,6 +371,8 @@ def _smtp_send(server_host, port, username, password, msg,
     smtplib directly, so transport stays one decision in one place.
     """
     if not _apply_demo_redirect(msg, template_key, user_id):
+        return
+    if not _apply_dev_hold(msg, template_key, user_id):
         return
 
     try:

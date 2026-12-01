@@ -279,6 +279,44 @@ spells out `endswith(sfx)` instead of calling the helper. Naming a
 composed key `*_html` is therefore enough; adding it to the named set is
 not required.
 
+**Automated mail is HELD by default, and the hold is at the transport.**
+`services/dev_mail_hold.py` + `automated_email_mode` (`hold` | `live`):
+in `hold`, every send through `_smtp_send` (and the pooled path) is
+diverted to the admin with `[HELD -> real@person]` on the subject, the
+same treatment a demo address gets. It fails toward holding in every
+direction — missing row, garbage value, unreadable DB, an exception in
+the check itself — because guessing `live` mails real people.
+`ALWAYS_LIVE` is a four-entry list of mail somebody is waiting on
+(password reset, verification); a digest or blast in it is a test
+failure. **Why it is not per-sender:** on 2026-12-01 a scheduler restart
+mailed seventeen real artists a brand-new weekly email. The venue digest
+HAD been held back by hand; the artist digest had not, because it was not
+new — and the change shipped with it turned seventeen people who received
+nothing into recipients. Flip to `live` in Platform Settings to send for
+real. A guard that depends on remembering which sender is new has the
+same hole.
+
+**One user owns several acts, so name them all.** `join_act_names` is the
+one joiner for the artist digest's salutation. The populated digest
+always merged every act's gigs into one email; the quiet-week path named
+`artists[0]`, which under `ORDER BY a.id` means the LOWEST id, so a user
+with three bands got an email about one of them picked arbitrarily (the
+`_artist_for_user` trap again, 2026-12-01). A test for this must assert
+on the GREETING: the gig rows name each act anyway for a multi-act user,
+so a body-wide search for the names passes while the greeting names one.
+
+**The admin page's top is THREE out-of-flow bars, not two.** `.app-header`
+sticky 0–61 (in flow), `.tabs` fixed 60–110, and `.ps-subtabs` fixed
+110–149 — opaque, and the DEFAULT tab (Platform Settings) has one. So
+anything in normal flow above `.tabs` needs ~88px of container clearance,
+not the shared rule's 66px: the system-alerts banner sat at 127 and lost
+its top 22px (2026-12-01, the second banner to land under these bars
+after the hidden-venue one on 11-23). `.tab-content:has(.ps-subtabs)`
+reserves 48px, but only for content INSIDE a tab panel. There is no
+browser here and jsdom has no layout engine, so pin the geometry
+(`top`/`height` of each bar) and the arithmetic, and say plainly that
+neither measures rendering.
+
 **A quiet period is silent for the operator and the venue, and NOT for
 an artist.** `services/daily_digest.py` and `venue_digest` both send
 nothing when there is nothing — an email saying "0 and 0" trains you to

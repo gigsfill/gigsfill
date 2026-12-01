@@ -1088,3 +1088,247 @@ def test_the_unsubscribe_header_type_is_the_one_the_sender_honors(world):
     assert 'unsub_type="open_gig_daily_digest"' in fn
     assert "notification_type = 'open_gig_daily_digest'" in fn, (
         "the sender's own gate reads a different type than it advertises")
+
+
+# ── several acts under one account ───────────────────────────────────────
+
+def test_the_quiet_email_names_every_act_on_the_account(world):
+    """2026-12-01, the owner: *"i only received the artist email for fridays
+    past. i wo think id get it for other bands too but didnt...and, maybe
+    with multiple artists under same user, we combine."*
+
+    Combining is already what the POPULATED digest does -- one email per
+    user with every act's gigs merged in -- but the quiet path named
+    `artists[0]`, which under `ORDER BY a.id` means the LOWEST ID. So a
+    user with three bands got an email about one of them, picked
+    arbitrarily, that silently ignored the rest. The same
+    `_artist_for_user` trap, in a new place. User 3 really received *"No new
+    gigs near Stage 5 Clinger this week"* with two more acts on the
+    account.
+    """
+    _artist_digest_setup(world)
+    world.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                               artist_type)
+            VALUES (62, 63, 'Second Act', 'Ventura', 'CA', 'Live Band'),
+                   (64, 63, 'Third Act', 'Ventura', 'CA', 'DJ')"""))
+    world.commit()
+    built = ogd.build_digest_for_user(_raw(world), 63, allow_empty=True)
+    assert built["ok"] and built.get("quiet")
+    for name in ("The Act", "Second Act", "Third Act"):
+        assert name in built["body"], f"{name} is missing from the body"
+    assert "every act on your account" in built["body"]
+
+
+def test_the_subject_caps_the_names_so_it_does_not_truncate(world):
+    """Three band names run past where every mail client cuts a subject."""
+    _artist_digest_setup(world)
+    world.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                               artist_type)
+            VALUES (62, 63, 'Second Act', 'Ventura', 'CA', 'Live Band'),
+                   (64, 63, 'Third Act', 'Ventura', 'CA', 'DJ')"""))
+    world.commit()
+    built = ogd.build_digest_for_user(_raw(world), 63, allow_empty=True)
+    assert "1 more" in built["subject"], built["subject"]
+    assert "Third Act" not in built["subject"], built["subject"]
+    assert len(built["subject"]) < 80, built["subject"]
+
+
+def test_one_act_reads_naturally_in_both(world):
+    _artist_digest_setup(world)
+    built = ogd.build_digest_for_user(_raw(world), 63, allow_empty=True)
+    assert built["subject"] == "No new gigs near The Act this week", built["subject"]
+    assert "+" not in built["subject"]
+
+
+def test_the_two_salutations_come_from_one_helper(world):
+    """The populated digest and the quiet one must not drift into naming a
+    different number of acts for the same account."""
+    import inspect
+    src = inspect.getsource(ogd.build_digest_for_user)
+    assert "join_act_names" in src
+    assert "artists[0][1]" not in src, (
+        "the lowest-id act is being named again")
+
+
+def test_the_name_joiner_handles_the_empty_and_single_cases(world):
+    j = ogd.join_act_names
+    assert j([]) == "there"
+    assert j([None, "  "]) == "there"
+    assert j(["Solo Act"]) == "Solo Act"
+    assert j(["A", "B"]) == "A + B"
+    assert j(["A", "B", "C"], limit=2) == "A + B + 1 more"
+    assert j(["A", "B", "C", "D"], limit=2) == "A + B + 2 more"
+
+
+def test_a_populated_digest_names_every_contributing_act(world):
+    """The behavioral half of the shared joiner, and the one a source check
+    cannot make: a source check passes as long as the helper is called
+    SOMEWHERE in the function, which it still is from the quiet path.
+
+    Two acts on one account, both with a booked night, one email -- so both
+    names have to appear. The owner's *"maybe with multiple artists under
+    same user, we combine"* is already true of the populated digest, and
+    this is what stops it quietly regressing to one name.
+    """
+    real_today = _artist_digest_setup(world)
+    world.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                               artist_type, latitude, longitude)
+            VALUES (62, 63, 'Second Act', 'Ventura', 'CA', 'Live Band',
+                    34.27, -119.22)"""))
+    world.commit()
+    d1 = (real_today + timedelta(days=8)).strftime("%Y-%m-%d")
+    d2 = (real_today + timedelta(days=9)).strftime("%Y-%m-%d")
+    _night(world, 6430, d1, booked_artist=61)
+    _night(world, 6431, d2, booked_artist=62)
+    world.commit()
+
+    built = ogd.build_digest_for_user(_raw(world), 63, allow_empty=True)
+    assert built["ok"] and not built.get("quiet"), built.get("reason")
+    assert built["counts"]["booked"] == 2, built["counts"]
+
+    # The SALUTATION specifically, not just "somewhere in the body": the gig
+    # rows name each act anyway for a multi-act user, so a body-wide search
+    # passes with a salutation naming one of them. That is how the first
+    # draft of this test let the mutation through.
+    body = built["body"]
+    intro = body[body.index("here's your next 4 weeks") - 200:
+                 body.index("here's your next 4 weeks")]
+    for name in ("The Act", "Second Act"):
+        assert name in intro, (
+            f"{name} contributed a booked night and the salutation does not "
+            f"name it: {intro.strip()!r}")
+
+
+def test_the_admin_banner_clears_all_three_fixed_bars(world):
+    """2026-12-01, the owner: *"admin page has an alert at top but its cut
+    off, cant read top of it"*.
+
+    The admin page's top is a stack of out-of-flow bars: `.app-header`
+    sticky at top:0 (61px rendered, in flow) and `.tabs` FIXED at top:60,
+    height:50px, z-index:90 with an opaque background. The viewport band
+    60-110 is therefore painted over.
+
+    There is a THIRD bar, and it is the one that actually did it:
+    `.ps-subtabs` is fixed at top:110, height:38 plus a 1px border, z-index
+    85, opaque -- and Platform Settings, the DEFAULT tab, has one. So the
+    painted-over band runs 60-149, the container starts at 61, and the
+    66px of clearance put the banner's top at 127: twenty-two pixels inside
+    it. `.tab-content:has(.ps-subtabs)` reserves 48px for that bar, but the
+    alert banner is not inside a `.tab-content` -- it sits above `.tabs` --
+    so it got no sub-tab clearance at all. The 2026-11-23 note predicted
+    this in words: *"gone entirely on a tab that also has a sub-tab row"*.
+
+    The first attempt at this fixed a different, real dependency -- the
+    clearance came only from a `:has()` rule, whose fallback on Firefox
+    before 121 or Safari before 15.4 is the page's own padding -- and it was
+    not enough, because 66px is wrong with or without `:has()`.
+
+    This reads the stylesheet, which proves nothing about RENDERING -- there
+    is no browser here and jsdom has no layout engine. What it does pin is
+    the dependency, which is the part that was actually wrong.
+    """
+    import pathlib as _pl
+    import re
+    root = _pl.Path(__file__).resolve().parents[1]
+    html = (root / "app/admin.html").read_text()
+    # CSS comments stripped FIRST. The rule's own comment explains the fix
+    # and quotes `{ padding-top: 66px }`, whose closing brace ends a
+    # non-greedy match before the real declaration -- which is how the first
+    # draft of this test failed against correct code. The same
+    # comments-are-not-code trap as `code_only`, one language over.
+    html = re.sub(r"/\*.*?\*/", "", html, flags=re.S)
+
+    m = re.search(r"\.admin-container\s*\{(.*?)\}", html, re.S)
+    assert m, "the .admin-container rule is gone"
+    block = m.group(1)
+    pad = re.search(r"padding:\s*(\d+)px", block)
+    assert pad, f"no padding shorthand on .admin-container: {block!r}"
+    top = int(pad.group(1))
+    #  header 61  +  padding  >=  the bottom of the deepest fixed bar (149)
+    assert top >= 88, (
+        f".admin-container's own padding-top is {top}px. The deepest fixed "
+        f"bar (.ps-subtabs) ends at 149 and the container starts at 61, so "
+        f"anything under 88px puts the alert banner behind it.")
+
+    # The shared rule's 66px carries !important, so the page has to beat it
+    # or the banner goes straight back under the sub-tab bar.
+    css = (root / "app/static/css/gigsfill.css").read_text()
+    assert ".admin-container:has(> .tabs)" in css
+    override = re.search(
+        r"\.admin-container:has\(>\s*\.tabs\)\s*\{[^}]*padding-top:\s*(\d+)px"
+        r"\s*!important", html)
+    assert override, (
+        "admin.html does not override the shared :has() rule, whose "
+        "!important 66px wins over the padding above")
+    assert int(override.group(1)) >= 88, override.group(1)
+
+    # And the geometry those numbers come from, so a bar changing height
+    # fails here rather than in somebody's browser.
+    for selector, top_px, height in ((r"\.tabs", 60, 50),
+                                     (r"\.ps-subtabs", 110, 38)):
+        rule = re.search(selector + r"\s*\{(.*?)\}", css, re.S)
+        assert rule, selector
+        assert f"top: {top_px}px" in rule.group(1), (
+            f"{selector} no longer sits at {top_px}px; the 88px floor above "
+            f"was derived from it")
+        assert f"height: {height}px" in rule.group(1), (
+            f"{selector} is no longer {height}px tall; recompute the floor")
+
+
+def test_the_toggle_renders_in_a_real_dom():
+    """`tests/js/the_weekly_update_toggle_is_findable.js` drives the real
+    user-profile page and the real script.
+
+    Everything above this is source text, and source text is what let the
+    first answer to *"i dont see the setting for weekly update in artist
+    page"* be "it renders, I checked" -- a grep for `buildRow(DIGEST_KEY,
+    ...)` that proved nothing about the page. This one asserts the row is in
+    the DOM, named, wired to the type the sender gates on, defaulting ON
+    with no stored preference, OFF with one, and under a heading that
+    mentions it.
+    """
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    res = subprocess.run(
+        ["node", "tests/js/the_weekly_update_toggle_is_findable.js"],
+        capture_output=True, text=True, timeout=120,
+        cwd=str(__import__("pathlib").Path(__file__).resolve().parents[1]))
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_the_artist_page_points_at_the_account_wide_settings():
+    """2026-12-01, the owner: *"user profile page has settings/notifications
+    tab...artists do not. should we put it under profile instead of adding
+    notifications for artists separately, since only one?"*
+
+    Under profile, and the schema decides it: `email_preferences` and
+    `sms_preferences` are keyed on `user_id` ALONE -- no `artist_id`, and no
+    notification columns on `artists`. These settings are per ACCOUNT, so a
+    copy of them on the artist page would imply per-act control that does
+    not exist: switching the weekly update off on one act's page would
+    switch it off for every other act the same person owns. That is a UI
+    that lies, which is worse than one that is hard to find. It would also
+    contradict the weekly email, which says it covers every act on the
+    account in one message.
+
+    What the page needed was a POINTER, which it had none of -- the owner
+    looked for the switch here twice.
+    """
+    import pathlib as _pl
+    root = _pl.Path(__file__).resolve().parents[1]
+    html = (root / "app/artist-edit.html").read_text()
+    assert "user-profile.html?tab=email" in html, (
+        "the artist page still says nothing about notifications")
+    assert "not per act" in html, (
+        "it should say WHY the setting is not here, or the next person "
+        "adds a per-act copy of it")
+
+    # And no per-act preference UI crept in alongside the pointer.
+    for leak in ("toggleEmailPreference", "user-email-preferences",
+                 "notification_type"):
+        assert leak not in html, (
+            f"artist-edit.html has started writing preferences itself "
+            f"({leak}) -- they are keyed on user_id, so this page cannot "
+            f"scope them to one act")

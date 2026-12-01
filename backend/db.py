@@ -2221,6 +2221,17 @@ def setup_database():
          "Day the weekly artist and venue digests go out. 0 = Monday ... 6 = Sunday."),
         ("venue_weekly_digest_enabled", "true",
          "Send each venue a Monday-morning update: what is booked over the next 30 days, and the nights still needing them."),
+        # 2026-12-01: the hold. Default 'hold' means every automated send is
+        # diverted to the admin address with the intended recipient in the
+        # subject -- the owner, after a scheduler restart mailed seventeen
+        # real artists a brand-new weekly email before he had read it:
+        # *"make sure this never happens again while we're deve[loping]"*.
+        # Set to 'live' when real sends should resume. A short ALWAYS_LIVE
+        # list in services/dev_mail_hold.py keeps password resets and
+        # address verifications flowing, because withholding those breaks
+        # the site for a real user rather than protecting anybody.
+        ("automated_email_mode", "hold",
+         "Where automated email goes. 'hold' (default) diverts every send to the admin address with the real recipient in the subject -- use while developing. 'live' sends to real recipients."),
         ("venue_weekly_digest_hour", "6",
          "Local-time hour (0-23) to send each venue its weekly update, in the venue's own time zone. Defaults to 6."),
     ]

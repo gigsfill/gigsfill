@@ -1941,6 +1941,34 @@ RECOMMEND_BLOCK_HTML = (
 )
 
 
+def join_act_names(names, limit=None):
+    """Several acts under one account, named as one salutation.
+
+    One user owns several acts -- every demo does, and two real accounts
+    have three each -- and naming only one of them is the `_artist_for_user`
+    trap: `ORDER BY a.id` makes "the first" mean "the lowest id", which is
+    arbitrary to the person reading it. The owner, on the quiet-week email:
+    *"i only received the artist email for fridays past. i wo think id get
+    it for other bands too but didnt...and, maybe with multiple artists
+    under same user, we combine."*
+
+    Combining is already what the POPULATED digest does -- one email per
+    user, every act's gigs merged into it -- so the quiet one has to name
+    them all too, or it reads as an email about one band that silently
+    ignored the others.
+
+    `limit` caps it for a subject line, where three band names run past
+    where every mail client truncates.
+    """
+    clean = [str(n).strip() for n in names if str(n or "").strip()]
+    if not clean:
+        return "there"
+    if limit and len(clean) > limit:
+        rest = len(clean) - limit
+        return " + ".join(clean[:limit]) + f" + {rest} more"
+    return " + ".join(clean)
+
+
 def _digest_weekday(cursor):
     """The weekday the artist digest goes out, or None when it is daily.
 
@@ -2129,7 +2157,7 @@ def _finalize_variant_gigs(bucket: dict) -> list[dict]:
     return out
 
 
-def _quiet_week_email(cursor, user_id, salutation):
+def _quiet_week_email(cursor, user_id, salutation, subject_name=None):
     """The email an artist with nothing matching gets, instead of silence.
 
     2026-12-01, the owner: *"should we send a weekly update also, even when
@@ -2150,16 +2178,20 @@ def _quiet_week_email(cursor, user_id, salutation):
         site = "https://gigsfill.com"
     variables = {
         "artist_name": salutation or "there",
+        # Capped separately: three band names in a subject line run past
+        # where every mail client truncates.
+        "subject_name": subject_name or salutation or "there",
         "profile_url": f"{site}/app/artist-edit.html",
         "prefs_url": f"{site}/app/user-profile.html?tab=email",
     }
     from backend.payout_scheduler import _render_template
     return _render_template(
         cursor, "artist_weekly_nothing_new", variables,
-        f"No new gigs near {variables['artist_name']} this week",
+        f"No new gigs near {variables['subject_name']} this week",
         f"<p>Hi {variables['artist_name']} — no open gigs matched you in the "
-        f"next four weeks, and nothing new has been booked. We check every "
-        f"Monday morning.</p>" + RECOMMEND_BLOCK_HTML +
+        f"next four weeks, and nothing new has been booked. That covers "
+        f"every act on your account, in one email. We check every Monday "
+        f"morning.</p>" + RECOMMEND_BLOCK_HTML +
         f'<p><a href="{variables["prefs_url"]}">Notification preferences</a>'
         f"</p>")
 
@@ -2283,11 +2315,14 @@ def build_digest_for_user(cursor, user_id: int, allow_empty: bool = False) -> di
             return {"ok": False, "reason": "nothing to send",
                     "email": artist_email, "subject": None, "body": None,
                     "counts": {"open": 0, "booked": 0, "nearby": 0}}
-        # A quiet week still gets an email on the weekly beat. The
-        # salutation is the act's own name rather than the contributing
-        # list, which is empty by definition here.
-        _quiet_name = artists[0][1] or "there"
-        _subj, _body = _quiet_week_email(cursor, user_id, _quiet_name)
+        # A quiet week still gets an email on the weekly beat, and it names
+        # EVERY act on the account -- the contributing list is empty by
+        # definition here, so `artists[0]` would name the lowest id and read
+        # as an email about one band that ignored the others (2026-12-01).
+        _all_names = [a[1] for a in artists]
+        _subj, _body = _quiet_week_email(
+            cursor, user_id, join_act_names(_all_names),
+            subject_name=join_act_names(_all_names, limit=2))
         return {"ok": True, "reason": "quiet week", "email": artist_email,
                 "subject": _subj, "body": _body,
                 "counts": {"open": 0, "booked": 0, "nearby": 0,
@@ -2296,12 +2331,10 @@ def build_digest_for_user(cursor, user_id: int, allow_empty: bool = False) -> di
 
     # Salutation: list the artists whose qualified gigs are in this
     # digest (may differ from "all of the user's artists").
-    if not contributing_artist_names:
-        salutation = artists[0][1] or "there"
-    elif len(contributing_artist_names) == 1:
-        salutation = contributing_artist_names[0]
-    else:
-        salutation = " + ".join(contributing_artist_names)
+    # One helper, so the populated and quiet salutations cannot drift into
+    # naming a different number of acts for the same account.
+    salutation = join_act_names(contributing_artist_names
+                                or [a[1] for a in artists])
 
     subj, body = _render_digest_email_live(
         salutation=salutation, rows=all_open, booked_rows=all_booked,

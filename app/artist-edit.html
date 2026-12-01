@@ -1030,6 +1030,38 @@
       <select id="booking_contact" style="width: 100%;"></select>
     </div>
 
+    <!-- SECTION: EMAIL + TEXT NOTIFICATIONS — a POINTER, not a copy.
+         2026-12-01, the owner: *"user profile page has settings/
+         notifications tab...artists do not. should we put it under profile
+         instead of adding notifications for artists separately, since only
+         one?"*
+
+         Under profile, and the schema is why: `email_preferences` and
+         `sms_preferences` are keyed on `user_id` ALONE — no `artist_id`, no
+         notification columns on `artists`. So these settings are per
+         ACCOUNT, not per act, and a copy of them on this page would imply
+         control that does not exist: switching the weekly update off here
+         would switch it off for every other act the same person owns, which
+         is a UI that lies rather than one that is merely hard to find. It
+         would also contradict the weekly email itself, which says in so
+         many words that it covers every act on the account in one message.
+
+         So this is one line that goes where the settings actually live. The
+         gap it closes is real — this page had no mention of notifications
+         at all, and the owner looked for the switch here twice. -->
+    <div class="content-card">
+      <h2>Email &amp; Text Notifications</h2>
+      <p style="color:var(--text-gray);font-size:0.78rem;margin:0 0 12px;line-height:1.55;">
+        Which emails and texts you get &mdash; the weekly gig update, open-gig
+        notices from venues, booking and payment alerts &mdash; is set once for
+        your whole account, not per act, so it lives on your profile.
+      </p>
+      <a href="/app/user-profile.html?tab=email" class="btn ghost-outline"
+         style="font-size:0.8rem;padding:8px 14px;text-decoration:none;display:inline-block;">
+        Notification settings
+      </a>
+    </div>
+
     <!-- SECTION: PUBLIC PROFILE BACKGROUND IMAGE
          2026-10-01. Replaces per-tile "Use as Cover" buttons, which never
          said what they did. One named section, one button, one dialog. -->

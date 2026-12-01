@@ -121,7 +121,7 @@ TEMPLATES = {
     # also promises no commission: the affiliate program is retired behind a
     # switch, and the modal's own perk callout is hidden while it is.
     "artist_weekly_nothing_new": {
-        "subject": 'No new gigs near {{artist_name}} this week',
+        "subject": 'No new gigs near {{subject_name}} this week',
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
 <tbody>
 <tr>
@@ -134,7 +134,7 @@ TEMPLATES = {
 <tr>
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Nothing new this week</h1>
-<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}} &mdash; no open gigs matched you in the next four weeks, and nothing new has been booked. We check every Monday morning and will tell you the moment that changes.</p>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}} &mdash; no open gigs matched you in the next four weeks, and nothing new has been booked. That covers every act on your account, in one email. We check every Monday morning and will tell you the moment it changes.</p>
 <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">If you have been getting quiet weeks, it is worth a look at your profile: your artist type, the styles you play, the line-ups you can bring and how far you will travel all decide which gigs reach you.</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 28px 0;">
 <tbody><tr><td style="background-color:#10b981;border-radius:6px;">

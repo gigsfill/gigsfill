@@ -25,14 +25,30 @@ from email.mime.text import MIMEText
 from sqlalchemy import text
 
 import backend.email_service as es
-from backend.services import demo_mail
+from backend.services import demo_mail, dev_mail_hold
 
 
 @pytest.fixture(autouse=True)
 def _clear_cache():
     demo_mail.reset_cache()
+    dev_mail_hold.reset_cache()
     yield
     demo_mail.reset_cache()
+    dev_mail_hold.reset_cache()
+
+
+@pytest.fixture(autouse=True)
+def _mail_is_live(monkeypatch):
+    """This file is about the DEMO redirect, so the development hold has to
+    be out of the way or every assertion here reads the wrong guard's
+    answer.
+
+    Set explicitly rather than ignored: `automated_email_mode` defaults to
+    `hold` (2026-12-01), which diverts EVERY automated send to the admin,
+    and a test asserting "a real recipient is left alone" would otherwise
+    fail for a reason that has nothing to do with demo addresses.
+    """
+    monkeypatch.setattr(dev_mail_hold, "redirect_for", lambda *a, **k: None)
 
 
 @pytest.fixture

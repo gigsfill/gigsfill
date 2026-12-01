@@ -985,8 +985,18 @@ async function loadEmailPreferences() {
         // sub-label. Extra top margin gives it breathing room away
         // from the last artist row above.
         html += '<div style="border-bottom: 1px solid var(--border); padding-bottom: 8px; margin: 32px 0 8px 0;">' +
-          '<h3 class="gradient-title" style="font-size: 1rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; margin: 0;">⚡ Venue Blast Emails</h3>' +
-          '<p style="font-size: 0.76rem; color: var(--text-gray); margin: 4px 0 0;">Control which automated emails you receive from venues about open gigs.</p>' +
+          // 2026-12-01: was "⚡ Venue Blast Emails", with "Control which
+          // automated emails you receive from venues about open gigs."
+          // underneath. The first thing in this section is the WEEKLY GIG
+          // UPDATE, which is not a blast and does not come from a venue --
+          // it comes from GigsFill -- so the heading described everything
+          // in here except the one people come looking for. The owner asked
+          // twice where the setting was (*"i dont see the setting for
+          // weekly update in artist page"*, then again after being told the
+          // tab name), and both times the switch was rendering correctly,
+          // two lines under a heading that hid it.
+          '<h3 class="gradient-title" style="font-size: 1rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; margin: 0;">⚡ Gig Emails</h3>' +
+          '<p style="font-size: 0.76rem; color: var(--text-gray); margin: 4px 0 0;">Your weekly update from GigsFill, and the automated emails venues send you about open gigs.</p>' +
           '</div>';
 
         var DIGEST_KEY = 'open_gig_daily_digest';

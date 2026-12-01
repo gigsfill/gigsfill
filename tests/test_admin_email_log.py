@@ -37,11 +37,22 @@ def msg(to="artist@example.com", subject="Your gig is booked"):
 
 @pytest.fixture
 def logdb(db, monkeypatch):
-    """Point the logger's own session factory at this test's database."""
+    """Point the logger's own session factory at this test's database.
+
+    Also stands the development hold down. This file is about what the
+    email LOG records, and `automated_email_mode` defaults to `hold`
+    (2026-12-01), which diverts every automated send to the admin -- and
+    with no admin user in this fixture it refuses the send outright and
+    writes a `held` row. Every assertion here about `sent` / `failed`
+    would then be reading the wrong guard's answer.
+    """
     import backend.db as bdb
+    from backend.services import dev_mail_hold
     monkeypatch.setattr(bdb, "SessionLocal", lambda: db)
     # The session is shared with the test, so don't let the logger close it.
     monkeypatch.setattr(db, "close", lambda: None)
+    monkeypatch.setattr(dev_mail_hold, "redirect_for", lambda *a, **k: None)
+    dev_mail_hold.reset_cache()
     return db
 
 
