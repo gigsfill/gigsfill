@@ -705,6 +705,33 @@ async function renderGigModal(data, callbacks = {}) {
         // Pay string respects door-deal terms so the artist sees the
         // CURRENT slot config when the venue swaps a slot to door
         // mid-cycle. '$10 + 50% door' instead of just '$10'.
+        /* PAY HAS THREE STATES and `Number(null) || 0` collapses two of
+           them. 2026-12-01, the owner, on gig 783's Pending Offer panel:
+           *"The pay says $0, but it should be TBD."* `gigs.pay` and
+           `gig_slots.pay` were both NULL on that night -- NULL is "not
+           stated yet", 0 is a night both sides agreed is free, and
+           anything else is a figure.
+
+           This is the SAME bug the Pending Offers banner had, reported
+           in nearly the same words on 2026-11-20 (*"pay everywhere just
+           says tbd instead of dollar amt. this is an understanding
+           between venue and artists"*) -- and this copy was missed by
+           that fix. The two surfaces describe ONE offer, so they give one
+           answer: `window.gfPayText` for the flat case, and a door branch
+           copied from `hold-offers-banner.js` verbatim.
+
+           The fallback arm is load-bearing: `api-globals.js` is not on
+           every page that can open this modal, and a `typeof` guard whose
+           fallback was the old `|| 0` would leave the fix silently inert
+           against a stale cached copy -- the `gfToday()` trap. */
+        const _pay1 = (v) => (
+          typeof window.gfPayText === 'function'
+            ? window.gfPayText(v)
+            : (v === null || v === undefined || v === '' || isNaN(Number(v))
+               ? (window.GF_PAY_TBD || 'TBD')
+               : '$' + Number(v).toLocaleString(
+                   'en-US', { minimumFractionDigits: 2,
+                              maximumFractionDigits: 2 })));
         const _payStr = (s) => {
           if (s && typeof s === 'object') {
             // Backend's /api/gigs/{id}/modal-data.hold_info.my_matching_slots
@@ -713,16 +740,19 @@ async function renderGigModal(data, callbacks = {}) {
             // For door slots opted-in, s.pay = effective guarantee; for
             // door slots NOT opted-in, s.pay still reflects the published
             // guarantee value. Either way, s.pay is the right dollar amount.
-            const p = Number(s.pay) || 0;
-            const pFmt = p % 1 === 0 ? `$${Math.round(p)}` : `$${p.toFixed(2)}`;
             if (s.deal_type === 'door') {
-              return `${pFmt} + ${parseInt(s.door_pct, 10) || 0}% door`;
+              // A door deal with no guarantee really is $0 plus a share,
+              // so this branch keeps `|| 0` ON PURPOSE: the absent value
+              // here is a stated term, not an unanswered question.
+              const gua = Number(s.pay) || 0;
+              const guaFmt = gua % 1 === 0 ? `$${Math.round(gua)}`
+                                           : `$${gua.toFixed(2)}`;
+              return `${guaFmt} + ${parseInt(s.door_pct, 10) || 0}% door`;
             }
-            return pFmt;
+            return _pay1(s.pay);
           }
           // Backward compat: scalar pay
-          const p = Number(s) || 0;
-          return p % 1 === 0 ? `$${Math.round(p)}` : `$${p.toFixed(2)}`;
+          return _pay1(s);
         };
         const slots = hi.my_matching_slots || [];
         let slotsHtml = '';

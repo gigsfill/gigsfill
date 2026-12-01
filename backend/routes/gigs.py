@@ -9869,6 +9869,24 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
         gigs_html = _build_gigs_html(gig_subset, pay_overrides=pay_overrides)
         artist_booking_url = f"{booking_url}?artist_id={artist_id}"
         variables = {
+            # THE ROOM SPEC, and it had never been passed (2026-12-01).
+            # `venue_vars` / `_venue_vars_for` were computed ~230 lines
+            # above, with a comment explaining the per-gig override, and
+            # then used by nothing -- so the ten variables the template's
+            # venue-detail block declares (`venue_capacity`,
+            # `arrival_info`, `bar_tab`, `food_tab`, `stage_info`,
+            # `sound_info`, `engineer_info`, `lighting_info`,
+            # `venue_address`, `venue_address_link`) had no values and
+            # `_render` leaves an unknown `{{key}}` ALONE. The owner got
+            # a real preferred-artist alert reading "Capacity
+            # {{venue_capacity}}". Spread FIRST so the hand-set keys
+            # below always win a future name collision.
+            #
+            # `_venue_vars_for`, not `venue_vars`: a blast listing ONE
+            # gig must describe that gig's `ovr_*` overrides rather than
+            # the venue's standing answers, which is the whole point of
+            # resolving the spec through `services/gig_spec`.
+            **_venue_vars_for(gig_subset),
             "artist_name": artist_name,
             "artist_id": str(artist_id),
             "venue_name": venue["venue_name"],
