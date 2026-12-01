@@ -148,3 +148,58 @@ def test_every_renderer_renders_the_address_link_identically():
         assert link in out
         assert "&lt;a href" not in out
         assert "<Bar>" not in out, "venue name went through unescaped"
+
+
+# -------------------------------------- the SUFFIX half, which two ignored
+
+def test_every_renderer_honors_the_suffix_rule_too():
+    """2026-12-01. `HTML_SAFE_KEYS` was only half the rule.
+
+    `email_html_safe` also exports `HTML_SAFE_SUFFIXES` and `is_safe_key`,
+    and documents the suffixes as "composed HTML / URLs by convention" --
+    but `email_service` and `scheduler` each did a bare `key in
+    HTML_SAFE_KEYS`, so the suffixes reached neither. 26 composed template
+    variables were being escaped as a result, and three went out as literal
+    markup: the admin message pair's `body_html` and `history_html`, and the
+    multi-date blast's `gigs_list_html`. `gig_hold` was the only one of the
+    three that had the whole rule, which is the reverse of every previous
+    drift in this file.
+
+    Through the renderers rather than their constants, because a renderer
+    could hold the right set and still test it the wrong way -- which is
+    exactly what happened.
+    """
+    from backend.email_service import EmailService
+    from backend import scheduler as _sched
+    from backend.services.gig_hold import _render as _hold_render
+
+    block = "<tr><td>Fri Jun 19</td></tr>"
+    tpl = "{{some_rows_html}}|{{some_link_url}}|{{artist_name}}"
+    v = {"some_rows_html": block,
+         "some_link_url": "https://gigsfill.com/a?b=1&c=2",
+         "artist_name": "<img src=x onerror=alert(1)>"}
+
+    for render in (lambda t, d: EmailService.render_template(EmailService, t, d),
+                   _sched.render_template,
+                   _hold_render):
+        out = render(tpl, v)
+        assert block in out, (
+            "a `_html` key was escaped: %s mails literal markup" % render)
+        assert "https://gigsfill.com/a?b=1&c=2" in out, (
+            "a `_url` key was escaped")
+        assert "<img" not in out, (
+            "an artist's own name went through unescaped")
+
+
+def test_no_renderer_reimplements_the_suffix_check():
+    """One rule, one implementation. `any(k.endswith(...))` spelled out in a
+    renderer is the same private-copy mistake as a private key set, and
+    `gig_hold` carried one for six months."""
+    for rel in RENDERER_FILES:
+        src = pathlib.Path(ROOT, rel).read_text()
+        assert "endswith(sfx)" not in src and "endswith(suffix)" not in src, (
+            f"{rel} spells out the suffix check instead of calling "
+            f"is_safe_key()")
+        assert "is_safe_key" in src, (
+            f"{rel} does not consult is_safe_key(), so half the rule "
+            f"(HTML_SAFE_SUFFIXES) cannot reach it")

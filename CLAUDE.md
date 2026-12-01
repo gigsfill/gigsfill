@@ -263,6 +263,45 @@ anchor. `gig_hold`'s set now EXTENDS the shared one; a private `frozenset`
 of key names in a renderer fails `tests/test_email_html_safe_keys.py`.
 Membership means "this string is already safe", not "escaping is optional".
 
+**The safe-key rule has two halves and two renderers only had one.**
+`email_html_safe` exports `HTML_SAFE_KEYS` **and** `HTML_SAFE_SUFFIXES`
+(`_html` / `_url` / `_href`), combined by **`is_safe_key()`** — which is
+what a renderer must call. `email_service` and `scheduler` each did a
+bare `key in HTML_SAFE_KEYS`, so the suffixes reached neither: 26
+composed template variables were escaped, and three mailed literal
+markup — the admin message pair's `body_html` (the message text) and
+`history_html`, and the multi-date blast's `gigs_list_html`.
+`gig_hold._render` was the one with the whole rule, the reverse of the
+three previous drifts, which is why no hold offer ever showed it.
+`tests/test_email_html_safe_keys.py` now drives all three renderers (a
+renderer can hold the right set and consult it wrongly) and fails if one
+spells out `endswith(sfx)` instead of calling the helper. Naming a
+composed key `*_html` is therefore enough; adding it to the named set is
+not required.
+
+**Both update emails are weekly, Monday at the READER's 6am.** The artist
+digest (`open_gig_digest.send_daily_artist_digest`) was daily until
+2026-12-01; the venue had none at all, which is the honest answer to "are
+we spamming them". `open_gig_digest_frequency` (`weekly`|`daily`) and
+`weekly_digest_weekday` (shared by both) are the knobs. Three things not
+to undo. The hour gate is **`>=` with a one-day catch-up tail**, never
+`== hour`: one qualifying tick a week is lost outright to a restart
+(`send_availability_reminders`, 2026-10-05) — but a DAILY beat keeps
+`==`, or it mails everyone at whatever hour the process came up. The
+artist duplicate guard is **per period, not per day** (`DATE(sent_at) >=
+today - 6`), or the catch-up tick sends a second copy to everyone who got
+Monday's. And the venue send is claimed by an atomic `INSERT OR IGNORE`
+on `venue_digest_log`'s `UNIQUE(venue_id, week)` **before** anything is
+mailed — not `_claim_once`, which needs an anchor gig, and a digest's
+anchor would move mid-week. `services/venue_digest.py`'s gap list is
+mode-dependent on purpose: a draft either way, *"nobody has booked it"*
+at `artist_books`, *"nobody picked yet"* plus *"picked, offer never
+sent"* at `venue_books`. `venue_now()` is its one clock resolver, and it
+falls back to the **platform** clock for a zoneless venue rather than to
+`VenueClock`'s own fallbacks — `wall_time`'s `"00:00"` is right for "has
+the set started" and is never `>= 6`, so reusing it would skip such a
+venue every week for ever.
+
 **A deadline in an email is a duration, and the duration is on the ROW.**
 `venue_lineup.finalize` takes the offer window per SEND and writes it to
 `gig_waitlist.offer_expires_at`, deliberately leaving

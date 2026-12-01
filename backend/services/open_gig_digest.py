@@ -1909,11 +1909,55 @@ def _render_digest_email(*, artist_name: str, rows: list[dict],
     return subj, body
 
 
-def _due_users_live(cursor, digest_hour: int) -> list[int]:
-    """Return user_ids whose local-time hour == digest_hour. Live-snapshot
-    digest (Jun 2026) doesn't need a queue — we scan every user with at
-    least one artist (the digest is artist-bound) and pick the ones whose
-    artist's state-derived timezone says the hour matches.
+def _digest_weekday(cursor):
+    """The weekday the artist digest goes out, or None when it is daily.
+
+    Two settings, because they answer different questions:
+    `open_gig_digest_frequency` is whether this is a weekly beat at all, and
+    `weekly_digest_weekday` is which day -- shared with the venue's weekly
+    update, so "Monday morning like the others" stays one answer.
+    """
+    def _get(key, default):
+        try:
+            row = cursor.execute(
+                "SELECT setting_value FROM platform_settings "
+                "WHERE setting_key = ?", (key,)).fetchone()
+            if row and row[0] is not None and str(row[0]).strip() != "":
+                return str(row[0]).strip()
+        except Exception as e:
+            logger.warning("[DIGEST] setting %s unreadable: %s", key, e)
+        return default
+
+    if _get("open_gig_digest_frequency", "weekly").lower() == "daily":
+        return None
+    try:
+        return max(0, min(6, int(_get("weekly_digest_weekday", "0"))))
+    except ValueError:
+        return 0
+
+
+def _due_users_live(cursor, digest_hour: int, weekday: int = None) -> list[int]:
+    """Return user_ids whose own clock says their digest is due.
+
+    Live-snapshot digest (Jun 2026) doesn't need a queue — we scan every user
+    with at least one artist (the digest is artist-bound) and pick the ones
+    whose artist's state-derived timezone says it is time.
+
+    **`weekday` makes it weekly.** 2026-12-01, the owner: *"i think the
+    artist get's one daily. if so, let's back this down to once per week
+    also, Monday morning at 6am is a good time like the others."* Pass None
+    (or set `open_gig_digest_frequency` to `daily`) for the old every-morning
+    behavior.
+
+    The hour is `>=`, not `==`, and the day has a one-day catch-up tail, for
+    the reason `send_availability_reminders` carries the same shape:
+    hour-equality on a weekly job gives exactly ONE qualifying tick per week,
+    so a restart or an exception in an earlier job in the same run skipped
+    the whole week with nothing logged anywhere (2026-10-05). On a DAILY
+    digest an `>=` hour would mail everyone at whatever hour the process
+    came up, so that stays `==`. Repeats are impossible either way: the
+    `artist_email_digest_snapshot` guard in `send_daily_artist_digest`
+    skips anyone already sent inside the period.
     """
     rows = cursor.execute("""
         SELECT DISTINCT u.id, a.state
@@ -1949,11 +1993,20 @@ def _due_users_live(cursor, digest_hour: int) -> list[int]:
         tz_str = US_STATE_TIMEZONES.get(state) or platform_tz
         try:
             tz = ZoneInfo(tz_str)
-            local_hour = datetime.now(tz).hour
+            local_now = datetime.now(tz)
         except Exception:
             continue
-        if local_hour == digest_hour:
-            out.append(uid)
+        if weekday is None:
+            if local_now.hour == digest_hour:
+                out.append(uid)
+            continue
+        if (local_now.weekday() - int(weekday)) % 7 > 1:
+            continue
+        # The hour applies to the catch-up day too, so a late send never
+        # lands at 1am.
+        if local_now.hour < digest_hour:
+            continue
+        out.append(uid)
     return out
 
 
@@ -2218,7 +2271,11 @@ def send_daily_artist_digest(cursor, smtp_config) -> int:
     except Exception:
         digest_hour = 6
 
-    due_user_ids = _due_users_live(cursor, digest_hour)
+    # WEEKLY by default since 2026-12-01 (the owner: *"let's back this down to
+    # once per week also, Monday morning at 6am"*). `daily` is the revert, in
+    # admin Platform Settings, with no code change.
+    weekday = _digest_weekday(cursor)
+    due_user_ids = _due_users_live(cursor, digest_hour, weekday)
     if not due_user_ids:
         return 0
 
@@ -2241,7 +2298,7 @@ def send_daily_artist_digest(cursor, smtp_config) -> int:
     # takes a `db` session, not a raw cursor. The scheduler passes a
     # sqlite3 cursor here (not SQLAlchemy), so read the setting directly.
     # Silent-broken since Aug 18 — no digest emails went out for 3+ days.
-    from datetime import datetime as _dt
+    from datetime import datetime as _dt, timedelta as _td
     from zoneinfo import ZoneInfo as _Zi
     try:
         _tz_row = cursor.execute(
@@ -2252,6 +2309,13 @@ def send_daily_artist_digest(cursor, smtp_config) -> int:
     except Exception:
         _tz = _Zi("UTC")
     _today_local = _dt.now(_tz).strftime("%Y-%m-%d")
+    # The duplicate guard's own window. On a daily digest "already sent" means
+    # today; on a WEEKLY one it has to mean this period, or the Tuesday
+    # catch-up tick would send a second copy to everyone who got Monday's --
+    # which is the exact bombardment going weekly was meant to end.
+    _since_local = (
+        None if weekday is None
+        else (_dt.now(_tz) - _td(days=6)).strftime("%Y-%m-%d"))
 
     sent = 0
     for user_id in due_user_ids:
@@ -2267,13 +2331,22 @@ def send_daily_artist_digest(cursor, smtp_config) -> int:
         # digest today (platform local calendar date). Cheap indexed
         # lookup — the snapshot table is indexed on (user_id, sent_at DESC).
         try:
-            _dup = cursor.execute(
-                "SELECT 1 FROM artist_email_digest_snapshot "
-                "WHERE user_id = ? AND DATE(sent_at) = ? LIMIT 1",
-                (user_id, _today_local)
-            ).fetchone()
+            if _since_local is None:
+                _dup = cursor.execute(
+                    "SELECT 1 FROM artist_email_digest_snapshot "
+                    "WHERE user_id = ? AND DATE(sent_at) = ? LIMIT 1",
+                    (user_id, _today_local)
+                ).fetchone()
+            else:
+                _dup = cursor.execute(
+                    "SELECT 1 FROM artist_email_digest_snapshot "
+                    "WHERE user_id = ? AND DATE(sent_at) >= ? LIMIT 1",
+                    (user_id, _since_local)
+                ).fetchone()
             if _dup:
-                logger.info(f"[DIGEST] skip user={user_id} — already sent today ({_today_local})")
+                logger.info(f"[DIGEST] skip user={user_id} — already sent "
+                            f"{'this week' if _since_local else 'today'} "
+                            f"({_since_local or _today_local})")
                 continue
         except Exception as _dg:
             # Table missing / query error: don't block the send — this

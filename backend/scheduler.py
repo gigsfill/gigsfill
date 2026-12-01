@@ -272,7 +272,10 @@ must NOT be re-escaped or recipients see literal markup.
 # The allowlist itself lives in `backend/email_html_safe.py`, shared by all
 # four renderers. This module kept its own copy with a "keep in sync"
 # comment, and the copies drifted three times -- see that module.
-from backend.email_html_safe import HTML_SAFE_KEYS as _SCHED_HTML_SAFE_KEYS
+from backend.email_html_safe import (
+    HTML_SAFE_KEYS as _SCHED_HTML_SAFE_KEYS,
+    is_safe_key as _sched_is_safe_key,
+)
 
 
 def render_template(template_str, variables):
@@ -297,7 +300,14 @@ def render_template(template_str, variables):
         pass
     for key, value in variables.items():
         raw = str(value or '')
-        rendered = raw if key in _SCHED_HTML_SAFE_KEYS else _html.escape(raw, quote=False)
+        # `is_safe_key`, not bare set membership: the shared module's
+        # HTML_SAFE_SUFFIXES (`_html` / `_url` / `_href`) are half the rule
+        # and all three escaping renderers were ignoring them (2026-12-01),
+        # so 26 composed template variables were being escaped and five
+        # emails shipped literal markup -- the admin message pair's
+        # `body_html` and `history_html`, the multi-date blast's
+        # `gigs_list_html` and the series hold offer's `rows_html`.
+        rendered = raw if _sched_is_safe_key(key) else _html.escape(raw, quote=False)
         result = result.replace(f"{{{{{key}}}}}", rendered)
     return result
 
@@ -2090,17 +2100,36 @@ def run_scheduled_emails():
         # 'radius_blast'. The function `process_radius_blast` is kept in this file so
         # past references (e.g. log scrapers) don't break, but it's no longer scheduled.
         _run(lambda: process_review_requests(cursor, smtp_config),          "process_review_requests")
-        # Jun 19 2026: morning open-gig digest. Fires per artist when
-        # their local hour matches platform_settings.open_gig_daily_digest_hour
-        # (default 9). Consumes artist_email_digest_queue (enqueued by
-        # process_open_gig_notifications above) and sends one
-        # consolidated email per artist. No-op when the feature flag is
-        # off OR when no artist's local clock matches this hour.
+        # Jun 19 2026: the open-gig digest, one consolidated email per
+        # artist. WEEKLY since 2026-12-01 -- Monday morning at the artist's
+        # own 6am, with a one-day catch-up tail so a restart does not cost
+        # the whole week. `open_gig_digest_frequency` = 'daily' is the
+        # revert, in admin Platform Settings. No-op when the feature flag is
+        # off OR when nobody's local clock says it is time.
         def _send_digest():
             from backend.services.open_gig_digest import send_daily_artist_digest, prune_old_queue_rows
             send_daily_artist_digest(cursor, smtp_config)
             prune_old_queue_rows(cursor, days=30)
         _run(_send_digest, "send_daily_artist_digest")
+
+        # 2026-12-01: the venue's side of the same beat. The owner, after
+        # asking whether the venue was getting one of these every night:
+        # *"ONce a week, update on things, like the artist gets, gigs coming
+        # up over the next month, and, a list of gigs that are unpublished or
+        # unbooked depending on the venue user setting."*
+        #
+        # Safe on an hourly tick: the week is claimed by an atomic INSERT on
+        # `venue_digest_log`'s UNIQUE(venue_id, week) BEFORE anything is
+        # mailed, so a venue gets at most one however often this runs and
+        # whichever scheduler process gets there first. Monday at the
+        # VENUE's 6am, which is not this droplet's Monday -- UTC is already
+        # Monday for eight hours of every US Sunday evening.
+        def _send_venue_digest():
+            from backend.services.venue_digest import send_weekly_venue_digest
+            n = send_weekly_venue_digest(conn, smtp_config)
+            if n:
+                logger.info(f"[SCHED] weekly venue updates sent to {n} venue(s)")
+        _run(_send_venue_digest, "send_weekly_venue_digest")
 
         # Morning-of demo reminders. Fires per prospect at 6 AM in their
         # local timezone on the calendar day of their demo. Idempotent

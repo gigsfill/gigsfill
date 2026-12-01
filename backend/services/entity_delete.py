@@ -898,6 +898,8 @@ def delete_venue(db, venue_id: int, user_id: int) -> None:
         # digest queue: rows keyed by venue_id would re-send digests
         # referencing a "[Deleted]" venue.
         "DELETE FROM artist_email_digest_queue WHERE venue_id = :vid",
+        # the venue's own weekly-update claims and snapshots (2026-12-01).
+        "DELETE FROM venue_digest_log WHERE venue_id = :vid",
         # this venue's ban list — the artists banned here shouldn't
         # carry the tombstone's ghost list forward.
         "DELETE FROM venue_artist_bans WHERE venue_id = :vid",

@@ -27,7 +27,17 @@ function check(name, cond, extra) {
   else { failures++; console.log('  FAIL ' + name + (extra ? '  — ' + extra : '')); }
 }
 
-const DAY = '2026-11-17';
+// The day is DERIVED, not pinned. `mount()` takes no `month` option at all
+// -- `band-calendar.js` always renders the CURRENT month -- so a hard-coded
+// '2026-11-17' was green only while the real month was November 2026 and went
+// red on December 1st, with `[data-day=...]` matching nothing and the whole
+// file dying on a null cell. Same lesson as the three backend tests that
+// passed only between 5pm and 1am Pacific: a test that cannot control the
+// clock has to build its dates FROM it.
+const _NOW = new Date();
+const MONTH = _NOW.getFullYear() + '-'
+            + String(_NOW.getMonth() + 1).padStart(2, '0');
+const DAY = MONTH + '-17';
 
 // One member of Fifty Proof: John Carta, who also plays in Fridays Past.
 function payload(entry, extra) {
@@ -52,7 +62,7 @@ async function build(data) {
   w.eval(SRC);
   const cal = w.gfBandCalendar.mount({
     el: w.document.getElementById('cal'), mode: 'band', artistId: 3,
-    month: '2026-11',
+    month: MONTH,   // accepted and ignored; see the note on DAY
   });
   // mount() kicks off load(); give the microtasks a turn.
   await new Promise(r => setTimeout(r, 0));

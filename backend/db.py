@@ -2207,6 +2207,22 @@ def setup_database():
         # admin Platform Settings without a code change.
         ("open_gig_daily_digest_enabled", "true", "Bundle open-gig notifications into one morning email per artist (recommended). Set to false to revert to per-gig per-window send."),
         ("open_gig_daily_digest_hour",    "6",    "Local-time hour (0-23) to send each artist's daily open-gig digest. Defaults to 6 (6 AM in the artist's own time zone)."),
+        # 2026-12-01: the artist digest went WEEKLY, and the venue got one of
+        # its own on the same clock. The owner: *"i think the artist get's one
+        # daily. if so, let's back this down to once per week also, Monday
+        # morning at 6am is a good time like the others, send the update
+        # emails to artists and venue users."* The hour settings above and
+        # below stay per side (an artist's 6am is their own zone, a venue's is
+        # the room's), the DAY is shared, because "the others" -- the
+        # availability nudge, the draft nag -- are all one weekly beat.
+        ("open_gig_digest_frequency", "weekly",
+         "How often each artist gets their gig digest: 'weekly' (Monday morning, recommended) or 'daily'."),
+        ("weekly_digest_weekday", "0",
+         "Day the weekly artist and venue digests go out. 0 = Monday ... 6 = Sunday."),
+        ("venue_weekly_digest_enabled", "true",
+         "Send each venue a Monday-morning update: what is booked over the next 30 days, and the nights still needing them."),
+        ("venue_weekly_digest_hour", "6",
+         "Local-time hour (0-23) to send each venue its weekly update, in the venue's own time zone. Defaults to 6."),
     ]
 
     for setting_key, setting_value, description in default_settings:
@@ -2855,6 +2871,41 @@ def setup_database():
         )
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_digest_snapshot_user ON artist_email_digest_snapshot(user_id, sent_at DESC)")
+
+    # VENUE WEEKLY DIGEST — the claim, and what went out.
+    #
+    # 2026-12-01. `UNIQUE(venue_id, week)` is the whole point: the send is
+    # claimed by an atomic INSERT OR IGNORE before anything is mailed, so a
+    # venue gets at most ONE of these a week however often the hourly tick
+    # runs and whichever of two scheduler processes gets there first. The
+    # draft nag keys the same idea on `gig_email_log`'s (gig, key) through
+    # `_claim_once`, which needs an anchor GIG; a digest is about the venue
+    # and its anchor would change mid-week as nights get booked, which is a
+    # second send.
+    #
+    # `week` is ISO '%G-W%V' resolved in the VENUE's own zone, so the Monday
+    # a week turns over is the venue's Monday.
+    #
+    # The body is kept so the operator can read what a venue was actually
+    # sent -- `email_log` records the subject and template key but not the
+    # content -- and is NULLed out after 120 days by the sender, which keeps
+    # the claim row (tiny, and needed for ever) without keeping the HTML.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS venue_digest_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            venue_id INTEGER NOT NULL,
+            week TEXT NOT NULL,
+            subject TEXT,
+            body_html TEXT,
+            booked_count INTEGER DEFAULT 0,
+            attention_count INTEGER DEFAULT 0,
+            recipient_count INTEGER DEFAULT 0,
+            sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(venue_id, week)
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_venue_digest_log_venue "
+                   "ON venue_digest_log(venue_id, sent_at DESC)")
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS venue_default_fees (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

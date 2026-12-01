@@ -952,6 +952,38 @@ def _real_ddl():
     return _REAL_DDL
 
 
+def code_only(src: str) -> str:
+    """`src` with every comment and docstring removed.
+
+    For the assertions of the form `"<thing>" not in source`, which are
+    about CODE and keep catching PROSE. CLAUDE.md records this trap biting
+    twice; by 2026-12-01 it had bitten four times, the last two being a
+    docstring that names the surface a gate must agree with
+    (`test_band_splits.py`, "stripe") and a comment explaining why there is
+    no inverted-section pass (`test_showcases.py`, "{{^"). Writing the
+    comment is the correct thing to do, so the test is what has to change.
+
+    Works on Python source. Comments go through `tokenize`, docstrings
+    through `ast`.
+    """
+    import ast
+    import io
+    import tokenize
+    kept = [t for t in tokenize.generate_tokens(io.StringIO(src).readline)
+            if t.type != tokenize.COMMENT]
+    out = tokenize.untokenize(kept)
+    docs = set()
+    for node in ast.walk(ast.parse(out)):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef,
+                             ast.ClassDef)):
+            doc = ast.get_docstring(node, clean=False)
+            if doc is not None:
+                docs.add(doc)
+    for doc in docs:
+        out = out.replace(doc, "")
+    return out
+
+
 def create_real_table(session, *tables, constraints=False):
     """Create one of production's tables in a fixture DB, from its REAL DDL.
 

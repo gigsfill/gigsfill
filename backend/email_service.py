@@ -8,7 +8,10 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from typing import Dict, Optional
 import re
-from backend.email_html_safe import HTML_SAFE_KEYS as _HTML_SAFE_KEYS_SHARED
+from backend.email_html_safe import (
+    HTML_SAFE_KEYS as _HTML_SAFE_KEYS_SHARED,
+    is_safe_key as _es_is_safe_key,
+)
 logger = logging.getLogger("gigsfill.email_service")
 
 # Notification types whose default (when no explicit row exists in
@@ -598,7 +601,10 @@ class EmailService:
         for key, value in variables.items():
             placeholder = f"{{{{{key}}}}}"
             raw = str(value or '')
-            if key in self._HTML_SAFE_KEYS:
+            # `is_safe_key` honors HTML_SAFE_SUFFIXES as well as the named
+            # set; bare membership ignored half the rule. See the note in
+            # scheduler.render_template (2026-12-01).
+            if _es_is_safe_key(key):
                 rendered = raw
             else:
                 rendered = _html.escape(raw, quote=False)

@@ -4408,9 +4408,15 @@ def test_no_template_uses_an_inverted_section():
     pass, so an inverted section mails as literal `{{^...}}` text. This is
     the guard, because the mistake is invisible until a user reads it."""
     import io as _io
+    from tests.conftest import code_only
     src = _io.open(os.path.join(ROOT_DIR, "backend", "email_templates.py"),
                    encoding="utf-8").read()
-    assert "{{^" not in src, "an inverted section will mail as literal text"
+    # Comments and docstrings stripped first: a comment that EXPLAINS the
+    # absence of an inverted pass is prose, not a template, and this
+    # assertion broke on one (2026-12-01). Fourth time this trap has fired
+    # in the repo, which is why `code_only` is shared.
+    assert "{{^" not in code_only(src), (
+        "an inverted section will mail as literal text")
 
 
 def test_the_confirm_screen_is_prefilled_from_what_was_agreed(db, artists):

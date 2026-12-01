@@ -18,37 +18,10 @@ from sqlalchemy import text
 
 from backend.routes import band_splits as bs
 from backend.routes import stripe_connect as sc
-from tests.conftest import create_real_table
+from tests.conftest import code_only as _code_only, create_real_table
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-
-def _code_only(src: str) -> str:
-    """`src` with every comment and docstring removed.
-
-    A `"x" not in source` assertion that skips this step is asserting about
-    prose, and in this repo that mistake has now shipped three times.
-    """
-    import ast
-    import io
-    import tokenize
-    out = []
-    for tok in tokenize.generate_tokens(io.StringIO(src).readline):
-        if tok.type == tokenize.COMMENT:
-            continue
-        out.append(tok)
-    stripped = tokenize.untokenize(out)
-    tree = ast.parse(stripped)
-    docs = set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef,
-                             ast.ClassDef)):
-            doc = ast.get_docstring(node, clean=False)
-            if doc is not None:
-                docs.add(doc)
-    for doc in docs:
-        stripped = stripped.replace(doc, "")
-    return stripped
 
 MGR = type("U", (), {"id": 910, "is_admin": "false", "email": "mgr@x.test"})()
 MATE = type("U", (), {"id": 911, "is_admin": "false", "email": "mate@x.test"})()

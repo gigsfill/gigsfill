@@ -2563,9 +2563,18 @@ def _dispatch_template(db, to_email: str, template_key: str, vars: dict):
 # keeping a fourth private copy: this set now EXTENDS the shared one in
 # `backend/email_html_safe.py`, so a key the other renderers already trust
 # cannot go missing here again.
+#
+# 2026-12-01: this renderer was the only one of the three that honored the
+# SUFFIXES as well as the named set, which is why its copy of the rule is
+# now `is_safe_key` and so are the other two. The other way round -- a
+# renderer trusting the names and ignoring the suffixes -- had 26 composed
+# template variables being escaped, and mailed the admin message pair's
+# `body_html` and `history_html` and the multi-date blast's
+# `gigs_list_html` out as literal markup.
 from backend.email_html_safe import (
     HTML_SAFE_KEYS as _SHARED_HTML_SAFE_KEYS,
     HTML_SAFE_SUFFIXES as _HTML_SAFE_UNESCAPED_SUFFIXES_SHARED,
+    is_safe_key as _gh_is_safe_key,
 )
 
 _HTML_SAFE_UNESCAPED_KEYS = _SHARED_HTML_SAFE_KEYS
@@ -2593,8 +2602,7 @@ def _render(template: str, vars: dict) -> str:
     for k, v in vars.items():
         if v is None:
             val = ""
-        elif (k in _HTML_SAFE_UNESCAPED_KEYS
-                or any(k.endswith(sfx) for sfx in _HTML_SAFE_UNESCAPED_SUFFIXES)):
+        elif _gh_is_safe_key(k):
             # Caller marked this key as pre-composed/URL — trust it.
             val = str(v)
         else:
