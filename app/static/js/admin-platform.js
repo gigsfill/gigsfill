@@ -556,6 +556,13 @@ window._adminConfirm = function(opts) {
       const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
       set('automatedEmailMode', d.automated_email_mode || 'hold');
       if (typeof gfPaintMailModeNote === 'function') gfPaintMailModeNote();
+      set('openGigDigestFrequency', d.open_gig_digest_frequency || 'weekly');
+      set('weeklyDigestWeekday', d.weekly_digest_weekday || '0');
+      set('artistDigestEnabled', d.open_gig_daily_digest_enabled || 'true');
+      set('artistDigestHour',    d.open_gig_daily_digest_hour || '6');
+      set('venueDigestEnabled',  d.venue_weekly_digest_enabled || 'true');
+      set('venueDigestHour',     d.venue_weekly_digest_hour || '6');
+      if (typeof gfPaintDigestNote === 'function') gfPaintDigestNote();
       set('platformEmailFromName', d.platform_email_from_name);
       set('platformEmail',         d.platform_email);
       set('platformSmtpServer',    d.platform_smtp_server);
@@ -689,6 +696,12 @@ window._adminConfirm = function(opts) {
     };
     const payload = {};
     push(payload, 'automatedEmailMode',    'automated_email_mode');
+    push(payload, 'openGigDigestFrequency', 'open_gig_digest_frequency');
+    push(payload, 'weeklyDigestWeekday',    'weekly_digest_weekday');
+    push(payload, 'artistDigestEnabled',    'open_gig_daily_digest_enabled');
+    push(payload, 'artistDigestHour',       'open_gig_daily_digest_hour');
+    push(payload, 'venueDigestEnabled',     'venue_weekly_digest_enabled');
+    push(payload, 'venueDigestHour',        'venue_weekly_digest_hour');
     push(payload, 'platformEmailFromName', 'platform_email_from_name');
     push(payload, 'platformEmail',         'platform_email');
     push(payload, 'platformSmtpServer',    'platform_smtp_server');
@@ -2382,3 +2395,40 @@ function gfPaintMailModeNote() {
   }
 }
 window.gfPaintMailModeNote = gfPaintMailModeNote;
+
+/* The weekly-update beat, in words. Two things an operator cannot see from
+   the two dropdowns alone and will get wrong without being told:
+
+   the weekday applies ONLY to the weekly setting -- a daily beat sends
+   every morning and ignores it, so the day box would otherwise read as a
+   promise it does not keep;
+
+   and the hour is the READER's 6am, not the droplet's. This platform runs
+   UTC, which is already Monday for eight hours of every US Sunday evening,
+   so "Monday at 6" without whose clock is the bug CLAUDE.md's three-clocks
+   note is about. */
+function gfPaintDigestNote() {
+  var el = document.getElementById('digestBeatNote');
+  var freq = document.getElementById('openGigDigestFrequency');
+  var day = document.getElementById('weeklyDigestWeekday');
+  if (!el || !freq || !day) return;
+  var names = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday',
+               'Saturday', 'Sunday'];
+  var dayName = names[parseInt(day.value, 10)] || 'Monday';
+  if (freq.value === 'daily') {
+    el.innerHTML = '<strong style="color:#fbbf24;">Every morning.</strong> '
+      + 'Artists get the open-gig digest daily and the day above is '
+      + 'ignored. Venues still get theirs once a week, on ' + dayName + '. '
+      + 'An artist with nothing matching them gets nothing on a daily '
+      + 'beat &mdash; the reach-out version is the weekly one.';
+  } else {
+    el.innerHTML = '<strong style="color:#10b981;">Once a week.</strong> '
+      + 'Both updates go out on <strong>' + dayName + '</strong> at 6am '
+      + "in the <em>reader's own</em> timezone, not this server's. An "
+      + 'artist with nothing matching them still gets theirs, so every '
+      + 'artist hears from GigsFill weekly; a venue with an empty '
+      + 'calendar gets a shorter one, and an operator-quiet week sends '
+      + 'nothing to nobody else.';
+  }
+}
+window.gfPaintDigestNote = gfPaintDigestNote;

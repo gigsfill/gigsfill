@@ -613,10 +613,19 @@ async def resend_recommend_email(request: Request, email_id: int, user=Depends(g
     )).scalar()
     aff_on = (en is None) or (str(en).lower() in ("true", "1"))
 
+    # A REMOVED recommendation cannot be resent (2026-12-01, found on the
+    # dive). The list draws Restore where a live row draws Resend, so the
+    # button does not exist -- but a crafted POST would mail a recipient
+    # the sender had deliberately taken off their list, which is the
+    # opposite of what "remove dead weight" asked for. Same class as the
+    # demo-venue and suspended-venue holes in the showcase ask: the server
+    # has to agree with the control the page draws.
     row = db.execute(text("""
         SELECT id, recipient_email, recipient_name, affiliate_code,
                COALESCE(resend_count, 0) AS resend_count, last_resent_at
-        FROM affiliate_recommend_emails WHERE id = :id AND sender_user_id = :uid
+        FROM affiliate_recommend_emails
+         WHERE id = :id AND sender_user_id = :uid
+           AND deleted_at IS NULL
     """), {"id": email_id, "uid": user.id}).mappings().first()
     if not row:
         raise HTTPException(404, "Email not found")

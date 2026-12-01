@@ -1012,6 +1012,77 @@ ZOHO_ACCOUNT_REGION=com</pre>
           </div>
         </div>
 
+        <!-- 2026-12-01, found on the dive. Both digests shipped with these
+             two knobs seeded in `db.py` and reachable from NOWHERE: no
+             admin GET, no PUT whitelist entry, no control. The same
+             "switch nobody could reach" this page was fixed for earlier
+             the same day. The weekday is shared by the artist and venue
+             updates on purpose -- one beat, so "Monday morning" is one
+             decision rather than two that can disagree. -->
+        <div class="content-card" style="padding:14px;">
+          <div style="font-size:0.75rem;font-weight:700;color:var(--cyan);text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px;">Weekly Update Emails</div>
+          <div style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap;">
+            <div class="field" style="min-width:220px;">
+              <label style="font-size:0.7rem;">How often</label>
+              <select id="openGigDigestFrequency" onchange="autoSaveSettings(); gfPaintDigestNote();"
+                      style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+                <option value="weekly">Weekly &mdash; one update on the chosen day</option>
+                <option value="daily">Daily &mdash; every morning</option>
+              </select>
+            </div>
+            <div class="field" style="min-width:200px;">
+              <label style="font-size:0.7rem;">Day of the week</label>
+              <select id="weeklyDigestWeekday" onchange="autoSaveSettings(); gfPaintDigestNote();"
+                      style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+                <option value="0">Monday</option>
+                <option value="1">Tuesday</option>
+                <option value="2">Wednesday</option>
+                <option value="3">Thursday</option>
+                <option value="4">Friday</option>
+                <option value="5">Saturday</option>
+                <option value="6">Sunday</option>
+              </select>
+            </div>
+            <p id="digestBeatNote" style="flex:1;min-width:260px;margin:18px 0 0;font-size:0.76rem;line-height:1.55;color:var(--text-gray);"></p>
+          </div>
+          <!-- The two master switches and their hours. All four were
+               write-unreachable: `get_digest_stats` REPORTS the artist
+               pair and nothing set it, and the venue pair appeared
+               nowhere in admin.py at all. Each is honored by its sender
+               (`open_gig_digest._enabled`, `venue_digest.due_hour`), so
+               these are real switches, not decoration. -->
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.07);">
+            <div class="field">
+              <label style="font-size:0.7rem;">Artist update</label>
+              <select id="artistDigestEnabled" onchange="autoSaveSettings();"
+                      style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+                <option value="true">On</option>
+                <option value="false">Off &mdash; send no artist updates</option>
+              </select>
+            </div>
+            <div class="field">
+              <label style="font-size:0.7rem;">Artist send hour (reader's own clock, 0&ndash;23)</label>
+              <input id="artistDigestHour" type="number" min="0" max="23" step="1"
+                     onchange="autoSaveSettings();"
+                     style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+            </div>
+            <div class="field">
+              <label style="font-size:0.7rem;">Venue update</label>
+              <select id="venueDigestEnabled" onchange="autoSaveSettings();"
+                      style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+                <option value="true">On</option>
+                <option value="false">Off &mdash; send no venue updates</option>
+              </select>
+            </div>
+            <div class="field">
+              <label style="font-size:0.7rem;">Venue send hour (venue's own clock, 0&ndash;23)</label>
+              <input id="venueDigestHour" type="number" min="0" max="23" step="1"
+                     onchange="autoSaveSettings();"
+                     style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+            </div>
+          </div>
+        </div>
+
         <div class="content-card" style="padding:14px;">
           <div style="font-size:0.75rem;font-weight:700;color:var(--cyan);text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px;">Platform Communications Email</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;max-width:66%;">
@@ -3030,7 +3101,7 @@ function switchTemplatesSubTab(tab) {
 </script>
 <script src="/app/static/js/admin-logs.js"></script>
 <script src="/app/static/js/admin-db.js?v=4"></script>
-<script src="/app/static/js/admin-platform.js?v=42"></script>
+<script src="/app/static/js/admin-platform.js?v=43"></script>
 <script src="/app/static/js/admin-payments.js?v=40"></script>
 <script src="/app/static/js/email-template-shield.js?v=2"></script>
 <script src="/app/static/js/admin-templates.js?v=29"></script>

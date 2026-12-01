@@ -29,6 +29,15 @@ A = type("U", (), {"id": 701, "is_admin": "false", "email": "a@x.test"})()
 B = type("U", (), {"id": 702, "is_admin": "false", "email": "b@x.test"})()
 
 
+@pytest.fixture(scope="module", autouse=True)
+def no_rate_limit():
+    """slowapi's decorator demands a real Request unless it is disabled."""
+    from backend.rate_limiter import limiter
+    was, limiter.enabled = limiter.enabled, False
+    yield
+    limiter.enabled = was
+
+
 @pytest.fixture
 def world(db):
     # `constraints=True` for the real PRIMARY KEY: these rows are addressed
@@ -339,3 +348,62 @@ def test_the_empty_state_does_not_claim_nothing_was_ever_sent(world):
     fn = fn[:fn.index("function affEmailsSort")]
     assert "Show Deleted</strong> above" in fn, (
         "an all-removed list still says nothing was ever sent")
+
+
+# ── a removed recommendation cannot be resent ──────────────────────────
+#
+# Found on the dive, 2026-12-01. The list draws **Restore** where a live
+# row draws **Resend**, so the button does not exist -- but the endpoint
+# took any row of the sender's, deleted or not. A crafted POST would mail
+# a recipient the sender had deliberately taken off their list, which is
+# the opposite of what *"remove dead weight"* asked for. Same class as the
+# demo-venue and suspended-venue holes in the showcase ask: the server has
+# to agree with the control the page draws.
+
+
+def test_a_removed_recommendation_cannot_be_resent(world):
+    import asyncio
+    rid = _row(world, 701, "cold@room.test", "2026-11-01 10:00:00")
+    aff.delete_recommend_email(email_id=rid, user=A, db=world)
+
+    with pytest.raises(HTTPException) as e:
+        asyncio.get_event_loop_policy().new_event_loop().run_until_complete(
+            aff.resend_recommend_email(request=None, email_id=rid, user=A,
+                                       db=world))
+    assert e.value.status_code == 404
+
+
+def test_a_live_recommendation_can_still_be_resent(world, monkeypatch):
+    """The half a careless fix breaks. Only the lookup is under test here
+    -- the send itself is somebody else's suite -- so this asserts the row
+    is FOUND, by the refusal changing from "not found" to anything else.
+    """
+    import asyncio
+    rid = _row(world, 701, "cold@room.test", "2026-11-01 10:00:00")
+    world.execute(text("UPDATE affiliate_recommend_emails "
+                       "SET resend_count = 3 WHERE id = :i"), {"i": rid})
+    world.commit()
+    with pytest.raises(HTTPException) as e:
+        asyncio.get_event_loop_policy().new_event_loop().run_until_complete(
+            aff.resend_recommend_email(request=None, email_id=rid, user=A,
+                                       db=world))
+    assert e.value.status_code == 429, (
+        "a live row is no longer found at all, so the resend limit -- the "
+        "next check after the lookup -- never runs")
+
+
+def test_a_restored_recommendation_can_be_resent_again(world):
+    """Restore clears a flag and nothing else, so the row comes back
+    exactly as resendable as it was."""
+    import asyncio
+    rid = _row(world, 701, "cold@room.test", "2026-11-01 10:00:00")
+    aff.delete_recommend_email(email_id=rid, user=A, db=world)
+    aff.restore_recommend_email(email_id=rid, user=A, db=world)
+    world.execute(text("UPDATE affiliate_recommend_emails "
+                       "SET resend_count = 3 WHERE id = :i"), {"i": rid})
+    world.commit()
+    with pytest.raises(HTTPException) as e:
+        asyncio.get_event_loop_policy().new_event_loop().run_until_complete(
+            aff.resend_recommend_email(request=None, email_id=rid, user=A,
+                                       db=world))
+    assert e.value.status_code == 429

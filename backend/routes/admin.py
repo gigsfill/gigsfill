@@ -650,6 +650,26 @@ def get_settings(admin=Depends(check_admin), db=Depends(get_db)):
         # a fresh database has no row, and reporting 'live' for a missing
         # row would show the page a state the transport disagrees with.
         'automated_email_mode': (settings.get('automated_email_mode') or 'hold'),
+        # 2026-12-01: both shipped seeded in `db.py` and reachable from
+        # nowhere -- no GET, no PUT, no control. A setting in the PUT
+        # whitelist but not here is one you can save and never see
+        # again; these were in neither.
+        'open_gig_digest_frequency': (
+            settings.get('open_gig_digest_frequency') or 'weekly'),
+        'weekly_digest_weekday': (
+            settings.get('weekly_digest_weekday') or '0'),
+        # The two master switches and their hours. `get_digest_stats`
+        # REPORTED the artist pair and nothing set it; the venue pair was
+        # not in this file at all. Both pairs are honored by their sender,
+        # so they were real switches nobody could reach.
+        'open_gig_daily_digest_enabled': (
+            settings.get('open_gig_daily_digest_enabled') or 'true'),
+        'open_gig_daily_digest_hour': (
+            settings.get('open_gig_daily_digest_hour') or '6'),
+        'venue_weekly_digest_enabled': (
+            settings.get('venue_weekly_digest_enabled') or 'true'),
+        'venue_weekly_digest_hour': (
+            settings.get('venue_weekly_digest_hour') or '6'),
         'platform_email_from_name': settings.get('platform_email_from_name', ''),
         'support_email': settings.get('support_email', ''),
         'support_email_password': _mask(settings.get('support_email_password', '')),
@@ -710,6 +730,12 @@ async def update_settings(request: Request, admin=Depends(check_admin), db=Depen
         'platform_smtp_server': 'platform_smtp_server',
         'platform_smtp_port': 'platform_smtp_port',
         'automated_email_mode': 'automated_email_mode',
+        'open_gig_digest_frequency': 'open_gig_digest_frequency',
+        'weekly_digest_weekday': 'weekly_digest_weekday',
+        'open_gig_daily_digest_enabled': 'open_gig_daily_digest_enabled',
+        'open_gig_daily_digest_hour': 'open_gig_daily_digest_hour',
+        'venue_weekly_digest_enabled': 'venue_weekly_digest_enabled',
+        'venue_weekly_digest_hour': 'venue_weekly_digest_hour',
         'platform_email_from_name': 'platform_email_from_name',
         'support_email': 'support_email',
         'support_email_password': 'support_email_password',
