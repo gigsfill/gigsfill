@@ -357,6 +357,48 @@ def _picked_but_unsent(conn, venue_id, gig_ids):
         return set()
 
 
+def _unanswered_showcase_asks(conn, venue_id, today, cutoff):
+    """Showcase nights an act has asked this venue about and nobody has
+    answered.
+
+    2026-12-01, found on the dive. The weekly update's gap list covered
+    drafts, open nights, unpicked nights and unsent picks -- every way a
+    night can be waiting on the VENUE except this one. Worse, a venue whose
+    only outstanding item was an ask got the empty-calendar email saying
+    *"no bookings, no open nights, no drafts"* while an act sat waiting on
+    them for a named date: confidently wrong, and about the one thing they
+    could have acted on that week.
+
+    `reply IS NULL` is the unanswered state; `showcase_booking`'s
+    `pending_for_venue` is the OTHER half (`reply = 'yes'`, still to be put
+    on the calendar), and the venue's calendar banner already shows that
+    one. Scoped to `claimed_venue_id` like everything else venue-side: a
+    pitch is addressed to an email and an email is not an identity.
+    """
+    try:
+        cur = conn.execute(
+            """SELECT p.reply_token, s.target_date AS date, s.start_time,
+                      s.end_time, a.name AS artist_name
+                 FROM showcase_venue_pitches p
+                 JOIN artist_showcases s ON s.id = p.showcase_id
+                 JOIN artists a ON a.id = p.artist_id
+                WHERE p.claimed_venue_id = ?
+                  AND p.reply IS NULL
+                  AND a.deleted_at IS NULL
+                  AND s.gig_id IS NULL
+                  AND s.target_date >= ? AND s.target_date <= ?
+                ORDER BY s.target_date ASC, p.id ASC""",
+            (int(venue_id), today, cutoff))
+        cols = [c[0] for c in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()]
+    except Exception as e:
+        # The table arrives with the schema run; until then a venue simply
+        # has no asks, which is its own default.
+        logger.warning("[VENUE_DIGEST] showcase asks for venue %s: %s",
+                       venue_id, e)
+        return []
+
+
 def gather(conn, venue_id, today, window_days=WINDOW_DAYS):
     """Everything the email reports, as plain data so it can be tested.
 
@@ -407,6 +449,11 @@ def gather(conn, venue_id, today, window_days=WINDOW_DAYS):
         "mode": mode,
         "hand_booked": hand_booked,
         "hidden": hidden,
+        # A night an act has asked about and nobody has answered. Waiting on
+        # the venue like everything else in the gap list, and the only one
+        # with somebody actively waiting at the other end.
+        "showcase_asks": _unanswered_showcase_asks(conn, venue_id, today,
+                                                   cutoff),
         "today": today,
         "cutoff": cutoff,
         "window_days": int(window_days),
@@ -562,7 +609,13 @@ def render_attention(data):
     """
     rows = []
     labelled = (
-        [(g, "Not published — no artist can see it") for g in data["drafts"]]
+        # Added to the same date-ordered list rather than hoisted above it:
+        # the venue is scanning "what is coming up that needs me", and one
+        # kind of row jumping the date order makes that harder to read. It
+        # stands out by its LABEL, which names the act waiting.
+        [(g, f"{g.get('artist_name') or 'An act'} asked — waiting on you")
+         for g in (data.get("showcase_asks") or [])]
+        + [(g, "Not published — no artist can see it") for g in data["drafts"]]
         + [(g, "Picked, offer never sent") for g in data["unsent_picks"]]
         + [(g, "Nobody picked yet") for g in data["unpicked"]]
         + [(g, "Open — nobody has booked it") for g in data["open"]]
@@ -581,7 +634,8 @@ def render_attention(data):
 
 def attention_count(data):
     return (len(data["drafts"]) + len(data["unsent_picks"])
-            + len(data["unpicked"]) + len(data["open"]))
+            + len(data["unpicked"]) + len(data["open"])
+            + len(data.get("showcase_asks") or []))
 
 
 def build(conn, venue_id, today, window_days=WINDOW_DAYS,

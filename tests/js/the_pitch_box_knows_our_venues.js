@@ -45,6 +45,12 @@ function boot(answer) {
          <div id="gfsc-vname-dd" style="display:none;"></div>
          <div id="gfsc-vname-note" style="display:none;"></div>
        </div>
+       <!-- The address box, which the lookup RELABELS (never fills) when a
+            member is matched, so it has to be here or syncSendMode bails. -->
+       <div class="gfsc-f">
+         <label>Venue Booking Email <span class="gfsc-req">*</span></label>
+         <input id="gfsc-vemail" type="email">
+       </div>
      </body></html>`,
     { url: 'https://gigsfill.com/app/artist-showcases.html',
       runScripts: 'outside-only', pretendToBeVisual: true });
@@ -121,17 +127,28 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
 
   console.log('\n— the warning, which is the point —');
   ok('a notice is shown', note(w).style.display !== 'none');
-  ok('it says the venue is already on GigsFill',
-     note(w).innerHTML.indexOf('already on GigsFill') > -1);
+  ok('it says the venue is on GigsFill',
+     note(w).innerHTML.indexOf('is on GigsFill') > -1);
+  ok('and says the ask goes INSIDE GigsFill, which is the new path',
+     /inside/i.test(note(w).innerHTML)
+     && note(w).innerHTML.indexOf('Approve button') > -1,
+     'the note no longer says which of the two paths will happen');
+  ok('and that no address is needed',
+     note(w).innerHTML.indexOf('no email address is needed') > -1);
   ok('it names the town, so a same-named room elsewhere is tellable',
      note(w).innerHTML.indexOf('Ventura') > -1);
   ok('it links to their page',
      note(w).innerHTML.indexOf('/venues/19') > -1,
      note(w).innerHTML.slice(0, 120));
   ok('and it does NOT say sending is blocked',
-     /still fine/i.test(note(w).innerHTML)
-     && !/cannot send|not allowed|disabled/i.test(note(w).innerHTML),
+     !/cannot send|not allowed|disabled|cannot be sent/i.test(note(w).innerHTML),
      'the pitch exists for venues that have NOT signed up');
+  ok('the address field is relabelled, not filled',
+     w.document.getElementById('gfsc-vemail').value === ''
+     && /not needed/i.test(
+          w.document.querySelector('#gfsc-vemail').parentNode
+           .querySelector('label').innerHTML),
+     'an artist must never be handed a venue person\'s address');
 
   console.log('\n— an exact typed match warns without a dropdown —');
   w = boot(byName);

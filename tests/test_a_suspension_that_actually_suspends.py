@@ -243,6 +243,11 @@ GATED = {
     "batch_blast",
     "start_hold",
     "start_series_hold_endpoint",
+    # 2026-12-01: approving a showcase ask creates the night and offers the
+    # slot. It lives in `routes/showcases.py`, which the original sweep did
+    # not cover -- the rule is about what an endpoint COMMITS, not which
+    # file it is in.
+    "venue_pitch_confirm",
 }
 
 # Blocking these would strand the other side rather than protect them.
@@ -259,20 +264,37 @@ _GATE_NAMES = {"block_if_suspended", "block_gig_if_suspended",
                "suspension_reason"}
 
 
-def _fn_calls_gate(tree, name):
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
-            for inner in ast.walk(node):
-                if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name):
-                    if inner.func.id in _GATE_NAMES:
-                        return True
-            return False
-    raise AssertionError(f"{name} is not in routes/gigs.py any more")
+#: Every route module that can hold an obligation-creating endpoint. It was
+#: `gigs.py` alone until 2026-12-01, when the dive found
+#: `venue_pitch_confirm` in `showcases.py` creating a night and offering the
+#: slot with no gate at all -- the rule is about what an endpoint COMMITS,
+#: not which file it happens to live in, and a sweep that reads one file
+#: cannot see the endpoint somebody adds to another. Same correction
+#: `tests/test_modal_backdrop.py` made per-handler and
+#: `test_the_act_is_a_team_everywhere.py` made per-call-site.
+_ROUTE_FILES = ("gigs.py", "showcases.py")
+
+
+def _fn_calls_gate(trees, name):
+    for rel, tree in trees.items():
+        for node in ast.walk(tree):
+            if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and node.name == name):
+                for inner in ast.walk(node):
+                    if isinstance(inner, ast.Call) and isinstance(inner.func,
+                                                                  ast.Name):
+                        if inner.func.id in _GATE_NAMES:
+                            return True
+                return False
+    raise AssertionError(
+        f"{name} is in none of {', '.join(_ROUTE_FILES)} any more")
 
 
 @pytest.fixture(scope="module")
 def gigs_tree():
-    return ast.parse((ROOT / "backend" / "routes" / "gigs.py").read_text())
+    """Every route module in `_ROUTE_FILES`, keyed by name."""
+    return {rel: ast.parse((ROOT / "backend" / "routes" / rel).read_text())
+            for rel in _ROUTE_FILES}
 
 
 @pytest.mark.parametrize("fn", sorted(GATED))

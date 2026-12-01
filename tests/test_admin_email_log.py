@@ -319,7 +319,14 @@ def test_the_confirmation_mail_is_labelled_separately_from_the_pitch():
                 if k.arg == "template_key" and isinstance(k.value, ast.Constant) \
                         and isinstance(k.value.value, str):
                     labels.add(k.value.value)
-    assert labels == {"showcase_venue_pitch", "showcase_venue_confirmed"}, labels
+    # `showcase_member_ask` joined them on 2026-12-01: the in-platform ask
+    # to a venue that is already on GigsFill. A separate label for the same
+    # reason the other two have separate labels -- the Email Log's whole
+    # job here is telling these apart, and a cold pitch and a member ask
+    # are different enough that counting them together would hide which
+    # one the platform is actually sending.
+    assert labels == {"showcase_venue_pitch", "showcase_venue_confirmed",
+                      "showcase_member_ask"}, labels
 
 
 def test_a_label_reaches_the_log_row(logdb, monkeypatch):

@@ -104,6 +104,7 @@
     // something that mails as literal {{text}}.
     venue_unpublished_drafts:          '{{venue_name}}, {{draft_count}}, {{soon_count}}, {{soonest_date}}, {{calendar_url}}',
     venue_unfinalized_picks:           '{{venue_name}}, {{pick_count}}, {{soonest_date}}, {{pick_dates}}, {{lineup_url}}',
+    showcase_member_ask:               '{{artist_name}}, {{venue_name}}, {{when}}, {{headcount}}, {{message}}, {{reply_url}}',
     artist_weekly_nothing_new:         '{{artist_name}}, {{subject_name}}, {{recommend_url}}, {{profile_url}}, {{prefs_url}}',
     venue_weekly_nothing_new:          '{{venue_name}}, {{window_days}}, {{mode_note}}, {{calendar_url}}, {{prefs_url}}',
     venue_weekly_update:               '{{venue_name}}, {{booked_count}}, {{attention_count}}, {{window_days}}, {{upcoming_html}}, {{gaps_html}}, {{mode_note}}, {{has_booked}}, {{has_gaps}}, {{calendar_url}}',

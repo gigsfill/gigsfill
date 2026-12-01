@@ -453,6 +453,234 @@ def send_pitch(db, artist_id, showcase_id, venue_email, message,
 
 
 # ──────────────────────────────────────────────────────────────────────
+# The same ask, to a venue that is already here
+# ──────────────────────────────────────────────────────────────────────
+#
+# 2026-12-01, the owner: *"so now artist pitches a venue, but if venue is
+# member of gigsfill it asks them for a gig, but non member venue does what
+# we currently do, sends them an email asks them to signup etc"*, and then:
+# *"venue getting showcase notified thru messages, they should have approve
+# button etc so user can make decision immediately and it follows same path
+# as we currently have to book the gig"*.
+#
+# WHAT IS NEW HERE IS DELIVERY, AND ONLY DELIVERY
+#     The YES-to-a-night path already exists end to end --
+#     `services/showcase_booking.py`, built on the owner's own 11-24 words
+#     *"If the Venue is existing on gigsfill, easy, link it up, create the
+#     gig on their calendar automatically"*. It claims the venue, puts the
+#     night on the calendar banner through `pending_for_venue`, takes the
+#     venue to the Confirm screen for the pay, creates the gig with
+#     `skip_blast` and hands it to `venue_lineup.invite_to_slot` for
+#     pick-then-finalize. None of that is touched. This function mints the
+#     same pitch row with the same `reply_token` and delivers it INSIDE the
+#     platform instead of to a cold inbox.
+#
+# WHY `claimed_venue_id` IS SET UP FRONT
+#     A cold pitch is addressed to an email, and an email is not an
+#     identity -- so `_claim_for_venue` has to wait and see which venue
+#     opens the token. Here the artist picked the venue out of our own
+#     search, so the claim is known before anything is sent. That function
+#     is first-wins and a no-op on an already-claimed row, so the YES path
+#     runs unchanged over the top of it.
+#
+# WHY NO ADDRESS IS STORED
+#     `already_pitched` returns `venue_email` to the ARTIST. Writing a
+#     member venue's address there would hand an artist a venue person's
+#     email, which is the one leak `venues.booking_contact` exists to have
+#     closed. A member ask stores the venue NAME and an EMPTY address --
+#     empty rather than null because the column is NOT NULL and rebuilding
+#     the table to relax that is a migration this does not need. Empty is
+#     also the honest value: there is no address, and the Emails Sent list
+#     reads `venue_name || venue_email`, so the name is what shows.
+#
+# WHY IT STILL COUNTS AGAINST THE DAILY CAP
+#     `MAX_PITCHES_PER_DAY` is there because a shared sending domain and
+#     "ask whoever you like" do not mix. An in-app ask sends email too (the
+#     venue's team is notified), and a cap that a second door walks around
+#     is not a cap.
+
+
+def send_member_ask(db, artist_id, showcase_id, venue_id, message,
+                    tally=None, base_url="https://gigsfill.com"):
+    """Ask a venue that is ON GigsFill for the night, in-platform.
+
+    Raises ValueError with a human sentence, like `send_pitch`.
+    """
+    showcase = db.execute(
+        text("SELECT * FROM artist_showcases WHERE id = :i AND artist_id = :a"),
+        {"i": showcase_id, "a": artist_id}).mappings().first()
+    if not showcase:
+        raise ValueError("No such showcase")
+    if not str(message or "").strip():
+        raise ValueError("Write a line or two first")
+    if sent_today(db, artist_id) >= MAX_PITCHES_PER_DAY:
+        raise ValueError(f"You've asked {MAX_PITCHES_PER_DAY} venues in the "
+                         "last 24 hours. Give it a day.")
+
+    venue = db.execute(text("""
+        SELECT id, venue_name, COALESCE(is_live, 1) AS is_live,
+               COALESCE(is_test, 0) AS is_test
+          FROM venues WHERE id = :v AND deleted_at IS NULL"""),
+        {"v": int(venue_id)}).mappings().first()
+    if not venue:
+        raise ValueError("That venue is no longer on GigsFill.")
+    # A hidden venue is nobody else's to see, and that takes no exceptions
+    # -- an ask it cannot be told about is worse than no button.
+    if not venue["is_live"]:
+        raise ValueError("That venue is not taking enquiries right now.")
+    # The autocomplete cannot offer a demo venue -- `/api/venues/public`
+    # hides them from everybody but their own people -- but a crafted
+    # request could name one, and the owner's rule is *"they should not be
+    # found anywhere except for me."* Same sentence as the hidden case, so
+    # the refusal says nothing about why.
+    if venue["is_test"]:
+        raise ValueError("That venue is not taking enquiries right now.")
+
+    # One ask per venue per night. The cold path leaves a duplicate to the
+    # artist's judgement -- `already_pitched` exists so they can see who
+    # they have asked, and a second email is merely embarrassing. A second
+    # MEMBER ask is worse: it mints a second token and a second Activity
+    # Center row with its own Approve button, so the venue sees the same
+    # night twice and answering one leaves the other live -- a dead button
+    # on a settled ask, which is the shape this repo keeps finding.
+    prior = db.execute(text("""
+        SELECT reply FROM showcase_venue_pitches
+         WHERE showcase_id = :s AND claimed_venue_id = :v
+         ORDER BY id DESC LIMIT 1"""),
+        {"s": showcase_id, "v": int(venue_id)}).mappings().first()
+    if prior:
+        name = db.execute(text("SELECT venue_name FROM venues WHERE id = :v"),
+                          {"v": int(venue_id)}).scalar() or "That venue"
+        if (prior["reply"] or "") == "no":
+            raise ValueError(f"{name} has already passed on this date. Try "
+                             f"them for another night.")
+        if (prior["reply"] or "") == "yes":
+            raise ValueError(f"{name} already said yes to this one \u2014 "
+                             f"check your calendar.")
+        raise ValueError(f"You've already asked {name} about this night. It "
+                         f"is waiting in their Activity Center.")
+
+    from backend.services.venue_bans import is_banned
+    if is_banned(db, int(venue_id), int(artist_id)):
+        # The same sentence the pre-booking thread gives, for the same
+        # reason: a ban exists so the act cannot reach the venue, and
+        # naming it would tell them they were banned.
+        raise ValueError("That venue isn't taking enquiries from you.")
+
+    artist_name = db.execute(
+        text("SELECT name FROM artists WHERE id = :a"), {"a": artist_id}
+    ).scalar() or "A band"
+
+    tally = tally or {}
+    yes = (tally.get("yes") or {}).get("replies", 0)
+    maybe = (tally.get("maybe") or {}).get("replies", 0)
+
+    reply_token = _secrets.token_urlsafe(32)
+    when = _pretty_date(showcase["target_date"]) or "a date soon"
+    subject = f"{artist_name} is asking about {when}"[:160]
+
+    db.execute(
+        text("""INSERT INTO showcase_venue_pitches
+                   (artist_id, showcase_id, venue_name, venue_email,
+                    contact_name, subject, body, yes_count, maybe_count,
+                    sent, failure_reason, reply_token, claimed_venue_id)
+                VALUES (:a, :s, :vn, '', NULL, :subj, :body, :y, :m, 1,
+                        NULL, :tok, :vid)"""),
+        {"a": artist_id, "s": showcase_id,
+         "vn": (venue["venue_name"] or "")[:160] or None,
+         "subj": subject, "body": str(message)[:4000], "y": yes, "m": maybe,
+         "tok": reply_token, "vid": int(venue_id)})
+    db.commit()
+
+    reply_url = f"{base_url}/app/showcase-reply.html?t={reply_token}"
+    line = headcount_line(tally)
+    body = (f"{artist_name} is asking about {when}"
+            + (f" \u2014 {line}" if line else "")
+            + ". Approve it and you can set the pay and put it on your "
+              "calendar.")
+
+    from backend.services import notification_service as _ns
+    try:
+        _ns.notify_venue_team(
+            db, int(venue_id), "showcase_ask",
+            f"{artist_name} is asking about {when}", body,
+            artist_id=int(artist_id),
+            # The token the Approve button acts on. One token, every member
+            # of the team -- it authorises the decision, not the person.
+            action_token=reply_token)
+        db.commit()
+    except Exception as err:
+        # The row is written and answerable; a notification that failed
+        # must not lose the ask.
+        logger.warning("[VenuePitch] member ask %s -> venue %s: in-app "
+                       "notify failed: %s", artist_id, venue_id, err)
+
+    _email_member_ask(db, venue_id, {
+        "artist_name": artist_name,
+        "venue_name": venue["venue_name"] or "there",
+        "when": when,
+        "headcount": line or "",
+        # The act's own words, which is the whole reason this is a
+        # template: the in-app row carries a generated sentence, so
+        # without this the artist types a message nobody reads.
+        "message": str(message or "").strip(),
+        "reply_url": reply_url,
+    }, subject, body)
+
+    logger.info("[VenuePitch] artist %s asked member venue %s for showcase "
+                "%s (%d yes)", artist_id, venue_id, showcase_id, yes)
+    return {"sent": True, "venue_id": int(venue_id),
+            "venue_name": venue["venue_name"], "subject": subject,
+            "yes_count": yes, "maybe_count": maybe,
+            "reply_token": reply_token, "in_app": True}
+
+
+def _email_member_ask(db, venue_id, variables, fallback_subject,
+                      fallback_body):
+    """Mail the venue's whole team, each at their own address.
+
+    Rendered from the `showcase_member_ask` template, so the operator can
+    read and edit what goes out -- the owner's standing rule. The inline
+    body is the fresh-database fallback only, same contract as every sender
+    in `payout_scheduler`.
+
+    Never fatal: the ask is already recorded and answerable in-app, and an
+    SMTP problem must not lose it.
+    """
+    try:
+        from backend.utils import get_all_entity_users
+        people = get_all_entity_users(db, "venue", int(venue_id)) or []
+    except Exception as err:
+        logger.warning("[VenuePitch] member ask: no recipients for venue "
+                       "%s: %s", venue_id, err)
+        return
+    if not people:
+        return
+    try:
+        from backend.scheduler import send_email as _send, smtp_config_from_settings
+        settings = {r[0]: r[1] for r in db.execute(
+            text("SELECT setting_key, setting_value FROM platform_settings")
+        ).fetchall()}
+        cfg = smtp_config_from_settings(settings)
+        from backend.payout_scheduler import _render_template
+        subject, html = _render_template(
+            db, "showcase_member_ask", variables,
+            fallback_subject,
+            f"<p>{_esc(fallback_body)}</p>"
+            f'<p><a href="{_esc(variables.get("reply_url", ""))}">'
+            f"Open the request</a></p>")
+        for person in people:
+            addr = (person or {}).get("email")
+            if not addr:
+                continue
+            _send(cfg, addr, subject, html,
+                  template_key="showcase_member_ask")
+    except Exception as err:
+        logger.warning("[VenuePitch] member ask: email to venue %s failed: "
+                       "%s", venue_id, err)
+
+
+# ──────────────────────────────────────────────────────────────────────
 # Telling the artist what the room said
 # ──────────────────────────────────────────────────────────────────────
 
@@ -663,9 +891,27 @@ def reply_vars(db, pitch, reply, note=""):
     # `{{#var}}` pass and no `{{^var}}` pass, so an inverted section mails
     # as literal `{{^...}}` text. Set from one condition here so they
     # cannot both be on.
-    _on = _venue_exists_for(db, pitch["venue_email"])
+    # 2026-12-01, found on the dive. This asked `_venue_exists_for` with
+    # the pitch's EMAIL, and an in-platform member ask stores no address --
+    # so the artist was told *"they are setting their venue up on GigsFill
+    # now"* about a venue that had been a member all along. Confidently
+    # wrong, which is worse than vague.
+    #
+    # `claimed_venue_id` is the better signal for BOTH paths: the cold
+    # path's venue claims the token when it opens the reply page, which
+    # happens before any answer is recorded, so by the time this runs the
+    # id is set there too. The email lookup stays as the fallback for a
+    # pitch answered before claiming existed.
+    _on = bool(pitch.get("claimed_venue_id")) or _venue_exists_for(
+        db, pitch["venue_email"])
     out["venue_on_gigsfill"] = "yes" if _on else ""
     out["venue_needs_signup"] = "" if _on else "yes"
+    # Whether there is an address to print at all. A member ask has none by
+    # design -- handing an artist a venue person's email is the leak
+    # `venues.booking_contact` exists to have closed -- and the templates
+    # printed it raw, leaving a dangling "...stays with the gig: ." and an
+    # empty `mailto:` whose link text was the missing address.
+    out["has_venue_email"] = "yes" if (pitch["venue_email"] or "").strip() else ""
     return out
 
 

@@ -5215,9 +5215,20 @@ def test_the_pitch_never_fills_in_the_bookers_address_from_our_database():
         "app/static/js/showcase-actions.js").read_text()
     fn = js[js.index("function wireVenueNameLookup"):]
     fn = fn[:fn.index("window.gfShowcaseWireVenueLookup")]
-    for leak in ("gfsc-vemail", "gfsc-vcontact", "booking_contact",
-                 "venue_email", "contact_name", ".email"):
-        assert leak not in fn, (
-            f"the venue lookup touches {leak!r} -- it fills in only the "
+    # It READS the address box, to relabel it when a member is matched
+    # (2026-12-01) -- that is fine. What it must never do is WRITE a value
+    # into the address or contact field, or reach for a venue person's
+    # details from the lookup result.
+    import re
+    for writer in (r'gfsc-vemail"\)\s*\.value\s*=',
+                   r'gfsc-vcontact"\)\s*\.value\s*=',
+                   r'em\.value\s*=',
+                   r'\bv\.email\b', r'\bv\.booking_contact\b',
+                   r'\bv\.contact_name\b'):
+        assert not re.search(writer, fn), (
+            f"the venue lookup writes {writer!r} -- it fills in only the "
             f"venue NAME; the booker's address stays something the artist "
             f"already has")
+    for leak in ("booking_contact", "contact_name"):
+        assert leak not in fn, (
+            f"the venue lookup references {leak!r}")

@@ -1702,3 +1702,94 @@ def test_the_empty_template_hint_matches_its_body(world):
     assert declared == hinted, (
         f"body-only {sorted(declared - hinted)}, "
         f"hint-only {sorted(hinted - declared)}")
+
+
+# ── a night somebody is waiting on an answer for ─────────────────────────
+
+def _ask_row(db, venue_id, date, artist_name="The Act", artist_id=61,
+             reply=None, token="tok-1"):
+    create_real_table(db, "showcase_venue_pitches", "artist_showcases")
+    db.execute(text("""INSERT INTO artist_showcases
+            (id, artist_id, slug, target_date, start_time, end_time, status)
+            VALUES (:sid, :a, :slug, :d, '20:00', '23:00', 'open')"""),
+        {"sid": abs(hash(token)) % 100000, "a": artist_id,
+         "slug": token, "d": date})
+    db.execute(text("""INSERT INTO showcase_venue_pitches
+            (artist_id, showcase_id, venue_name, venue_email, sent,
+             reply_token, reply, claimed_venue_id, body)
+            VALUES (:a, :sid, 'x', '', 1, :tok, :r, :v, 'hello')"""),
+        {"a": artist_id, "sid": abs(hash(token)) % 100000, "tok": token,
+         "r": reply, "v": venue_id})
+    db.commit()
+
+
+def test_an_unanswered_ask_is_in_the_gap_list(world):
+    """2026-12-01, found on the dive. The gap list covered every way a
+    night can be waiting on the VENUE except this one -- and it is the only
+    one with a person waiting at the other end."""
+    _ask_row(world, VENUE, _d(12))
+    data = vd.gather(_raw(world), VENUE, PT_TODAY)
+    assert len(data["showcase_asks"]) == 1
+    assert vd.attention_count(data) == 1
+    html = vd.render_attention(data)
+    assert "asked" in html and "waiting on you" in html, html
+    assert "The Act" in html, "the act asking is not named"
+
+
+def test_the_gap_list_stays_in_date_order_with_the_ask_in_it(world):
+    """The first draft of this asserted the ask was listed FIRST, and that
+    was wrong about the code and about the reader: `render_attention` sorts
+    by date, because a venue is scanning "what is coming up that needs me"
+    and one kind of row jumping the order makes that harder to read. The
+    ask stands out by its LABEL, which names the act waiting."""
+    _ask_row(world, VENUE, _d(20))
+    _night(world, 6170, _d(2), draft=1)
+    html = vd.render_attention(vd.gather(_raw(world), VENUE, PT_TODAY))
+    assert html.index("Not published") < html.index("waiting on you"), (
+        "the list is no longer in date order")
+    # Both there, and the ask names who is waiting.
+    assert "The Act" in html and "waiting on you" in html
+
+
+def test_a_venue_with_only_an_ask_is_not_told_its_calendar_is_empty(world,
+                                                                    mail):
+    """The sentence that made this worth finding. The empty-calendar email
+    says *"no bookings, no open nights, no drafts"* -- true, and the wrong
+    thing to say to a venue an act is waiting on for a named date."""
+    _ask_row(world, VENUE, _d(9))
+    built = vd.build(_raw(world), VENUE, PT_TODAY)
+    assert built["ok"]
+    assert not built.get("empty"), (
+        "a venue with somebody waiting on it got the nothing-happening "
+        "email")
+    assert built["counts"]["attention"] == 1
+
+
+def test_an_answered_ask_is_not_in_the_list(world):
+    """`reply = 'yes'` is the OTHER half -- the calendar banner shows that
+    one, and it is no longer waiting on an answer. A no is settled."""
+    _ask_row(world, VENUE, _d(9), reply="yes", token="tok-yes")
+    _ask_row(world, VENUE, _d(10), reply="no", token="tok-no")
+    data = vd.gather(_raw(world), VENUE, PT_TODAY)
+    assert data["showcase_asks"] == []
+
+
+def test_another_venues_ask_is_not_in_this_venues_list(world):
+    _ask_row(world, HAND, _d(9), token="tok-other")
+    data = vd.gather(_raw(world), VENUE, PT_TODAY)
+    assert data["showcase_asks"] == []
+
+
+def test_an_ask_outside_the_window_is_not_in_the_list(world):
+    _ask_row(world, VENUE, _d(40), token="tok-far")
+    data = vd.gather(_raw(world), VENUE, PT_TODAY)
+    assert data["showcase_asks"] == []
+
+
+def test_a_missing_table_is_no_asks_rather_than_an_error(world):
+    """The digest must not lose a venue's whole email over a table that
+    arrives with the next schema run."""
+    world.execute(text("DROP TABLE IF EXISTS showcase_venue_pitches"))
+    world.commit()
+    data = vd.gather(_raw(world), VENUE, PT_TODAY)
+    assert data["showcase_asks"] == []

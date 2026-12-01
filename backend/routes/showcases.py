@@ -573,6 +573,62 @@ def send_venue_pitch(showcase_id: int, request: Request,
         raise HTTPException(400, str(e))
 
 
+def _showcase_site_url():
+    """The canonical site URL, for the reply link.
+
+    `send_pitch` takes the hardcoded default, which is right in production
+    and wrong anywhere else; this resolver is the one `site_url` lives in
+    and has the strip-trailing-slash rule, so a second spelling of it is
+    how the two drift.
+    """
+    try:
+        from backend.email_service import site_base_url
+        return site_base_url()
+    except Exception:
+        return "https://gigsfill.com"
+
+
+@router.post("/api/showcases/{showcase_id}/venue-ask")
+@limiter.limit("30/hour")
+def ask_member_venue(showcase_id: int, request: Request,
+                     payload: dict = Body(...),
+                     user=Depends(get_current_user), db=Depends(get_db)):
+    """Ask a venue that is ALREADY on GigsFill for the night, in-platform.
+
+    2026-12-01, the owner: *"if venue is member of gigsfill it asks them
+    for a gig, but non member venue does what we currently do, sends them
+    an email asks them to signup etc"*.
+
+    Same pitch, same `reply_token`, same YES-to-a-night path behind it
+    (`services/showcase_booking.py`); what differs is delivery. The venue's
+    whole team gets an Activity Center row carrying the token, so Approve
+    is one click from the decision, plus an email with the same link for
+    whoever is not looking at the site. No address is typed or stored,
+    because none is needed and `already_pitched` shows the artist what it
+    holds.
+
+    Rate-limited the same as the cold pitch, and counted against the same
+    daily cap -- a cap a second door walks around is not a cap.
+    """
+    from backend.services import venue_pitch
+
+    artist_id, _row = _owned_showcase(db, showcase_id, user)
+    try:
+        venue_id = int(payload.get("venue_id") or 0)
+    except (TypeError, ValueError):
+        venue_id = 0
+    if not venue_id:
+        raise HTTPException(400, "Pick the venue from the list first.")
+    try:
+        return venue_pitch.send_member_ask(
+            db, artist_id, showcase_id, venue_id,
+            message=payload.get("message") or "",
+            tally=_tally(db, showcase_id),
+            base_url=_showcase_site_url())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @router.post("/api/showcases/{showcase_id}/announce-venue")
 @limiter.limit("20/hour")
 def announce_venue(showcase_id: int, request: Request, payload: dict = Body(...),
@@ -970,6 +1026,14 @@ def _pitch_reply_view(db, row):
         "maybe_count": row["maybe_count"] or 0,
         # What they already said, so a second visit shows their answer
         # back rather than asking again as though nothing happened.
+        # The artist's own message. 2026-12-01: the reply page never showed
+        # it, which the COLD path got away with because the venue had just
+        # read it in the email they clicked from -- and the new member path
+        # did not, because its notification carries a generated sentence.
+        # So an artist typed words that reached nobody. Shown on the
+        # decision screen now, which also lets a venue coming back to the
+        # link a week later re-read what was actually asked.
+        "message": row["body"] or "",
         "already": row["reply"] or None,
         "already_note": row["reply_note"] or "",
         "venue": venue,
@@ -1175,6 +1239,15 @@ def venue_pitch_confirm(venue_id: int, token: str, request: Request,
     from backend.services import showcase_booking as sb
 
     check_venue_access(db, venue_id, user.id)
+    # 2026-12-01, found on the dive. This creates a gig and offers the slot
+    # -- an obligation to pay -- and had no suspension gate, so a venue
+    # whose card has failed three times could approve a showcase ask and
+    # commit GigsFill to a payout it has already proved it cannot collect.
+    # CLAUDE.md's rule: *"When adding an endpoint that commits a venue to
+    # paying, add the gate and add it to GATED in that test."* This one
+    # predates the rule's sweep, which only covered `routes/gigs.py`.
+    from backend.services.venue_suspension import block_if_suspended
+    block_if_suspended(db, venue_id, action="put this night on your calendar")
     try:
         return sb.confirm(db, venue_id, token, user,
                           pay=payload.get("pay"),

@@ -837,21 +837,45 @@
       [
         { text: "Cancel", style: "ghost" },
         { text: "Send", style: "primary", onClick: async function () {
-            if (val("gfsc-vemail").indexOf("@") < 1) {
+            // Two paths, one button, decided by whether the name box
+            // matched one of OUR venues. 2026-12-01, the owner: *"if venue
+            // is member of gigsfill it asks them for a gig, but non member
+            // venue does what we currently do"*. The note under the name
+            // box says which is about to happen, because a button that
+            // means two things with no visible difference is worse than
+            // either of them.
+            var member = _matchedMemberVenue;
+            if (!member && val("gfsc-vemail").indexOf("@") < 1) {
               return fail("gfsc-err", "We need the booker's email address.");
             }
             fail("gfsc-err", "");
             try {
-              var out = await window.apiPostSafe(
-                "/api/showcases/" + showcaseId + "/venue-pitch", {
-                  venue_email: val("gfsc-vemail"),
-                  venue_name: val("gfsc-vname"),
-                  contact_name: val("gfsc-vcontact"),
-                  message: ($("gfsc-vmessage") || {}).value || ""
-                });
+              var out;
+              if (member) {
+                out = await window.apiPostSafe(
+                  "/api/showcases/" + showcaseId + "/venue-ask", {
+                    venue_id: member.id,
+                    message: ($("gfsc-vmessage") || {}).value || ""
+                  });
+              } else {
+                out = await window.apiPostSafe(
+                  "/api/showcases/" + showcaseId + "/venue-pitch", {
+                    venue_email: val("gfsc-vemail"),
+                    venue_name: val("gfsc-vname"),
+                    contact_name: val("gfsc-vcontact"),
+                    message: ($("gfsc-vmessage") || {}).value || ""
+                  });
+              }
               if (window.closeAllModals) window.closeAllModals();
-              window.showSuccessModal("Sent",
-                "Your pitch went to " + out.venue_email + ". Replies come to you.");
+              if (member) {
+                window.showSuccessModal("Asked",
+                  (out.venue_name || "They") + " have it in their GigsFill "
+                  + "Activity Center with an Approve button. You'll hear "
+                  + "the moment they answer.");
+              } else {
+                window.showSuccessModal("Sent",
+                  "Your pitch went to " + out.venue_email + ". Replies come to you.");
+              }
               if (typeof onDone === "function") onDone(out);
             } catch (e) {
               return fail("gfsc-err", e.message || "Not sent.");
@@ -880,6 +904,10 @@
       em.addEventListener("input", function () { fail("gfsc-err", ""); });
       em.focus();
     }
+    // Cleared on every open: the dialog is rebuilt but this is module
+    // level, and inheriting a stale match would send the previous
+    // venue's ask to a freshly typed stranger.
+    _matchedMemberVenue = null;
     wireVenueNameLookup("gfsc-vname", redraw);
   }
 
@@ -912,6 +940,15 @@
    */
   var _venueLookupCache = {};
 
+  /* The GigsFill venue the name box currently matches, or null. Read by the
+     pitch dialog's Send handler to choose its path: a member venue is ASKED
+     in-platform, a stranger is emailed. 2026-12-01, the owner: *"if venue is
+     member of gigsfill it asks them for a gig, but non member venue does
+     what we currently do, sends them an email asks them to signup etc"*.
+     Module-level rather than per-dialog because the dialog is rebuilt on
+     every open and this is cleared with it. */
+  var _matchedMemberVenue = null;
+
   async function _lookupVenues(q) {
     var key = q.toLowerCase();
     if (_venueLookupCache[key]) return _venueLookupCache[key];
@@ -938,23 +975,53 @@
     function hideDd() { dd.style.display = "none"; dd.innerHTML = ""; }
 
     function showNoteFor(v) {
-      // The whole point of the lookup: this room is already here, so the
-      // cold pitch is the wrong tool. Named, with the town, so the artist
-      // can tell it from a same-named room elsewhere.
+      // This room is already here, so the cold pitch is the wrong tool --
+      // and since 2026-12-01 the dialog switches path rather than merely
+      // warning. The note says WHICH path, because "Send" meaning two
+      // different things with no visible difference is worse than either.
+      _matchedMemberVenue = v;
       var loc = [v.city, v.state].filter(Boolean).join(", ");
       note.style.display = "";
-      note.style.color = "#fbbf24";
+      note.style.color = "#6ee7b7";
       note.innerHTML =
-        "\u26a0\ufe0f <strong>" + esc(v.venue_name || "That venue") +
+        "\u2713 <strong>" + esc(v.venue_name || "That venue") +
         "</strong>" + (loc ? " (" + esc(loc) + ")" : "") +
-        " is already on GigsFill. You can ask them for dates directly " +
-        'instead of pitching them \u2014 <a href="/venues/' +
-        encodeURIComponent(v.id) + '" target="_blank" ' +
-        'style="color:var(--cyan);">open their page</a>. ' +
-        "Sending is still fine if you mean a different room.";
+        " is on GigsFill. This will go to them <strong>inside " +
+        "GigsFill</strong> \u2014 their whole team sees it with an " +
+        "Approve button, so no email address is needed " +
+        '(<a href="/venues/' + encodeURIComponent(v.id) +
+        '" target="_blank" style="color:var(--cyan);">open their page</a>). ' +
+        "Clear the name to send a cold email instead.";
+      syncSendMode();
     }
 
-    function clearNote() { note.style.display = "none"; note.innerHTML = ""; }
+    function clearNote() {
+      _matchedMemberVenue = null;
+      note.style.display = "none";
+      note.innerHTML = "";
+      syncSendMode();
+    }
+
+    /* The email box is required for a cold pitch and pointless for a
+       member ask, so it says which it is. Not disabled: an artist who
+       typed an address and then matched a member should not watch their
+       typing go grey, and the handler ignores it either way. */
+    function syncSendMode() {
+      var em = $("gfsc-vemail");
+      if (!em) return;
+      var wrap = em.parentNode;
+      var lbl = wrap && wrap.querySelector("label");
+      var member = !!_matchedMemberVenue;
+      em.placeholder = member
+        ? "not needed \u2014 sending inside GigsFill"
+        : "booking@thevenue.com";
+      if (lbl) {
+        lbl.innerHTML = member
+          ? 'Venue Booking Email <span style="font-weight:400;color:var(--text-muted);">(not needed)</span>'
+          : 'Venue Booking Email <span class="gfsc-req">*</span>';
+      }
+      em.style.opacity = member ? "0.55" : "";
+    }
 
     function exactMatch(typed) {
       var t = (typed || "").trim().toLowerCase();

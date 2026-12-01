@@ -168,6 +168,22 @@
 
   function who() { return esc(data.artist_name || "The band"); }
 
+  /* What the act actually wrote. Quoted rather than paraphrased: it is the
+     only part of this page in their own voice, and on the member path
+     (2026-12-01) there is no email carrying it, so this is the only place
+     it appears at all. Escaped, then newlines turned into breaks -- the
+     act typed it into a textarea. */
+  function note() {
+    var raw = String(data.message == null ? "" : data.message).trim();
+    if (!raw) return "";
+    return '<div style="margin:14px 0;padding:12px 14px;border-left:3px solid '
+      + 'rgba(139,92,246,0.55);background:rgba(139,92,246,0.08);'
+      + 'border-radius:0 7px 7px 0;font-size:0.92rem;line-height:1.6;">'
+      + esc(raw).replace(/\n/g, "<br>")
+      + '<div style="margin-top:7px;font-size:0.76rem;opacity:0.75;">'
+      + "\u2014 " + who() + "</div></div>";
+  }
+
   /* ── the yes screen: the gig form ────────────────── */
   /*
    * 2026-11-24, the owner: *"i thought we were going to have this let
@@ -272,7 +288,7 @@
       + " hears straight away, with the terms. The night goes onto their "
       + "calendar now, and becomes a GigsFill booking once your venue is set "
       + "up and they accept the slot.</p>"
-      + facts() + headcount()
+      + facts() + note() + headcount()
       + gigForm()
       + '<div id="prErr"></div>'
       + '<button class="pr-btn pr-btn-yes" id="prGo">Confirm &mdash; Tell Them Yes</button>'
@@ -333,7 +349,7 @@
       + "<h1>Can you take this date?</h1>"
       + '<p class="pr-lede">' + who() + " asked about the night below. Either answer "
       + "goes straight back to them.</p>"
-      + facts() + headcount()
+      + facts() + note() + headcount()
       + '<button class="pr-btn pr-btn-yes" id="prYes" style="margin-bottom:10px;">'
       + "YES &mdash; let's book it</button>"
       + '<button class="pr-btn pr-btn-no" id="prNo">No, sorry, not this time</button>';

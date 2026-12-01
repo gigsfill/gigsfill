@@ -254,6 +254,29 @@ class ActivityCenter {
           </div>
         `;
       }
+      // A showcase ask from an artist, to a venue that is on GigsFill.
+      // 2026-12-01, the owner: *"they should have approve button etc so
+      // user can make decision immediately and it follows same path as we
+      // currently have to book the gig"*.
+      //
+      // Approve OPENS the existing decision screen rather than posting a
+      // yes, and that is not a shortcut dodged: the reply endpoint takes
+      // the terms with the yes, deliberately -- *"collect terms first,
+      // then send the yes"* -- because the pitch names no pay and a yes
+      // without one commits the venue to a figure they never saw. So the
+      // button is one click from the decision, and the decision is the
+      // screen that already exists.
+      //
+      // A decline carries no terms, so it is a real one-click action and
+      // posts straight through.
+      if (this.isVenue && n.notification_type === 'showcase_ask' && n.action_token) {
+        actionButtons = `
+          <div style="display: flex; gap: 4px;">
+            <button onclick="event.stopPropagation(); window.${instanceName}.openShowcaseAsk('${n.action_token}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #22c55e; border: 1px solid #22c55e; line-height: 1.4; font-weight: 500;" title="See the night and set the pay">Approve</button>
+            <button onclick="event.stopPropagation(); window.${instanceName}.declineShowcaseAsk('${n.action_token}', ${n.id})" class="btn ghost" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500;">Not this one</button>
+          </div>
+        `;
+      }
       if (n.notification_type === 'entity_invite' && n.action_token) {
         actionButtons = `
           <div style="display: flex; gap: 4px;">
@@ -817,6 +840,63 @@ class ActivityCenter {
 
   async denyPreferred(artistId, venueId) {
     return this._resolvePreferred(artistId, venueId, 'deny');
+  }
+
+  /* The showcase ask: an artist with a headcount asking this venue for a
+     night. 2026-12-01.
+
+     Approve navigates rather than posting. The reply endpoint takes the
+     terms WITH the yes by design -- the owner's *"collect terms first,
+     then send the yes"* -- because the pitch names no pay, and a yes
+     recorded without one would commit the venue to a figure they have
+     never seen. Everything after that screen is the path that already
+     exists: the night is claimed, the Confirm step sets the pay, the gig
+     is created with `skip_blast` and `invite_to_slot` offers it to the
+     act with Accept and Decline. */
+  openShowcaseAsk(token) {
+    if (!token) return;
+    window.location.href = '/app/showcase-reply.html?t=' + encodeURIComponent(token);
+  }
+
+  /* A decline carries no terms, so this is a genuine one-click answer.
+     The notification is deleted rather than left read: the decision is
+     made, and a dead Approve button on a settled ask is the shape this
+     repo keeps finding. */
+  async declineShowcaseAsk(token, notificationId) {
+    if (!token) return;
+    const go = await new Promise(resolve => {
+      if (typeof window.showConfirm !== 'function') { resolve(true); return; }
+      window.showConfirm(
+        'Pass on this one?',
+        "We'll tell the act you can't take this date. They can ask you "
+        + 'about other nights, and you can still book them any time.',
+        () => resolve(true), () => resolve(false));
+    });
+    if (!go) return;
+    try {
+      const r = await fetch('/api/public/showcase-pitch/' + encodeURIComponent(token), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ reply: 'no' })
+      });
+      if (!r.ok) {
+        let d = {};
+        try { d = await r.json(); } catch (_) {}
+        this.showResultModal('error', (d && d.detail) || 'Could not send that.');
+        return;
+      }
+      if (notificationId) {
+        try {
+          await fetch(`/api/notifications/${notificationId}`, {
+            method: 'DELETE', credentials: 'include'
+          });
+        } catch (_) { /* the answer is recorded; the row is cosmetic */ }
+      }
+      await this.loadNotifications();
+    } catch (e) {
+      this.showResultModal('error', 'Could not send that.');
+    }
   }
 
   async acceptEntityInvite(token, notificationId) {

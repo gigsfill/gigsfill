@@ -31,7 +31,8 @@ def format_time_12hr(time_str):
 def notify_venue_team(db, venue_id: int, notification_type: str, title: str,
                       message: str, gig_id: int = None, artist_id: int = None,
                       cancellation_reason: str = None,
-                      exclude_user_id: int = None):
+                      exclude_user_id: int = None,
+                      action_token: str = None):
     """One notification per user on the venue, not just its owner.
 
     2026-11-24, the owner: *"make sure all users of a Venue see
@@ -74,7 +75,12 @@ def notify_venue_team(db, venue_id: int, notification_type: str, title: str,
             # Whose side the row is written for, stamped here rather than
             # at the fourteen call sites: everything that reaches this
             # function is addressed to the venue by construction.
-            entity_type="venue", entity_id=int(venue_id))
+            entity_type="venue", entity_id=int(venue_id),
+            # One token, every member of the team. A decision row that only
+            # the owner could act on is the bug `notify_venue_team` exists
+            # to end -- the token authorises the DECISION, not the person,
+            # and the venue's people are one and the same.
+            action_token=action_token)
         n += 1
     if not n:
         logger.warning("[Notify] venue %s has no users; %r told nobody",
@@ -127,7 +133,8 @@ def notify_artist_team(db, artist_id: int, notification_type: str, title: str,
 def create_notification(db, user_id: int, notification_type: str, title: str,
                        message: str, gig_id: int = None, venue_id: int = None,
                        artist_id: int = None, cancellation_reason: str = None,
-                       entity_type: str = None, entity_id: int = None):
+                       entity_type: str = None, entity_id: int = None,
+                       action_token: str = None):
     """
     Insert a single notification row.
 
@@ -139,6 +146,12 @@ def create_notification(db, user_id: int, notification_type: str, title: str,
         message: Notification body
         gig_id, venue_id, artist_id: Optional context IDs
         cancellation_reason: Optional reason text
+        action_token: the token an Activity Center button acts on, for a
+            row that carries a decision (`entity_invite` has used the
+            column since Aug 2026 through a hand-rolled INSERT in
+            `routes/entity_users.py`; `showcase_ask` is the first to come
+            through this door, 2026-12-01). Omitted, the column stays NULL
+            and the row is read-only, which is every other row.
         entity_type, entity_id: WHOSE SIDE this row is written for --
             'artist', 'venue' or 'admin'. See below; prefer
             `notify_artist_team` / `notify_venue_team`, which stamp it.
@@ -191,15 +204,16 @@ def create_notification(db, user_id: int, notification_type: str, title: str,
         "reason": cancellation_reason or "",
         "entity_type": entity_type,
         "entity_id": int(entity_id) if entity_id is not None else None,
+        "action_token": action_token,
     }
     
     if cancellation_reason is not None:
         db.execute(
             text("""
                 INSERT INTO notifications
-                    (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, cancellation_reason, entity_type, entity_id)
+                    (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, cancellation_reason, entity_type, entity_id, action_token)
                 VALUES
-                    (:user_id, :type, :title, :message, :gig_id, :venue_id, :artist_id, FALSE, :created_at, :reason, :entity_type, :entity_id)
+                    (:user_id, :type, :title, :message, :gig_id, :venue_id, :artist_id, FALSE, :created_at, :reason, :entity_type, :entity_id, :action_token)
             """),
             params
         )
@@ -207,9 +221,9 @@ def create_notification(db, user_id: int, notification_type: str, title: str,
         db.execute(
             text("""
                 INSERT INTO notifications
-                    (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id)
+                    (user_id, notification_type, title, message, gig_id, venue_id, artist_id, is_read, created_at, entity_type, entity_id, action_token)
                 VALUES
-                    (:user_id, :type, :title, :message, :gig_id, :venue_id, :artist_id, FALSE, :created_at, :entity_type, :entity_id)
+                    (:user_id, :type, :title, :message, :gig_id, :venue_id, :artist_id, FALSE, :created_at, :entity_type, :entity_id, :action_token)
             """),
             params
         )

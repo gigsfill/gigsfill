@@ -198,6 +198,61 @@ TEMPLATES = {
     # and the action is putting dates up. `{{mode_note}}` says what happens
     # once they do, which differs completely by booking mode and is the
     # sentence a `venue_books` venue most needs (nothing publishes itself).
+    # 2026-12-01: the in-platform showcase ask, to a venue that is already
+    # on GigsFill. A real template, unlike the showcase feature's other
+    # mail (the blast, the cold pitch and the confirmation are all
+    # hand-assembled, labelled for the Email Log rather than templated) --
+    # because this one is plain prose around the act's own message, which
+    # is exactly what the owner's rule is for: *"all communications to
+    # users should be in email templates so I can always see what is going
+    # out to all the users of gigsfill."*
+    #
+    # `{{message}}` is the act's own words. It MUST be here: the member
+    # path's notification carries a generated sentence, so without this the
+    # artist types a message that reaches nobody. `{{headcount}}` is
+    # phrased by `venue_pitch.headcount_line`, the only place the figures
+    # are worded, and is empty until somebody has answered.
+    "showcase_member_ask": {
+        "subject": '{{artist_name}} is asking about {{when}}',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">{{artist_name}} is asking about {{when}}</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{venue_name}} &mdash; <strong>{{artist_name}}</strong> would like to play {{when}} and has asked you through GigsFill. {{headcount}}</p>
+{{#message}}
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-left: 3px solid #8b5cf6; border-radius: 0 7px 7px 0; margin: 0 0 20px 0;">
+<tbody><tr><td style="padding: 14px 18px; font-size: 15px; line-height: 1.6; color: #4b5563;">{{message}}<div style="margin-top: 8px; font-size: 13px; color: #6b7280;">&mdash; {{artist_name}}</div></td></tr></tbody>
+</table>
+{{/message}}
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Open the request to see the night and set what it pays. Saying yes puts it on your calendar and offers the slot to them &mdash; they still have to accept, so nothing is booked behind your back.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 8px 0;">
+<tbody><tr><td style="background-color:#10b981;border-radius:6px;">
+<a href="{{reply_url}}" target="_blank" style="display:block;padding:12px 24px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">Open the request</a>
+</td></tr></tbody>
+</table>
+<p style="margin: 18px 0 0 0; font-size: 13px; color: #6b7280; line-height: 1.5;">It is waiting in your Activity Center too, with an Approve button.</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
     "venue_weekly_nothing_new": {
         "subject": 'Nothing on the calendar at {{venue_name}}',
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
@@ -5445,7 +5500,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 </tbody>
 </table>
 {{#note}}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px 0;"><tr><td style="background:#f9fafb;border-left:3px solid #8b5cf6;border-radius:4px;padding:14px 16px;font-size:14px;line-height:1.65;color:#374151;"><strong style="color:#1a1a2e;">What they said:</strong><br>{{note}}</td></tr></table>{{/note}}
-<p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.65; color: #4b5563;"><strong>What happens now:</strong>{{#venue_on_gigsfill}} they already have a GigsFill venue, so they are one step from posting this night and offering you the slot &mdash; you will get that offer to accept.{{/venue_on_gigsfill}}{{#venue_needs_signup}} they are setting their venue up on GigsFill now. Once that is done they post this night and offer you the slot, and you accept it here.{{/venue_needs_signup}} Either way the offer comes to you &mdash; you do not need to chase them. If you want to say something in the meantime, do it from the showcase so it stays with the gig: {{venue_email}}. Once the night is really on, use <strong>We Got A Venue</strong> to tell the {{yes_count}} people who said they would come.</p>
+<p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.65; color: #4b5563;"><strong>What happens now:</strong>{{#venue_on_gigsfill}} they already have a GigsFill venue, so they are one step from posting this night and offering you the slot &mdash; you will get that offer to accept.{{/venue_on_gigsfill}}{{#venue_needs_signup}} they are setting their venue up on GigsFill now. Once that is done they post this night and offer you the slot, and you accept it here.{{/venue_needs_signup}} Either way the offer comes to you &mdash; you do not need to chase them. If you want to say something in the meantime, do it from the showcase so it stays with the gig{{#has_venue_email}}, or write to {{venue_email}}{{/has_venue_email}}. Once the night is really on, use <strong>We Got A Venue</strong> to tell the {{yes_count}} people who said they would come.</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 8px 0;"><tbody><tr><td style="background-color:#8b5cf6;border-radius:6px;" align="center"><a href="{{showcases_url}}" target="_blank" style="display:block;padding:13px 28px;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;white-space:nowrap;">Open my showcases</a></td></tr></tbody></table>
 </td>
 </tr>
@@ -5513,7 +5568,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 </tbody>
 </table>
 {{#note}}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px 0;"><tr><td style="background:#f9fafb;border-left:3px solid #8b5cf6;border-radius:4px;padding:14px 16px;font-size:14px;line-height:1.65;color:#374151;"><strong style="color:#1a1a2e;">What they said:</strong><br>{{note}}</td></tr></table>{{/note}}
-<p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.65; color: #4b5563;">Your headcount has not gone anywhere &mdash; {{yes_count}} people still said they would come, and the same showcase can be pitched to another room. If it is worth asking them about a different date, they are at <a href="mailto:{{venue_email}}" style="color:#8b5cf6;">{{venue_email}}</a>.</p>
+<p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.65; color: #4b5563;">Your headcount has not gone anywhere &mdash; {{yes_count}} people still said they would come, and the same showcase can be pitched to another room.{{#has_venue_email}} If it is worth asking them about a different date, they are at <a href="mailto:{{venue_email}}" style="color:#8b5cf6;">{{venue_email}}</a>.{{/has_venue_email}}</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 8px 0;"><tbody><tr><td style="background-color:#8b5cf6;border-radius:6px;" align="center"><a href="{{showcases_url}}" target="_blank" style="display:block;padding:13px 28px;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;white-space:nowrap;">Email another venue</a></td></tr></tbody></table>
 </td>
 </tr>

@@ -662,6 +662,17 @@ def delete_artist(db, artist_id: int, user_id: int) -> None:
         # digest queue: pending open-gig digest rows for a tombstoned
         # artist would re-send referencing a "[Deleted]" name.
         "DELETE FROM artist_email_digest_queue WHERE artist_id = :aid",
+        # Showcases, and the reason this one matters most of the three
+        # (2026-12-01, found on the dive): a `showcase_venue_pitches` row
+        # carries a LIVE `reply_token`, and a venue holding that link could
+        # approve the night afterwards -- `venue_pitch_confirm` would create
+        # a gig and hand `invite_to_slot` an artist that no longer exists.
+        # The pitches go first, then the RSVPs, then the showcase itself, so
+        # nothing is left pointing at a row already gone.
+        "DELETE FROM showcase_venue_pitches WHERE artist_id = :aid",
+        """DELETE FROM showcase_rsvps WHERE showcase_id IN
+               (SELECT id FROM artist_showcases WHERE artist_id = :aid)""",
+        "DELETE FROM artist_showcases WHERE artist_id = :aid",
         # blackouts: owner-private availability windows.
         "DELETE FROM artist_availability WHERE artist_id = :aid",
         # band-scoped member days off; the global rows (artist_id 0) belong
@@ -900,6 +911,14 @@ def delete_venue(db, venue_id: int, user_id: int) -> None:
         "DELETE FROM artist_email_digest_queue WHERE venue_id = :vid",
         # the venue's own weekly-update claims and snapshots (2026-12-01).
         "DELETE FROM venue_digest_log WHERE venue_id = :vid",
+        # A showcase pitch CLAIMED by this venue (2026-12-01). The row is
+        # the ARTIST's record of who they asked, so it is not deleted --
+        # unclaimed, which is exactly what it was before the venue opened
+        # the link, and which takes the night off a calendar banner that no
+        # longer exists. `pending_for_venue` and the weekly update are both
+        # scoped to `claimed_venue_id`, so nulling it is enough.
+        """UPDATE showcase_venue_pitches SET claimed_venue_id = NULL
+            WHERE claimed_venue_id = :vid""",
         # this venue's ban list — the artists banned here shouldn't
         # carry the tombstone's ghost list forward.
         "DELETE FROM venue_artist_bans WHERE venue_id = :vid",
