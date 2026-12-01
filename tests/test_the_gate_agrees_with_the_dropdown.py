@@ -212,16 +212,30 @@ def test_the_gate_and_the_dropdown_agree_on_every_recorded_type(world):
             f"refuses={refused} -- one of them is lying to the act")
 
 
-def test_neither_surface_keeps_a_private_copy_of_the_type_list(world):
+def test_neither_surface_keeps_a_private_copy_of_the_rule(world):
     """Two hand-copied lists is how these drifted apart in the first place,
     and it is the same correction `email_html_safe.py` made for the four
-    renderers."""
+    renderers.
+
+    This asserted the specific name `TXN_TYPES_SELF_PAID` until
+    2026-12-01, when the shared thing stopped being a LIST and became a
+    predicate: `row_is_self_paid(type, status)`, because a type alone
+    cannot say whether money moved for a row -- `convert_to_self_pay`
+    retypes only the parent and suspends the children. Pinning the symbol
+    rather than the rule made this fail on an improvement, so it now
+    asserts what it always meant: the Payments tab reads the rule from
+    `billing_mode` and spells out none of it itself.
+    """
     src = pathlib.Path(ROOT, "backend/routes/stripe_connect.py").read_text()
     fn = src[src.index("def _attach_self_pay_status"):]
     fn = fn[:fn.index("\ndef ")]
-    assert "TXN_TYPES_SELF_PAID" in fn
-    assert '"self_pay_fee"' not in fn and "'self_pay_fee'" not in fn, (
-        "the literal list is back in the Payments tab")
+    assert "row_is_self_paid" in fn, (
+        "the Payments tab no longer asks the shared predicate")
+    body = fn[fn.index('"""', fn.index('"""') + 3) + 3:]   # past the docstring
+    for literal in ("self_pay_fee", "artist_payout", "suspended"):
+        assert f'"{literal}"' not in body and f"'{literal}'" not in body, (
+            f"the Payments tab spells out {literal!r} instead of asking "
+            f"`row_is_self_paid`")
     gate = src = pathlib.Path(ROOT, "backend/routes/band_splits.py").read_text()
     gate = gate[gate.index("def gigsfill_is_paying"):]
     assert "recorded_payer" in gate, (

@@ -295,11 +295,23 @@ TXN_TYPES_SELF_PAID = ("self_pay_fee", "free_trial")
 TXN_TYPES_GIGSFILL_PAID = ("artist_payout", "single")
 
 
-#: Statuses an `artist_payout` row carries when **no platform money moved
-#: for it**. `payout_scheduler.convert_to_self_pay`'s own docstring names
-#: `suspended` as *"the status this codebase already uses for 'no money
-#: moves for this'"*, and `payment_cancelled` is the admin's version of the
-#: same fact.
+#: Statuses an `artist_payout` row carries when **the venue is paying the
+#: act directly**. `payout_scheduler.convert_to_self_pay` is the only thing
+#: that means that, and `suspended` is the marker it writes -- its own
+#: docstring calls it *"the status this codebase already uses for 'no money
+#: moves for this'"*.
+#:
+#: **`payment_cancelled` is deliberately NOT here**, and the live data is
+#: why. It was, for one commit: "no platform money moved" is true of a
+#: cancelled payout, so it looked like the same fact. It is not. A
+#: cancelled payment means NOBODY paid -- not that the venue did -- and
+#: this tuple feeds the Payments tab's label as well as the gate, where
+#: `self_paid` overrides the status map. Four rows in the live database are
+#: `artist_payout` / `single` at `payment_cancelled`, and including it
+#: turned their correct **"Cancelled"** into **"Pending -- venue pays"**:
+#: an assertion about who is paying, on a night nobody is. A sweep of the
+#: real table before deploying is what caught it; the reasoning that put
+#: it in sounded fine.
 #:
 #: 2026-12-01, found on the dive and the sharper half of the morning's bug.
 #: `convert_to_self_pay` retypes only the PARENT to `self_pay_fee` -- and a
@@ -308,7 +320,7 @@ TXN_TYPES_GIGSFILL_PAID = ("artist_payout", "single")
 #: the venue self-paid at gig end, the only row the ARTIST can see still
 #: says `artist_payout`, and every reader that treats that type as evidence
 #: of a payout concluded GigsFill had paid a night the venue paid directly.
-TXN_STATUSES_NO_MONEY = ("suspended", "payment_cancelled")
+TXN_STATUSES_NO_MONEY = ("suspended",)
 
 
 def row_is_self_paid(transaction_type, status=None):

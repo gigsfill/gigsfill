@@ -107,17 +107,51 @@ def test_a_payout_in_a_no_money_status_is_self_paid():
     test with it and passed, which is the vacuous-test failure inverted
     from the bug.
 
-    `suspended` is `convert_to_self_pay`'s marker. `payment_cancelled` is
-    the admin's version of the same fact, and it belongs here for the same
-    reason: with the payout cancelled GigsFill is demonstrably not paying,
-    so claiming it is would both deny the act a status it should be able
-    to record and state something untrue about the money.
+    `suspended` is `convert_to_self_pay`'s marker, and it is the ONLY one:
+    that function is the only thing in the codebase that means "the venue
+    pays the act directly".
     """
     assert row_is_self_paid("artist_payout", "suspended") is True
-    assert row_is_self_paid("artist_payout", "payment_cancelled") is True
-    assert set(TXN_STATUSES_NO_MONEY) == {"suspended", "payment_cancelled"}, (
+    assert set(TXN_STATUSES_NO_MONEY) == {"suspended"}, (
         f"the no-money statuses changed to {TXN_STATUSES_NO_MONEY} -- every "
         f"reader of a payout row's status needs re-reading, not just this")
+
+
+def test_a_cancelled_payment_is_not_the_venue_paying(world):
+    """`payment_cancelled` was in that tuple for one commit, and the live
+    data is what took it out.
+
+    "No platform money moved" is true of a cancelled payout, so it looked
+    like the same fact. It is not: a cancelled payment means NOBODY paid.
+    The tuple feeds the Payments tab's LABEL as well as the gate, and
+    `self_paid` overrides the status map there -- so four real rows
+    (`artist_payout` / `single` at `payment_cancelled`) had their correct
+    **Cancelled** turned into **Pending -- venue pays**, an assertion
+    about who is paying on a night nobody is.
+    """
+    from backend.routes.stripe_connect import _attach_self_pay_status
+    assert row_is_self_paid("artist_payout", "payment_cancelled") is False
+    assert row_is_self_paid("single", "payment_cancelled") is False
+
+    world.execute(text(f"""INSERT INTO transactions ({_COLS})
+        VALUES (9301,:g,:a,'artist_payout','payment_cancelled',NULL,
+                30000,0,30000,0)"""), {"g": G, "a": A})
+    world.commit()
+    # It still reads FULL_SERVICE, which is the pre-existing fail-CLOSED
+    # direction and must not change: `recorded_payer`'s docstring puts full
+    # service first because "a row saying GigsFill paid is a payout that
+    # may really have gone out, and the harm of believing it runs the safer
+    # way". Refusing the act an editable status costs a manager nothing;
+    # offering one invites a ledger that disagrees with the money. The
+    # point of this test is that the LABEL and the gate both stay where
+    # they were -- this change must move these four live rows not at all.
+    assert recorded_payer(world, G, A) == FULL_SERVICE
+    txns = [{"gig_id": G, "transaction_type": "artist_payout",
+             "status": "payment_cancelled", "artist_id": A}]
+    _attach_self_pay_status(world, txns, A)
+    assert txns[0]["self_paid"] is False, (
+        "the row would be relabelled 'Pending - venue pays' over its own "
+        "'Cancelled'")
 
 
 def test_a_live_payout_is_not():
@@ -190,6 +224,7 @@ def test_the_gate_and_the_control_cannot_disagree(world):
     from backend.routes.band_splits import gigsfill_is_paying
     from backend.routes.stripe_connect import _attach_self_pay_status
     shapes = [("artist_payout", "suspended"),
+              # not self-paid, but the two sides must still AGREE on it
               ("artist_payout", "payment_cancelled"),
               ("artist_payout", "paid"),
               ("artist_payout", "scheduled"),
@@ -353,3 +388,111 @@ def test_the_control_names_the_predicate_it_calls(world):
         "the docstring does not name the predicate this function calls")
     assert "TXN_TYPES_SELF_PAID`, not here" not in doc, (
         "the docstring still describes a type list")
+
+
+# ── ending a trial must not resurrect a self-pay conversion ─────────────
+
+def _trial_end_restore_sql():
+    """The trial-end restore statement, READ OUT OF `admin.py`.
+
+    Not a copy. A copy would pass while the endpoint ran something else
+    entirely -- which is how the first draft of these tests behaved: a
+    mutation stripping the predicate from `admin.py` failed only the
+    source-text assertion, because the behavioural tests were exercising
+    their own transcription of the SQL.
+    """
+    import pathlib
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath(
+        "backend/routes/admin.py").read_text()
+    i = src.index("Free trial ended \u2014 restored to queue")
+    start = src.rindex("UPDATE transactions", 0, i)
+    end = src.index('"""', i)
+    return src[start:end]
+
+
+def _run_trial_end_restore(db, venue_id):
+    db.execute(text(_trial_end_restore_sql()),
+               {"rs": "scheduled", "vid": venue_id})
+    db.commit()
+
+
+def test_ending_a_trial_leaves_a_self_pay_conversion_alone(world):
+    """2026-12-01, found while double-checking the paths.
+
+    `suspended` has exactly ONE writer -- `convert_to_self_pay` -- and
+    ending a free trial restored EVERY suspended transaction of the venue
+    to `scheduled`, unscoped by type or parent. Its comment says the
+    intent is to re-queue rows the trial suspended, but nothing in the
+    trial path writes that status, so the only thing an unscoped restore
+    could hit is a self-pay conversion.
+
+    The money is safe either way: the parent sits at `fee_accrued` and the
+    defense-in-depth guard needs `charged`/`paid`/`transferred` before a
+    transfer. What breaks is the RECORD -- `suspended` is the marker
+    `row_is_self_paid` reads, so restoring it hands the artist's Payments
+    tab back to "GigsFill is paying" on a night the venue already paid.
+
+    Asserted at the SQL, because reaching the endpoint needs the whole
+    override/history/booking cast, and the predicate is the entire fix.
+    """
+    _converted(world)
+    assert recorded_payer(world, G, A) == SELF_PAY
+
+    # The statement AS THE ENDPOINT RUNS IT, read out of admin.py.
+    _run_trial_end_restore(world, V)
+
+    assert world.execute(text(
+        "SELECT status FROM transactions WHERE id = 9002")).scalar() == \
+        "suspended", "the self-pay conversion was resurrected"
+    assert recorded_payer(world, G, A) == SELF_PAY, (
+        "the act is told GigsFill pays a night the venue already paid")
+
+
+def test_the_restore_still_frees_a_payout_with_no_self_pay_parent(world):
+    """The half a careless fix breaks: a suspended row that is NOT a
+    self-pay child must still be released, or the predicate turns a narrow
+    guard into a dead restore."""
+    world.execute(text(f"""INSERT INTO transactions ({_COLS})
+        VALUES (9401,:g,NULL,'venue_charge','scheduled',NULL,
+                30000,30000,0,0)"""), {"g": G})
+    world.execute(text(f"""INSERT INTO transactions ({_COLS})
+        VALUES (9402,:g,:a,'artist_payout','suspended',9401,
+                30000,0,30000,0)"""), {"g": G, "a": A})
+    world.commit()
+    _run_trial_end_restore(world, V)
+    assert world.execute(text(
+        "SELECT status FROM transactions WHERE id = 9402")).scalar() == \
+        "scheduled", "an ordinary suspended payout was left stuck"
+
+
+def test_a_parentless_suspended_row_is_still_restored(world):
+    """`COALESCE(parent_transaction_id, 0)` is load-bearing: `NULL NOT IN
+    (...)` is NULL in SQL, which is not true, so without the COALESCE a
+    row with no parent would be silently skipped — and a historic
+    suspended row from before the parent/child split has none."""
+    world.execute(text(f"""INSERT INTO transactions ({_COLS})
+        VALUES (9501,:g,:a,'artist_payout','suspended',NULL,
+                30000,0,30000,0)"""), {"g": G, "a": A})
+    world.commit()
+    _run_trial_end_restore(world, V)
+    assert world.execute(text(
+        "SELECT status FROM transactions WHERE id = 9501")).scalar() == \
+        "scheduled", "a parentless suspended row was skipped"
+
+
+def test_the_endpoint_carries_that_predicate(world):
+    """The behavioral tests above run the SQL; this pins that the endpoint
+    is the thing running it, so the three cannot pass against a statement
+    nobody executes."""
+    import pathlib
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath(
+        "backend/routes/admin.py").read_text()
+    i = src.index("Free trial ended — restored to queue")
+    stmt = src[src.rindex("UPDATE transactions", 0, i):
+               src.index('"""', i)]
+    assert "self_pay_fee" in stmt, (
+        "the trial-end restore is unscoped again, so it resurrects a "
+        "self-pay conversion")
+    assert "COALESCE(parent_transaction_id, 0)" in stmt, (
+        "without the COALESCE, `NULL NOT IN (...)` skips every parentless "
+        "suspended row")

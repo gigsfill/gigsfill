@@ -1868,12 +1868,32 @@ async def toggle_venue_payment_override(request: Request, admin=Depends(check_ad
         from sqlalchemy import text as _text
         # Test Mode removed (Jul 1 2026): restore always goes to 'scheduled'.
         restore_status = 'scheduled'
+        # NOT a child of a self-pay accrual (2026-12-01, found on the
+        # dive). `suspended` has exactly ONE writer:
+        # `payout_scheduler.convert_to_self_pay`, which means "this gig
+        # ended under self-pay, the venue paid the act directly". Nothing
+        # in the trial path writes that status, so an unscoped restore
+        # here could only ever hit a self-pay conversion -- the opposite
+        # of the intent above.
+        #
+        # What it did: the child went back to `scheduled`, so the hourly
+        # sweep picked it up against a parent sitting at `fee_accrued` --
+        # a charge that never happened. The defense-in-depth guard
+        # (parent must be charged/paid/transferred) stops the money, so
+        # nothing is paid twice; what breaks is the RECORD. `suspended`
+        # is the marker `billing_mode.row_is_self_paid` reads, so
+        # restoring it tells the artist's Payments tab that GigsFill is
+        # paying a night the venue already paid, takes the Mark-as-Paid
+        # control away, and reverts the row to "Processing" for ever.
         db.execute(_text("""
             UPDATE transactions SET
                 status = :rs,
                 notes = COALESCE(notes || ' | ', '') || 'Free trial ended — restored to queue'
             WHERE status = 'suspended'
               AND gig_id IN (SELECT id FROM gigs WHERE venue_id = :vid)
+              AND COALESCE(parent_transaction_id, 0) NOT IN (
+                    SELECT id FROM transactions
+                     WHERE transaction_type = 'self_pay_fee')
         """), {"rs": restore_status, "vid": venue_id})
         db.commit()
 
