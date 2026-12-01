@@ -987,6 +987,31 @@ ZOHO_ACCOUNT_REGION=com</pre>
           </div>
         </div>
 
+        <!-- 2026-12-01: the development hold. It shipped as a platform
+             setting with no control anywhere, which is the same mistake as
+             the weekly-update toggle one layer down -- the data existed so
+             the UI was assumed. Both `/api/admin/settings` whitelists are
+             hand-written, so a setting with no entry in them cannot be read
+             or saved however correct the row is.
+
+             First card in Email Settings on purpose: while this is Hold, no
+             automated mail reaches a real user, and that is the single most
+             consequential thing on this page to know. -->
+        <div class="content-card" style="padding:14px;border-left:3px solid var(--cyan);">
+          <div style="font-size:0.75rem;font-weight:700;color:var(--cyan);text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px;">Automated Email Delivery</div>
+          <div style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap;">
+            <div class="field" style="min-width:220px;">
+              <label style="font-size:0.7rem;">Where automated email goes</label>
+              <select id="automatedEmailMode" onchange="autoSaveSettings(); gfPaintMailModeNote();"
+                      style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
+                <option value="hold">Hold &mdash; divert everything to admin (use while developing)</option>
+                <option value="live">Live &mdash; send to real recipients</option>
+              </select>
+            </div>
+            <p id="mailModeNote" style="flex:1;min-width:260px;margin:18px 0 0;font-size:0.76rem;line-height:1.55;color:var(--text-gray);"></p>
+          </div>
+        </div>
+
         <div class="content-card" style="padding:14px;">
           <div style="font-size:0.75rem;font-weight:700;color:var(--cyan);text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px;">Platform Communications Email</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;max-width:66%;">
@@ -3005,10 +3030,10 @@ function switchTemplatesSubTab(tab) {
 </script>
 <script src="/app/static/js/admin-logs.js"></script>
 <script src="/app/static/js/admin-db.js?v=4"></script>
-<script src="/app/static/js/admin-platform.js?v=41"></script>
+<script src="/app/static/js/admin-platform.js?v=42"></script>
 <script src="/app/static/js/admin-payments.js?v=40"></script>
 <script src="/app/static/js/email-template-shield.js?v=2"></script>
-<script src="/app/static/js/admin-templates.js?v=25"></script>
+<script src="/app/static/js/admin-templates.js?v=26"></script>
 <script src="/app/static/js/admin-affiliate.js?v=3"></script>
 <script src="/app/static/js/admin-flags.js?v=5"></script>
 <script src="/app/static/js/admin-digest.js?v=3"></script>

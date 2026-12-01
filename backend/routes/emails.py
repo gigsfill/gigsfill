@@ -82,7 +82,25 @@ def get_user_email_preferences(user=Depends(get_current_user), db=Depends(get_db
         user_prefs = {row[0]: row[1] for row in user_prefs_result}
         
         # Blast types default to OFF for 4w/2w, ON for 1w/36h
+        #
+        # `open_gig_daily_digest` is in here as of 2026-12-01. `types_list`
+        # above is built from `email_templates.template_key` filtered to
+        # `artist_`/`venue_` prefixes, and the weekly gig update matches
+        # none of that -- it is not a template key at all. So this endpoint
+        # never reported it, the profile page's toggle fell back to its
+        # default (ON) on every load, and an artist who had switched the
+        # update OFF saw it switched on again the next time they looked.
+        # The SENDER honored the stored row the whole time, so the setting
+        # worked and only the page lied about it -- which is the worse half,
+        # because the person has no way to tell. Two real artists were in
+        # that state when it was found, having unsubscribed within half a
+        # minute of the 12-01 send.
+        #
+        # The key keeps its historical name (see the note in
+        # user-profile.js): it is written into existing rows, and renaming
+        # it would silently re-enable the update for everyone opted out.
         BLAST_DEFAULTS = {
+            'open_gig_daily_digest':          True,
             'venue_open_gig_4w':              False,
             'venue_open_gig_2w':              False,
             'venue_open_gig_1w':              True,

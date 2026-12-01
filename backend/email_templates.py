@@ -115,6 +115,29 @@ TEMPLATES = {
     # because this is the one whose wording the owner said "or something like
     # that" about -- it has to be editable in admin without a deploy.
     #
+    # 2026-12-01, second pass: it LEADS with the recommend ask now. The first
+    # draft opened with "it is worth a look at your profile: your artist
+    # type, the styles you play..." -- good advice when a badly-filled
+    # profile is the problem, and the wrong advice here. The owner, asked
+    # about it: *"im still testing, trying to get real venues on board!!"*
+    # With one real venue on the platform, that paragraph sent artists to
+    # fiddle with settings that cannot help and implied the gap was theirs.
+    # The ask is the part that can change anything, so it is the headline and
+    # the button; the profile hint survives as one line in the summary box,
+    # where it is true without being the lede.
+    #
+    # That line also NAMED A SETTING THAT DOES NOT EXIST. It said "how far
+    # you will travel" decides which gigs reach you; the owner, reading the
+    # preview: *"We don't have a setting where they can say how far they
+    # will travel."* He is right -- there is no travel/radius/distance
+    # column on `artists`, no field for one anywhere (all 30 "radius" hits
+    # on artist-edit.html are CSS `border-radius`), and the digest's nearby
+    # search uses a FIXED `_NEARBY_RADIUS_MI = 20` measured from the act's
+    # own town. So the line now names only things an artist can actually
+    # change, plus Preferred Artist status, which is the real lever for a
+    # venue's calendar. Telling somebody to adjust a control that is not
+    # there is the same failure as a button the server refuses.
+    #
     # What it recommends is always a VENUE. "Recommend GigsFill" sits in the
     # dropdown for every user, and a venue signup is the only one affiliate
     # credit has ever followed, so the copy must never say "or artists". It
@@ -133,18 +156,19 @@ TEMPLATES = {
 </tr>
 <tr>
 <td style="padding: 32px 40px;">
-<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Nothing new this week</h1>
-<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}} &mdash; no open gigs matched you in the next four weeks, and nothing new has been booked. That covers every act on your account, in one email. We check every Monday morning and will tell you the moment it changes.</p>
-<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">If you have been getting quiet weeks, it is worth a look at your profile: your artist type, the styles you play, the line-ups you can bring and how far you will travel all decide which gigs reach you.</p>
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Know a venue that should be on GigsFill?</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}} &mdash; nothing new matched you this week, and the honest reason is that we are still signing venues up. More rooms is what turns a quiet week into a full calendar, and the quickest ones to reach are the rooms you already play.</p>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Open the menu under your name in the top right of any page and choose <strong>Recommend GigsFill</strong>. We send them an invite that explains what GigsFill is, so they do not need to know us already &mdash; and you can add a line of your own about the room.</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 28px 0;">
 <tbody><tr><td style="background-color:#10b981;border-radius:6px;">
-<a href="{{profile_url}}" target="_blank" style="display:block;padding:12px 24px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">Check my profile</a>
+<a href="{{recommend_url}}" target="_blank" style="display:block;padding:12px 24px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">Recommend a venue</a>
 </td></tr></tbody>
 </table>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-radius: 6px; margin: 0 0 8px 0;">
 <tbody><tr><td style="padding: 16px 20px;">
-<p style="margin: 0 0 8px 0; font-size: 14px; font-weight: 600; color: #111827;">Know a venue that should be on GigsFill?</p>
-<p style="margin: 0; font-size: 14px; line-height: 1.6; color: #4b5563;">More rooms means more gigs for everyone playing them. Open the menu under your name in the top right of any page and choose <strong>Recommend GigsFill</strong> &mdash; we send them an invite that explains what it is, so they do not need to know us already. You can add a line of your own.</p>
+<p style="margin: 0 0 8px 0; font-size: 14px; font-weight: 600; color: #111827;">This week, in short</p>
+<p style="margin: 0 0 8px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">No open gigs matched you in the next four weeks and nothing new has been booked. That covers every act on your account, in one email, and we look again every Monday morning.</p>
+<p style="margin: 0; font-size: 14px; line-height: 1.6; color: #4b5563;">Worth a once-over if you have not lately: your <a href="{{profile_url}}" style="color: #3b82f6;">artist profile</a> decides which gigs can reach you at all &mdash; your artist type, the styles you play, the line-ups you can bring and the town you are based in. The other lever is asking a venue to make you a <strong>Preferred Artist</strong>, which opens their calendar to you directly.</p>
 </td></tr></tbody>
 </table>
 <p style="margin: 20px 0 0 0; font-size: 13px; color: #6b7280; line-height: 1.5;">To change which notifications you receive &mdash; including turning this weekly update off &mdash; go to <a href="{{prefs_url}}" style="color: #3b82f6;">your notification preferences</a>.</p>

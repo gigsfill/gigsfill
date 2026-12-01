@@ -554,6 +554,8 @@ window._adminConfirm = function(opts) {
       if (!r.ok) return;
       const d = await r.json();
       const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+      set('automatedEmailMode', d.automated_email_mode || 'hold');
+      if (typeof gfPaintMailModeNote === 'function') gfPaintMailModeNote();
       set('platformEmailFromName', d.platform_email_from_name);
       set('platformEmail',         d.platform_email);
       set('platformSmtpServer',    d.platform_smtp_server);
@@ -686,6 +688,7 @@ window._adminConfirm = function(opts) {
       payload[key] = v;
     };
     const payload = {};
+    push(payload, 'automatedEmailMode',    'automated_email_mode');
     push(payload, 'platformEmailFromName', 'platform_email_from_name');
     push(payload, 'platformEmail',         'platform_email');
     push(payload, 'platformSmtpServer',    'platform_smtp_server');
@@ -2353,3 +2356,29 @@ window.toggleDeletedVenues = function () {
   if (window.gfReloadLetterBar) window.gfReloadLetterBar();
   _reloadVenues();
 };
+
+
+// ── what the delivery mode means, said next to the control ─────────────
+//
+// 2026-12-01. "Hold" is a state where real mail is NOT going out, and a
+// select showing one word is not enough to tell somebody that. The note
+// changes with the choice so the consequence is on screen rather than in a
+// commit message.
+function gfPaintMailModeNote() {
+  var el = document.getElementById('mailModeNote');
+  var sel = document.getElementById('automatedEmailMode');
+  if (!el || !sel) return;
+  if (sel.value === 'live') {
+    el.innerHTML = '<strong style="color:#fbbf24;">Live.</strong> Digests, '
+      + 'blasts, reminders and payment notices go to real artists and '
+      + 'venues. This is the setting for a running platform.';
+  } else {
+    el.innerHTML = '<strong style="color:#10b981;">Held.</strong> Every '
+      + 'automated email is delivered to the admin address instead, with '
+      + 'the intended recipient shown in the subject as '
+      + '<code>[HELD &rarr; someone@example.com]</code>, so you can read '
+      + 'exactly what would have gone out. Password resets and address '
+      + 'verifications still reach the person who asked for them.';
+  }
+}
+window.gfPaintMailModeNote = gfPaintMailModeNote;

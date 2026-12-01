@@ -646,6 +646,10 @@ def get_settings(admin=Depends(check_admin), db=Depends(get_db)):
         'platform_email_password': _mask(settings.get('platform_email_password', '')),
         'platform_smtp_server': settings.get('platform_smtp_server', 'smtp.gmail.com'),
         'platform_smtp_port': int(settings.get('platform_smtp_port', 587)) if settings.get('platform_smtp_port') else 587,
+        # 2026-12-01: the development hold. Defaults to 'hold' HERE too --
+        # a fresh database has no row, and reporting 'live' for a missing
+        # row would show the page a state the transport disagrees with.
+        'automated_email_mode': (settings.get('automated_email_mode') or 'hold'),
         'platform_email_from_name': settings.get('platform_email_from_name', ''),
         'support_email': settings.get('support_email', ''),
         'support_email_password': _mask(settings.get('support_email_password', '')),
@@ -705,6 +709,7 @@ async def update_settings(request: Request, admin=Depends(check_admin), db=Depen
         'platform_email_password': 'platform_email_password',
         'platform_smtp_server': 'platform_smtp_server',
         'platform_smtp_port': 'platform_smtp_port',
+        'automated_email_mode': 'automated_email_mode',
         'platform_email_from_name': 'platform_email_from_name',
         'support_email': 'support_email',
         'support_email_password': 'support_email_password',

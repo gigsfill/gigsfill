@@ -2182,16 +2182,26 @@ def _quiet_week_email(cursor, user_id, salutation, subject_name=None):
         # where every mail client truncates.
         "subject_name": subject_name or salutation or "there",
         "profile_url": f"{site}/app/artist-edit.html",
+        # The Recommend dialog opens from the user dropdown on any page, so
+        # there is no URL that opens it directly. The button lands on the
+        # profile, which carries the same dropdown, and the sentence above
+        # it says where to click -- a button promising a dialog it cannot
+        # open would be the dead-button shape all over again.
+        "recommend_url": f"{site}/app/user-profile.html",
         "prefs_url": f"{site}/app/user-profile.html?tab=email",
     }
     from backend.payout_scheduler import _render_template
     return _render_template(
         cursor, "artist_weekly_nothing_new", variables,
         f"No new gigs near {variables['subject_name']} this week",
-        f"<p>Hi {variables['artist_name']} — no open gigs matched you in the "
-        f"next four weeks, and nothing new has been booked. That covers "
-        f"every act on your account, in one email. We check every Monday "
-        f"morning.</p>" + RECOMMEND_BLOCK_HTML +
+        f"<p>Hi {variables['artist_name']} — nothing new matched you this "
+        f"week, and the honest reason is that we are still signing venues "
+        f"up. More rooms is what turns a quiet week into a full calendar, "
+        f"and the quickest ones to reach are the rooms you already "
+        f"play.</p>" + RECOMMEND_BLOCK_HTML +
+        f"<p>No open gigs matched you in the next four weeks and nothing "
+        f"new has been booked. That covers every act on your account, in "
+        f"one email, and we look again every Monday morning.</p>" +
         f'<p><a href="{variables["prefs_url"]}">Notification preferences</a>'
         f"</p>")
 

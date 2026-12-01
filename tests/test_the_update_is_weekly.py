@@ -1332,3 +1332,222 @@ def test_the_artist_page_points_at_the_account_wide_settings():
             f"artist-edit.html has started writing preferences itself "
             f"({leak}) -- they are keyed on user_id, so this page cannot "
             f"scope them to one act")
+
+
+def test_a_stored_opt_out_is_reported_back_to_the_page(world):
+    """2026-12-01. The setting worked and the page lied about it.
+
+    `GET /api/user-email-preferences` builds its type list from
+    `email_templates.template_key` filtered to `artist_`/`venue_` prefixes,
+    plus a hardcoded blast list. `open_gig_daily_digest` matches none of
+    that -- it is not a template key at all -- so the endpoint never
+    reported it and the profile toggle fell back to its default (ON) on
+    every load. An artist who switched the weekly update off saw it on
+    again the next time they looked.
+
+    The SENDER honored the stored row throughout, which is what makes this
+    the worse half of the bug: the preference was being respected and the
+    person had no way to tell. Two real artists were in exactly that state
+    when it was found, having unsubscribed within half a minute of the
+    accidental send.
+    """
+    from backend.routes import emails as _em
+
+    class _U:
+        id = 63
+        is_admin = "false"
+
+    world.execute(text("""INSERT INTO email_preferences
+            (user_id, notification_type, enabled)
+            VALUES (63, 'open_gig_daily_digest', 0)"""))
+    world.commit()
+    prefs = _em.get_user_email_preferences(user=_U(), db=world)
+    by_type = {p["notification_type"]: p["enabled"] for p in prefs}
+    assert "open_gig_daily_digest" in by_type, (
+        "the endpoint still does not report the weekly update, so the "
+        "toggle shows its default whatever the artist chose")
+    assert by_type["open_gig_daily_digest"] == 0, by_type["open_gig_daily_digest"]
+
+
+def test_with_no_row_the_endpoint_reports_it_ON(world):
+    """And the default it reports has to match the sender's own, which also
+    defaults ON -- otherwise the page says opted-out while mail goes."""
+    from backend.routes import emails as _em
+
+    class _U:
+        id = 63
+        is_admin = "false"
+
+    prefs = _em.get_user_email_preferences(user=_U(), db=world)
+    by_type = {p["notification_type"]: p["enabled"] for p in prefs}
+    assert by_type.get("open_gig_daily_digest") is True, by_type.get(
+        "open_gig_daily_digest")
+
+
+def test_every_toggle_the_page_draws_is_reported_by_the_api(world):
+    """The rule, not the instance. A toggle the API never reports renders
+    its default for ever, so a stored choice is invisible -- and nothing
+    about that looks broken from either side."""
+    import re
+    import pathlib as _pl
+    from backend.routes import emails as _em
+
+    class _U:
+        id = 63
+        is_admin = "false"
+
+    # Templates have to exist for the endpoint's own type list to be real.
+    from backend.email_templates import TEMPLATES
+    for key in list(TEMPLATES)[:400]:
+        world.execute(text("""INSERT OR IGNORE INTO email_templates
+                (template_key, subject, body) VALUES (:k, 's', 'b')"""),
+            {"k": key})
+    world.commit()
+
+    reported = {p["notification_type"]
+                for p in _em.get_user_email_preferences(user=_U(), db=world)}
+    js = (_pl.Path(__file__).resolve().parents[1]
+          / "app/static/js/user-profile.js").read_text()
+    drawn = set()
+    for start, end in (("const artistLabels", "const blastLabels"),
+                       ("const blastLabels", "const blastDefaults")):
+        block = js[js.index(start):js.index(end)]
+        drawn |= set(re.findall(r"'([a-z0-9_]+)':\s*\{", block))
+    missing = sorted(drawn - reported)
+    assert not missing, (
+        f"the profile page draws toggles the API never reports, so a stored "
+        f"choice on them is invisible: {missing}")
+
+
+def test_the_quiet_email_leads_with_the_ask_not_the_profile(world):
+    """2026-12-01, second pass. The first draft opened with *"it is worth a
+    look at your profile: your artist type, the styles you play..."* --
+    correct advice when a badly-filled profile is the problem, and the wrong
+    advice here. The owner, asked why no real artist had anything to send:
+    *"im still testing, trying to get real venues on board!!"*
+
+    With one real venue on the platform, that paragraph sent artists to
+    adjust settings that could not help and implied the gap was theirs. The
+    ask is the only part that can change anything, so it leads; the profile
+    hint survives lower down, where it is true without being the lede.
+    """
+    _artist_digest_setup(world)
+    built = ogd.build_digest_for_user(_raw(world), 63, allow_empty=True)
+    body = built["body"]
+
+    ask = body.lower().find("recommend")
+    profile = body.lower().find("styles you play")
+    assert ask > -1, "the recommend ask is gone"
+    if profile > -1:
+        assert ask < profile, (
+            "the profile advice comes before the ask again")
+
+    # And the headline is the ask, not the absence.
+    from backend.email_templates import TEMPLATES
+    tpl = TEMPLATES["artist_weekly_nothing_new"]["body"]
+    h1 = tpl[tpl.index("<h1"):tpl.index("</h1>")]
+    assert "venue" in h1.lower(), f"the headline is not the ask: {h1!r}"
+
+    # The honest reason is stated rather than implied.
+    assert "still signing venues up" in body, (
+        "it no longer says why the week is quiet, which is the thing that "
+        "stops the artist blaming their own profile")
+
+
+def test_the_template_hint_matches_what_the_body_declares(world):
+    """A `TEMPLATE_VARS` hint naming a variable the sender does not supply
+    tells admin to use something that mails as a literal `{{tag}}`; one
+    MISSING from the hint hides a real variable from whoever edits the
+    copy. The new `recommend_url` is the live example."""
+    import re
+    import pathlib as _pl
+    from backend.email_templates import TEMPLATES
+    root = _pl.Path(__file__).resolve().parents[1]
+    js = (root / "app/static/js/admin-templates.js").read_text()
+    m = re.search(r"artist_weekly_nothing_new:\s*'([^']*)'", js)
+    assert m, "no TEMPLATE_VARS hint for the quiet-week template"
+    hinted = set(re.findall(r"\{\{(\w+)\}\}", m.group(1)))
+
+    t = TEMPLATES["artist_weekly_nothing_new"]
+    declared = set(re.findall(r"\{\{[#/]?(\w+)\}\}", t["body"] + t["subject"]))
+    assert declared == hinted, (
+        f"hint and body disagree: body-only {sorted(declared - hinted)}, "
+        f"hint-only {sorted(hinted - declared)}")
+
+    # And the sender supplies every one of them.
+    _artist_digest_setup(world)
+    built = ogd.build_digest_for_user(_raw(world), 63, allow_empty=True)
+    assert "{{" not in built["body"], (
+        "an unsubstituted variable reached the body")
+    assert "{{" not in built["subject"], built["subject"]
+
+
+def test_the_copy_never_names_a_setting_that_does_not_exist(world):
+    """2026-12-01, the owner, reading the preview: *"you have a line in
+    there that says the lineups you can bring and how far you will travel
+    ...We don't have a setting where they can say how far they will
+    travel."*
+
+    He was right. There is no travel/radius/distance column on `artists`,
+    no field for one on `artist-edit.html` (every "radius" there is CSS
+    `border-radius`), and the digest's nearby search uses a FIXED
+    `_NEARBY_RADIUS_MI = 20` measured from the act's own town. The email was
+    telling artists to adjust a control that is not there -- the same
+    failure as a button the server refuses, and worse in an email, because
+    they go looking and find nothing.
+
+    So: every profile field this email tells an artist to check must be a
+    real, editable column on `artists`.
+    """
+    import re
+    from backend.email_templates import TEMPLATES
+
+    body = TEMPLATES["artist_weekly_nothing_new"]["body"]
+    cols = {r[1] for r in world.execute(text(
+        "SELECT * FROM artists LIMIT 0")).cursor.description and []} or set()
+    # `PRAGMA` through the session, which works on the fixture's SQLite.
+    cols = {row[1] for row in world.execute(
+        text("SELECT * FROM pragma_table_info('artists')")).fetchall()}
+
+    # Phrases that promise a control, mapped to the column that backs them.
+    # The check is INVERTED on purpose: the sentence is parsed and every
+    # item in it must appear here, so a newly invented field fails instead
+    # of passing unseen. An allowlist that only validates phrases it already
+    # knows about is no guard at all -- the first draft of this let "your
+    # preferred night of the week" through without a murmur.
+    PROMISES = {
+        "your artist type": "artist_type",
+        "the styles you play": "styles",
+        "the line-ups you can bring": "band_formats",
+        "the town you are based in": "city",
+        "your repertoire": "repertoire",
+    }
+    clause = re.search(r"reach you at all &mdash;(.*?)\.", body, re.S)
+    assert clause, "the profile sentence has changed shape; update this test"
+    items = [x.strip().rstrip(".") for x in
+             re.split(r",| and ", re.sub(r"<[^>]+>", "", clause.group(1)))
+             if x.strip()]
+    assert items, "the sentence names nothing"
+    for item in items:
+        assert item in PROMISES, (
+            f"the email tells an artist to check {item!r}, which this test "
+            f"does not know to be a real setting. If it is one, add it to "
+            f"PROMISES with its column; if it is not, the email is sending "
+            f"them to look for something that does not exist.")
+        assert PROMISES[item] in cols, (
+            f"the email says {item!r} but `artists` has no "
+            f"{PROMISES[item]!r} column, so there is nothing to change")
+
+    # And the specific claim that was wrong stays gone. There is no column
+    # whose name suggests a travel limit, so no wording can be right.
+    travelish = [c for c in cols
+                 if any(k in c.lower()
+                        for k in ("radius", "travel", "distance", "miles"))]
+    assert not travelish, (
+        f"`artists` has gained {travelish}; the email may now honestly "
+        f"mention how far an act will travel")
+    for banned in ("how far you will travel", "how far you travel",
+                   "travel radius", "distance you will travel"):
+        assert banned not in body.lower(), (
+            f"the email promises a travel setting again ({banned!r}) and "
+            f"there is still no column for one")

@@ -223,3 +223,84 @@ def test_the_setting_ships_with_the_schema(world):
     src = open(os.path.join(ROOT, "backend", "db.py"), encoding="utf-8").read()
     assert '("automated_email_mode", "hold"' in src, (
         "the default is not in the schema's settings list")
+
+
+# ── the switch has to be reachable, not just stored ──────────────────────
+
+def test_the_mode_is_readable_and_writable_through_the_admin_api(world):
+    """2026-12-01, the owner: *"i dont see hold email setting, where is
+    it??"*
+
+    It shipped as a platform_settings row with no control anywhere, and
+    both of `/api/admin/settings`' whitelists are hand-written -- so a
+    setting absent from them cannot be read or saved however correct the
+    row is. Exactly the mistake one layer down, where the weekly-update
+    toggle was reported as present because the data backing it existed.
+
+    A setting nothing can change is folklore, not a switch. This drives the
+    real GET and the real PUT.
+    """
+    import asyncio
+    from backend.routes import admin as ar
+
+    out = ar.get_settings(admin=True, db=world)
+    assert "automated_email_mode" in out, (
+        "the admin settings endpoint does not report the mode, so the page "
+        "cannot show it")
+    assert out["automated_email_mode"] == "hold", (
+        "a missing row must read as held, or the page shows a state the "
+        "transport disagrees with")
+
+    class _Req:
+        async def json(self):
+            return {"automated_email_mode": "live"}
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(
+            ar.update_settings(_Req(), admin=True, db=world))
+    finally:
+        loop.close()
+    assert ar.get_settings(admin=True, db=world)["automated_email_mode"] == "live", (
+        "saving the mode through the admin API did not stick")
+    hold.reset_cache()
+    assert hold.mode() == "live", (
+        "the transport does not see what the admin page just saved")
+
+
+def test_the_admin_page_draws_a_control_for_it(world):
+    """And the control says what the choice MEANS. "Hold" is a state where
+    real mail is not going out, which one word in a select does not
+    convey."""
+    html = open(os.path.join(ROOT, "app", "admin.html"), encoding="utf-8").read()
+    assert 'id="automatedEmailMode"' in html, "no control on the admin page"
+    assert 'value="hold"' in html and 'value="live"' in html
+    assert "mailModeNote" in html, "nothing explains what the choice does"
+
+    js = open(os.path.join(ROOT, "app", "static", "js", "admin-platform.js"),
+              encoding="utf-8").read()
+    assert "set('automatedEmailMode'" in js, "the control is never populated"
+    assert "push(payload, 'automatedEmailMode'" in js, "it is never saved"
+    assert "HELD" in js, (
+        "the note does not tell the operator where held mail goes")
+
+
+def test_every_saveable_setting_can_also_be_read_back(world):
+    """The rule behind it. A key in the PUT whitelist but not the GET
+    response is a setting you can write and never see again -- the page
+    would redraw its default over your choice on the next load, which is
+    how the weekly-update toggle hid a real opt-out for two artists."""
+    src = open(os.path.join(ROOT, "backend", "routes", "admin.py"),
+               encoding="utf-8").read()
+    i = src.index("key_mapping = {")
+    mapping = src[i:src.index("\n    }", i)]
+    import re
+    writable = set(re.findall(r"'([a-z0-9_]+)':\s*'([a-z0-9_]+)'", mapping))
+    stored = {v for _, v in writable}
+    # The GET builds one big dict literal; read the keys it reports.
+    g = src.index("def get_settings(")
+    get_body = src[g:src.index("\n@router", g)]
+    reported = set(re.findall(r"'([a-z0-9_]+)':\s*", get_body))
+    missing = sorted(k for k in stored if k not in reported)
+    assert "automated_email_mode" not in missing, (
+        "the mode can be saved but not read back")
