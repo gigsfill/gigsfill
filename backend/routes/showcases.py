@@ -911,10 +911,18 @@ def public_rsvp(slug: str, request: Request, payload: dict = Body(...),
 
 
 def _pitch_by_token(db, token):
-    row = db.execute(text(
-        "SELECT * FROM showcase_venue_pitches WHERE reply_token = :t"),
-        {"t": (token or "").strip()[:80]}).mappings().first()
-    if not row or not row["reply_token"]:
+    """The pitch behind a public reply link, or a refusal.
+
+    `venue_pitch.pitch_by_token` is the shared reader -- an orphaned
+    pitch (its showcase deleted) used to render a reply page with a blank
+    date, because this function did not join the showcase and the view
+    below treats a missing one as `{}`.
+    """
+    from backend.services import venue_pitch as _vp
+    row, problem = _vp.pitch_by_token(db, token)
+    if problem == "orphaned":
+        raise HTTPException(410, _vp.ORPHANED_PITCH_MESSAGE)
+    if problem:
         raise HTTPException(404, "That link has expired or was never sent")
     return row
 

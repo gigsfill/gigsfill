@@ -69,10 +69,20 @@ class ConfirmRefused(Exception):
 
 
 def _pitch(db, token):
-    row = db.execute(text(
-        "SELECT * FROM showcase_venue_pitches WHERE reply_token = :t"),
-        {"t": (token or "").strip()[:80]}).mappings().first()
-    if not row or not row["reply_token"]:
+    """The pitch behind a reply token, or a refusal the venue can read.
+
+    Shares `venue_pitch.pitch_by_token` with the reply page. The
+    `orphaned` arm is the load-bearing one: `confirm` below reads the
+    showcase as `{}` when it is gone and every one of its guards passes,
+    so a venue typing a date into the YES form would have created a real
+    gig -- charge, contract and the act booked -- for a night the act had
+    deleted.
+    """
+    from backend.services import venue_pitch as _vp
+    row, problem = _vp.pitch_by_token(db, token)
+    if problem == "orphaned":
+        raise ConfirmRefused(410, _vp.ORPHANED_PITCH_MESSAGE)
+    if problem:
         raise ConfirmRefused(404, "That link has expired or was never sent.")
     return row
 

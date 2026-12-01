@@ -58,6 +58,45 @@ def sent_today(db, artist_id):
     ).scalar() or 0)
 
 
+def pitch_by_token(db, token):
+    """The one reader of a pitch by its public reply token.
+
+    Returns `(row, problem)`. `problem` is None when the row is usable,
+    `"missing"` when no pitch carries that token, and `"orphaned"` when
+    the pitch is there but the showcase it belongs to is NOT -- the act
+    deleted the night out from under a live link. It answers rather than
+    refusing because its two callers raise different exception types
+    (`HTTPException` on the reply page, `ConfirmRefused` on the way to a
+    gig), and a copy of the query in each is how the orphan case reached
+    both of them.
+
+    `showcase_cleanup` removes the pitches with the showcase as of
+    2026-12-01, so `orphaned` should now only be reachable by rows that
+    predate that fix -- which is exactly why the check stays. Both
+    callers used to read the showcase with
+    `sc = dict(sc) if sc else {}` and carry on, so an orphan rendered a
+    reply page with a blank date and would have let a YES create a real
+    gig for a show nobody is playing.
+    """
+    row = db.execute(text(
+        "SELECT * FROM showcase_venue_pitches WHERE reply_token = :t"),
+        {"t": (token or "").strip()[:80]}).mappings().first()
+    if not row or not row["reply_token"]:
+        return None, "missing"
+    live = db.execute(
+        text("SELECT 1 FROM artist_showcases WHERE id = :i"),
+        {"i": row["showcase_id"]}).scalar()
+    return (row, None) if live else (row, "orphaned")
+
+
+#: What a venue is told when its link outlives the showcase. Not "that
+#: link has expired": the link works, the night is gone, and the act may
+#: well ask them about another one.
+ORPHANED_PITCH_MESSAGE = ("The act has removed this showcase, so there is "
+                          "nothing to reply to. They can ask you about "
+                          "another night at any time.")
+
+
 def already_pitched(db, showcase_id):
     """Who this showcase has already gone to. The fastest way to look
     unprofessional is to pitch the same booker twice without knowing."""

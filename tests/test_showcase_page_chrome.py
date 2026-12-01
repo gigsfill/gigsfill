@@ -154,3 +154,93 @@ def test_the_calendar_links_to_the_showcases_page():
     assert (book.index('id="artistShowcasesBtn"')
             < book.index('id="artistShowAllBookedBtn"'))
     assert "/app/artist-showcases.html" in book
+
+
+# ── Showcases in the tab row (2026-12-01) ────────────────────────────────
+
+def _tab_row(src, prose=True):
+    """The `.tabs` div's innerHTML, sliced to its delimiter so a fixed
+    window cannot truncate it (CLAUDE.md: never slice to a count).
+
+    `prose=False` strips the HTML comments first, and that is not
+    tidiness. The order check below used to fall back to a bare
+    `row.index(name)`, and the comment in this very row quotes the
+    owner's *"put it to the right of Payments"* -- so deleting the
+    Payments BUTTON left the word in place and the test passed on a tab
+    row with a tab missing. A scan that can match its own documentation
+    is measuring the documentation.
+    """
+    import re
+    i = src.index('<div class="tabs">')
+    row = src[i:src.index("</div>", i)]
+    return row if prose else re.sub(r"<!--.*?-->", "", row, flags=re.S)
+
+
+def test_showcases_sits_in_the_tab_row_not_the_header():
+    """The owner: *"Showcases in the upper right corner header, let's move
+    this to its own tab on the main header and put it to the right of
+    Payments."*
+
+    It was a `.btn ghost` beside Edit Artist Profile -- the row for the
+    things you visit once -- and an act goes back to this all week.
+    """
+    src = (APP / "artist-book-gigs.html").read_text()
+    row = _tab_row(src)
+    assert 'id="artistShowcasesHdrBtn"' in row, (
+        "the Showcases entry is not inside the .tabs row")
+    head = src[:src.index('<div class="tabs">')]
+    assert 'id="artistShowcasesHdrBtn"' not in head, (
+        "it is still up in the header too, so there are two of it")
+
+
+def test_the_tab_order_is_the_one_asked_for():
+    """*"...put it to the right of Payments. Then, move Availability tab
+    next to it, then, Users, then, Legal/Taxes, then Analytics."*
+
+    Pinned as an ORDER rather than a list of names: the complaint was
+    about position, and a reordering pass that happens to keep all nine
+    names is exactly what this is for.
+    """
+    row = _tab_row((APP / "artist-book-gigs.html").read_text(), prose=False)
+    wanted = ["Calendar", "Activity Center", "My Venues", "Payments",
+              "Showcases", "Availability", "Users", "Legal/Taxes",
+              "Analytics"]
+    # Every label sits directly after the tag's `>`, and there is no
+    # fallback on purpose -- see `_tab_row`. A missing tab is a failure
+    # here, not a pass.
+    missing = [w for w in wanted if ">" + w not in row]
+    assert not missing, "no tab reads " + ", ".join(missing)
+    at = [row.index(">" + w) for w in wanted]
+    assert at == sorted(at), (
+        "the tabs are out of order: "
+        + ", ".join(w for _, w in sorted(zip(at, wanted))))
+
+
+def test_the_showcases_tab_is_a_link_and_not_a_dead_switchtab():
+    """It opens its own page, so it must not be wired to `switchTab`.
+
+    `switchTab` resolves the panel FIRST and returns when there is none
+    (the blank-page fix of 11-17/11-18), so a `switchTab('showcases')`
+    button with no `#showcases-tab` panel is a button that does nothing at
+    all -- the exact failure shape this repo keeps finding. Either it is a
+    link, or the panel exists; it cannot be neither.
+    """
+    src = (APP / "artist-book-gigs.html").read_text()
+    row = _tab_row(src)
+    tag = row[row.index('id="artistShowcasesHdrBtn"'):]
+    tag = tag[:tag.index(">")]
+    if "switchTab" in row[:row.index('id="artistShowcasesHdrBtn"')][-200:] \
+            or "switchTab('showcases'" in src:
+        assert 'id="showcases-tab"' in src, (
+            "wired to switchTab with no panel to switch to")
+    else:
+        assert "href=" in tag, tag
+        assert "artist-showcases.html" in tag, tag
+        # An <a> arrives underlined and baseline-aligned; `.tab` was
+        # written for a <button>. Without this rule it reads as a link
+        # dropped into a tab bar rather than as a tab.
+        assert "a.tab-link {" in src, (
+            "the anchor has no rule stripping the underline")
+        css = src[src.index("a.tab-link {"):]
+        css = css[:css.index("}")]
+        assert "text-decoration: none" in css, css

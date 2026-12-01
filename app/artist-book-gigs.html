@@ -1299,6 +1299,26 @@
   background: rgba(255,255,255,0.03);
 }
 
+/* `.tab` was written for a <button>; the Showcases tab is an <a>, which
+   arrives underlined, baseline-aligned and inheriting link colour. These
+   three lines are the whole difference -- the arrow is what says it
+   leaves the page, so the tab is not styled differently otherwise. */
+a.tab-link {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+a.tab-link .tab-link-arrow {
+  opacity: 0.55;
+  font-size: 0.8rem;
+}
+
+a.tab-link:hover .tab-link-arrow {
+  opacity: 1;
+}
+
 .tab.active {
   color: var(--cyan);
   border-bottom-color: var(--cyan);
@@ -1404,7 +1424,7 @@
      first paint. Previously the links were below the scripts inside <head>,
      causing a brief FOUC on slow connections — especially noticeable on
      gf-modals dialogs that build their DOM before modals.css arrived. -->
-<link href="/app/static/css/gigsfill.css?v=19" rel="stylesheet"/>
+<link href="/app/static/css/gigsfill.css?v=20" rel="stylesheet"/>
 
 <link href="/app/static/css/gig-hover-card.css?v=12" rel="stylesheet"/>
 <link href="/app/static/css/mobile.css?v=7" rel="stylesheet"/>
@@ -1471,10 +1491,6 @@
         <div class="header-actions">
 <a class="btn ghost" id="artistProfileBtn" target="_blank">Artist Profile</a>
 <a class="btn ghost" id="artistEditBtn">Edit Artist Profile</a>
-<!-- Showcases: ask your own people whether they would come, then take the
-     number to a venue. Its own page rather than a tab, because this one
-     is shared outward and nothing about it belongs in the calendar. -->
-<a class="btn ghost" id="artistShowcasesHdrBtn" href="/app/artist-showcases.html">Showcases</a>
 <button class="btn ghost" id="headerMsgBtn" onclick="showRecentMessages()" style="position:relative;display:none;">
   Messages
   <span class="msg-unread-badge" style="display:none;position:absolute;top:-4px;right:-4px;background:#ef4444;color:#fff;border-radius:9999px;font-size:0.6rem;font-weight:700;padding:2px 5px;min-width:16px;text-align:center;"></span>
@@ -1499,9 +1515,30 @@
   <button class="tab" onclick="switchTab('activity', this)">Activity Center <span id="activityBadge">(0)</span></button>
   <button class="tab" onclick="switchTab('artists', this)">My Venues <span id="artistsBadge">(0)</span></button>
   <button class="tab" onclick="switchTab('payments', this)">Payments</button>
-  <button class="tab" onclick="switchTab('taxes', this)">Legal/Taxes</button>
-  <button class="tab" onclick="switchTab('users', this)">Users <span id="usersBadge">(0)</span></button>
+  <!-- Showcases sits IN the tab row (2026-12-01, the owner: *"Showcases
+       in the upper right corner header, let's move this to its own tab on
+       the main header and put it to the right of Payments"*). It was a
+       ghost button up beside Edit Artist Profile, which is where the
+       things you visit once live, and this is somewhere an act goes back
+       to all week.
+
+       It is an ANCHOR, not a `switchTab` button: the Showcases page is
+       its own page -- a vanity URL, an email list, a public share link --
+       and nothing about it belongs inside the calendar's panels. So it
+       carries the arrow and never takes `.active`, and `artist-book-gigs
+       -init.js` stamps the act onto its href exactly as before (the id is
+       unchanged for that reason). The way back is that page's own "Book
+       Gigs" button. -->
+  <!-- `id` and `href` stay on ONE line. `test_showcases.py:
+       test_nothing_sends_anyone_to_the_showcases_page_without_an_act`
+       reads the line the path is on (plus any `+`-joined continuation),
+       so a wrapped attribute list hides the id that stamps the act onto
+       it and the guard reports a bare link -- which it did, correctly,
+       the first time this tag was written. -->
+  <a class="tab tab-link" id="artistShowcasesHdrBtn" href="/app/artist-showcases.html" title="Your showcases: the replies so far, the people you email about them, and the link to send out.">Showcases <span aria-hidden="true" class="tab-link-arrow">&#8599;</span></a>
   <button class="tab" onclick="switchTab('availability', this)">Availability</button>
+  <button class="tab" onclick="switchTab('users', this)">Users <span id="usersBadge">(0)</span></button>
+  <button class="tab" onclick="switchTab('taxes', this)">Legal/Taxes</button>
   <button class="tab" onclick="switchTab('analytics', this)">Analytics</button>
 </div>
 
@@ -3141,7 +3178,7 @@
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
 <script src="/app/static/js/gf-lineup-row.js?v=15"></script>
-<script src="/app/static/js/gig-modal.js?v=95"></script>
+<script src="/app/static/js/gig-modal.js?v=96"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
 <script src="/app/static/js/artist-booked-gigs-modal.js?v=6"></script>

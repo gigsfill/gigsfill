@@ -2477,6 +2477,61 @@ def setup_database():
             f"[MIGRATION] stale hold_offer cleanup skipped: {_ho2_err}"
         )
 
+    # 2026-12-01: `showcase_venue_pitches` rows whose showcase is gone.
+    #
+    # `showcase_cleanup` deleted the showcase and its RSVPs and left the
+    # pitches, which is invisible to the act (every artist-facing surface
+    # reads them BY showcase) and live to the VENUE: `reply_token` still
+    # resolves, and neither token reader joined the showcase, so the reply
+    # page rendered with a blank date and a YES with a date typed in would
+    # have driven `showcase_booking.confirm` to create a real gig --
+    # charge, contract, the act booked -- for a night that no longer
+    # exists. Two were live when this was found, one of them answered YES
+    # with a pay figure agreed.
+    #
+    # No notice goes with this delete, and that is forced rather than
+    # chosen: every variable in `notify_asked_venues_of_cancellation` is
+    # read off the `artist_showcases` row, which is already gone for these
+    # rows. The delete path tells the venues from now on, before the rows
+    # go. The ask prompts are cleared alongside, so a venue is not left
+    # with an Approve pair pointing at a 410.
+    try:
+        _vp_marker = cursor.execute(
+            "SELECT setting_value FROM platform_settings WHERE setting_key = 'backfill_orphan_venue_pitches_done'"
+        ).fetchone()
+        if not _vp_marker:
+            cursor.execute("""
+                DELETE FROM notifications
+                 WHERE notification_type = 'showcase_ask'
+                   AND action_token IS NOT NULL
+                   AND action_token IN (
+                        SELECT p.reply_token FROM showcase_venue_pitches p
+                         WHERE p.reply_token IS NOT NULL
+                           AND NOT EXISTS (SELECT 1 FROM artist_showcases s
+                                            WHERE s.id = p.showcase_id))
+            """)
+            _vp_nn = cursor.rowcount or 0
+            cursor.execute("""
+                DELETE FROM showcase_venue_pitches
+                 WHERE NOT EXISTS (SELECT 1 FROM artist_showcases s
+                                    WHERE s.id = showcase_venue_pitches.showcase_id)
+            """)
+            _vp_n = cursor.rowcount or 0
+            cursor.execute(
+                "INSERT INTO platform_settings (setting_key, setting_value) VALUES ('backfill_orphan_venue_pitches_done', 'true')"
+            )
+            conn.commit()
+            import logging as _lg
+            _lg.getLogger("gigsfill.db").info(
+                f"[MIGRATION] removed {_vp_n} venue pitch row(s) whose showcase "
+                f"was deleted, and {_vp_nn} ask prompt(s) pointing at them"
+            )
+    except Exception as _vp_err:
+        import logging as _lg
+        _lg.getLogger("gigsfill.db").warning(
+            f"[MIGRATION] orphan venue pitch cleanup skipped: {_vp_err}"
+        )
+
     # 2026-11-19: one-shot backfill for `artists.repertoire`. The owner:
     # *"for all existing bands that are signed up, you can auto-select
     # 'Covers' so we don't have any bands that are without a required
