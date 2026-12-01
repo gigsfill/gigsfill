@@ -705,10 +705,19 @@ def send_weekly_venue_digest(conn, smtp_config=None, today=None, clock=None,
     if not venues:
         return 0
 
-    if smtp_config is None:
-        from backend.payout_scheduler import _get_smtp_settings
-        smtp_config = _get_smtp_settings(conn)
     from backend.scheduler import send_email
+    if smtp_config is None:
+        # `scheduler.get_smtp_settings`, NOT `payout_scheduler`'s. The two
+        # return different shapes for the same question: this module mails
+        # through `scheduler.send_email`, which wants the BUILT config
+        # (`username`/`password`/`server`/`port`/`from_email`), while
+        # `payout_scheduler._get_smtp_settings` returns the raw
+        # `platform_settings` rows its own `_send_html_email` reads. Passing
+        # the second to the first is a `KeyError: 'username'` -- which the
+        # wired scheduler path never hit, because it always passes a config,
+        # so only a caller using this fallback would ever have found it.
+        from backend.scheduler import get_smtp_settings
+        smtp_config = get_smtp_settings(conn.cursor())
 
     sent = 0
     for venue_id in venues:

@@ -683,3 +683,33 @@ def test_a_hidden_venue_is_not_told_its_nights_are_visible(world):
     note = vd.build(_raw(world), VENUE, PT_TODAY)["variables"]["mode_note"]
     assert "visible to artists in range" not in note
     assert "HIDDEN" in note, note
+
+
+def test_the_no_config_fallback_builds_the_shape_send_email_wants(world,
+                                                                 monkeypatch):
+    """Two helpers answer "what are the SMTP settings" with different shapes.
+
+    `scheduler.get_smtp_settings` returns the BUILT config
+    (`username`/`password`/`server`/`port`/`from_email`) that
+    `scheduler.send_email` reads; `payout_scheduler._get_smtp_settings`
+    returns the raw `platform_settings` rows that ITS own transport reads.
+    This module mails through the first, so its no-config fallback has to
+    use the first -- the other way round is `KeyError: 'username'`, and the
+    wired scheduler path never passes None, so only an admin force-send or a
+    one-off script would ever have hit it (one did, 2026-12-01).
+    """
+    _night(world, 6140, _d(5), booked_artist=61)
+    world.execute(text("""INSERT INTO platform_settings
+            (setting_key, setting_value)
+            VALUES ('platform_email', 'booking@gigsfill.test')"""))
+    world.commit()
+    seen = []
+    monkeypatch.setattr(sched, "send_email",
+                        lambda cfg, to, subj, body, **k: (seen.append(cfg)
+                                                          or True))
+    # No smtp_config at all: the fallback has to produce a usable one.
+    vd.send_weekly_venue_digest(_raw(world), clock=_clock(world))
+    assert seen, "nothing was mailed, so the fallback was never exercised"
+    for key in ("username", "password", "server", "port", "from_email"):
+        assert key in seen[0], f"the fallback config has no {key!r}"
+    assert seen[0]["username"] == "booking@gigsfill.test"
