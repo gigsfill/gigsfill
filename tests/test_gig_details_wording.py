@@ -24,6 +24,9 @@ CAL = ROOT / "app/static/js/band-calendar.js"
 AVAIL = ROOT / "backend/routes/availability.py"
 
 
+#: for `--color-text-muted`.
+MUTED = "#8794a8"
+
 def _ladder_fn():
     js = MODAL.read_text()
     fn = js[js.index("function _payLadderHtml"):]
@@ -42,7 +45,14 @@ def test_a_lineup_off_the_profile_is_greyed_name_and_figure():
     sees they are not an option."* Opacity over green read as a washed-out
     green, not as unavailable."""
     fn = _ladder_fn()
-    assert "var nameColor = canTake ? 'var(--text-muted, #64748b)' : '#4b5563';" in fn
+    # Built from MUTED, not hard-coded: this literal was re-pinned by hand
+    # twice on 2026-12-01 as the token was lightened, and a test that has
+    # to be edited for every palette change is a test people stop reading.
+    # The STRUCTURE is what matters here -- token for takeable, literal
+    # for greyed -- and `test_the_greyed_lineup_is_not_the_muted_token`
+    # guards that separation on its own.
+    assert (f"var nameColor = canTake ? 'var(--text-muted, {MUTED})' "
+            f": '#4b5563';") in fn
     assert "opacity:0.45" not in fn, "one mechanism: a color, not a fade"
     assert 'title="Not on your profile"' in fn
 
@@ -50,8 +60,32 @@ def test_a_lineup_off_the_profile_is_greyed_name_and_figure():
 #: The grey "muted" means across this codebase. The modal picked it as its
 #: fallback when the owner asked for greyed lineups that read as clearly
 #: unavailable, and `gigsfill-modern.css` had already chosen the same value
-#: for `--color-text-muted`.
-MUTED = "#64748b"
+
+
+def test_the_greyed_lineup_is_not_the_muted_token():
+    """The separation that lets `--text-muted` be lightened at all.
+
+    `canTake ? var(--text-muted, …) : '#4b5563'` -- so the token is the
+    AVAILABLE lineup's name and the greyed one is a hard-coded literal.
+    Reading those two backwards produced a recorded caution that
+    lightening the token would soften the greyed lineups the owner asked
+    to read as clearly unavailable. It cannot: they are not the same
+    colour, and this test says so.
+
+    If a future change ever points the greyed state at the token, the
+    owner's requirement becomes hostage to a palette value -- which is
+    the thing this guards.
+    """
+    fn = _ladder_fn()
+    assert "'#4b5563'" in fn, "the greyed lineup lost its own literal"
+    assert "canTake ? 'var(--text-muted" in fn, (
+        "the token is no longer the AVAILABLE lineup's colour, so the two "
+        "states may now share one")
+    greyed = fn[fn.index("var nameColor"):]
+    greyed = greyed[:greyed.index("\n")]
+    assert greyed.rstrip().endswith("'#4b5563';"), greyed
+    assert "--text-muted" not in greyed.split("?")[1].split(":")[1], (
+        "the greyed branch now reads the muted token")
 
 
 def test_the_modal_never_asks_for_an_undefined_color():

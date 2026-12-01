@@ -27,14 +27,32 @@
      is invented and the look is the one the markup was written for. The
      `--color-*` family in gigsfill-modern.css is a second, separate
      naming scheme; these are the names the HTML actually uses. */
-  /* #64748b, NOT --text-gray's #94a3b8. Two places already settled
-     this: `gigsfill-modern.css` defines `--color-text-muted: #64748b`,
-     and every `var(--text-muted, …)` in gig-modal.js carries #64748b
-     as its fallback -- chosen when the owner asked for greyed lineups
-     that "clearly" read as unavailable. Aliasing to the lighter
-     #94a3b8 would have overridden those fallbacks and undone that.
-     `--text-gray` stays the brighter secondary grey it already is. */
-  --text-muted: #64748b;
+  /* #8794a8 -- 5.60:1 on `--card`, comfortably past WCAG AA.
+     2026-12-01, the owner, looking at the site once the token started
+     resolving at all: *"it's a little dark, let's lighten it up"*.
+
+     It was #64748b, and the caution recorded against lightening it was
+     WRONG: that reading had the modal's two colours backwards. The
+     greyed-out lineups the owner asked to read as clearly unavailable
+     are a hard-coded `#4b5563` -- `canTake ? var(--text-muted) :
+     '#4b5563'` -- so this token is the AVAILABLE lineup's name, not the
+     greyed one. Lightening it cannot soften a greyed lineup; it widens
+     the gap, from 1.6x to 2.2x against that literal.
+
+     Lifted twice on the same day. The first pass to 5.02 was still
+     too dark in practice, because this token carries the Activity
+     Center's MAIN row text -- `activity-center.js` uses it 18 times,
+     including the message body of every row -- not just hints. The
+     owner, reading it: *"the text in Activity Center ... is a little
+     dark ... everywhere this text appears, let's lighten it up"*. For
+     primary reading text 5.6 is the right side of AA.
+
+     Four tiers, each measured on `--card`: `--text` 16.5, `--text-gray`
+     6.7, `--text-muted` 5.6, the greyed literal 2.3. gig-modal.js's
+     twelve fallbacks carry this same value, and a test pins them equal
+     -- a token that disagrees with its own fallback restyles that modal
+     without anyone touching it. */
+  --text-muted: #8794a8;
   --text-white: #f8fafc;                      /* = --text */
   --text-primary: #f8fafc;                    /* = --text */
   --card-bg: #151b28;                         /* = --card */

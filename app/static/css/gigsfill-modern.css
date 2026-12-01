@@ -52,7 +52,9 @@
      second design system onto the page. gigsfill.css carries the same
      three names mapped to its own values. */
   --text-gray: #94a3b8;        /* = --color-text-tertiary */
-  --text-muted: #64748b;       /* = --color-text-muted */
+  --text-muted: #8794a8;       /* lightened 2026-12-01 with gigsfill.css; the
+                                  longer `--color-text-muted` above keeps this
+                                  sheet's own darker value for its own rules */
   --accent-cyan: #00d9ff;      /* = --color-primary */
   
   /* Borders */
