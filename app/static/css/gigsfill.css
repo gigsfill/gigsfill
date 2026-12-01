@@ -9,6 +9,46 @@
   --text: #f8fafc;
   --text-gray: #94a3b8;
   --border: rgba(148, 163, 184, 0.1);
+
+  /* ── NAMES THE PAGES ALREADY ASK FOR (2026-12-01) ────────────────────
+     Found by sweeping every page for `var(--x)` used with NO fallback
+     against what its stylesheets define. These nine were defined NOWHERE
+     and were being asked for 645 times -- `--text-muted` alone 413 times.
+
+     A bare `var()` on an undefined property is invalid at computed-value
+     time, which is worse than it sounds because it does not fall back to
+     anything sensible: `color` becomes INHERIT, so 413 pieces of
+     deliberately muted hint text were rendering at their parent's
+     near-white; `background: var(--card-bg)` became transparent; and
+     `border: 1px solid var(--glass-border)` made the whole shorthand
+     invalid, so 13 panels had no border at all.
+
+     Every value here is an ALIAS onto the palette above, so nothing new
+     is invented and the look is the one the markup was written for. The
+     `--color-*` family in gigsfill-modern.css is a second, separate
+     naming scheme; these are the names the HTML actually uses. */
+  /* #64748b, NOT --text-gray's #94a3b8. Two places already settled
+     this: `gigsfill-modern.css` defines `--color-text-muted: #64748b`,
+     and every `var(--text-muted, …)` in gig-modal.js carries #64748b
+     as its fallback -- chosen when the owner asked for greyed lineups
+     that "clearly" read as unavailable. Aliasing to the lighter
+     #94a3b8 would have overridden those fallbacks and undone that.
+     `--text-gray` stays the brighter secondary grey it already is. */
+  --text-muted: #64748b;
+  --text-white: #f8fafc;                      /* = --text */
+  --text-primary: #f8fafc;                    /* = --text */
+  --card-bg: #151b28;                         /* = --card */
+  --accent-cyan: #06b6d4;                     /* = --cyan */
+  --accent-purple: #8b5cf6;                   /* = --purple */
+  /* There is no pink anywhere in this design. The gradients that ask for
+     one pair it with purple and cyan, and #a855f7 -- the brighter violet
+     already used 30 times -- is the only accent the site actually owns,
+     so the gradients read purple -> violet -> cyan rather than rendering
+     nothing. Picking a real pink would be inventing a brand colour. */
+  --accent-pink: #a855f7;
+  --glass-bg: rgba(21, 27, 40, 0.72);         /* --card, translucent */
+  --glass-border: rgba(148, 163, 184, 0.1);   /* = --border */
+  --font-primary: 'Inter', -apple-system, sans-serif;  /* what body already uses */
   /* Jul 2026 experiment: bump header + calendar container from
      1100/1250/1400 → 1600 with a viewport clamp. Modals + narrow
      forms keep their own smaller widths (readability). Easily

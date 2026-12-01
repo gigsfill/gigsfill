@@ -533,6 +533,24 @@ def block_booking_if_venue_hidden(db, gig_id, hold_token=None,
     raise HTTPException(404, "Gig not found")
 
 
+def _venue_is_demo(db, venue_id) -> bool:
+    """Is this a demo venue? Fails to FALSE, like every gate in this file.
+
+    `is_test` is the flag `tools/make_demo_venue.py` sets and
+    `promote_demo_venue.py` clears. A lookup failure must not 404 a real
+    venue's public page, so an unreadable row reads as "not a demo" and
+    the caller falls through to the `is_live` answer.
+    """
+    from sqlalchemy import text
+    try:
+        return bool(db.execute(
+            text("SELECT COALESCE(is_test, 0) FROM venues WHERE id = :v"),
+            {"v": int(venue_id)}).scalar())
+    except Exception as e:
+        logger.warning(f"_venue_is_demo fell open for {venue_id}: {e}")
+        return False
+
+
 def block_if_venue_hidden(db, venue_id, user_id=None,
                           audience: str = "artist"):
     """404 a hidden venue's page for everyone but its own people.
@@ -541,11 +559,28 @@ def block_if_venue_hidden(db, venue_id, user_id=None,
     gone live should not be confirmable as existing by a stranger poking
     at ids, and "not found" is the honest answer to "is there a venue
     here" when there is not one yet, publicly.
+
+    A DEMO VENUE IS THE SAME QUESTION (2026-12-01). This gate read
+    `is_live` only, so a venue with `is_live = 1` and `is_test = 1` served
+    its whole profile -- address, the sixteen room-spec fields, hero media
+    -- to anyone who walked the id. Every discovery surface already hides
+    them (`/api/venues/public`, `/api/gigs/public`, the vanity
+    suggestions), and the owner's rule is *"they should not be found
+    anywhere except for me"*; one of them is a mockup built to pitch a
+    business that never signed up, so the profile is a claim about a real
+    room nobody there agreed to publish.
+
+    Checked HERE rather than in the endpoint's own SQL, because this is
+    already the one gate the endpoint calls -- CLAUDE.md's rule about the
+    access helpers is that a local copy of a gate is correct exactly until
+    the real one is tightened. (Written after doing it the wrong way: a
+    duplicate predicate in `get_venue_public` was redundant with this
+    function and, running after it, could never be reached.)
     """
     from fastapi import HTTPException
     from sqlalchemy import text
     try:
-        if venue_is_live(db, venue_id):
+        if venue_is_live(db, venue_id) and not _venue_is_demo(db, venue_id):
             return
         if user_id:
             owns = db.execute(

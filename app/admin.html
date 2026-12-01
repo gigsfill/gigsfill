@@ -37,9 +37,9 @@
         });
     })();
   </script>
-  <link href="/app/static/css/gigsfill.css?v=14" rel="stylesheet">
+  <link href="/app/static/css/gigsfill.css?v=19" rel="stylesheet">
 
-  <link href="/app/static/css/mobile.css" rel="stylesheet">
+  <link href="/app/static/css/mobile.css?v=7" rel="stylesheet">
   <link href="/app/static/css/modals.css?v=4" rel="stylesheet">
   <style>
     /* Section header gradient (matches artist-book-gigs.html + venue-create-gigs.html — Jul 2026). */
@@ -848,7 +848,7 @@
     </div>
   </header>
 <script src="/app/static/js/security.js?v=2"></script>
-<script src="/app/static/js/event-delegate.js"></script>
+<script src="/app/static/js/event-delegate.js?v=1"></script>
   <script src="/app/static/js/timezone-utils.js?v=3"></script>
   
   <script src="/app/static/js/auth.guard.js?v=5"></script>
@@ -1063,7 +1063,7 @@ ZOHO_ACCOUNT_REGION=com</pre>
             <div class="field">
               <label style="font-size:0.7rem;">Artist send hour (reader's own clock, 0&ndash;23)</label>
               <input id="artistDigestHour" type="number" min="0" max="23" step="1"
-                     onchange="autoSaveSettings();"
+                     onchange="autoSaveSettings(); gfPaintDigestNote();"
                      style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
             </div>
             <div class="field">
@@ -1077,7 +1077,7 @@ ZOHO_ACCOUNT_REGION=com</pre>
             <div class="field">
               <label style="font-size:0.7rem;">Venue send hour (venue's own clock, 0&ndash;23)</label>
               <input id="venueDigestHour" type="number" min="0" max="23" step="1"
-                     onchange="autoSaveSettings();"
+                     onchange="autoSaveSettings(); gfPaintDigestNote();"
                      style="padding:7px 10px;font-size:0.8rem;width:100%;box-sizing:border-box;">
             </div>
           </div>
@@ -1605,9 +1605,14 @@ GIGSFILL FEE 1015          cancellation fee (no artist name —
           <div id="letterBar" style="display:flex;flex-wrap:wrap;gap:2px;margin-bottom:8px;"></div>
           <div id="venueResultsInfo" style="display:none;font-size:0.65rem;color:var(--text-gray);margin-bottom:5px;padding:0 2px;"></div>
           <div id="venueOverrideList" style="max-height:360px;overflow-y:auto;"></div>
-          <div id="showMoreRow" style="display:none;text-align:center;padding:6px 0;">
-            <button onclick="loadMoreVenues()" id="showMoreBtn" style="padding:5px 18px;background:#1e3a5f;color:var(--cyan);border:1px solid var(--cyan);border-radius:6px;cursor:pointer;font-size:0.7rem;">Show More</button>
-          </div>
+          <!-- 2026-12-01: a "Show More" button called `loadMoreVenues()`,
+               which is defined in no script on this page or anywhere else.
+               It could never have thrown, because nothing ever un-hid the
+               row -- but un-hiding it was all it would have taken, and the
+               control had nothing to do either way: `searchVenueOverrides`
+               renders every row it gets into the scrolling container above,
+               so there was never a second page to load. Removed rather than
+               wired, since the list is not paginated. -->
           <div id="venueOverrideEmpty" style="color:var(--text-gray);font-size:0.72rem;text-align:center;padding:14px;">Search for a venue or browse by letter.</div>
         </div>
 
@@ -3099,9 +3104,9 @@ function switchTemplatesSubTab(tab) {
   if (tab === 'flyer' && typeof loadAdminFlyerTemplates === 'function') loadAdminFlyerTemplates();
 }
 </script>
-<script src="/app/static/js/admin-logs.js"></script>
+<script src="/app/static/js/admin-logs.js?v=1"></script>
 <script src="/app/static/js/admin-db.js?v=4"></script>
-<script src="/app/static/js/admin-platform.js?v=43"></script>
+<script src="/app/static/js/admin-platform.js?v=44"></script>
 <script src="/app/static/js/admin-payments.js?v=40"></script>
 <script src="/app/static/js/email-template-shield.js?v=2"></script>
 <script src="/app/static/js/admin-templates.js?v=29"></script>
@@ -3128,7 +3133,7 @@ function switchTemplatesSubTab(tab) {
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
 <script src="/app/static/js/admin-directory.js?v=23"></script>
 <script src="/app/static/js/admin-user-messages.js?v=5"></script>
-<script src="/app/static/js/sw-register.js"></script>
+<script src="/app/static/js/sw-register.js?v=1"></script>
 
 <script>
 // ── Single consolidated switchTab override (runs after all scripts loaded) ──

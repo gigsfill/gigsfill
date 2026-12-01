@@ -8258,7 +8258,7 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
       <div id="approvalModal" class="modal-overlay">
         <div class="modal">
           <h3>Approve ${esc(artistData.artist_name || '')}</h3>
-          <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">
+          <p style="color: var(--text-gray); margin-bottom: 1.5rem;">
             Would you like to customize the default values for this artist?
           </p>
           

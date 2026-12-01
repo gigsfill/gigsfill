@@ -2415,18 +2415,56 @@ function gfPaintDigestNote() {
   var names = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday',
                'Saturday', 'Sunday'];
   var dayName = names[parseInt(day.value, 10)] || 'Monday';
+
+  /* THE HOURS ARE READ, NOT ASSUMED (2026-12-01, found on the sweep).
+     This note said "at 6am" in the same card that had just gained two
+     editable hour fields -- so setting 7 made the note lie, and it implied
+     ONE hour when the artist's and the venue's can differ. The same sweep
+     is why the hour inputs now repaint this note at all; they only called
+     autoSaveSettings before, so the sentence kept whatever it said when
+     the page loaded. */
+  var aEl = document.getElementById('artistDigestHour');
+  var vEl = document.getElementById('venueDigestHour');
+  var hr = function (v) {
+    var n = parseInt(v, 10);
+    if (isNaN(n) || n < 0 || n > 23) return null;
+    if (n === 0) return 'midnight';
+    if (n === 12) return 'noon';
+    return (n % 12 === 0 ? 12 : n % 12) + (n < 12 ? 'am' : 'pm');
+  };
+  var aH = hr(aEl && aEl.value), vH = hr(vEl && vEl.value);
+  /* Each sentence names whose clock it is on. This droplet runs UTC, which
+     is already Monday for eight hours of every US Sunday evening, so an
+     hour without an owner is CLAUDE.md's three-clocks bug waiting. The
+     artist's is the READER's own zone; the venue's is the VENUE's, through
+     VenueClock. */
+  var when;
+  if (aH && vH && aH === vH) {
+    when = 'at <strong>' + aH + '</strong>, each in their own timezone '
+         + "&mdash; the reader's for an artist, the venue's for a venue "
+         + "&mdash; not this server's";
+  } else if (aH && vH) {
+    // The leading dash matters: this clause does not start with "at", and
+    // without it the weekly sentence read "go out on Monday artists at
+    // 7am". Checked by driving every hour/frequency combination.
+    when = '&mdash; artists at <strong>' + aH + "</strong> in the reader's own "
+         + 'timezone and venues at <strong>' + vH + "</strong> in the "
+         + "venue's, neither on this server's clock";
+  } else {
+    when = "in each reader's own timezone, not this server's";
+  }
+
   if (freq.value === 'daily') {
-    el.innerHTML = '<strong style="color:#fbbf24;">Every morning.</strong> '
-      + 'Artists get the open-gig digest daily and the day above is '
-      + 'ignored. Venues still get theirs once a week, on ' + dayName + '. '
-      + 'An artist with nothing matching them gets nothing on a daily '
-      + 'beat &mdash; the reach-out version is the weekly one.';
+    el.innerHTML = '<strong style="color:#fbbf24;">Daily.</strong> '
+      + 'Artists get the open-gig digest every day ' + when + ', and the '
+      + 'day above is ignored. Venues still get theirs once a week, on '
+      + dayName + '. An artist with nothing matching them gets nothing on '
+      + 'a daily beat &mdash; the reach-out version is the weekly one.';
   } else {
     el.innerHTML = '<strong style="color:#10b981;">Once a week.</strong> '
-      + 'Both updates go out on <strong>' + dayName + '</strong> at 6am '
-      + "in the <em>reader's own</em> timezone, not this server's. An "
-      + 'artist with nothing matching them still gets theirs, so every '
-      + 'artist hears from GigsFill weekly; a venue with an empty '
+      + 'Both updates go out on <strong>' + dayName + '</strong> ' + when
+      + '. An artist with nothing matching them still gets theirs, so '
+      + 'every artist hears from GigsFill weekly; a venue with an empty '
       + 'calendar gets a shorter one, and an operator-quiet week sends '
       + 'nothing to nobody else.';
   }

@@ -197,16 +197,53 @@ def test_the_note_says_the_weekday_is_ignored_on_a_daily_beat(platform_js):
         "the daily branch does not say the day above stops applying")
 
 
-def test_the_note_says_whose_clock_6am_is(platform_js):
-    """This droplet runs UTC, which is already Monday for eight hours of
-    every US Sunday evening. "Monday at 6" without whose clock is the bug
-    CLAUDE.md's three-clocks note is about."""
+def _code_only(js):
+    """JS with comments removed.
+
+    An absence assertion over raw source matches the comment that EXPLAINS
+    the absence. That is exactly what happened here -- the note's own
+    comment quotes the `"at 6am"` literal it replaced -- and CLAUDE.md
+    records the same trap biting twice before. Strip first, always.
+    """
+    js = re.sub(r"/\*.*?\*/", "", js, flags=re.S)
+    return re.sub(r"(^|[^:'\"])//.*$", r"\1", js, flags=re.M)
+
+
+def test_the_note_reads_the_hours_rather_than_naming_one(platform_js):
+    """It said "at 6am" -- a literal, in the same card that had just gained
+    two editable hour fields. Setting 7 made the note lie, and it implied
+    ONE hour when the artist's and the venue's can differ (found on the
+    2026-12-01 sweep for copy stating configurable numbers).
+
+    So: no hour literal, both fields read, and each hour still named with
+    WHOSE clock it is on -- this droplet runs UTC, which is already Monday
+    for eight hours of every US Sunday evening, so an unowned hour is the
+    bug CLAUDE.md's three-clocks note is about.
+    """
     fn = platform_js[platform_js.index("function gfPaintDigestNote"):]
-    fn = fn[:fn.index("window.gfPaintDigestNote")]
-    weekly = fn.rsplit("} else {", 1)[-1]
-    assert "6am" in weekly
-    assert "reader" in weekly.lower(), (
+    fn = _code_only(fn[:fn.index("window.gfPaintDigestNote")])
+    assert "artistDigestHour" in fn and "venueDigestHour" in fn, (
+        "the note does not read the hour fields, so it cannot be right "
+        "about them")
+    assert not re.search(r"['\"]\s*at\s+6\s*am", fn, re.I), (
+        "an hour literal is back in the note")
+    assert "reader" in fn.lower() and "venue's" in fn.lower(), (
         "the note names an hour without saying whose clock it is on")
+    # the two cases it must distinguish
+    assert "aH === vH" in fn or "aH == vH" in fn, (
+        "one sentence for both hours, so a venue on a different hour is "
+        "described by the artist's")
+
+
+def test_changing_an_hour_repaints_the_note(admin_html):
+    """The note was only repainted by the two selects. The hour inputs
+    called `autoSaveSettings` alone, so the sentence kept whatever it said
+    when the page loaded -- true at 6am and wrong the moment you typed 7."""
+    for el in ("artistDigestHour", "venueDigestHour"):
+        i = admin_html.index(f'id="{el}"')
+        tag = admin_html[i:admin_html.index(">", i)]
+        assert "gfPaintDigestNote()" in tag, (
+            f"{el} does not repaint the note it contradicts: {tag[:120]}")
 
 
 def test_the_page_loading_the_control_also_loads_its_script(admin_html):

@@ -47,19 +47,55 @@ def test_a_lineup_off_the_profile_is_greyed_name_and_figure():
     assert 'title="Not on your profile"' in fn
 
 
+#: The grey "muted" means across this codebase. The modal picked it as its
+#: fallback when the owner asked for greyed lineups that read as clearly
+#: unavailable, and `gigsfill-modern.css` had already chosen the same value
+#: for `--color-text-muted`.
+MUTED = "#64748b"
+
+
 def test_the_modal_never_asks_for_an_undefined_color():
-    """`--text-muted` is defined in no stylesheet this modal loads, so every
+    """`--text-muted` used to be defined in NO stylesheet, so every
     `var(--text-muted)` fell through to the inherited `--text` (#f8fafc) --
     which is why eleven "muted" things in this modal, the greyed lineups
-    among them, rendered near-white. Every use carries a fallback now."""
+    among them, rendered near-white. Every use here carries a fallback.
+
+    2026-12-01: the token IS defined now. A sweep found it asked for 413
+    times across the app with no fallback at all, so the pages outside this
+    modal had the same bug with no cure -- it is aliased in `gigsfill.css`
+    rather than fallback-patched 413 times.
+
+    This test is what the original left behind for that moment: *"if
+    someone defines it later this test says so and the fallbacks can go."*
+    The fallbacks stay (harmless, and they keep the modal explicit), so
+    the assertion that matters is the one below -- the defined value must
+    EQUAL the fallback, or defining it silently restyles this modal. The
+    first attempt aliased it to `--text-gray`'s #94a3b8 and would have
+    lightened the very lineups the owner asked to be unmistakably off.
+    """
     js = MODAL.read_text()
     assert "var(--text-muted)" not in js, (
-        "a bare var() with no fallback inherits, it does not grey")
-    assert js.count("var(--text-muted, #64748b)") >= 10
-    # And the token really is absent, so the fallback is not cargo cult: if
-    # someone defines it later this test says so and the fallbacks can go.
+        "a bare var() here should keep its explicit fallback")
+    assert js.count(f"var(--text-muted, {MUTED})") >= 10
+
+    defined = {}
     for sheet in ROOT.glob("app/static/css/*.css"):
-        assert "--text-muted:" not in sheet.read_text(), sheet.name
+        for m in re.finditer(r"--text-muted:\s*([^;]+);", sheet.read_text()):
+            defined[sheet.name] = m.group(1).strip()
+    # Named sheets, not "any sheet": the 413 bare uses are on pages that
+    # load `gigsfill.css`, so modern.css defining it rescues none of them.
+    # A mutation deleting it from gigsfill.css alone passed the first
+    # draft of this assertion.
+    for required in ("gigsfill.css", "gigsfill-modern.css"):
+        assert required in defined, (
+            f"{required} no longer defines --text-muted -- every bare "
+            f"`var(--text-muted)` on the pages it serves inherits instead "
+            f"of greying, which is the bug this token was added for")
+    for name, value in defined.items():
+        assert value == MUTED, (
+            f"{name} defines --text-muted as {value}, but this modal's "
+            f"fallbacks say {MUTED}; defining it to anything else restyles "
+            f"the greyed lineups without touching gig-modal.js")
 
 
 def test_the_note_is_parenthesised_and_quieter():

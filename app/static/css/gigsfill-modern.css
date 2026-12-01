@@ -42,6 +42,18 @@
   --color-text-secondary: #cbd5e1;
   --color-text-tertiary: #94a3b8;
   --color-text-muted: #64748b;
+
+  /* ── the short names the markup asks for (2026-12-01) ──────────────
+     `notifications-all.html` loads THIS sheet, not gigsfill.css, and asks
+     for `--text-gray`, `--text-muted` and `--accent-cyan` with no
+     fallback -- so its muted text was inheriting full white and its cyan
+     accents rendered as nothing. Aliased onto this sheet's OWN palette
+     rather than by loading gigsfill.css as well, which would pull a
+     second design system onto the page. gigsfill.css carries the same
+     three names mapped to its own values. */
+  --text-gray: #94a3b8;        /* = --color-text-tertiary */
+  --text-muted: #64748b;       /* = --color-text-muted */
+  --accent-cyan: #00d9ff;      /* = --color-primary */
   
   /* Borders */
   --border-subtle: rgba(255, 255, 255, 0.06);

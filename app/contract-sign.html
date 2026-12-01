@@ -5,7 +5,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>GigsFill — Sign Contract</title>
-  <link rel="stylesheet" href="/app/static/css/styles.css">
+  <!-- 2026-12-01: this linked `/app/static/css/styles.css`, which does
+       not exist and is referenced by no other page -- so this page
+       loaded with no site stylesheet at all. Not merely a 404: the
+       `<style>` block below uses `var(--card)` and `var(--border)`,
+       which are defined on `:root` in gigsfill.css, so without it the
+       contract cards had no background and no border. This is the page
+       an artist reaches from the "sign your contract" email. Same pair
+       the other twenty pages load. -->
+  <link href="/app/static/css/gigsfill.css?v=19" rel="stylesheet">
+  <link href="/app/static/css/mobile.css?v=7" rel="stylesheet">
   <style>
     .sign-container {
       max-width: 700px;
@@ -57,7 +66,7 @@
 <script src="/app/static/js/gf-track.js?v=4" data-page="contract_sign"></script>
 <script src="/app/static/js/timezone-utils.js?v=3"></script>
 <script src="/app/static/js/security.js?v=2"></script>
-<script src="/app/static/js/event-delegate.js"></script>
+<script src="/app/static/js/event-delegate.js?v=1"></script>
 <script src="/app/static/js/auth.guard.js?v=5"></script>
 
 <div class="sign-container">
