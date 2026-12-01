@@ -119,7 +119,6 @@
    conflicts. */
 .ec-subtabs,
 .legal-subtabs,
-.artist-legal-subtabs,
 .ps-subtabs {
   position: fixed !important;
   top: 110px !important;
@@ -144,9 +143,47 @@
    Email Center tab. */
 .tab-content:has(.ec-subtabs),
 .tab-content:has(.legal-subtabs),
-.tab-content:has(.artist-legal-subtabs),
 .tab-content:has(.ps-subtabs) {
   padding-top: 48px;  /* matches new 38px subtab bar height + gap */
+}
+
+/* ── the artist Legal/Taxes sub-tabs stay IN FLOW ─────────────────────
+ *
+ * 2026-12-01. The first answer to *"clicking 'Legal/Taxes' tab, has
+ * another row of tabs under it so this banner gets hidden"* was to push
+ * the banner down 30px on that one tab. The owner's answer was better:
+ * *"how about on the Legal/Taxes page, we put the two tabs under the
+ * banner, so the banner never moves"*.
+ *
+ * So this bar is not in the fixed stack at all. It renders where it sits
+ * in the document -- after the banner, after `.tabs`, at the top of its
+ * own panel -- which means the banner is in the same place on all nine
+ * tabs and there is no special case to keep in step. The 48px
+ * reservation above is for bars pulled OUT of flow; this one occupies
+ * its own space, so reserving more would leave a 48px hole.
+ *
+ * `sticky` rather than `static` for the pinning the fixed rule was added
+ * for (*"so nested navigation stays visible when scrolling long
+ * panels"*), and it is the safe choice precisely because of how it
+ * fails: a sticky element that cannot stick behaves as a static one, so
+ * the worst case is this bar scrolling away with its content. Both
+ * outcomes satisfy "the banner never moves". `top` is 110px, the bottom
+ * of `.tabs`, so when it does pin it lands directly under it.
+ *
+ * It needs its own opaque background for the same reason the fixed bars
+ * do: content scrolls UNDER a pinned bar.
+ *
+ * The three other sub-tab bars are deliberately left fixed. The same
+ * class of overlap is possible on each (CLAUDE.md records it for admin's
+ * system alerts and the hidden-venue banner), but changing four bars on
+ * four surfaces with no browser to look at is not a thing to do on the
+ * way past.
+ */
+.artist-legal-subtabs {
+  position: sticky;
+  top: 110px;
+  z-index: 85;
+  background: var(--bg);
 }
 
 .tabs {
@@ -245,6 +282,7 @@ body.venue-hidden .admin-container:has(> .tabs) {
 .admin-container:has(> .tabs) {
   padding-top: 66px !important;  /* 50 tabs + ~16px breathing room */
 }
+
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { 

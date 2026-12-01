@@ -23,6 +23,8 @@ Two mechanisms, deliberately both:
 import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 ANALYTICS = ROOT / "backend" / "routes" / "analytics.py"
 DB = ROOT / "backend" / "db.py"
@@ -82,7 +84,20 @@ APP = ROOT / "app"
 TRAIL = ROOT / "backend" / "services" / "traffic_trails.py"
 
 # Pages with nothing worth measuring, or that are a redirect shell.
-_EXEMPT: set = set()
+# Pages that deliberately record nothing, each with the reason. An empty
+# exemption list is the goal; a name in here is a decision, not a gap.
+_EXEMPT: set = {
+    # 2026-12-01: a redirect, not a page. Showcases became a tab on
+    # `artist-book-gigs.html` and this file only `location.replace`s to
+    # it, so a tracker here would add a meaningless hop to every trail --
+    # and the destination records the arrival itself. The signal is NOT
+    # lost: `app-activity.js` reports a deep-linked `?tab=` as an
+    # `app_tab` event, so an arrival from a pitch email records
+    # `app_page_view: artist-book-gigs` + `app_tab: Showcases`. Pinned by
+    # `test_the_showcases_arrival_is_still_recorded` below, because
+    # exempting a page and losing its analytics look identical from here.
+    "artist-showcases.html",
+}
 
 
 def _pages():
@@ -120,3 +135,59 @@ def test_every_declared_page_has_a_human_name_in_trails():
     trail = TRAIL.read_text(encoding="utf-8")
     missing = [n for n in sorted(names) if f'"{n}"' not in trail]
     assert not missing, f"PAGE_NAMES in traffic_trails.py is missing: {missing}"
+
+
+def test_the_showcases_arrival_is_still_recorded():
+    """The replacement for `artist-showcases.html`'s own tracker.
+
+    It is in `_EXEMPT` above because it is a redirect now. That is only
+    acceptable if the arrival is still recorded somewhere, and "exempt a
+    page" and "silently stop measuring a feature" look exactly the same
+    from inside the sweep -- so this asserts the three things the signal
+    now depends on.
+
+    `APP_PAGE_NAMES["artist-showcases"]` stays regardless: rows written
+    before the move carry that page value, and dropping the label would
+    make every historic trail read it as a vanity profile URL.
+    """
+    from backend.services.traffic_trails import APP_PAGE_NAMES
+
+    assert "artist-showcases" in APP_PAGE_NAMES, (
+        "historic rows carry this page value; without the label they read "
+        "as a vanity profile URL")
+
+    # The destination is tracked at all. Everything else about this is
+    # BEHAVIORAL and lives in the jsdom suite below, because the source
+    # assertions that used to be here were both too loose to fail: one
+    # read `'get("tab")' in act`, which the click handler satisfies on
+    # its own, and one read `"switchTab(\'showcases\'" in page`, which is
+    # a PREFIX of `switchTab('showcasesX'`. Two mutants survived them.
+    page = (APP / "artist-book-gigs.html").read_text(encoding="utf-8")
+    assert "app-activity.js" in page
+
+
+def test_the_showcases_arrival_is_measured_for_real():
+    """Runs `app-activity.js` and reads what it actually sends.
+
+    Four cases: a `?tab=showcases` arrival records the page AND the tab
+    with no click (how a reader of a pitch email arrives), a click
+    records it too, and a plain arrival invents no tab event. The last
+    one matters as much as the others -- a tab event on every page load
+    would make the number meaningless.
+    """
+    import shutil
+    import subprocess
+
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    script = ROOT / "tests" / "js" / "the_showcases_tab_is_the_only_copy.js"
+    res = subprocess.run(["node", str(script)], capture_output=True,
+                         text=True, timeout=180, cwd=str(ROOT))
+    assert res.returncode == 0, res.stdout + res.stderr
+    for needed in ("arriving at ?tab=showcases records the page",
+                   "and records the TAB, with no click",
+                   "clicking the tab records it too",
+                   "and a plain arrival invents no tab event"):
+        assert needed in res.stdout, (
+            "the suite no longer covers %r:\n%s" % (needed, res.stdout))
+    assert "ALL PASS" in res.stdout, res.stdout

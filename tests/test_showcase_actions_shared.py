@@ -17,7 +17,23 @@ JS = ROOT / "app" / "static" / "js"
 SHARED = JS / "showcase-actions.js"
 CAL = JS / "artist-external-gigs.js"
 BOOK = ROOT / "app" / "artist-book-gigs.html"
-PAGE = ROOT / "app" / "artist-showcases.html"
+# 2026-12-01: the Showcases UI moved into a tab on the artist's calendar.
+# `artist-showcases.html` is a redirect now, so "the Showcases page" in
+# every test below means the panel's script plus the page that hosts its
+# markup. Read as one text because these tests ask "does the Showcases UI
+# say X", and which of the two files says it is not their business.
+PANEL_JS = ROOT / "app" / "static" / "js" / "artist-showcases-panel.js"
+PANEL_PAGE = ROOT / "app" / "artist-book-gigs.html"
+
+
+class _Both:
+    """Enough of `Path` for these tests: `.read_text()` over both files."""
+
+    def read_text(self):
+        return PANEL_JS.read_text() + "\n" + PANEL_PAGE.read_text()
+
+
+PAGE = _Both()
 
 
 def test_both_pages_load_the_shared_module():

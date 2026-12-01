@@ -9,8 +9,8 @@
  * Why this is a behavioral suite and not three source assertions:
  *
  *   1. THERE ARE TWO DELETE DOORS and they are in different files -- the
- *      Showcases page's own button (`shDelete`, inline in
- *      artist-showcases.html) and the calendar's Delete on the gig
+ *      Showcases panel's own button (`shDelete`, in
+ *      artist-showcases-panel.js) and the calendar's Delete on the gig
  *      (`_confirmDelete` in artist-external-gigs.js). Both reach the same
  *      `showcase_cleanup` chokepoint, so a warning on one is the half-fix
  *      `showcase_cleanup` was created for on 11-11. A source scan can see
@@ -63,7 +63,7 @@ const ok = (name, cond, extra) => {
  * suite that can stop early and still say pass is the
  * verify-the-harness-before-its-verdict failure, from inside the harness.
  * Bump this number when a case is added -- that is the point of it. */
-const EXPECTED_CHECKS = 30;
+const EXPECTED_CHECKS = 33;
 
 process.on('exit', () => {
   if (checks !== EXPECTED_CHECKS) {
@@ -162,36 +162,33 @@ const NOBODY = { asked: [], agreed: [], waiting: [], passed: [],
 
 /* ── 2. door one: the Showcases page's own button ──────────────────────── */
 
-async function showcasesPageDoor(impact) {
-  const html = fs.readFileSync(path.join(ROOT, 'app/artist-showcases.html'),
-                               'utf8');
-  /* The inline block that defines `shDelete`, isolated by asking the
-     engine rather than by brace-counting -- these files are full of
-     nested template literals (CLAUDE.md). */
-  const blocks = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
-    .map((m) => m[1]).filter((b) => b.includes('window.shDelete'));
-  if (blocks.length !== 1) {
-    ok('exactly one inline block defines shDelete', false, blocks.length);
-    return null;
-  }
-  /* The REAL page body, not a hand-made stub. This block wires listeners
-     and paints into a dozen ids, and a stub that happens to carry the
-     three it needs today is a stub that breaks on the next id -- and the
-     failure would read as a bug in the page. Scripts are stripped so only
-     the one block under test runs. */
+async function showcasesPanelDoor(impact) {
+  /* `shDelete` lived in `artist-showcases.html`'s inline block until
+     2026-12-01, when Showcases became a TAB -- the owner: *"embed s
+     pnel"*. Same function and same dialog, now in the panel's own
+     script, with that page reduced to a redirect. */
   const { w, opened, deleted } = makeWindow(impact);
-  w.document.body.innerHTML = html
+  /* The REAL panel markup, not a hand-made stub. This script wires
+     listeners and paints into a dozen ids, and a stub that happens to
+     carry the ones it needs today breaks on the next id -- and the
+     failure would read as a bug in the panel. */
+  const page = fs.readFileSync(path.join(ROOT, 'app/artist-book-gigs.html'),
+                               'utf8');
+  w.document.body.innerHTML = page
     .replace(/[\s\S]*?<body[^>]*>/i, '')
     .replace(/<\/body>[\s\S]*/i, '')
     .replace(/<script[^>]*>[\s\S]*?<\/script>/g, '');
+  ok('the panel markup is in the page',
+     !!w.document.getElementById('showcases-tab'));
   w.initCityAutocomplete = () => {};
   w.initStateSelect = () => {};
   w.GfTooltip = { attach: () => {} };
   w.VanityUrlEditor = { mount: () => {} };
-  w.fetch = async () => ({ ok: true, json: async () => ({}),
+  w.fetch = async () => ({ ok: true,
+                           json: async () => ({ artists: [{ id: 38 }] }),
                            text: async () => '' });
-  try { w.eval(blocks[0]); } catch (e) {
-    ok('the Showcases page block evaluates', false, e.message);
+  try { w.eval(J('artist-showcases-panel.js')); } catch (e) {
+    ok('the panel script evaluates', false, e.message);
     return null;
   }
   if (typeof w.shDelete !== 'function') {
@@ -241,53 +238,53 @@ async function calendarDoor(impact) {
   }
 
   /* Door one, with a room that agreed. */
-  const r1 = await showcasesPageDoor(AGREED);
+  const r1 = await showcasesPanelDoor(AGREED);
   if (r1) {
     const first = r1.opened.filter((o) => !o.closed)[0] || {};
-    ok('[showcases page] the FIRST dialog names the room',
+    ok('[panel] the FIRST dialog names the room',
        /The Aztec/.test(String(first.body)), String(first.title));
-    ok('[showcases page] and its title says a venue is waiting',
+    ok('[panel] and its title says a venue is waiting',
        /waiting/i.test(String(first.title)), String(first.title));
-    ok('[showcases page] nothing is deleted before a second press',
+    ok('[panel] nothing is deleted before a second press',
        r1.deleted.length === 0, JSON.stringify(r1.deleted));
 
     /* Press "Delete anyway" -> a second dialog, still no delete. */
     const anyway = (first.buttons || []).find((b) => /anyway/i.test(b.text));
-    ok('[showcases page] the danger button is "Delete anyway"', !!anyway,
+    ok('[panel] the danger button is "Delete anyway"', !!anyway,
        (first.buttons || []).map((b) => b.text).join(' | '));
     if (anyway) {
       anyway.onClick();
       const second = r1.opened.filter((o) => !o.closed)[1] || {};
-      ok('[showcases page] the second dialog says the venue is emailed',
+      ok('[panel] the second dialog says the venue is emailed',
          /emailed/i.test(String(second.body)), String(second.title));
-      ok('[showcases page] still nothing deleted on the second screen',
+      ok('[panel] still nothing deleted on the second screen',
          r1.deleted.length === 0);
       const go = (second.buttons || []).find((b) => b.style === 'danger');
       if (go) {
         await go.onClick();
-        ok('[showcases page] the second press deletes',
+        ok('[panel] the second press deletes',
            r1.deleted.some((u) => /\/api\/showcases\/7$/.test(u)),
            JSON.stringify(r1.deleted));
       } else {
-        ok('[showcases page] the second dialog has a delete button', false);
+        ok('[panel] the second dialog has a delete button', false);
       }
     }
   }
 
   /* Door one, with nobody asked: one step, as it always was. */
-  const r2 = await showcasesPageDoor(NOBODY);
+  const r2 = await showcasesPanelDoor(NOBODY);
   if (r2) {
     const first = r2.opened.filter((o) => !o.closed)[0] || {};
-    ok('[showcases page] no venue asked -> the old single confirmation',
+    ok('[panel] no venue asked -> the old single confirmation',
        /Delete This Showcase/i.test(String(first.title)), String(first.title));
     const go = (first.buttons || []).find((b) => b.style === 'danger');
     if (go) {
       await go.onClick();
-      ok('[showcases page] and ONE press deletes it',
+      ok('[panel] and ONE press deletes it',
          r2.deleted.some((u) => /\/api\/showcases\/7$/.test(u)),
          JSON.stringify(r2.deleted));
     } else {
-      ok('[showcases page] the plain confirmation has a delete button', false);
+      ok('[panel] the plain confirmation has a delete button', false);
     }
   }
 
@@ -295,13 +292,13 @@ async function calendarDoor(impact) {
      showcase must not be blocked by a network blip -- a Delete button
      that does nothing is the dead-button failure this repo keeps
      finding. */
-  const r3 = await showcasesPageDoor('boom');
+  const r3 = await showcasesPanelDoor('boom');
   if (r3) {
     const first = r3.opened.filter((o) => !o.closed)[0] || {};
-    ok('[showcases page] a failed impact call still opens a dialog',
+    ok('[panel] a failed impact call still opens a dialog',
        !!first.title, String(first.title));
     const go = (first.buttons || []).find((b) => b.style === 'danger');
-    ok('[showcases page] and it can still be deleted', !!go);
+    ok('[panel] and it can still be deleted', !!go);
   }
 
   /* Door two: the calendar. Asserted at the source level for the wiring

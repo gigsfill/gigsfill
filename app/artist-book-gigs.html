@@ -1299,25 +1299,129 @@
   background: rgba(255,255,255,0.03);
 }
 
-/* `.tab` was written for a <button>; the Showcases tab is an <a>, which
-   arrives underlined, baseline-aligned and inheriting link colour. These
-   three lines are the whole difference -- the arrow is what says it
-   leaves the page, so the tab is not styled differently otherwise. */
-a.tab-link {
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
+/* ── the Showcases tab panel ──────────────────────────────────────────
+ *
+ * Moved here verbatim from `artist-showcases.html` with four rules
+ * dropped (that page's header wrapping and its two breakpoints, which
+ * were about its own chrome) and two selectors scoped to this panel's id
+ * -- the only two whose class names exist elsewhere on this page.
+ */
+  /* No max-width. 66ch is the right measure for an essay and the wrong
+     one here: the panels below run the full 1000px, so a lead that stopped
+     two thirds of the way across read as a mistake rather than as
+     typography. */
+  .sh-lead { color:#94a3b8; font-size:0.9rem; line-height:1.7; margin:0 0 22px; }
+  /* The site's panel, token for token, as artist-book-gigs.html declares
+     it (`.tab-content section.panel`). gigsfill.css has no .panel rule of
+     its own -- each page states it -- so "use the shared class" would
+     have produced an unstyled block. Same --card, same --border, same
+     12px, so this page's blocks are the ones on the calendar. */
+  /* `.panel` is the ONE selector here whose class exists elsewhere on
+     this page -- ten elements use it and the page styles it once, as
+     `.tab-content section.panel`. Scoped to the panel's id so it cannot
+     restyle the rest of the calendar, and an id (1,0,0) also beats that
+     rule (0,2,1), so the blocks in here keep their own padding rather
+     than silently taking the tab's. */
+  #showcases-tab .panel, .sh-panel, .sh-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px 22px;
+    margin-bottom: 18px;
+  }
+  .sh-panel h2 {
+    font-size:0.95rem; font-weight:700; color:#f3f4f6; margin:0 0 4px;
+  }
+  .sh-panel .sub { font-size:0.78rem; color:#94a3b8; margin:0 0 16px; line-height:1.6; }
+  .sh-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; }
+  .sh-field label { display:block; font-size:0.72rem; color:#94a3b8; margin-bottom:5px; }
+  .sh-field input, .sh-field textarea, .sh-field select {
+    width:100%; padding:9px 11px; border-radius:8px; font-size:0.88rem;
+    background:#0f1219; color:#f1f5f9; border:1px solid rgba(255,255,255,0.14);
+    box-sizing:border-box; font-family:inherit;
+  }
+  .sh-field textarea { min-height:74px; resize:vertical; }
+  .sh-btn {
+    padding:10px 20px; border-radius:8px; border:0; cursor:pointer;
+    background:#8b5cf6; color:#fff; font-size:0.88rem; font-weight:600;
+  }
+  .sh-btn.ghost { background:#1a1a2e; border:1px solid rgba(255,255,255,0.16); color:#cbd5e1; }
+  .sh-btn.small { padding:6px 13px; font-size:0.76rem; }
+  .sh-btn:disabled { opacity:0.5; cursor:default; }
 
-a.tab-link .tab-link-arrow {
-  opacity: 0.55;
-  font-size: 0.8rem;
-}
-
-a.tab-link:hover .tab-link-arrow {
-  opacity: 1;
-}
+  .sh-card.confirmed { border-left:3px solid #34d399; }
+  .sh-card.cancelled { opacity:0.55; }
+  .sh-card h3 { margin:0 0 3px; font-size:1.08rem; color:#f3f4f6; font-weight:700; }
+  .sh-card .sh-sub { font-size:0.88rem; color:#cbd5e1; margin-bottom:3px; }
+  .sh-meta { font-size:0.78rem; color:#94a3b8; margin-bottom:14px; }
+  /* The tally itself comes from showcase-actions.js (GfShowcase.TALLY_CSS),
+     injected once below, so this page and the gig modal cannot drift. */
+  /* Scoped for the same reason: `GfShowcase.tallyHtml` also draws this
+     block inside the gig modal on this page, and a margin added here
+     would move it there too. */
+  #showcases-tab .gfsc-tally { margin:0 0 14px; }
+  .sh-link {
+    display:flex; gap:8px; align-items:center; background:#0f1219; border-radius:8px;
+    padding:8px 10px; margin-bottom:12px; border:1px solid rgba(255,255,255,0.1);
+  }
+  .sh-link code { flex:1 1 auto; min-width:0; font-size:0.8rem; color:#a78bfa;
+                  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .sh-actions { display:flex; gap:8px; flex-wrap:wrap; }
+  .sh-note {
+    background:rgba(251,191,36,0.08); border-left:3px solid #f59e0b;
+    border-radius:0 8px 8px 0; padding:10px 13px; margin:0 0 14px;
+    color:#fcd34d; font-size:0.78rem; line-height:1.6;
+  }
+  /* .sh-rsvp-row is gone with the hand-written "who replied" list it
+     styled -- that modal now comes from showcase-actions.js. */
+  .sh-contacts-list { max-height:420px; overflow-y:auto; margin-top:10px; }
+  .sh-search {
+    display:flex; gap:10px; align-items:center; margin-top:16px;
+    padding-top:14px; border-top:1px solid rgba(255,255,255,0.07);
+  }
+  .sh-search input {
+    flex:1 1 auto; min-width:0; padding:9px 11px; border-radius:8px;
+    background:#0f1219; color:#f1f5f9; font-size:0.86rem; font-family:inherit;
+    border:1px solid rgba(255,255,255,0.14);
+  }
+  .sh-search input:focus { outline:none; border-color:rgba(139,92,246,0.65); }
+  .sh-search span { flex:0 0 auto; font-size:0.76rem; color:#94a3b8; }
+  .sh-pager {
+    display:flex; gap:8px; align-items:center; justify-content:center;
+    margin-top:10px; font-size:0.78rem; color:#94a3b8;
+  }
+  .sh-pager:empty { display:none; }
+  /* One contact. The address is the identity, so it gets the room; the
+     status, when there is one, sits right. There is no "source" column
+     any more -- it said "paste" on nearly every row, which told the
+     artist nothing they did not already know. */
+  .sh-contact {
+    display:flex; gap:10px; align-items:center; font-size:0.82rem;
+    padding:6px 9px; border-radius:6px; background:rgba(255,255,255,0.03);
+    margin-bottom:4px;
+  }
+  .sh-contact .who {
+    flex:1 1 auto; min-width:0; color:#f1f5f9;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .sh-contact .mail {
+    flex:0 1 auto; min-width:0; color:#94a3b8; font-size:0.74rem;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .sh-contact .flag { flex:0 0 auto; font-size:0.7rem; }
+  /* The same red X as everywhere else on the site, not a grey ghost
+     button that looked disabled. */
+  .sh-contact .drop {
+    flex:0 0 auto; width:24px; height:24px; padding:0; line-height:1;
+    display:flex; align-items:center; justify-content:center;
+    border-radius:6px; cursor:pointer; font-size:0.95rem;
+    background:rgba(239,68,68,0.12); color:#f87171;
+    border:1px solid rgba(239,68,68,0.35);
+  }
+  .sh-contact .drop:hover { background:rgba(239,68,68,0.25); color:#fecaca; }
+  .sh-empty { color:#64748b; font-size:0.85rem; padding:10px 0; }
+  .sh-ok { color:#34d399; font-size:0.8rem; }
+  .sh-bad { color:#f87171; font-size:0.8rem; }
 
 .tab.active {
   color: var(--cyan);
@@ -1424,7 +1528,7 @@ a.tab-link:hover .tab-link-arrow {
      first paint. Previously the links were below the scripts inside <head>,
      causing a brief FOUC on slow connections — especially noticeable on
      gf-modals dialogs that build their DOM before modals.css arrived. -->
-<link href="/app/static/css/gigsfill.css?v=20" rel="stylesheet"/>
+<link href="/app/static/css/gigsfill.css?v=22" rel="stylesheet"/>
 
 <link href="/app/static/css/gig-hover-card.css?v=12" rel="stylesheet"/>
 <link href="/app/static/css/mobile.css?v=7" rel="stylesheet"/>
@@ -1515,27 +1619,14 @@ a.tab-link:hover .tab-link-arrow {
   <button class="tab" onclick="switchTab('activity', this)">Activity Center <span id="activityBadge">(0)</span></button>
   <button class="tab" onclick="switchTab('artists', this)">My Venues <span id="artistsBadge">(0)</span></button>
   <button class="tab" onclick="switchTab('payments', this)">Payments</button>
-  <!-- Showcases sits IN the tab row (2026-12-01, the owner: *"Showcases
-       in the upper right corner header, let's move this to its own tab on
-       the main header and put it to the right of Payments"*). It was a
-       ghost button up beside Edit Artist Profile, which is where the
-       things you visit once live, and this is somewhere an act goes back
-       to all week.
-
-       It is an ANCHOR, not a `switchTab` button: the Showcases page is
-       its own page -- a vanity URL, an email list, a public share link --
-       and nothing about it belongs inside the calendar's panels. So it
-       carries the arrow and never takes `.active`, and `artist-book-gigs
-       -init.js` stamps the act onto its href exactly as before (the id is
-       unchanged for that reason). The way back is that page's own "Book
-       Gigs" button. -->
-  <!-- `id` and `href` stay on ONE line. `test_showcases.py:
-       test_nothing_sends_anyone_to_the_showcases_page_without_an_act`
-       reads the line the path is on (plus any `+`-joined continuation),
-       so a wrapped attribute list hides the id that stamps the act onto
-       it and the guard reports a bare link -- which it did, correctly,
-       the first time this tag was written. -->
-  <a class="tab tab-link" id="artistShowcasesHdrBtn" href="/app/artist-showcases.html" title="Your showcases: the replies so far, the people you email about them, and the link to send out.">Showcases <span aria-hidden="true" class="tab-link-arrow">&#8599;</span></a>
+  <!-- Showcases is a real tab panel (2026-12-01). It was an anchor out
+       to `artist-showcases.html` for a few hours this morning; the owner:
+       *"embed s pnel"*. That page is a redirect to this tab now, so there
+       is ONE copy of the UI -- the Email Center trap in CLAUDE.md is a
+       page and a tab running the same code, one of them dead and
+       drifting. The panel's logic is `artist-showcases-panel.js`; nothing
+       in it fetches until `switchTab` opens it. -->
+  <button class="tab" onclick="switchTab('showcases', this)">Showcases</button>
   <button class="tab" onclick="switchTab('availability', this)">Availability</button>
   <button class="tab" onclick="switchTab('users', this)">Users <span id="usersBadge">(0)</span></button>
   <button class="tab" onclick="switchTab('taxes', this)">Legal/Taxes</button>
@@ -1856,7 +1947,14 @@ a.tab-link:hover .tab-link-arrow {
   <!-- Violet and dashed, matching the showcase bubbles on the calendar
        below it, so the button and the thing it is about look related
        without anyone having to be told. -->
-  <a id="artistShowcasesBtn" href="/app/artist-showcases.html" style="font-size:0.75rem; color:var(--text-muted); background:transparent; text-decoration:none; padding:4px 10px; border:1px dashed rgba(168,85,247,0.45); border-radius:6px; transition:all 0.2s; cursor:pointer;" onmouseover="this.style.borderColor='rgba(240,171,252,0.9)';this.style.color='#f0abfc'" onmouseout="this.style.borderColor='rgba(168,85,247,0.45)';this.style.color='var(--text-muted)'" title="Your showcases: the replies so far, the people you email about them, and the link to send out.">◉ Showcase Gigs</a>
+  <!-- Switches the TAB, it does not navigate (2026-12-01). It pointed at
+       `artist-showcases.html`, which is now a redirect BACK to this very
+       page -- so the button beside the month grid would have unloaded the
+       calendar, bounced through a signpost and rebuilt it, to show a
+       panel that was already in the DOM. It keeps its id and a real href
+       as the no-JS fallback, which `artist-book-gigs-init.js` still
+       stamps with the act. -->
+  <a id="artistShowcasesBtn" href="/app/artist-showcases.html" onclick="if (typeof switchTab === 'function') { switchTab('showcases', document.querySelector('.tab[onclick*=&quot;showcases&quot;]')); window.scrollTo(0, 0); return false; }" style="font-size:0.75rem; color:var(--text-muted); background:transparent; text-decoration:none; padding:4px 10px; border:1px dashed rgba(168,85,247,0.45); border-radius:6px; transition:all 0.2s; cursor:pointer;" onmouseover="this.style.borderColor='rgba(240,171,252,0.9)';this.style.color='#f0abfc'" onmouseout="this.style.borderColor='rgba(168,85,247,0.45)';this.style.color='var(--text-muted)'" title="Your showcases: the replies so far, the people you email about them, and the link to send out.">◉ Showcase Gigs</a>
   <!-- 2026-11-21: bulk availability. Teal, matching `.gig.available-mine`
        on the calendar below, so the button and the bubbles it produces read
        as the same thing. Ships HIDDEN and is revealed by
@@ -2385,7 +2483,79 @@ a.tab-link:hover .tab-link-arrow {
 <!-- end artistTaxInfo-subtab -->
 
 </div>
+
 <!-- end taxes-tab -->
+
+<!-- TAB 9: SHOWCASES -->
+<div class="tab-content" id="showcases-tab">
+
+  <!-- No <h1>: the tab itself is the heading, as on every other panel
+       on this page. -->
+  <!-- WHOSE showcases, said out loud (2026-11-24).
+       This page took no ?artist_id= and resolved the artist from /api/me
+       by taking the first one, so on an account with three acts it showed
+       the first act's showcases, the first act's email list and header
+       links back to the first act's calendar -- while the artist who
+       clicked through was looking at a different act. The guess is
+       deterministic and logged server-side, and it was still invisible
+       here, which is the whole reason it survived. Naming the act is what
+       makes a wrong answer answerable; the switcher is what makes it
+       fixable without editing the address bar. -->
+  <div id="whoseRow" style="margin:0 0 10px;font-size:0.85rem;color:#94a3b8;
+       display:none;align-items:center;gap:8px;flex-wrap:wrap;"></div>
+  <p class="sh-lead">
+    Ask your own people whether they'd come to a show, then take the number to a
+    venue. A room is far more likely to give you a Friday when you can say
+    <em>"forty people have put their name down"</em> than when you say
+    <em>"we'll bring a crowd"</em>.
+    Nobody is charged anything &mdash; this is a headcount, not a ticket.
+  </p>
+  <p class="sh-lead" style="margin-top:-12px;">
+    You start one on the <strong>Calendar</strong> tab:
+    <strong>Add Gig Not Booked With GigsFill</strong>, then tick
+    <strong>Make This a Showcase Gig?</strong> &mdash; the date, the town
+    and the times are already there. This tab is where they all live afterwards,
+    along with the list of people you email about them.
+  </p>
+
+  <!-- There is no "create a showcase" form in here.
+       A showcase is a gig: it has a date, a town and a time, and the
+       artist already types all three into the Add Gig modal on their
+       calendar. A second form here meant two ways to make the same thing,
+       which is two things to keep in step and one more place to wonder
+       which one is real. The calendar is the one way in. -->
+
+  <!-- ── my showcases ───────────────────────────────────────────── -->
+  <div id="list"></div>
+
+  <!-- ── contacts ───────────────────────────────────────────────── -->
+  <section class="panel sh-panel" id="contactsPanel">
+    <h2>My Email List <span id="contactCount" style="color:#94a3b8;font-weight:400;"></span></h2>
+    <p class="sub">
+      Paste them in however they come &mdash; one per line, a mail client's
+      To: line, a spreadsheet column, "Jo Blog &lt;jo@example.com&gt;". We'll
+      sort it out. This list is <strong>yours</strong>: it is never shown to
+      venues, never shown to other artists, and nothing on GigsFill emails it
+      except you.
+    </p>
+    <div class="sh-field" style="margin-bottom:10px;">
+      <textarea id="pasteBox" style="min-height:120px;"
+        placeholder="jo@example.com&#10;Sam Ray <sam@example.com>&#10;pat@example.com, chris@example.com"></textarea>
+    </div>
+    <button class="sh-btn" id="importBtn">Add to my list</button>
+    <span id="importMsg" style="margin-left:10px;font-size:0.8rem;"></span>
+
+    <!-- Search + paging. A working act's list runs to hundreds, and the
+         whole thing used to render into one 280px scroller. -->
+    <div class="sh-search">
+      <input id="contactSearch" type="search" autocomplete="off"
+             placeholder="Search your list by name or address&hellip;">
+      <span id="contactShowing"></span>
+    </div>
+    <div class="sh-contacts-list" id="contactsList"></div>
+    <div class="sh-pager" id="contactPager"></div>
+  </section>
+</div>
 
 </div> <!-- Close book-gigs-container -->
 
@@ -3191,6 +3361,12 @@ a.tab-link:hover .tab-link-arrow {
 <!-- The two showcase dialogs, shared with artist-showcases.html. Must load
      before artist-external-gigs.js, which calls into window.GfShowcase. -->
 <script src="/app/static/js/showcase-actions.js?v=16"></script>
+<!-- The Showcases TAB's logic. After `showcase-actions.js`, which it
+     calls for the tally, the replies modal, the pitch dialog and the
+     delete warning. Nothing in it fetches until `switchTab('showcases')`
+     calls `GfShowcasesPanel.open()` -- this is already the heaviest page
+     in the app and most visits never open the tab. -->
+<script src="/app/static/js/artist-showcases-panel.js?v=1"></script>
 <script>
   /* Tally + badge chrome, from the module that builds them. */
   (function () {
@@ -3201,7 +3377,7 @@ a.tab-link:hover .tab-link-arrow {
   })();
 </script>
 <script src="/app/static/js/artist-external-gigs.js?v=47"></script>
-<script src="/app/static/js/artist-book-gigs-init.js?v=26"></script>
+<script src="/app/static/js/artist-book-gigs-init.js?v=27"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/onboarding-checklist.js?v=13" defer></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
@@ -3210,6 +3386,7 @@ a.tab-link:hover .tab-link-arrow {
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>
 <script src="/app/static/js/app-activity.js?v=5"></script>
+
 <script src="/app/static/js/affiliate-gate.js?v=1"></script>
 </body>
 </html>

@@ -176,13 +176,20 @@ window.goToArtistTaxInfo = goToArtistTaxInfo;
   /* Showcases. Each act has its OWN showcases and its own email list, so
      this link has to say which one -- unstamped, the destination guessed,
      and on a multi-act account the guess was the account's first act
-     (2026-11-24). Both ids, because the calendar carries a second copy of
-     this link down beside the month grid. */
-  ["artistShowcasesHdrBtn", "artistShowcasesBtn"].forEach(function (k) {
-    var el = document.getElementById(k);
-    if (el) el.href = "/app/artist-showcases.html?artist_id=" +
+     (2026-11-24).
+
+     ONE id here, not two. `artistShowcasesHdrBtn` was this page's header
+     button; Showcases became a tab on 2026-12-01 and the header button
+     went with it, so stamping that id here would be stamping nothing.
+     (`artist-edit-init.js` and `venue-discovery-init.js` still stamp it,
+     because those two pages still carry the header link.)
+
+     `artistShowcasesBtn`, beside the month grid, switches the tab in
+     place -- its `href` is the no-JS fallback, and it goes through the
+     redirect, so it still has to name the act. */
+  var _sc = document.getElementById("artistShowcasesBtn");
+  if (_sc) _sc.href = "/app/artist-showcases.html?artist_id=" +
                       encodeURIComponent(artistId);
-  });
 })();
 
 // v95: Initialize Activity Center (ARTIST)
@@ -381,6 +388,16 @@ function switchTab(tabName, button) {
     }
   }
   
+  /* The Showcases panel loads on FIRST open, not on page load (2026-12-01).
+     `open()` is idempotent, so switching away and back does not re-fetch
+     -- which also means a half-typed paste box survives a trip to the
+     calendar and back. `?tab=showcases` reaches this same line through
+     the deep-link handler below, because that calls `switchTab`. */
+  if (tabName === 'showcases' && window.GfShowcasesPanel &&
+      typeof window.GfShowcasesPanel.open === 'function') {
+    window.GfShowcasesPanel.open();
+  }
+
   // v97: If switching to My Venues tab (artists), refresh the list and badge
   if (tabName === 'artists') {
     if (window.updateVenuesBadge) {

@@ -78,12 +78,43 @@
 
   // Tab switches. The venue app is one page with a tab bar, so a plain
   // page_view would report a single event for a whole session.
+  function tabLabel(el) {
+    return (el && el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 40);
+  }
+
   document.addEventListener("click", function (e) {
     var t = e.target && e.target.closest ? e.target.closest(".tab, [data-tab]") : null;
     if (!t) return;
-    var label = (t.textContent || "").trim().replace(/\s+/g, " ").slice(0, 40);
+    var label = tabLabel(t);
     if (label) send("app_tab", { tab: label });
   }, true);
+
+  /* A DEEP LINK IS SOMEBODY OPENING A TAB (2026-12-01).
+   *
+   * Only a click reported one, so arriving at `?tab=payments` from an
+   * email recorded the page and nothing about which tab was actually on
+   * screen. That became a real loss of signal the day Showcases stopped
+   * being its own page: a venue's pitch email links to
+   * `?tab=showcases`, and before the move that arrival was recorded as
+   * `app_page_view: artist-showcases`.
+   *
+   * The LABEL, resolved off the tab's own button, so a deep-linked
+   * arrival and a click are the same string in the data rather than
+   * "Showcases" and "showcases" -- the raw query value is only the
+   * fallback for a tab whose button this page does not carry.
+   *
+   * `?tab=` is the convention on both calendar pages (there is no hash
+   * handling anywhere in this app), and this fires once on arrival, so
+   * it cannot double-count a tab the visitor then clicks. */
+  try {
+    var want = (new URLSearchParams(window.location.search).get("tab") || "")
+                 .trim().slice(0, 40);
+    if (want) {
+      var btn = document.querySelector('.tab[onclick*="\'' + want + '\'"]')
+             || document.querySelector('[data-tab="' + want + '"]');
+      send("app_tab", { tab: tabLabel(btn) || want });
+    }
+  } catch (e) { /* analytics must never be the reason a page fails */ }
 
   window.addEventListener("pagehide", function () {
     send("app_leave", { seconds: Math.round(performance.now() / 1000) });

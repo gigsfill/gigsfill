@@ -3620,10 +3620,30 @@ def test_nothing_sends_anyone_to_the_showcases_page_without_an_act():
     demands the act, wherever the reference is spelled. A scan narrower
     than the thing it guards is not a guard -- it is a second place to be
     wrong.
+
+    **It strips comment SPANS, not comment-looking lines (2026-12-01).**
+    It used to skip a line whose first characters were `<!--`, `//`, `/*`
+    or `*`, which is not the same thing: the CONTINUATION lines of a
+    block comment start with ordinary words. When Showcases became a tab,
+    an HTML comment explaining the move mentioned the retired page's path
+    on its second line and this guard reported it as an unstamped link.
+    That is the trap CLAUDE.md records twice over -- *"a comment or
+    docstring quoting the old comparison is prose"* -- and the blanking
+    below keeps the newlines so the line numbers it reports stay true.
     """
     import glob
     import io
     import re
+
+    def decomment(text, html):
+        """Comment spans blanked, newlines kept so line numbers hold."""
+        pats = [r"/\*[\s\S]*?\*/", r"(?m)//[^\n]*"]
+        if html:
+            pats.insert(0, r"<!--[\s\S]*?-->")
+        for pat in pats:
+            text = re.sub(pat, lambda m: re.sub(r"[^\n]", " ", m.group(0)),
+                          text)
+        return text
 
     stamped = ("artistShowcasesHdrBtn", "artistShowcasesBtn")
     files = (sorted(glob.glob(os.path.join(ROOT_DIR, "app", "*.html")))
@@ -3649,11 +3669,13 @@ def test_nothing_sends_anyone_to_the_showcases_page_without_an_act():
     offenders = []
     for path in files:
         name = os.path.basename(path)
-        lines = io.open(path, encoding="utf-8").read().splitlines()
+        lines = decomment(io.open(path, encoding="utf-8").read(),
+                          path.endswith(".html")).splitlines()
         for n, line in enumerate(lines, 1):
             if "artist-showcases.html" not in line:
                 continue
-            # Prose: a comment describing the page, not a way to it.
+            # Belt and braces behind `decomment` above: a `#` comment in
+            # a template or a stray single-line form it does not model.
             bare = line.strip()
             if bare.startswith(("*", "//", "/*", "<!--", "#")):
                 continue
@@ -3681,12 +3703,29 @@ def test_each_stamping_init_actually_stamps_it():
     this pins that the write exists in each.
     """
     import io
-    for init in ("artist-book-gigs-init.js", "artist-edit-init.js",
-                 "venue-discovery-init.js"):
+    # 2026-12-01: Showcases became a TAB on artist-book-gigs.html, so
+    # that page no longer has a header button to stamp -- its init stamps
+    # `artistShowcasesBtn` (the link beside the month grid) only, and
+    # stamping an id that is not on the page would be stamping nothing.
+    # The other two pages still carry the header link.
+    for init in ("artist-edit-init.js", "venue-discovery-init.js"):
         src = io.open(os.path.join(ROOT_DIR, "app", "static", "js",
                                    init), encoding="utf-8").read()
         assert "artistShowcasesHdrBtn" in src, init
         assert "artist-showcases.html?artist_id=" in src, init
+
+    cal = io.open(os.path.join(ROOT_DIR, "app", "static", "js",
+                               "artist-book-gigs-init.js"),
+                  encoding="utf-8").read()
+    assert "artistShowcasesBtn" in cal
+    assert "artist-showcases.html?artist_id=" in cal
+    # And the id it dropped really is absent from that page, rather than
+    # present and now unstamped -- which would be the silent half of this.
+    page = io.open(os.path.join(ROOT_DIR, "app", "artist-book-gigs.html"),
+                   encoding="utf-8").read()
+    assert 'id="artistShowcasesHdrBtn"' not in page, (
+        "the header button is back on the page and nothing stamps it, so "
+        "it sends a multi-act account to whichever act the server guesses")
 
 
 def test_the_showcases_page_sends_the_act_on_every_call():

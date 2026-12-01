@@ -242,6 +242,44 @@ path.
 
 **Email Center UI lives in `app/venue-create-gigs.html`**, embedded as a tab — NOT in `app/venue-email-center.html` (which exists but isn't loaded by the live UI). Edit the former for Email Center bugs.
 
+**The Showcases UI is a TAB too, and this time the old page is a
+redirect.** `app/static/js/artist-showcases-panel.js` holds the logic;
+the markup and CSS are in `artist-book-gigs.html#showcases-tab`;
+`app/artist-showcases.html` only `location.replace`s to
+`?artist_id=N&tab=showcases` (2026-12-01). It is a redirect rather than a
+deletion because four kinds of link already point at it and not all are
+ours to change — two sibling artist pages' headers, the `showcases_url`
+in every pitch email already sent, and bookmarks — and rather than a
+second copy because of the Email Center line directly above. It must keep
+carrying the act: a calendar URL with no `artist_id` bounces the visitor
+to the **login screen**. **Nothing in the panel fetches until the tab is
+opened** (`GfShowcasesPanel.open()`, called by `switchTab` and so by
+`?tab=showcases`), and `startLoads` refuses to run until the act is known
+— `/api/showcases` with no `artist_id` does not fail, it GUESSES the
+account's lowest artist id, so opening the tab before `/api/me` answered
+showed a three-band account another band's list. Keyed on
+`_loadedFor === ART`, never a has-run flag: correcting the act must
+re-fetch, re-opening the same tab must not. Only `.panel` and
+`.gfsc-tally` are scoped to `#showcases-tab` in that sheet — those are the
+only two class names the calendar page also uses; everything else is
+`sh-*`. And the panel must never redefine `applyVanityToLinks`,
+`openInboxModal` or `showRecentMessages`, which the host page already
+owns.
+
+**A showcase with an offer out is deleted in TWO presses, and there are
+two doors.** `shDelete` (the panel) and `_confirmDelete`
+(`artist-external-gigs.js`, the calendar's Delete on the gig) both reach
+`showcase_cleanup`, so both ask `GET /api/showcases/{id}/delete-impact`
+and build the warning with `GfShowcase.deleteWarningHtml` —
+`showcase-actions.js` is the one place the sentence lives, and it names
+the ROOM, because *"a venue is waiting on this"* is the version that gets
+clicked through. Two states only (`agreed`, `waiting`): a NO does not
+warn, and nor does a failed send. `deleteImpact` **fails open** — a
+missed warning is one surprised venue getting an accurate email, a false
+block is a dead Delete button. The venue is emailed by the DELETE itself
+(`showcase_cleanup._asked_venues`), so the second dialog announces that
+mail rather than sending it.
+
 **Anything that rewrites a file in this tree as root steals it from `www-data`.** `git checkout --`, `git stash`, a script that copies a backup back (`shutil.move`), an editor under sudo — all replace the inode. `backend/email_templates.py` is the one the app writes back to, and its export swallows its own failure, so a root-owned copy means admin template edits appear to save and vanish on the next restart. `chown www-data:www-data` whatever you touched; `tests/test_app_written_files_stay_writable.py` fails if that file slips.
 
 **Email templates: file is canonical, DB is runtime.** `backend/email_templates.py` defines templates in code; `_populate_email_templates()` syncs file → DB on startup. Admin UI edits go DB → file via auto-export in the PUT endpoint, so admin edits survive restarts. After deploying changes via `sudo cp`, **always run `chown www-data:www-data`** on touched files — auto-export breaks silently if `email_templates.py` is root-owned. Same for any file the app writes to.

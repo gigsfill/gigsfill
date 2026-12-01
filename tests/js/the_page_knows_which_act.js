@@ -29,22 +29,19 @@ const path = require('path');
 const { JSDOM } = require('jsdom');
 
 const ROOT = path.resolve(__dirname, '..', '..');
+/* 2026-12-01: Showcases is a TAB on the artist's calendar. The markup
+   moved into `artist-book-gigs.html#showcases-tab` and the script into
+   `artist-showcases-panel.js`; `artist-showcases.html` is a redirect. So
+   this suite drives the panel where it now lives, and no longer has to
+   slice an inline block out of a page to do it. The venue-discovery case
+   at the bottom still asserts the OLD url, deliberately -- that page's
+   header still links there and the redirect is what makes it land. */
 const PAGE = fs.readFileSync(
-  path.join(ROOT, 'app/artist-showcases.html'), 'utf8');
+  path.join(ROOT, 'app/artist-book-gigs.html'), 'utf8');
 const ACTIONS = fs.readFileSync(
   path.join(ROOT, 'app/static/js/showcase-actions.js'), 'utf8');
-
-/* The page's own script, taken by its opening marker so the slice cannot
-   drift onto a neighbouring block (CLAUDE.md: slice to braces). */
-function pageScript() {
-  const open = '<script>\n(function () {\n  "use strict";';
-  const i = PAGE.indexOf(open);
-  if (i < 0) throw new Error('the page script marker moved');
-  const j = PAGE.indexOf('</script>', i);
-  if (j < 0) throw new Error('unterminated page script');
-  return PAGE.slice(i + '<script>'.length, j);
-}
-const SRC = pageScript();
+const SRC = fs.readFileSync(
+  path.join(ROOT, 'app/static/js/artist-showcases-panel.js'), 'utf8');
 
 let failures = 0;
 function check(name, cond, extra) {
@@ -79,7 +76,7 @@ async function open(opts) {
   const html = PAGE.replace(/<script\s+src=[^>]*><\/script>/g, '')
                    .replace(/<script>[\s\S]*?<\/script>/g, '');
   const dom = new JSDOM(html, {
-    url: 'https://gigsfill.com/app/artist-showcases.html' + qs,
+    url: 'https://gigsfill.com/app/artist-book-gigs.html' + qs,
     runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
   const calls = { get: [], post: [], del: [], me: 0 };
@@ -113,6 +110,12 @@ async function open(opts) {
                    showReplies: () => {} };
 
   w.eval(SRC);
+  /* The panel is LAZY now: nothing fetches until the tab is opened,
+     because this page is the heaviest in the app and most visits never
+     open it. `switchTab` calls this; so does `?tab=showcases`. Every
+     assertion below is about what the panel ASKS FOR, so it has to be
+     open for there to be anything to assert. */
+  if (w.GfShowcasesPanel) w.GfShowcasesPanel.open();
   for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
   return { w, calls };
 }
@@ -169,8 +172,12 @@ const said = (w) => {
     check('the other two are offered', alts(w).length === 2,
           String(alts(w).length));
     check('each linking to that act\'s own page',
-          hrefs(w).join(' ') === '/app/artist-showcases.html?artist_id=1 ' +
-                                 '/app/artist-showcases.html?artist_id=3',
+          /* The switch links point at the TAB now, not at the redirect:
+             going through it would cost every switch a round trip
+             through /api/me. */
+          hrefs(w).join(' ') ===
+            '/app/artist-book-gigs.html?artist_id=1&tab=showcases ' +
+            '/app/artist-book-gigs.html?artist_id=3&tab=showcases',
           hrefs(w).join(' '));
     check('the act on screen is not among them',
           !hrefs(w).some((h) => /artist_id=38/.test(h)), hrefs(w).join(' '));

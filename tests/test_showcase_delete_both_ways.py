@@ -30,7 +30,10 @@ from sqlalchemy.orm import sessionmaker
 
 ROOT = Path(__file__).resolve().parents[1]
 CAL_JS = ROOT / "app/static/js/artist-external-gigs.js"
-SHOWCASE_PAGE = ROOT / "app/artist-showcases.html"
+# 2026-12-01: `shDelete` moved out of `artist-showcases.html` (now a
+# redirect) and into the Showcases TAB's script. Same function, same
+# dialog, new file.
+SHOWCASE_PAGE = ROOT / "app/static/js/artist-showcases-panel.js"
 
 
 @pytest.fixture(scope="module")
