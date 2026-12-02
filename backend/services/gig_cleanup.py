@@ -500,6 +500,89 @@ def delete_gig_completely(db, gig_id: int):
         except Exception as _le:
             logger.warning("delete_gig_completely %s skip: %s", _ledger, _le)
 
+    # ── transactions, which this function never cleaned up ──────────────
+    #
+    # 2026-12-02, the owner, pressing Delete Gig on Aztec's cancelled
+    # Dec 1 night: *"Failed to cancel gig: Delete failed:
+    # (sqlite3.IntegrityError) FOREIGN KEY constraint failed [SQL: DELETE
+    # FROM gigs WHERE id = ?] [parameters: (776,)]"*.
+    #
+    # `transactions.gig_id` carries a FOREIGN KEY to gigs AND is NOT
+    # NULL, and `PRAGMA foreign_keys` is ON for every connection here --
+    # so any surviving row makes `DELETE FROM gigs` fail outright, and
+    # this function had no transactions cleanup of any kind. Exactly the
+    # shape the 2026-11-18 audit found for `gig_band_splits` below, one
+    # table over.
+    #
+    # WHY THE ROW WAS THERE. `cleanup_gig_records` keeps
+    # `status='free_trial'` rows on purpose (the 2026-08-21 audit policy)
+    # and stamps "Gig cancelled" into their notes instead of removing
+    # them. That is right for a CANCEL, where the gig row survives and
+    # the note still has something to point at. On a hard delete it left
+    # the one row that blocks the delete -- so a venue could cancel a
+    # night and then never be rid of it. It only ever showed on a
+    # free-trial booked gig, which is every demo and no charged one.
+    #
+    # WHY DELETED AND NOT DETACHED. The first fix NULLed `gig_id`, the
+    # same move `venue_reviews` gets twenty lines above -- and the column
+    # is NOT NULL, so it threw. Keeping the row therefore means keeping
+    # the gig. The choice is delete the row or refuse the delete, and the
+    # owner asked to be able to delete. A free-trial row is the safe one
+    # to lose: `amount_cents` is 0, there is no payment intent and no
+    # transfer, so nothing here records money that moved.
+    #
+    # WHAT REACHES THIS LINE, precisely -- the first draft of the comment
+    # here claimed more than the code can deliver. `delete_gig_completely`
+    # calls `cleanup_gig_records` at the top, and THAT already runs
+    # `DELETE FROM transactions WHERE gig_id = :gid AND status !=
+    # 'free_trial'`. So every non-free-trial row is gone before this
+    # statement, and the rows below are free-trial ones by construction.
+    #
+    # Money is protected a step earlier, by
+    # `assert_no_charged_transactions`, which both callers run on the way
+    # in (its own docstring says to) and which 409s rather than letting a
+    # charged gig be cancelled at all. The `_money` check below is a
+    # tripwire for a future in which a free-trial row could carry a
+    # figure -- cheap to keep, and it has never fired. It is NOT the
+    # thing standing between a venue and a deleted payment record.
+    try:
+        _txns = db.execute(
+            text("SELECT id, status FROM transactions WHERE gig_id = :gid"),
+            {"gid": gig_id}).mappings().all()
+        if _txns:
+            _money = [r["id"] for r in _txns
+                      if str(r["status"] or "").lower()
+                      in ("charged", "paid", "transferred", "processing")]
+            if _money:
+                logger.error(
+                    "delete_gig_completely gig %s: transaction(s) %s look "
+                    "CHARGED and are about to be deleted -- "
+                    "assert_no_charged_transactions should have refused "
+                    "this delete", gig_id, _money)
+            # NOTHING IS NEEDED FOR `payment_cancellations` HERE, and
+            # that was checked rather than assumed. It carries NO ACTION
+            # foreign keys to `transactions` AND to `gigs`, so a row
+            # there blocks this delete twice over -- but
+            # `cleanup_gig_records`, which runs at the top of this
+            # function, already clears it on every branch. Two defensive
+            # DELETEs were written here first and both proved DEAD: with
+            # a real `payment_cancellations` row in the fixture, removing
+            # either one changed nothing (mutation-tested 2026-12-02).
+            # Unexercised cleanup is worse than none -- it reads as the
+            # thing keeping the delete working, so the next person
+            # changing `cleanup_gig_records` thinks this covers them.
+            db.execute(text("DELETE FROM transactions WHERE gig_id = :gid"),
+                       {"gid": gig_id})
+            logger.info(
+                "delete_gig_completely gig %s: removed %d transaction(s) %s",
+                gig_id, len(_txns), [r["id"] for r in _txns])
+    except Exception as _txe:
+        # Not swallowed silently: if this fails the `DELETE FROM gigs`
+        # below fails too, and the caller surfaces that to the venue.
+        logger.warning(
+            "delete_gig_completely transactions cleanup failed for gig "
+            "%s: %s", gig_id, _txe)
+
     db.execute(text("DELETE FROM gig_slots WHERE gig_id = :gid"), {"gid": gig_id})
     # Jul 1 2026: capture the recurring_group_id BEFORE deleting so we
     # can clean up an orphaned singleton series after the row is gone.
