@@ -271,6 +271,42 @@ Two other places write `payment_status = 'active'` and both are safe **only** be
 
 **Any loop that moves money needs a per-iteration handler.** `process_payouts_now`'s `for txn in pending` body is wrapped in one `try` calling `_isolate_txn_failure`; before 2026-11-18 a defect on one venue's row skipped every venue after it for that hour. The handler must **not** change the transaction's status — the row stays `processing` and the 15-minute reaper reverts it using the deterministic per-(gig, txn) idempotency key, which is the only safe replay. A decline is not a defect: `_handle_charge_failure` runs inside the try and never reaches the isolator.
 
+**A fix that cannot observe the state it was written for is inert, and
+`$0 should be TBD` was patched three times downstream of its cause.**
+`gig_hold._effective_pay_for_artist` ends in `float(slot.pay or 0)`, so
+every artist-facing feed sent `0.0` for a night nobody had priced — and
+all three places fixed earlier ask *"is this None?"* of a value that
+could never be None again: `gig-modal.js:_payStr`,
+`hold-offers-banner.js`'s `gfPayText`, and the `/hold/respond/{token}`
+picker's `gig_pay.pay_text`, whose
+`s["effective_pay"] if ... is not None else s["pay"]` guard CANNOT fire.
+Correct code, no effect on screen — the same class as a stale `?v=` or a
+rule a later declaration outranks, which is why a test of this belongs on
+the FEED and not on the formatter.
+**`gig_hold.effective_pay_or_none` is the three-state display twin** and
+the division of labour is `gig_pay.flat_cents_or_none`'s: the old helper
+is what the booking write and the charge call, its `or 0` cannot change,
+a None there would reach a Stripe amount, and a test PINS the flooring so
+a later sweep cannot make the two symmetrical. A DOOR slot always returns
+a number (no guarantee really is *"$0 + Y% door"*; the absent value is a
+stated term, hence `gig-modal.js`'s deliberate `|| 0` on that branch).
+Two traps when adding a caller: **`g.pay` must be in the SELECT** — three
+of the four sites needed it added, and missing it inverts the bug into
+quoting TBD for a gig that IS priced — and the gig row must not be the
+SLOT row, which makes the slot-then-gig fallback a silent no-op (alias it
+`gig_pay`). The older bug the split exposed: the base had come from
+`slot["pay"]` alone, so an unpriced slot on a priced gig quoted $0.00
+rather than the gig's figure; it is resolved slot-then-gig now, with the
+per-artist override applied as a MAX against that resolved base and
+obtained by feeding the base into the real helper rather than by copying
+its `preferred_artists` query. **A TBD night costs nobody anything and is
+not a figure to chase**: `_create_booking_transaction` returns early on a
+flat zero (`amount_cents == 0 and not _is_door_zero`), so no transaction
+row is written at all, and the owner's reading of the state (2026-12-02)
+is that TBD means the venue settles with the act directly after the show
+— its own ticket count, paid that night. A pure-DOOR zero is carved out
+of that early return on purpose, because `/settle` needs a row to bump.
+
 **A gate must ask the same question as the control it guards, and "who
 paid" is answered by the ROW.** The artist Payments tab draws its
 Pending / Mark as Paid dropdown from the `transactions` row

@@ -1315,6 +1315,86 @@ def _effective_pay_for_artist(db, slot, venue_id: int, artist_id: int):
     return base
 
 
+def effective_pay_or_none(db, slot, venue_id: int, artist_id: int, gig=None):
+    """`_effective_pay_for_artist`'s three-state twin: None means TBD.
+
+    DISPLAY ONLY, exactly like `gig_pay.flat_cents_or_none`, and for the
+    same reason that function gives: `_effective_pay_for_artist` ends in
+    `float(slot.pay or 0)` and CANNOT change, because the booking write
+    and the charge both call it and a None there would reach a Stripe
+    amount. So the distinction lives in a separate function that nothing
+    near money calls.
+
+    2026-12-02, the owner, on the artist banner's Book confirmation:
+    *"popup shows Book this slot? Slot 2 - 9:00 PM - 11:00 PM at The
+    Aztec Shawnee Theater on 2026-12-03 for $0.00 ... pay should be
+    TBD"*.
+
+    THE FOURTH REPORT OF "$0 SHOULD BE TBD", AND THE FIRST ONE WHOSE
+    CAUSE IS HERE. The three earlier fixes were all made downstream --
+    `gig-modal.js:_payStr`, `hold-offers-banner.js:payStr` and the
+    `/hold/respond/{token}` picker's `gig_pay.pay_text` -- and every one
+    of them is written correctly and was INERT, because each asks "is
+    this None?" of a value this function had already turned into 0.0.
+    The picker's is the clearest: it reads
+    `s["effective_pay"] if ... is not None else s["pay"]`, and the guard
+    can never fire. A fix that cannot observe the state it was written
+    for looks perfectly correct in the file and changes nothing on
+    screen -- the same shape as a stale `?v=` or a rule a later
+    declaration outranks.
+
+    The rules:
+
+      * A DOOR slot always returns a number. A door deal with no
+        guarantee really is "$0 + Y% door" -- the absent value is a
+        stated term, not an unanswered question, which is why
+        `gig-modal.js` keeps its `|| 0` on that branch on purpose.
+      * A FLAT slot returns None when neither the slot nor the gig states
+        a figure -- UNLESS an approved per-artist override states one, in
+        which case the override IS the answer and comes back as a number.
+
+    `gig` is the gig row, for the slot-then-gig fallback
+    `flat_cents_or_none` implements; pass it where the caller has it. A
+    caller that omits it only loses the gig-level fallback, so a slot
+    with no figure on a priced gig would read TBD -- which is why the
+    hold-offers feed had to add `g.pay` to its SELECT. Missing a SELECT
+    is the worse failure here (CLAUDE.md): `.get()` answers None and
+    None reads as "nobody priced it".
+
+    NOT the hold-offer EMAIL's answer. `_slot_pay_cell` consults the pay
+    LADDER through `quote_for_artist` as well, which is more than this
+    does, and it already renders TBD correctly.
+    """
+    from backend.services import gig_pay as _gp
+    if (slot.get("deal_type") or "flat").lower() == "door":
+        return _effective_pay_for_artist(db, slot, venue_id, artist_id)
+
+    # The FLAT base, slot-then-gig, three states intact. Asked of
+    # `flat_cents_or_none` rather than taken from
+    # `_effective_pay_for_artist`, which reads `slot["pay"]` ALONE --
+    # so a slot with no figure of its own, on a gig that has one,
+    # quoted $0.00 rather than the gig's price. That is an older bug
+    # than the one this function was written for, and it surfaced the
+    # moment the three states were pulled apart and the cases could be
+    # told from each other.
+    cents = _gp.flat_cents_or_none(dict(gig or {}), dict(slot))
+    base = None if cents is None else cents / 100.0
+
+    # The approved per-artist override, applied as a MAX -- through the
+    # real helper with the resolved base fed into it, NOT a second copy
+    # of its `preferred_artists` query. A local copy of a rule is correct
+    # exactly until the real one is tightened (CLAUDE.md).
+    probe = dict(slot)
+    probe["pay"] = base
+    eff = _effective_pay_for_artist(db, probe, venue_id, artist_id)
+    if base is None:
+        # Nothing states a figure, so only an override can. `eff` is
+        # that override, or the 0.0 the old helper floors a None to --
+        # and a floor is not an answer.
+        return eff if eff else None
+    return eff
+
+
 def _list_open_hold_slots(db, gig_id: int):
     """Return the list of currently-open slots on this gig as dicts
     with id, slot_number, start_time, end_time, pay + deal info (so
@@ -2922,6 +3002,11 @@ def _list_series_eligible_gigs(db, recurring_group_id: str, artist_id: int):
                        gs.guarantee_cents, gs.pay, gs.start_time, gs.end_time,
                        gs.pay_solo, gs.pay_duo, gs.pay_trio, gs.pay_full_band,
                        COALESCE(gs.apply_override, 0) as apply_override,
+                       -- `g.pay` SELECTED, aliased so it cannot be
+                       -- confused with `gs.pay` above: the slot-then-gig
+                       -- fallback needs BOTH, and passing the slot row as
+                       -- the gig row makes the gig half a silent no-op.
+                       g.pay as gig_pay,
                        g.date, g.venue_id
                 FROM gig_slots gs
                 JOIN gigs g ON g.id = gs.gig_id
@@ -2934,7 +3019,10 @@ def _list_series_eligible_gigs(db, recurring_group_id: str, artist_id: int):
     for r in slot_rows:
         if not _artist_matches_slot(artist, r):
             continue
-        eff_pay = _effective_pay_for_artist(db, dict(r), r["venue_id"], artist_id)
+        # Display feed, so the three-state helper (2026-12-02). A
+        # series offer lands on the same banner as a single one.
+        eff_pay = effective_pay_or_none(db, dict(r), r["venue_id"], artist_id,
+                                        gig={"pay": r["gig_pay"]})
         out.append({
             "gig_id": r["gig_id"],
             "slot_id": r["slot_id"],
@@ -2946,7 +3034,9 @@ def _list_series_eligible_gigs(db, recurring_group_id: str, artist_id: int):
             "deal_type": r["deal_type"] or "flat",
             "door_pct": int(r["door_pct"] or 0),
             "guarantee_cents": int(r["guarantee_cents"] or 0),
-            "pay": float(eff_pay or 0),
+            # `float(eff_pay or 0)` was here, which put the collapse
+            # back one line after the helper stopped making it.
+            "pay": (None if eff_pay is None else float(eff_pay)),
             "apply_override": bool(int(r["apply_override"] or 0)),
         })
     return out

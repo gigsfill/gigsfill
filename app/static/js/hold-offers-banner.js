@@ -211,7 +211,13 @@
         // showConfirm's content is HTML-escaped via its _esc — pass
         // a plain string. The simple version below loses the bold
         // formatting but the modal still reads clearly.
-        `${args.slotNum ? `Slot ${args.slotNum} · ` : ''}${args.time} at ${args.venue} on ${args.date} for ${args.pay}.`,
+        // "Pay: X" rather than "for X" (2026-12-02). The pay now
+        // answers TBD where nobody has priced the night, and *"on
+        // 2026-12-03 for TBD."* is not a sentence -- the preposition
+        // only works in front of a figure. A labelled clause reads
+        // correctly in all three states, and "Pay" is the label every
+        // email row and the gig modal already use for it.
+        `${args.slotNum ? `Slot ${args.slotNum} · ` : ''}${args.time} at ${args.venue} on ${args.date}. Pay: ${args.pay}.`,
         // The bare arrow returns undefined (NOT the Promise from
         // _accept), so the gf-modals stayOpen detection sees a
         // sync handler and closes the modal immediately on click.
@@ -225,7 +231,10 @@
       );
     } else {
       // Fallback if gf-modals.js failed to load
-      if (confirm(`Book ${args.slotNum ? 'Slot ' + args.slotNum + ' ' : ''}at ${args.venue} on ${args.date} for ${args.pay}?`)) {
+      // Same clause as the real dialog above: this fallback runs when
+      // gf-modals.js failed to load, which is exactly when nobody is
+      // watching the wording.
+      if (confirm(`Book ${args.slotNum ? 'Slot ' + args.slotNum + ' ' : ''}at ${args.venue} on ${args.date}? Pay: ${args.pay}.`)) {
         _acceptWithContractCheck(args, btn);
       }
     }

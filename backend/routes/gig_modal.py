@@ -717,7 +717,7 @@ def get_gig_modal_data(
         if gig.get("hold_status") in ("active", "exhausted"):
             from backend.services.gig_hold import (
                 _list_matching_open_slots as _hl, _fmt_time as _hfmt,
-                _effective_pay_for_artist as _heff,
+                effective_pay_or_none as _heff,
             )
             wl_hold = db.execute(text("""
                 SELECT offer_sent, offer_declined, offer_token,
@@ -857,7 +857,15 @@ def get_gig_modal_data(
                         "id": int(s["id"]),
                         "slot_number": s["slot_number"],
                         "time": f"{_hfmt(s['start_time'])} – {_hfmt(s['end_time'])}",
-                        "pay": _heff(db, s, gig["venue_id"], viewer_id),
+                        # `effective_pay_or_none`, not
+                        # `_effective_pay_for_artist` (2026-12-02): the
+                        # latter ends in `float(slot.pay or 0)`, so this
+                        # panel sent 0.0 for an unpriced night and
+                        # `gig-modal.js:_payStr` -- which answers TBD for
+                        # a null and was fixed to do so on 2026-12-02 --
+                        # never saw one. The JS was right and inert.
+                        "pay": _heff(db, s, gig["venue_id"], viewer_id,
+                                     gig=dict(gig)),
                         "artist_type": s["artist_type"],
                         "deal_type": s.get("deal_type") or "flat",
                         "door_pct": s.get("door_pct") or 0,

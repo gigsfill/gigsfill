@@ -11065,6 +11065,12 @@ def hold_respond_landing(token: str, db=Depends(get_db)):
     row = db.execute(
         text("""SELECT wl.gig_id, wl.artist_id, wl.offer_expires_at, wl.offer_declined,
                        g.hold_status, g.date, g.title, g.is_multi_slot,
+                       -- `g.pay` SELECTED for `effective_pay_or_none`'s
+                       -- slot-then-gig fallback below. Without it a slot
+                       -- with no figure of its own, on a gig that HAS
+                       -- one, would quote TBD -- `.get()` answers None
+                       -- and None reads as "nobody priced it".
+                       g.pay,
                        g.venue_id, v.venue_name
                 FROM gig_waitlist wl
                 JOIN gigs g ON g.id = wl.gig_id
@@ -11169,11 +11175,19 @@ def hold_respond_landing(token: str, db=Depends(get_db)):
     # Multi-slot: show a picker — precompute effective pay (override
     # for flat slots) so the picker renders what the artist will actually
     # be paid.
-    from backend.services.gig_hold import _effective_pay_for_artist as _heff
+    # `effective_pay_or_none`, not `_effective_pay_for_artist`
+    # (2026-12-02). `_hold_slot_picker_page` reads
+    # `effective_pay if ... is not None else s["pay"]` and then formats
+    # with `gig_pay.pay_text` -- correct code whose guard could never
+    # fire, because the old helper ends in `float(slot.pay or 0)` and
+    # always returned a float. The TBD fix of 2026-12-01 was inert here
+    # for exactly the case it was written for.
+    from backend.services.gig_hold import effective_pay_or_none as _heff
     slots_for_picker = []
     for s in open_slots:
         d = dict(s)
-        d["effective_pay"] = _heff(db, s, row["venue_id"], row["artist_id"])
+        d["effective_pay"] = _heff(db, s, row["venue_id"], row["artist_id"],
+                                   gig=dict(row) if row else None)
         slots_for_picker.append(d)
     return HTMLResponse(_hold_slot_picker_page(
         token, row, slots_for_picker, picked=bool(_picked_slot)))
@@ -12660,7 +12674,8 @@ def my_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
     Includes the per-artist matching-slot filter so a DJ user with
     an offer on a Live Band + DJ multi-slot gig only sees the DJ
     slot in the banner."""
-    from backend.services.gig_hold import offered_slots, _fmt_time, _effective_pay_for_artist
+    from backend.services.gig_hold import (offered_slots, _fmt_time,
+                                           effective_pay_or_none)
     # One rule, one place: the draft predicate comes from
     # `gig_visibility.published_sql` rather than being written out, which
     # is what `tests/test_draft_gigs.py::test_the_rule_is_defined_once`
@@ -12682,6 +12697,12 @@ def my_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
                        a.name as artist_name,
                        g.date as gig_date, g.title as gig_title,
                        g.is_multi_slot, g.venue_id,
+                       -- SELECTED for `effective_pay_or_none`'s
+                       -- slot-then-gig fallback. Missing it is the worse
+                       -- failure (CLAUDE.md): `.get()` answers None and
+                       -- None reads as "nobody priced it", so a slot with
+                       -- no figure on a PRICED gig would quote TBD.
+                       g.pay as gig_pay,
                        v.venue_name
                 FROM gig_waitlist wl
                 JOIN artists a ON a.id = wl.artist_id
@@ -12735,7 +12756,17 @@ def my_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
             # shows the same amount the artist will actually be paid.
             # Door slots are intentionally NOT overridden — guarantee
             # floor is final (see _effective_pay_for_artist docstring).
-            effective_pay = _effective_pay_for_artist(db, s, r["venue_id"], r["artist_id"])
+            #
+            # `effective_pay_or_none`, NOT `_effective_pay_for_artist`
+            # (2026-12-02): the latter ends in `float(slot.pay or 0)`, so
+            # this feed sent 0.0 for a night nobody has priced and the
+            # banner's Book confirmation read *"... for $0.00"*. The
+            # banner's own formatter already answers TBD for a null --
+            # it simply never received one. None here, a figure when
+            # there is one, and 0.0 only for a genuine charity night.
+            effective_pay = effective_pay_or_none(
+                db, s, r["venue_id"], r["artist_id"],
+                gig={"pay": r["gig_pay"]})
             slots_out.append({
                 "id": int(s["id"]),
                 "slot_number": s["slot_number"],
