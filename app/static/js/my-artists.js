@@ -996,6 +996,20 @@ class MyArtists {
             <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
               <a href="/app/artist-profile.html?artist_id=${_aid_safe}" target="_blank" style="font-weight: 600; font-size: 0.9rem; color: #7c6bff; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${_aname_h}</a>
               <span style="font-size: 0.75rem; color: var(--text-muted); white-space: nowrap;">${_city_h}, ${_state_h}</span>
+              <!-- THE STATUS BADGE, WHICH WAS DEAD CODE (2026-12-02).
+                   statusBadge has been built a few lines above since the
+                   file was written and interpolated NOWHERE, so no row
+                   has ever shown one -- not Preferred, not Pending, not
+                   Banned. Adding an 'invited' arm to that chain
+                   therefore changed nothing on screen, which is how the
+                   owner came to report "shows artist name, but no
+                   button saying Invitation Sent" about a branch that
+                   was demonstrably being taken. A dead assignment reads
+                   exactly like a live one, and the eight arms above are
+                   the most convincing dead code in this file.
+                   (No backticks in here: this comment sits inside a
+                   template literal, where one opens a nested one.) -->
+              ${statusBadge}
             </div>
             <span onclick="myArtists.openPastGigsModal(${_aid_safe}, '${_aname_a}')" style="font-size: 0.68rem; color: #3b82f6; white-space: nowrap; cursor: pointer; width: fit-content;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'" title="View past gigs with this artist">📅 Past Gigs ›</span>
           </div>

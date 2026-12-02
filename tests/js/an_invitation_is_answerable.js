@@ -37,7 +37,7 @@ function code(src) {
   return src.replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 }
 
-const EXPECTED_CHECKS = 32;
+const EXPECTED_CHECKS = 40;
 let failed = 0;
 let checks = 0;
 const ok = (name, cond, extra) => {
@@ -154,6 +154,59 @@ process.on('exit', () => {
   ok('it still says nothing was taken away',
      /nothing (here )?that has been taken away|nothing to take away/i.test(body),
      'the reassurance went with the false clause');
+}
+
+// ── 2b. the badge actually REACHES the page ─────────────────────────────
+{
+  /* THE CHECK THAT WAS MISSING. 2026-12-02: the owner reported "My
+     Artists shows artist name, but no button saying Invitation Sent"
+     about a branch that was demonstrably being taken -- because
+     `statusBadge` was assigned by an eight-arm chain and interpolated
+     NOWHERE. No row had ever shown a badge, for any status, since the
+     file was written, and the source checks above all passed against
+     that. A dead assignment reads exactly like a live one.
+
+     So this drives the real `renderArtist` for each status and looks at
+     what comes out. Source-text checks cannot see the difference. */
+  const { JSDOM } = require('jsdom');
+  const src = read('app/static/js/my-artists.js')
+    + '\n;window.__MA = MyArtists;';
+  const dom = new JSDOM(
+    '<!doctype html><html><body><div id="myArtists"></div></body></html>',
+    { url: 'http://localhost/app/venue-create-gigs.html?venue_id=21',
+      runScripts: 'outside-only' });
+  const w = dom.window;
+  w.fetch = () => Promise.resolve({ ok: true, status: 200,
+                                    json: () => Promise.resolve([]) });
+  w.formatTime = (t) => t;
+  w.eval(src);
+  const ma = new w.__MA(21);
+
+  const row = (over) => ma.renderArtist(Object.assign({
+    artist_id: 7, artist_name: 'Fifty Proof', city: 'Shawnee', state: 'KS',
+    preferred_id: 36, gigs_count: 0, preferred_status: 'invited',
+  }, over || {}));
+
+  const WANT = [
+    ['invited', 'Invitation Sent'],
+    ['approved', 'Preferred'],
+    ['pending', 'Pending'],
+    ['denied', 'Denied'],
+    ['revoked', 'Preferred Status Revoked'],
+    ['non_preferred', 'Non-Preferred'],
+  ];
+  for (const [status, label] of WANT) {
+    const html = row({ preferred_status: status });
+    ok('a ' + status + ' row shows its badge on screen',
+       html.indexOf('>' + label + '<') >= 0,
+       'no >' + label + '< in the rendered row');
+  }
+  ok('a banned row shows one too',
+     row({ preferred_status: 'banned', is_banned: 1 }).indexOf('Banned') >= 0);
+  /* And the invited row carries its action, which is what the owner
+     actually wanted to click. */
+  ok('the invited row carries the Withdraw button',
+     /withdrawInvitation\(36\b/.test(row()), 'no withdrawInvitation(36)');
 }
 
 // ── 3. the splash page ──────────────────────────────────────────────────
