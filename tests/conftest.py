@@ -780,6 +780,23 @@ def _create_fixture_tables(session):
         )
     """))
 
+    # 2026-12-02: ABSENT until a test first reached
+    # `_run_prebooking_checks`, which reads `require_w9` straight after
+    # the frequency gate and raised `no such table` -- so the whole
+    # pre-booking path was untestable and nobody had noticed. Same class
+    # as the `gig_email_log` UNIQUE that had drifted from production
+    # (CLAUDE.md): this schema is hand-written for speed, so a table
+    # added to `db.py:setup_database()` does not arrive here on its own.
+    # One statement per execute() -- sqlite3 takes no more.
+    session.execute(text("""
+        CREATE TABLE venue_tax_settings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            venue_id INTEGER NOT NULL UNIQUE,
+            require_w9 INTEGER DEFAULT 0,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """))
+
     # Mirrors backend/db.py:setup_database(). Added 2026-09-29 for the
     # frequency/pay override status-filter tests.
     session.execute(text("""

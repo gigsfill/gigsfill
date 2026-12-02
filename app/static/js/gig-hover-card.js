@@ -246,14 +246,16 @@
       isOpenHere = (_status === 'open' || !_artistId) && !_artistName
                    && !_s0Offer && !_s0Picked;
       if (!_artistId && !_artistName && _s0Offer) {
-        header = 'Pending Offer';
+        /* Same withholding as the per-slot lines: the act's own name,
+           "You" when the offer is theirs, and TBD for somebody else's.
+           `id` is null in the TBD case, so nothing tries to resolve a
+           vanity link for a name that is not one. */
         const _oName = slot0.offered_artist_name
-          || (Number(slot0.offer_is_mine) ? 'You' : '');
-        if (_oName) {
-          header = 'Pending Offer \u2014 ';
-          artistChips = [{ id: slot0.offered_artist_id || null,
-                           name: _oName }];
-        }
+          || (Number(slot0.offer_is_mine) ? 'You' : 'TBD');
+        header = 'Pending Offer \u2014 ';
+        artistChips = [{
+          id: (slot0.offered_artist_name && slot0.offered_artist_id) || null,
+          name: _oName }];
       } else if (!_artistId && !_artistName && _s0Picked) {
         header = 'Picked \u2014 ';
         artistChips = [{ id: null, name: slot0.picked_artist_name }];
@@ -350,7 +352,15 @@
           tag = st === 'pending_venue_approval' ? 'Pending Approval' : 'Pending Countersign';
           tagClass = 'gf-ghc-slot-tag-pending';
         } else if (st === 'open' && _offerOut) {
-          who = _offerName || (_offerMine ? 'You' : '');
+          /* TBD, not a blank, for somebody else's offer. 2026-12-02,
+             the owner: *"if a gig bubble has a pending offer to another
+             artist, not you, it should just show 'Pending Offer - TBD',
+             so artists can't see other pending offers to other
+             artists"*. A bare tag leaves the viewer wondering whether
+             the name failed to load; TBD says the answer is withheld,
+             not missing. The venue's own card still names the act,
+             because its feed is the one that carries the name. */
+          who = _offerName || (_offerMine ? 'You' : 'TBD');
           tag = 'Pending Offer'; tagClass = 'gf-ghc-slot-tag-offer';
         } else if (st === 'open' && s.picked_artist_name) {
           /* Pencilled in, nothing sent. The sibling silence: the venue

@@ -166,6 +166,31 @@ suspended them and then raised, telling neither the venue nor the artists, and
 aborting that hour's whole payout sweep. It had never run, because nothing had
 ever failed three times.
 
+**A hand-booked venue is not told how often to book.** The
+artist-frequency limit stops an ARTIST self-booking the same room every
+week, which is why every gate enforcing it already waives it for a blast
+token — a booking the venue invited is one the venue chose. At a
+`venue_books` venue it chooses all of them (`block_direct_booking` 409s
+all three doors, the blasts and digest are gated off by
+`not_venue_books_sql`, and the only way in is an offer the venue sent),
+so the rule has nothing left to protect against: it was 403ing an act at
+contract-signing time for a night the venue had hand-picked them for
+(2026-12-02). **`booking_mode.frequency_waived` is that decision, once**,
+scoped to the MODE because the mode is the reason; it falls **CLOSED**
+on a lookup error, unlike the blocking gates that fall open — a gate
+that refuses may fail safe open, one that waives may not. **FIVE places
+asked**: `_run_prebooking_checks` (shared by `book_gig` and
+`book_with_contract`), `book_gig`'s own second inline copy, `book_slot`,
+`gig_hold.respond_to_hold_offer` (the door a line-up offer goes through,
+and the last one hit), and the gig modal's pre-check — whose Book button
+is drawn from `bookable_by_me` and never consulted it, so the UI offered
+what the server refused. Not waived: a rotation hold at an
+`artist_books` venue, which is automatic rather than hand-picked.
+`tests/conftest.py` had NO `venue_tax_settings` table, so
+`_run_prebooking_checks` raised `no such table` the first time a test
+reached it; and a bare "must not raise" there tests Stripe onboarding,
+since W-9 and payout gates run after the frequency one.
+
 **A venue suspension is enforced in `services/venue_suspension.py`, not by the frontend.** `venues.payment_status = 'suspended'` used to be almost cosmetic: it hid the venue and dropped its gigs from the artist calendar, but no endpoint read it and the lockout was a modal on one page. 13 obligation-creating endpoints in `routes/gigs.py` now call `block_if_suspended` / `block_gig_if_suspended`; cancelling, denying, `booked_edit_gig`, contract signing and everything on Payments stay open **on purpose**, and `tests/test_a_suspension_that_actually_suspends.py` asserts both lists. Exemption is `billing_mode.card_required` — never a bespoke `is_test` check. The gate falls OPEN on a lookup error, deliberately. When adding an endpoint that commits a venue to paying, add the gate and add it to `GATED` in that test.
 
 **A row the gig OUTLIVES is a row that stops it being deleted.**

@@ -127,6 +127,50 @@ def venue_books(db, venue_id) -> bool:
     return mode_of(db, venue_id) == VENUE_BOOKS
 
 
+def frequency_waived(db, venue_id) -> bool:
+    """Does this venue's artist-frequency limit gate a booking at all?
+
+    2026-12-02, the owner, after an act signed a contract and was then
+    refused: *"This venue requires more than 90 days between
+    performances. You have a gig before this one on Dec 05, 2026 ...
+    Not sure why this error happens at all ... in this particular case,
+    the venue curates own calendar so frequency limits don't apply"*.
+
+    THE LIMIT PROTECTS AGAINST A BOOKING THE VENUE DID NOT MAKE. It
+    stops an artist self-booking the same room every week, which is
+    why every gate that enforces it already waives it for a BLAST
+    token -- a booking the venue invited is a booking the venue chose.
+    At a `venue_books` venue the venue chooses every single one: the
+    act cannot self-book at all (`block_direct_booking` 409s all three
+    doors), the automatic blasts and the digest are gated off, and the
+    only way onto the calendar is an offer the venue picked and sent.
+    So the rule has nothing left to protect against, and the night it
+    refused was one the venue had hand-picked this act for and pressed
+    Send on.
+
+    Scoped to the MODE, not to a venue id, because that is the reason:
+    the owner's *"curates own calendar"* is what `venue_books` means.
+    A venue that switches back to `artist_books` gets its limit back
+    with no further change.
+
+    Deliberately NOT a waiver for a hold offer at an `artist_books`
+    venue. Those come from the cancellation ROTATION, which is
+    automatic -- the venue set 90 days and nobody overrode it for that
+    night -- so the limit is still doing its job there. If the owner
+    wants a hand-picked offer to waive it everywhere, that is
+    `gig_waitlist.finalized_at` and a separate decision.
+    """
+    try:
+        return venue_books(db, venue_id)
+    except Exception as e:
+        # Fall CLOSED: an unreadable mode must not quietly disable a
+        # venue's booking rule. The sibling gates fall open on a lookup
+        # error because they BLOCK; this one waives, so the safe
+        # direction is the opposite one.
+        logger.warning(f"frequency_waived lookup failed for venue {venue_id}: {e}")
+        return False
+
+
 def venue_books_for_gig(db, gig_id) -> bool:
     """Same question, from a gig id."""
     from sqlalchemy import text

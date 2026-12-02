@@ -3395,7 +3395,13 @@ def _run_prebooking_checks(db, gig_id: int, artist_id: int, venue_id: int,
                                 FROM preferred_artists pa JOIN venues v ON v.id=pa.venue_id
                                 WHERE pa.venue_id=:vid AND pa.artist_id=:aid"""),
                           {"vid": venue_id, "aid": artist_id}).mappings().first()
-        if freq and (freq["freq_days"] or 0) > 0:
+        if (freq and (freq["freq_days"] or 0) > 0
+                and not _booking_mode.frequency_waived(db, venue_id)):
+            # A HAND-BOOKED VENUE CHOSE THIS NIGHT ITSELF, so the limit
+            # has nothing left to protect against (2026-12-02). Named
+            # once in `booking_mode.frequency_waived`; see it for why
+            # the MODE is the right scope and why a rotation hold at an
+            # artist-books venue deliberately keeps its limit.
             # Jul 2026 refactor: dropped `g.artist_id=:aid OR` leg — slot-
             # only covers both shapes post-backfill.
             # 2026-08-08 audit fix (same class as #5-7): outer `g.status IN`
@@ -3753,7 +3759,13 @@ def book_gig(
         ).mappings().first()
         
         # 0 = no restriction (venue override allows any booking)
-        if freq_limit and (freq_limit["freq_days"] or 0) > 0:
+        if (freq_limit and (freq_limit["freq_days"] or 0) > 0
+                and not _booking_mode.frequency_waived(db, gig["venue_id"])):
+            # A HAND-BOOKED VENUE CHOSE THIS NIGHT ITSELF, so the limit
+            # has nothing left to protect against (2026-12-02). Named
+            # once in `booking_mode.frequency_waived`; see it for why
+            # the MODE is the right scope and why a rotation hold at an
+            # artist-books venue deliberately keeps its limit.
             # Find closest booked gig in EITHER direction (past or future)
             # Check both gigs.artist_id (legacy) AND gig_slots.artist_id (slot-based)
             # gigs.artist_id is NULL for slot-based gigs until all slots booked
@@ -6801,7 +6813,13 @@ def book_slot(
             _vf = db.execute(text("SELECT artist_frequency_days FROM venues WHERE id=:vid"),
                              {"vid": gig["venue_id"]}).mappings().first()
             freq = {"freq_days": (_vf or {}).get("artist_frequency_days")}
-        if freq and (freq["freq_days"] or 0) > 0:
+        if (freq and (freq["freq_days"] or 0) > 0
+                and not _booking_mode.frequency_waived(db, gig["venue_id"])):
+            # A HAND-BOOKED VENUE CHOSE THIS NIGHT ITSELF, so the limit
+            # has nothing left to protect against (2026-12-02). Named
+            # once in `booking_mode.frequency_waived`; see it for why
+            # the MODE is the right scope and why a rotation hold at an
+            # artist-books venue deliberately keeps its limit.
             # Jul 2026 refactor: dropped `g.artist_id=:aid OR` leg — slot-
             # only covers both shapes post-backfill.
             # 2026-08-08 audit fix (same class as #5-7): see gigs.py:2275

@@ -538,6 +538,17 @@ def get_gig_modal_data(
             except Exception:
                 pass
 
+        # A HAND-BOOKED VENUE'S LIMIT GATES NOTHING, so the modal must
+        # not warn about it either (2026-12-02). The owner's second
+        # question was *"not sure why this error happens at all, since
+        # we don't let the artist book a gig at all if they are within
+        # their frequency limit"* -- this IS that pre-check, and it has
+        # to ask the same question the server now asks or the two
+        # disagree in whichever direction is left over. Same helper, so
+        # they cannot.
+        from backend.services import booking_mode as _bm_freq
+        if _bm_freq.frequency_waived(db, gig["venue_id"]):
+            freq_days = 0
         if freq_days and int(freq_days) > 0:
             # Find closest booked gig at same venue. Run this even when
             # the blast window has waived the rule — we want to tell the

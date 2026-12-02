@@ -52,7 +52,7 @@ const CSS = fs.readFileSync(
 const PAGES = ['app/venue-create-gigs.html', 'app/artist-book-gigs.html',
                'app/public-gigs.html'];
 
-const EXPECTED_CHECKS = 47;
+const EXPECTED_CHECKS = 49;
 let failed = 0;
 let checks = 0;
 const ok = (name, cond, extra) => {
@@ -178,6 +178,12 @@ const openSlot = {
        !/Test Artist New/.test(text) && !/artist-id/.test(html), text);
     ok('nor the word You, which is not true for someone else\'s offer',
        !/\bYou\b/.test(text), text);
+    /* 2026-12-02, the owner: *"it should just show 'Pending Offer -
+       TBD', so artists can't see other pending offers to other
+       artists"*. A bare tag reads as a name that failed to load; TBD
+       says the answer is withheld. */
+    ok('it says TBD in place of the name',
+       /Pending Offer\s*TBD/.test(text), text);
     ok('slot 1 is still plainly open', /Slot 1\s*7pm – 9pm\s*Open/.test(text), text);
   }
 
@@ -283,8 +289,10 @@ const openSlot = {
                 status: 'open', artist_type: 'Live Band',
                 offer_out: 1, offer_is_mine: 0 }],
       artist_name: null, artist_id: null, status: 'open' }));
-    ok('and another artist sees the state with no name',
-       other.header === 'Pending Offer', other.header);
+    ok('and another artist sees TBD in place of the name',
+       /Pending Offer\s*—\s*TBD/.test(other.header), other.header);
+    ok('with no link to resolve for a name that is not one',
+       !/data-artist-id/.test(other.html), other.html.slice(0, 200));
 
     /* A pick on a single-slot bubble, same branch. */
     const picked = await card(Object.assign({}, base, {
@@ -390,7 +398,7 @@ const openSlot = {
     const js = /gig-hover-card\.js\?v=(\d+)/.exec(page);
     const css = /gig-hover-card\.css\?v=(\d+)/.exec(page);
     ok(rel.replace('app/', '') + ' serves the new js and css',
-       js && Number(js[1]) >= 29 && css && Number(css[1]) >= 13,
+       js && Number(js[1]) >= 30 && css && Number(css[1]) >= 13,
        'js=' + (js && js[1]) + ' css=' + (css && css[1]));
   }
 })();

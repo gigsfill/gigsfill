@@ -589,6 +589,16 @@ def respond_to_hold_offer(db, token: str, action: str, slot_id: Optional[int] = 
                     ).mappings().first()
                     _freq_row = {"freq_days": (_vf or {}).get("artist_frequency_days")}
                 _freq_days = _freq_row.get("freq_days") or 0
+                # A HAND-BOOKED VENUE CHOSE THIS NIGHT ITSELF. See
+                # `booking_mode.frequency_waived` for the whole reason;
+                # in short, at a `venue_books` venue the act cannot
+                # self-book at all, so the only way onto the calendar is
+                # an offer the venue picked and sent -- and this gate
+                # was refusing exactly that offer at the moment the act
+                # accepted it (2026-12-02, after a signed contract).
+                from backend.services import booking_mode as _bm_hold
+                if _bm_hold.frequency_waived(db, gate_venue_id):
+                    _freq_days = 0
                 if _freq_days > 0:
                     # Jul 2026 refactor: dropped `g.artist_id = :aid` OR-leg.
                     # 2026-08-08 audit fix (same class as #5-7): outer
