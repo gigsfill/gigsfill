@@ -3917,6 +3917,52 @@ async function renderCalendar() {
                 slotDiv.title = `\u270F\uFE0F Pencilled in: ${slot.picked_artist_name}`
                   + ' \u2014 not confirmed. Nothing has been sent to them yet;'
                   + ' use Finalize on the Gig Line-Up tab to send the offer.';
+                /* THE PULSE IS SET INLINE, like every pulse on this page
+                   that has never been reported as broken.
+
+                   2026-12-02, the owner, twice: *"gig bubble that user
+                   has picked an artist is not blinking"*. The first fix
+                   was real -- the stylesheet rule carried
+                   `box-shadow: !important`, which outranks an animation,
+                   so the keyframes were being discarded. It was still
+                   not enough, and every link was then verified by hand:
+                   `list_venue_gigs` really returns
+                   `picked_artist_name` (run against a snapshot of the
+                   live database), `slotPickState` really answers
+                   `picked`, the bubble really is `.calendar .gig.picked`
+                   with no inline override, and nginx really serves the
+                   new rule and keyframes to the public host with
+                   `no-cache`. All of it checked out, which means the
+                   fault is in something a shell cannot see.
+
+                   So this stops depending on it. The two pulses that
+                   work here -- the waitlist bubble and the pending
+                   contract -- both assign their animation through
+                   `style.cssText`, and an inline `!important` outranks
+                   every stylesheet rule including the page's global
+                   `prefers-reduced-motion` reset. The stylesheet rule
+                   stays as the resting colour and for anything else that
+                   draws this class.
+
+                   `animationPlayState` on hover, not `animation: none`:
+                   clearing the animation outright would drop the inline
+                   background with it on some engines, and pausing is
+                   what the neighbouring bubbles already do. */
+                slotDiv.style.cssText =
+                  'background: linear-gradient(135deg, #8b5cf6, #6d28d9)'
+                  + ' !important; color: #fff !important;'
+                  + ' animation: gig-picked-pulse-venue 1.1s ease-in-out'
+                  + ' infinite !important; cursor: pointer;'
+                  + ' padding: 2px 6px; border-radius: 6px;'
+                  + ' margin-bottom: 2px; font-size: 0.82rem;'
+                  + ' white-space: nowrap; overflow: hidden;'
+                  + ' text-overflow: ellipsis;';
+                slotDiv.onmouseenter = function () {
+                  this.style.animationPlayState = 'paused';
+                };
+                slotDiv.onmouseleave = function () {
+                  this.style.animationPlayState = 'running';
+                };
               } else if (slotCls === 'open') {
                 slotDiv.title = '🟢 This slot is Open — artists can book it';
               } else if (slotCls === 'started') {

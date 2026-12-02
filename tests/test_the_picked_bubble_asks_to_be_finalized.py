@@ -165,6 +165,75 @@ def test_it_keeps_the_color_that_says_which_state_it_is():
         "tell a private pick from an offer that has gone out")
 
 
+def test_the_blink_is_set_inline_too_and_the_two_agree():
+    """The blink is driven by an INLINE style, not only the stylesheet.
+
+    2026-12-02, the owner reported it not blinking TWICE. The first fix
+    was real (`box-shadow: !important` was discarding the keyframes) and
+    still not enough, and every other link was then verified by hand --
+    the endpoint returns `picked_artist_name`, `slotPickState` answers
+    `picked`, the bubble is `.calendar .gig.picked` inside `.calendar`
+    with no inline override, and nginx serves the rule and the keyframes
+    to the public host with `no-cache`. All of it checked out, so the
+    fault was in something a shell cannot see.
+
+    The answer was to stop depending on it: the two pulses on that page
+    that have never been reported broken -- the waitlist bubble and the
+    pending contract -- both assign their animation through
+    `style.cssText`, where an inline `!important` outranks every
+    stylesheet rule including the page's global reduced-motion reset.
+
+    SO THE DURATION NOW HAS TWO SPELLERS, and this compares them. A
+    blink retimed in the stylesheet alone would change nothing on screen,
+    and retimed inline alone would leave the stylesheet lying.
+    """
+    import pathlib
+    js = (pathlib.Path(__file__).resolve().parents[1] / "app" / "static"
+          / "js" / "venue.create-gigs.js").read_text(encoding="utf-8")
+    js = re.sub(r"/\*[\s\S]*?\*/",
+                lambda m: re.sub(r"[^\n]", " ", m.group(0)), js)
+
+    # ASSIGNED, not merely present. A mutant that left the whole style
+    # string in place but never assigned it (`void 0 && (...)`) survived
+    # the first draft of this check, because searching for the animation
+    # TEXT finds a string literal nothing ever uses. So the assignment
+    # itself is matched, inside the picked branch.
+    # A forward window from the branch test, not a match up to a closing
+    # brace: the brace is indented inside a long chain of `else if`s and
+    # anchoring on it made this fail against correct code. The window is
+    # bounded by the NEXT branch test instead, so it cannot run on into
+    # a neighbouring state's styling.
+    at = js.find("slotCls === 'picked'")
+    assert at > 0, "the picked branch is gone from venue.create-gigs.js"
+    nxt = js.find("slotCls ===", at + 10)
+    end = js.find("_slotOffered)", at + 10)
+    stop = min(x for x in (nxt, end, at + 3000) if x > at)
+    branch = type("M", (), {"group": staticmethod(lambda n: js[at:stop])})()
+    assert re.search(r"slotDiv\.style\.cssText\s*=", branch.group(1)), (
+        "the picked branch no longer ASSIGNS an inline style; the "
+        "stylesheet alone was not enough twice. Found: %s"
+        % " ".join(branch.group(1).split())[:160])
+    inline = re.search(
+        r"animation:\s*gig-picked-pulse-venue\s+([\d.]+m?s)",
+        branch.group(1))
+    assert inline, (
+        "the picked branch sets an inline style but no animation in it")
+    assert "!important" in branch.group(1)[inline.start():
+                                           inline.start() + 160], (
+        "the inline animation is not !important, so the page's global "
+        "prefers-reduced-motion reset and any stylesheet !important "
+        "still outrank it")
+
+    css = _css()
+    sheet = re.search(
+        r"animation:\s*gig-picked-pulse-venue\s+([\d.]+m?s)", css)
+    assert sheet, "the stylesheet no longer declares the animation"
+    assert inline.group(1) == sheet.group(1), (
+        "the blink is %s inline and %s in the stylesheet; the inline one "
+        "is what runs, so the other is now lying"
+        % (inline.group(1), sheet.group(1)))
+
+
 def test_hovering_stops_it():
     """A month of blinking bubbles is unusable to aim at, so hover pauses
     the animation -- the same idiom `.blast-open` and the waitlist bubbles
@@ -175,15 +244,37 @@ def test_hovering_stops_it():
     assert "animation: none" in body, " ".join(body.split())
 
 
-def test_reduced_motion_turns_it_off():
-    """Someone who has asked not to see motion still gets the violet
-    bubble and the new banner above the calendar, so no information
-    depends on the blink."""
+def test_reduced_motion_is_honoured_once_for_the_whole_page():
+    """Reduced motion is handled globally, not per bubble.
+
+    This file used to require a `prefers-reduced-motion` block scoped to
+    `.calendar .gig.picked`. That was redundant and it got in the way:
+    the page already carries
+    `*, *::before, *::after { animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important }` inside the media query,
+    which covers all four of its pulses at once. A second copy for one
+    class was a second place to go wrong, and while hunting a blink that
+    would not appear it was briefly the best suspect -- which is reason
+    enough not to keep it.
+
+    So what is asserted is the global rule, and that the picked bubble no
+    longer carries its own. If reduced motion should ever be treated
+    differently here, it belongs in that one place.
+    """
     css = _css()
     assert re.search(
-        r"@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*"
-        r"\.calendar\s+\.gig\.picked[^}]*animation:\s*none", css), (
-        "the blink is not disabled under prefers-reduced-motion")
+        r"@media[^{]*prefers-reduced-motion:\s*reduce[^{]*\{[\s\S]*?"
+        r"\*\s*,\s*\*::before\s*,\s*\*::after\s*\{[^}]*"
+        r"animation-iteration-count:\s*1", css), (
+        "the page no longer disables animation under reduced motion, and "
+        "the picked bubble's own block was removed on the understanding "
+        "that this global one covers it")
+    assert not re.search(
+        r"@media[^{]*prefers-reduced-motion[^{]*\{[^}]*"
+        r"\.calendar\s+\.gig\.picked", css), (
+        "a per-class reduced-motion block is back for the picked bubble; "
+        "the global rule above already covers it and two copies is how "
+        "one of them ends up wrong")
 
 
 def test_the_two_banners_are_in_the_right_order():

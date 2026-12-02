@@ -78,14 +78,14 @@
        it, since the section states its own count in words. */
     st.textContent = [
       '@keyframes vpb-pulse {',
-      '  0%, 100% { border-color: rgba(139,92,246,0.55);',
-      '             box-shadow: 0 0 0 rgba(139,92,246,0); }',
-      '  50%      { border-color: rgba(167,139,250,0.95);',
-      '             box-shadow: 0 0 14px rgba(139,92,246,0.35); }',
+      '  0%, 100% { border-color: rgba(34,197,94,0.5);',
+      '             box-shadow: 0 0 0 rgba(34,197,94,0); }',
+      '  50%      { border-color: rgba(74,222,128,0.95);',
+      '             box-shadow: 0 0 14px rgba(34,197,94,0.35); }',
       '}',
       '.vpb-card { animation: vpb-pulse 1.6s ease-in-out infinite; }',
       '.vpb-card:hover { animation: none; border-color:',
-      '  rgba(167,139,250,0.95); }',
+      '  rgba(74,222,128,0.95); }',
       '@media (prefers-reduced-motion: reduce) {',
       '  .vpb-card { animation: none; }',
       '}',
@@ -101,29 +101,44 @@
      an icon per row was repeating it twice over. The tick on each act
      chip stays -- that marks the act, not the row. */
   function _rowHtml(g) {
+    /* ONE NIGHT = ONE SECTION, and three columns that line up with the
+       Pending Hold banner below.
+
+       2026-12-02, the owner: *"let's put each line with a date in it's
+       own little section, exactly as you have the Pending Hold section
+       below it... the Date area, then line up the Gig Name... then, the
+       bubble with info after this, these three columns of info should
+       vertically align... the gig title is probably the longest
+       potential column, so let's move it after the bubbles so they can
+       all line up."*
+
+       So: DATE, then the act chips, then the TITLE last. The widths live
+       in `venue-banners.css` and the hold banner reads the same ones --
+       the alignment asked for is BETWEEN the two banners, and numbers
+       pasted into both scripts would align the day they were written
+       and drift silently afterwards. */
     var names = (g.picks || []).map(function (p) {
-      return '<span style="display:inline-block;margin:2px 4px 0 0;'
+      return '<span style="display:inline-block;'
         + 'padding:1px 8px;border-radius:10px;font-size:0.7rem;'
-        + 'font-weight:700;background:rgba(139,92,246,0.16);'
-        + 'border:1px solid rgba(139,92,246,0.45);color:#c4b5fd;">'
-        + '✓ ' + _esc(p.artist_name || 'an artist') + '</span>';
+        + 'font-weight:700;background:rgba(34,197,94,0.16);'
+        + 'border:1px solid rgba(34,197,94,0.45);color:#4ade80;'
+        + 'white-space:nowrap;">'
+        + '\u2713 ' + _esc(p.artist_name || 'an artist') + '</span>';
     }).join('');
     /* A DRAFT night is flagged, because Finalize will not send one and a
        venue counting these rows as "ready to go" would be wrong about
        this one. Said here rather than silently filtered out: dropping it
        would leave a pick with nothing on screen to explain it. */
     var draft = g.is_draft
-      ? '<span style="margin-left:6px;font-size:0.68rem;font-weight:700;'
-        + 'color:#fbbf24;">DRAFT &mdash; publish it first</span>'
+      ? '<span style="font-size:0.68rem;font-weight:700;color:#fbbf24;'
+        + 'white-space:nowrap;">DRAFT &mdash; publish it first</span>'
       : '';
-    return '<div style="display:flex;align-items:baseline;gap:8px;'
-      + 'flex-wrap:wrap;font-size:0.82rem;color:var(--text);">'
-      + '<span style="font-weight:700;white-space:nowrap;">'
-      + _esc(_fmtDate(g.date)) + '</span>'
-      + (g.title ? '<span style="color:var(--text-muted);">'
-                   + _esc(g.title) + '</span>' : '')
-      + '<span>' + names + '</span>' + draft
-      + '</div>';
+    return '<div class="vb-row"><div class="vb-grid">'
+      + '<span class="vb-date">' + _esc(_fmtDate(g.date)) + '</span>'
+      + '<span class="vb-info">' + names + draft + '</span>'
+      + '<span class="vb-title">'
+      + (g.title ? _esc(g.title) : '') + '</span>'
+      + '</div></div>';
   }
 
   function _goToLineup() {
@@ -200,27 +215,17 @@
       + ' picked · no offer sent yet';
 
     banner.innerHTML =
-      '<div class="vpb-card" role="button" tabindex="0"'
+      '<div class="vb-card vpb-card" role="button" tabindex="0"'
       + ' aria-label="' + _esc(label)
       + '. Opens the Gig Line-Up tab to finalize."'
       + ' title="Nobody has been told yet. Click to open the Gig Line-Up'
-      + ' tab and send these offers."'
-      + ' style="background:rgba(139,92,246,0.08);'
-      + 'border:1.5px solid rgba(139,92,246,0.55);border-radius:10px;'
-      + 'padding:10px 14px;cursor:pointer;">'
-      + '<div style="display:flex;align-items:center;gap:8px;'
-      + 'margin-bottom:8px;flex-wrap:wrap;">'
-      + '<span style="font-size:0.78rem;font-weight:700;color:#c4b5fd;'
-      + 'text-transform:uppercase;letter-spacing:0.06em;">'
-      + _esc(label) + '</span>'
-      + '<span style="margin-left:auto;font-size:0.74rem;font-weight:700;'
-      + 'color:#a78bfa;white-space:nowrap;">Finalize in Gig Line-Up '
-      + '→</span>'
+      + ' tab and send these offers." style="cursor:pointer;">'
+      + '<div class="vb-head">'
+      + '<span class="vb-head-label">' + _esc(label) + '</span>'
+      + '<span class="vb-head-cta">Finalize in Gig Line-Up \u2192</span>'
       + '</div>'
-      + '<div style="display:flex;flex-direction:column;gap:6px;">'
-      + gigs.map(_rowHtml).join('')
-      + '</div></div>';
-
+      + '<div class="vb-rows">' + gigs.map(_rowHtml).join('') + '</div>'
+      + '</div>';
     var card = banner.querySelector('.vpb-card');
     if (!card) return;
     card.addEventListener('click', _goToLineup);

@@ -1,0 +1,200 @@
+/* venue-banners.css — the two banners above the venue calendar share one
+ * column grid.
+ *
+ * 2026-12-02, the owner: *"the two banners at the top of the venue
+ * calendar page...In the top banner, let's put each line with a date in
+ * it's own little section, exactly as you have the Pending Hold section
+ * below it... And, Let's vertically line up the info in both banners.
+ * the Date area, then line up the Gig Name so they start a little after
+ * the date, then, the bubble with info after this, these three columns of
+ * info should vertically align. so leave enough room for the longest
+ * possible in each column. I don't want these space across the page
+ * however. and, the gig title is probably the longest potential column,
+ * so let's move it after the bubbles so they can all line up."*
+ *
+ * WHY A STYLESHEET AND NOT TWO COPIES OF THE NUMBERS. The alignment the
+ * owner asked for is BETWEEN the banners, and they are two separate
+ * scripts -- `venue-picked-banner.js` and `venue-hold-offers-banner.js`.
+ * Column widths pasted into both would align on the day they were
+ * written and drift the first time either file was touched, with nothing
+ * failing. One rule, two consumers, and
+ * `tests/test_the_two_banners_line_up.py` fails if either script starts
+ * declaring its own widths inline. This is the `gig-modal.js` lesson
+ * (shared JS needs shared CSS) applied before it bites rather than after.
+ *
+ * COLUMN ORDER IS DATE -> INFO -> TITLE, which is the owner's own
+ * correction: the title is the longest and least predictable column, so
+ * it goes LAST where nothing has to line up after it. Date and info are
+ * fixed widths wide enough for their longest realistic content, so the
+ * two banners' rows agree column for column.
+ *
+ * NOT `justify-content: space-between`, which is what the Pending Hold
+ * row used to do and what *"I don't want these space across the page"*
+ * rules out: that pushed the status to the far right edge, so no two
+ * rows lined up and the eye had to travel the full width.
+ */
+
+:root {
+  /* "Wed, Dec 10" is the longest date this renders, plus room for a
+     wider locale. */
+  --vb-col-date: 8.5rem;
+  /* The longest INFO cell is the hold banner's status line, e.g.
+     "Offered to: Some Long Band Name (3 hours left) · 2 queued". The
+     picked banner's act chips are shorter and wrap inside the same
+     width, which is what makes the two banners agree. */
+  --vb-col-info: 24rem;
+  --vb-gap: 12px;
+  /* Channel triplets, not hex, so each part can pick its own alpha from
+     one definition. Both are `venue-lineup.js`'s own values. */
+  --vb-accent-picked: 34, 197, 94;    /* green  - picked, nothing sent */
+  --vb-accent-hold:   6, 182, 212;    /* cyan   - offer out, waiting   */
+}
+
+#venuePickedBanner      { --vb-accent: var(--vb-accent-picked); }
+#venueHoldOffersBanner  { --vb-accent: var(--vb-accent-hold); }
+
+/* THE TWO BANNERS' COLOURS ARE THE GIG LINE-UP TAB'S.
+ *
+ * 2026-12-02, the owner: *"top banner, let's make this the same green
+ * color we use for gigs in process like we do under Gig Line-Up...Hold
+ * gigs are blue, make these ones green"*, then *"make the lower banner
+ * the same blue we use in gig Line-up page too, consistent"*.
+ *
+ * `venue-lineup.js` already decides a night's colour and those are the
+ * values taken here, so the banner and the tab it points at cannot
+ * disagree:
+ *
+ *   an act PICKED, nothing sent   rgba(34,197,94,..)   green   <- top
+ *   an offer OUT, waiting on them rgba(6,182,212,..)   cyan    <- bottom
+ *
+ * Each banner sets `--vb-accent` on its own card and every part inside
+ * reads it, so a row, its border and the heading cannot drift apart --
+ * and changing a banner's colour is one declaration, not six. */
+.vb-card {
+  background: rgba(var(--vb-accent), 0.08);
+  border: 1.5px solid rgba(var(--vb-accent), 0.5);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+
+/* One row = one night, in its own little section -- *"exactly as you
+   have the Pending Hold section below it"*. */
+.vb-row {
+  /* EACH NIGHT IS VISIBLY ITS OWN AREA. 2026-12-02, the owner: *"the top
+     banner, you didn't put each line its own area like the Pending Hold
+     date line."* The class and the markup were both already right and
+     served -- what was missing was contrast: a near-transparent fill
+     with a 30%-alpha border, sitting on a tinted card, read as one
+     block of text rather than a stack of sections. Darker fill, a
+     stronger edge and tighter vertical padding so more rows still fit. */
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(var(--vb-accent), 0.45);
+  border-radius: 6px;
+  padding: 7px 12px;
+}
+
+.vb-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vb-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.vb-head-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: rgb(var(--vb-accent));
+}
+
+.vb-head-cta {
+  margin-left: auto;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+  color: rgb(var(--vb-accent));
+}
+
+.vb-grid {
+  display: grid;
+  grid-template-columns: var(--vb-col-date) var(--vb-col-info) auto;
+  gap: 4px var(--vb-gap);
+  align-items: baseline;
+  /* TYPE SIZE LIVES HERE, and it is deliberately small.
+     2026-12-02, the owner: *"you changed the font sizes, i liked the
+     smaller fonts so more info fits"*. Moving the rows onto shared
+     classes dropped the inline `font-size` each one used to carry
+     (0.88rem on the hold date, 0.82rem on its status), so every cell
+     fell back to inheriting the page's larger body size -- bigger than
+     before, which is the opposite of what these banners are for. They
+     are a scan of what needs attention, so more rows visible beats
+     bigger text. Set on the GRID so one number governs both banners and
+     neither script restates it. */
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+/* `min-width: 0` on every cell: without it a long unbroken title or
+   artist name makes its grid track refuse to shrink, the row grows wider
+   than the card, and the page scrolls sideways. */
+.vb-date,
+.vb-info,
+.vb-title {
+  min-width: 0;
+}
+
+.vb-date {
+  font-weight: 700;
+  white-space: nowrap;
+  font-size: 0.78rem;
+}
+
+/* The chips and status text. Wraps inside its own column rather than
+   pushing the title column out of line. */
+.vb-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+}
+
+.vb-title {
+  color: var(--text-gray, #94a3b8);
+  font-weight: 400;
+  font-size: 0.76rem;
+  /* Longest and last, so it may run on; one line with an ellipsis rather
+     than a wrap, so a long title cannot make one row taller than its
+     neighbours and break the alignment it was moved here to preserve. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Anything the row adds below the three columns (the Pending Hold
+   banner's Open to All / Cancel buttons) lines up under the DATE column,
+   not under the whole row. */
+.vb-row-extra {
+  margin-top: 8px;
+}
+
+/* A phone cannot hold three columns of this width, and the alternative
+   to stacking is a sideways scroll. The order is unchanged when stacked,
+   so the reading order is the same one the columns imply. */
+@media (max-width: 760px) {
+  .vb-grid {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .vb-title {
+    white-space: normal;
+    overflow: visible;
+  }
+}

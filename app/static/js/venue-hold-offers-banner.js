@@ -148,14 +148,12 @@
     const standaloneHtml = standalone.map(_rowHtml).join('');
 
     banner.innerHTML = `
-      <div style="background:rgba(124,107,255,0.08);border:1.5px solid rgba(124,107,255,0.5);border-radius:10px;padding:10px 14px;">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+      <div class="vb-card">
+        <div class="vb-head">
           <span style="font-size:1rem;">🔒</span>
-          <span style="font-size:0.78rem;font-weight:700;color:#a78bfa;text-transform:uppercase;letter-spacing:0.06em;">
-            ${_esc(headerLabel)}
-          </span>
+          <span class="vb-head-label">${_esc(headerLabel)}</span>
         </div>
-        <div style="display:flex;flex-direction:column;gap:6px;">
+        <div class="vb-rows">
           ${groupsHtml}${standaloneHtml}
         </div>
       </div>
@@ -258,7 +256,11 @@
   }
 
   function _rowHtml(o) {
-    const title = o.gig_title ? ` <span style="color:var(--text-gray);font-weight:400;">"${_esc(o.gig_title)}"</span>` : '';
+    /* Plain text now: `.vb-title` owns the colour, the weight and the
+       ellipsis, so the row cannot style its own column differently from
+       the banner above it. The quotes go too -- a column of quoted
+       titles reads as noise once they are all aligned. */
+    const titleText = o.gig_title ? _esc(o.gig_title) : '';
     const date = _fmtDate(o.gig_date);
     const isExhausted = o.hold_status === 'exhausted';
 
@@ -357,17 +359,32 @@
       slotChip = `<span style="font-size:0.74rem;font-weight:600;color:${color};background:rgba(148,163,184,0.10);border:1px solid rgba(148,163,184,0.25);border-radius:999px;padding:1px 8px;white-space:nowrap;" title="${booked} of ${total} slot${total === 1 ? '' : 's'} booked, ${open} open">${booked}/${total} booked · ${open} open</span>`;
     }
 
-    return `<div class="${bubbleCls}" style="${bubbleStyle}">
-      <div style="display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap;">
-        <span style="font-size:0.88rem;color:var(--text);display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span style="color:#fcd34d;font-weight:600;">${date}</span>${title}
-          ${slotChip}
+    /* THREE COLUMNS, shared with the banner above (venue-banners.css).
+       2026-12-02, the owner: *"Let's vertically line up the info in both
+       banners... the gig title is probably the longest potential column,
+       so let's move it after the bubbles so they can all line up."*
+
+       Two changes of substance. The title moves to LAST, after the
+       status, because it is the longest and least predictable column and
+       nothing has to line up after it. And `justify-content:
+       space-between` is gone -- that is what *"I don't want these space
+       across the page"* rules out: it pushed the status to the far right
+       edge, so no two rows agreed on where anything started.
+
+       `exhausted` keeps its own red bubble styling, which outranks the
+       shared row background on purpose: that state is the one the venue
+       has to act on. */
+    const _rowStyle = isExhausted ? ' style="' + bubbleStyle + '"' : '';
+    const _rowCls = 'vb-row ' + (bubbleCls || '');
+    return `<div class="${_rowCls.trim()}"${_rowStyle}>
+      <div class="vb-grid">
+        <span class="vb-date" style="color:#fcd34d;">${date}</span>
+        <span class="vb-info" style="color:var(--text);">
+          ${statusLine}${slotChip}
         </span>
-        <span style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          ${statusLine}
-        </span>
+        <span class="vb-title">${titleText}</span>
       </div>
-      ${actions}
+      ${actions ? `<div class="vb-row-extra">${actions}</div>` : ''}
     </div>`;
   }
 

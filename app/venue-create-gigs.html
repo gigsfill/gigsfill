@@ -612,11 +612,17 @@
        exist" is not enough. An animation whose every animated property
        is overridden by an `!important` in the same rule is inert and
        looks perfectly correct in the source. */
+    /* STRONGER, on the owner's *"i see blinking...let's make them even a
+       little more obvious"* (2026-12-02). Deeper fade, more brightness
+       and a touch faster -- 1.1s against `.blast-open`'s 1.2s, which is
+       the one on this page nobody has ever had to ask about. The glow
+       grows as well as brightens, so the bubble reads as pulsing rather
+       than merely dimming. */
     @keyframes gig-picked-pulse-venue {
       0%, 100% { opacity: 1;    filter: brightness(1);
                  box-shadow: 0 4px 12px rgba(139, 92, 246, 0.4); }
-      50%      { opacity: 0.66; filter: brightness(1.5);
-                 box-shadow: 0 4px 22px rgba(167, 139, 250, 0.95); }
+      50%      { opacity: 0.45; filter: brightness(1.95);
+                 box-shadow: 0 0 26px 4px rgba(167, 139, 250, 1); }
     }
     .calendar .gig.picked {
       background: linear-gradient(
@@ -625,7 +631,12 @@
         #6d28d9
       ) !important;
       color: #ffffff !important;
-      animation: gig-picked-pulse-venue 1.6s ease-in-out infinite !important;
+      /* Duration is spelled HERE and again in the inline style
+         `venue.create-gigs.js` sets on each picked bubble. Two
+         spellers, so `tests/test_the_picked_bubble_asks_to_be_finalized.py`
+         compares them -- a blink that slowed down in one place
+         only would be invisible to everything else. */
+      animation: gig-picked-pulse-venue 1.1s ease-in-out infinite !important;
       cursor: pointer;
     }
     .calendar .gig.picked:hover {
@@ -635,15 +646,14 @@
     /* Somebody who has asked not to see motion gets the colour only.
        The bubble is still violet and still in the new banner above the
        calendar, so no information depends on the blink. */
-    @media (prefers-reduced-motion: reduce) {
-      /* The shadow is declared only in the keyframes now, so with the
-         animation off it has to be restated here or the bubble loses the
-         depth its neighbours have. */
-      .calendar .gig.picked {
-        animation: none !important;
-        box-shadow: 0 4px 12px rgba(139, 92, 246, 0.4) !important;
-      }
-    }
+    /* NO per-class `prefers-reduced-motion` block here. This page
+       already carries a global one -- `*, *::before, *::after {
+       animation-duration: 0.001ms !important; animation-iteration-count:
+       1 !important }` -- which covers all four pulses at once. A second
+       copy scoped to this one class was a second place to go wrong, and
+       while hunting the missing blink it was briefly the best suspect.
+       If reduced motion is ever to be honoured differently here, it
+       belongs in that one global rule, not per bubble. */
 
     /* An offer that is OUT — cyan (2026-11-24).
  
@@ -2815,6 +2825,9 @@
 <script src="/app/static/js/auth.guard.js?v=5"></script>
 <script src="/app/static/js/time-format.js?v=1"></script>
 <link href="/app/static/css/gigsfill.css?v=23" rel="stylesheet"/>
+<!-- The two banners above the calendar share one column grid and take
+     their accents from the Gig Line-Up tab. See venue-banners.css. -->
+<link href="/app/static/css/venue-banners.css?v=2" rel="stylesheet"/>
 
 <link href="/app/static/css/gig-hover-card.css?v=12" rel="stylesheet"/>
   <link href="/app/static/css/mobile.css?v=7" rel="stylesheet"/>
@@ -5006,7 +5019,7 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=327"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=328"></script>
 <script src="/app/static/js/venue-lineup.js?v=19"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=11" defer></script>
@@ -5127,8 +5140,8 @@
     });
   };
 </script>
-<script src="/app/static/js/venue-picked-banner.js?v=2" defer></script>
-<script src="/app/static/js/venue-hold-offers-banner.js?v=20" defer></script>
+<script src="/app/static/js/venue-picked-banner.js?v=3" defer></script>
+<script src="/app/static/js/venue-hold-offers-banner.js?v=22" defer></script>
 <script src="/app/static/js/sw-register.js?v=1"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>
 <script>
