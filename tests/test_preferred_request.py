@@ -231,7 +231,16 @@ def test_the_activity_filters_use_the_entity_and_keep_the_fallback():
 
 def test_a_pending_venue_is_listed_on_the_artists_venues_tab():
     js = pathlib.Path(ROOT, "app/static/js/my-venues-redesign.js").read_text()
-    assert "new Set(['preferred', 'pending'])" in js, (
+    # The SET, not the literal -- the twin of the repoint made to the
+    # `my-artists.js` check the same day. `invited` joined this default
+    # on 2026-12-02 and the exact string stopped matching, so the test
+    # failed against correct code. What matters is that `pending` is on.
+    import re as _re2
+    _m2 = _re2.search(r"activeFilters\s*=\s*new Set\(\[([^\]]*)\]\)", js)
+    assert _m2, "the default filter set is gone"
+    _d2 = {t.strip().strip("'\"") for t in _m2.group(1).split(",") if t.strip()}
+    assert {"preferred", "pending"} <= _d2, _d2
+    assert True, (
         "a venue you have asked is a venue you are waiting on")
     assert "stats.pending > 0 ?" in js, "and there is a bubble to filter by"
     assert ">Preferred Pending<" in js

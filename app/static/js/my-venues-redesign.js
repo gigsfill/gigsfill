@@ -36,7 +36,10 @@ class MyVenuesRedesign {
     // was no bubble to turn it on with, so a request the artist had just
     // sent was unreachable from the one screen it belongs on. It is on by
     // default now: a venue you have asked is a venue you are waiting on.
-    this.activeFilters = new Set(['preferred', 'pending']);
+    /* `invited` joins the default set: it is the only status on this
+       page that is WAITING ON THE ARTIST, so it must not be something
+       they have to go looking for. */
+    this.activeFilters = new Set(['preferred', 'pending', 'invited']);
     this.expandedVenues = new Set();
     this.showPastGigs = false;
     this.collapsedGigs = new Set();
@@ -170,6 +173,7 @@ class MyVenuesRedesign {
       pastGigs: 0,
       preferred: 0,
       pending: 0,
+      invited: 0,
       denied: 0,
       revoked: 0,
       nonPreferred: 0,
@@ -204,6 +208,7 @@ class MyVenuesRedesign {
       }
       
       if (status === 'pending') stats.pending++;
+      else if (status === 'invited') stats.invited++;
       if (status === 'denied') stats.denied++;
       // Part 10j: 'revoked' is its own bubble — only count those WITH gigs
       // (a venue we're no longer preferred at but have history with).
@@ -319,6 +324,7 @@ class MyVenuesRedesign {
       ) return true;
     
       if (this.activeFilters.has('pending') && status === 'pending') return true;
+      if (this.activeFilters.has('invited') && status === 'invited') return true;
 
       if (this.activeFilters.has('denied') && status === 'denied') return true;
 
@@ -411,6 +417,10 @@ class MyVenuesRedesign {
             <span style="font-size: 0.9rem; font-weight: 600; color: #f97316;">${stats.pending}</span>
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Pending</span>
           </div>` : ''}
+          ${stats.invited > 0 ? `<div class="stat-bubble" onclick="myVenuesRedesign.toggleFilter('invited')" style="background: ${isActive('invited') ? 'rgba(34, 197, 94, 0.3)' : 'rgba(34, 197, 94, 0.12)'}; border: 2px solid ${isActive('invited') ? '#22c55e' : 'rgba(34, 197, 94, 0.45)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('invited') ? '0 0 12px rgba(34, 197, 94, 0.5)' : '0 0 8px rgba(34, 197, 94, 0.25)'};" title="Venues that have asked YOU to be one of their Preferred Artists. These are waiting on your answer.">
+            <span style="font-size: 1rem; font-weight: 700; color: #4ade80;">${stats.invited}</span>
+            <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Asked You</span>
+          </div>` : ''}
 
           ${stats.revoked > 0 ? `<div class="stat-bubble" onclick="myVenuesRedesign.toggleFilter('revoked')" style="background: ${isActive('revoked') ? 'rgba(245, 158, 11, 0.3)' : 'rgba(245, 158, 11, 0.1)'}; border: 2px solid ${isActive('revoked') ? '#f59e0b' : 'rgba(245, 158, 11, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('revoked') ? '0 0 12px rgba(245, 158, 11, 0.5)' : 'none'};" title="Venues where your preferred status was revoked but you have past gigs">
             <span style="font-size: 0.9rem; font-weight: 600; color: #f59e0b;">${stats.revoked}</span>
@@ -480,6 +490,15 @@ class MyVenuesRedesign {
     let statusBadge = '';
     if (status === 'approved') {
       statusBadge = '<span style="background: rgba(34, 197, 94, 0.2); border: 1px solid rgba(34, 197, 94, 0.5); color: #22c55e; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 500;">Preferred</span>';
+    } else if (status === 'invited') {
+      /* GREEN AND LOUD, because this is the one row on the page with
+         something for the ARTIST to do. 2026-12-02, the owner: *"Add a
+         'Pending' badge so user can easily see something needs to
+         happen, maybe surround it in a green highlight"*.
+         `pending` below is the mirror state -- the artist asked a venue
+         and is waiting -- and wears amber, because nothing is required
+         of them there. */
+      statusBadge = '<span style="background: rgba(34, 197, 94, 0.22); border: 1px solid rgba(34, 197, 94, 0.65); color: #4ade80; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 700;" title="This venue has asked you to be one of their Preferred Artists. Accept or decline above.">Pending \u2014 Answer Above</span>';
     } else if (status === 'pending') {
       statusBadge = '<span style="background: rgba(249, 115, 22, 0.2); border: 1px solid rgba(249, 115, 22, 0.5); color: #f97316; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 500;">Preferred Pending</span>';
     } else if (status === 'denied') {
@@ -528,6 +547,20 @@ class MyVenuesRedesign {
               <span style="font-size: 0.75rem; color: var(--text-muted); white-space: nowrap;">${_vcity_h}, ${_vstate_h}</span>
               ${hasGigs ? `<span style="font-size: 0.75rem; color: var(--text-muted); white-space: nowrap;">${gigsCount} gig${gigsCount !== 1 ? 's' : ''}</span>` : ''}
               ${venue.avg_rating ? `<span title="${venue.avg_rating}/5 from ${venue.review_count} review${venue.review_count !== 1 ? 's' : ''}" style="font-size:0.75rem; color:#f59e0b; white-space:nowrap; cursor:default;">★ ${parseFloat(venue.avg_rating).toFixed(1)}<span style="color:var(--text-muted); margin-left:2px;">(${venue.review_count})</span></span>` : ''}
+              <!-- NO BADGE HERE. This file already renders the status
+                   badge further down, in the right-hand column, so a
+                   second copy printed it twice. One was added on
+                   2026-12-02 because a grep for the interpolation
+                   returned 0 -- which it always will, since a dollar
+                   sign is an end-of-line anchor in a basic regex and
+                   that pattern can never match anything. Use grep -F.
+                   The behavioural check run afterwards passed, because
+                   the REAL interpolation was doing the work and hid the
+                   mistake. (my-artists.js genuinely had none, which is
+                   why that one was a real fix and this one was not.)
+                   Nothing in this comment may contain a backtick or a
+                   dollar-brace: it sits inside a template literal,
+                   where either one is live code. Three times today. -->
             </div>
             <span onclick="myVenuesRedesign.openPastGigsModal(${_vid_safe}, '${_mv_attr(venueName || 'Venue')}')" style="font-size: 0.68rem; color: #3b82f6; white-space: nowrap; cursor: pointer; width: fit-content;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'" title="View your past gigs at this venue">📅 Past Gigs ›</span>
           </div>
@@ -857,6 +890,14 @@ if (document.readyState === 'loading') {
       // Only auto-load if tab is visible at page load
       if (document.getElementById('artists-tab')?.classList.contains('active')) {
         myVenuesRedesign.init();
+      } else {
+        /* The INVITATIONS banner is page-level and loads either way
+           (2026-12-02). It sits above `.tabs`, so gating it on the My
+           Venues tab being open meant an artist on the Calendar tab --
+           which is the default -- never saw it. Only this one fetch,
+           not `init()`: the venue list behind the tab is the heavier
+           call and still waits for the tab. */
+        myVenuesRedesign.loadPreferredInvites();
       }
     }
   });
@@ -866,6 +907,10 @@ if (document.readyState === 'loading') {
     window.myVenuesRedesign = myVenuesRedesign;
     if (document.getElementById('artists-tab')?.classList.contains('active')) {
       myVenuesRedesign.init();
+    } else {
+      // Same reason as the branch above: the banner is the page's, not
+      // the tab's.
+      myVenuesRedesign.loadPreferredInvites();
     }
   }
 }

@@ -334,3 +334,25 @@ def test_the_three_surfaces_know_the_status():
         cwd=root, capture_output=True, text=True, timeout=120)
     assert "ALL PASS" in res.stdout, res.stdout + res.stderr
     assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_the_artist_can_see_and_answer_it():
+    """Drives `tests/js/an_artist_sees_who_asked_for_them.js`.
+
+    The banner, its Accept/Decline buttons and `respondToInvite` were all
+    written on 2026-09-29 and `#preferredInvitesBanner` existed in no HTML
+    file, so `loadPreferredInvites`'s first line made the whole feature a
+    no-op -- the artist's only sight of an invitation was an Activity
+    Center row. That suite is behavioral throughout, because a
+    source-text check passes against both a dead container and a dead
+    assignment, which is how two correct-looking badges shipped without
+    ever appearing.
+    """
+    import pathlib
+    import subprocess
+    root = pathlib.Path(__file__).resolve().parents[1]
+    res = subprocess.run(
+        ["node", "tests/js/an_artist_sees_who_asked_for_them.js"],
+        cwd=root, capture_output=True, text=True, timeout=120)
+    assert "ALL PASS" in res.stdout, res.stdout + res.stderr
+    assert res.returncode == 0, res.stdout + res.stderr

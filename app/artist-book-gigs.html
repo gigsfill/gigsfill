@@ -1613,6 +1613,30 @@
      no offers in flight. -->
 <div id="holdOffersBanner"></div>
 
+<!-- PREFERRED-ARTIST INVITATIONS (2026-12-02). The owner: *"on the artist
+     page, the artist only sees this in Activity Center ... let's add a
+     banner saying venue has asked you to be preferred"*.
+     
+     `my-venues-redesign.js:loadPreferredInvites()` has rendered this
+     banner -- venue name, location, View venue, Accept and Decline, all
+     wired to `respondToInvite` -- since 2026-09-29, and **this container
+     existed in no HTML file**, so the function's first line
+     (`if (!el) return;`) made the whole feature a no-op. The artist's
+     only sight of an invitation was an Activity Center row.
+     
+     ABOVE `.tabs`, in normal flow, beside the hold-offers banner, which
+     is what makes it page-level: an invitation is not a property of the
+     My Venues tab, and the owner asked for it at the top of the page.
+     That also means it must be loaded on PAGE LOAD rather than on tab
+     open -- the opposite of `GfShowcasesPanel`, whose whole point is
+     not fetching until its tab is opened. The difference is that one is
+     a tab's contents and this is the page's own banner.
+     
+     BELOW the hold-offers banner on purpose: a gig offer has a clock on
+     it and lapses, an invitation does not. Same ordering rule as the
+     venue calendar's pair -- the more urgent thing first. -->
+<div id="preferredInvitesBanner"></div>
+
 <!-- Tabs -->
 <div class="tabs">
   <button class="tab active" onclick="switchTab('calendar', this)">Calendar</button>
@@ -3337,7 +3361,7 @@
 <script src="/app/static/js/us-states.js?v=1"></script>
 <script src="/app/static/js/city-autocomplete.js?v=5"></script>
 <script src="/app/static/js/gf-date-picker.js?v=1"></script>
-<script src="/app/static/js/my-venues-redesign.js?v=22"></script>
+<script src="/app/static/js/my-venues-redesign.js?v=23"></script>
 <script src="/app/static/js/entity-users.js?v=11"></script>
 
 <footer style="text-align: center; padding: 30px 20px; color: var(--text-gray); font-size: 0.8125rem;">
