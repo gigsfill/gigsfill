@@ -415,6 +415,43 @@ button.danger-solid:hover {
   color: var(--cyan);
 }
 
+/* A DISABLED SITE BUTTON. 2026-12-02, reached by way of the owner's
+   *"gig lineup page, make other buttons same as we just changed, unpick,
+   send offer etc"* -- one of those buttons is the Line-Up roster's
+   "Booked", rendered `disabled`, and `.btn` had no disabled state in any
+   stylesheet. So a disabled `.btn.primary` kept its full gradient, its
+   shadow, its hover lift and `cursor: pointer`: it looked like the live
+   control it is not.
+
+   Four buttons already shipped in that state and all four are fixed by
+   this rule, not just the new one: the Email Center's "Send Email" on
+   `venue-create-gigs.html` and `venue-email-center.html` (disabled until
+   a template is chosen) and the contract pagination's Prev/Next on the
+   artist and venue tabs. A button that is dark and pointer-cursored
+   while it refuses to be pressed is the dead-button failure this repo
+   keeps finding in other forms.
+
+   The values are the gig modal's `._gig-btn:disabled`, deliberately --
+   that modal and this tab sit on the same page.
+
+   TWO things about the cascade here. It must come AFTER `.btn.primary`
+   and `.btn.ghost-outline`: `.btn:disabled` ties with them at (0,2,0),
+   so only source order decides, and moving this block up silently
+   restores the gradient. And `:disabled:hover` is spelled out because
+   `.btn.primary:hover` is (0,2,1) and would otherwise beat the plain
+   disabled selector and put the lift and the glow back on hover. */
+.btn:disabled,
+.btn[disabled],
+.btn:disabled:hover,
+.btn[disabled]:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: #6b7280;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
 /* MODAL SYSTEM */
 .modal-overlay {
   position: fixed;

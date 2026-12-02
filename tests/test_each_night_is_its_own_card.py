@@ -29,6 +29,7 @@ two colour sets agree about which state is which -- see
 """
 
 import pathlib
+import io
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -126,7 +127,7 @@ def test_the_cache_buster_moved():
     page = (ROOT / "app" / "venue-create-gigs.html").read_text(encoding="utf-8")
     m = re.search(r"venue-lineup\.js\?v=(\d+)", page)
     assert m, "venue-lineup.js is loaded without a cache-buster"
-    assert int(m.group(1)) >= 19, (
+    assert int(m.group(1)) >= 21, (
         "venue-lineup.js is still on ?v=%s, so this change is not being "
         "served to anyone with the old file cached" % m.group(1))
 
@@ -178,3 +179,258 @@ def test_the_finalize_button_uses_a_class_the_site_defines():
     assert "btn" in classes, (
         "the button does not carry the base `.btn` class, so it gets "
         "none of the site's button shape: %s" % classes)
+
+
+def _page_css():
+    """Every selector the Line-Up tab's own page can actually resolve."""
+    import re
+    page = (ROOT / "app" / "venue-create-gigs.html").read_text(
+        encoding="utf-8")
+    css = ""
+    for href in re.findall(r'href="(/app/static/css/[^"?]+)', page):
+        f = ROOT / href.lstrip("/")
+        if f.exists():
+            css += f.read_text(encoding="utf-8")
+    css += "\n".join(m.group(1) for m in
+                      re.finditer(r"<style[^>]*>([\s\S]*?)</style>", page))
+    assert css.strip(), "the page resolved no stylesheets at all"
+    return css
+
+
+def _lineup_buttons():
+    """Every `<button>` this tab emits, as (classes, markup).
+
+    Comments are blanked first, newlines kept: the file explains the old
+    `btn-primary` bug in prose, and a sweep that reads its own
+    explanation as code is the trap this repo has hit repeatedly.
+    """
+    import re
+    js = JS.read_text(encoding="utf-8")
+    js = re.sub(r"/\*[\s\S]*?\*/",
+                lambda m: re.sub(r"[^\n]", " ", m.group(0)), js)
+    js = re.sub(r"(?m)^\s*//.*$", "", js)
+    out = []
+    for m in re.finditer(r"<button\b", js):
+        # To the closing `>` of the open tag, across the string
+        # concatenation the markup is built from.
+        chunk = js[m.start():m.start() + 700]
+        end = chunk.find(">")
+        tag = chunk[:end if end > 0 else len(chunk)]
+        cm = re.search(r'class="([^"]+)"', tag)
+        out.append((cm.group(1).split() if cm else [], tag))
+    assert len(out) >= 8, (
+        "only %d buttons found in venue-lineup.js; the scan is broken, "
+        "not the file" % len(out))
+    return out
+
+
+def _lineup_buttons_with_style():
+    """Every button, as (classes, inline style text)."""
+    out = []
+    for classes, tag in _lineup_buttons():
+        sm = re.search(r"style=\"([\s\S]*?)\\?\"(?:\s*\+|\s*>|$)", tag)
+        out.append((classes, tag, sm.group(1) if sm else ""))
+    return out
+
+
+def test_no_lineup_button_renders_as_a_bare_browser_control():
+    """2026-12-02, the owner: *"gig lineup page, make other buttons same
+    as we just changed, unpick, send offer etc"*.
+
+    The reported failure is specific: a `<button>` that resolves NO
+    background and NO border looks like the operating system's grey
+    submit button dropped into a dark page. That happens two ways -- an
+    undefined class (`btn-primary`, which no stylesheet here defines), or
+    no styling at all.
+
+    So this asks the property rather than the class list: every button
+    either carries a site `.btn` class the page's own stylesheets define,
+    or sets its own `background` and `border` inline. Both are legitimate
+    -- this file's three disclosure bars and two text links are
+    deliberately not site buttons -- and neither leaves a bare control.
+
+    It reads the stylesheets instead of naming `.btn.primary`, so it
+    survives a rename, and it fails on a NEW button added with nothing.
+    """
+    css = _page_css()
+    bad = []
+    for classes, tag, style in _lineup_buttons_with_style():
+        site = [c for c in classes
+                if not c.startswith("lineup-")
+                and re.search(r"\." + re.escape(c) + r"(?![-\w])", css)]
+        own = "background" in style and "border" in style
+        if site or own:
+            continue
+        bad.append((classes or "no class", " ".join(tag.split())[:100]))
+    assert not bad, (
+        "%d button(s) on the Gig Line-Up tab resolve neither a site button "
+        "style nor an inline one, so they render as the browser's own grey "
+        "control on a dark page -- which is what the owner reported: %s"
+        % (len(bad), bad))
+
+
+def test_the_action_buttons_are_the_sites_own_two_modifiers():
+    """The hierarchy each row was written with survives the rename.
+
+    `btn-primary` became `btn primary` and `btn-secondary` became
+    `btn ghost-outline` -- the site's standalone bordered secondary, the
+    one `test_notes_to_artists.py` and `test_shared_payout_account.py`
+    already pin elsewhere. Every row offers exactly one primary (Pick, or
+    Ask, or Send) with its secondaries beside it (Unpick, Send Offer,
+    Revoke, Reopen); this fails if a row is quietly promoted to two
+    gradients, which is how a dense list stops saying which action is
+    being offered.
+
+    Checked per button, not per file -- the correction
+    `tests/test_modal_backdrop.py` made on 11-25, where one correct
+    handler anywhere in a file passed every handler in it.
+    """
+    seen = 0
+    for classes, tag, _style in _lineup_buttons_with_style():
+        if "btn" not in classes:
+            continue
+        seen += 1
+        mods = [c for c in classes
+                if c != "btn" and not c.startswith("lineup-")]
+        assert len(mods) == 1, (
+            "a button carries %d modifiers (%s); one "
+            "primary-or-secondary answer per button" % (len(mods), classes))
+        assert mods[0] in ("primary", "ghost-outline"), (
+            "`%s` is not one of the two modifiers this tab uses" % mods[0])
+    assert seen >= 11, (
+        "only %d buttons are on the site's `.btn`; the owner asked for the "
+        "row actions -- Pick, Unpick, Send Offer, Ask, Send, Revoke, "
+        "Reopen, Booked and the two Finalize/Ask-dates sends" % seen)
+
+
+def test_the_back_out_actions_stay_secondary():
+    """Which button is the gradient is the row's whole message.
+
+    `test_the_action_buttons_are_the_sites_own_two_modifiers` allows
+    either modifier on any button, so promoting Unpick to a gradient
+    would pass it -- and a row whose Unpick shouts as loudly as its Pick
+    tells the venue to undo the thing it just did. These four are the
+    back-out and the step beside a bigger one, so they are pinned
+    secondary by name:
+
+      * `lineup-pick-btn` in its UNPICK branch (the same class serves
+        Pick, so this is matched on the `data-action="unpick"` beside it)
+      * `lineup-offer-btn`  -- Send Offer, beside Ask
+      * `lineup-revoke`     -- take a live offer back
+      * `lineup-reopen`     -- try an act that already said no
+    """
+    js = JS.read_text(encoding="utf-8")
+    js = re.sub(r"/\*[\s\S]*?\*/",
+                lambda m: re.sub(r"[^\n]", " ", m.group(0)), js)
+    for needle, label in (
+            ('data-action=\\"unpick', "Unpick"),
+            ("lineup-offer-btn", "Send Offer"),
+            ("lineup-revoke", "Revoke"),
+            ("lineup-reopen", "Reopen"),
+    ):
+        i = js.find(needle.replace("\\", ""))
+        assert i > 0, "%s is gone from the tab" % label
+        # Back to the `<button` that opens this tag.
+        j = js.rfind("<button", 0, i + 200)
+        assert j > 0, "%s is not inside a button" % label
+        tag = js[j:i + 200]
+        assert "ghost-outline" in tag, (
+            "%s is not the site's secondary button -- a back-out action "
+            "rendered as the row's gradient reads as the thing to press"
+            % label)
+        assert "btn primary" not in tag, (
+            "%s was promoted to the row's primary gradient" % label)
+
+
+def test_a_converted_button_dropped_its_hand_rolled_copy():
+    """Revoke and Reopen each re-typed `.btn.ghost-outline` inline --
+    `background: transparent`, a 1px `var(--border)` edge, a 7px radius
+    and `--text-gray` -- minus its hover.
+
+    Taking the class and KEEPING the inline copy would be the worse
+    outcome: inline wins the cascade, so the button would look unchanged
+    while reading as fixed. This fails if either copy comes back.
+    """
+    js = JS.read_text(encoding="utf-8")
+    js = re.sub(r"/\*[\s\S]*?\*/",
+                lambda m: re.sub(r"[^\n]", " ", m.group(0)), js)
+    for cls in ("lineup-revoke", "lineup-reopen"):
+        i = js.index(cls)
+        tag = js[i:js.index("</button>", i)]
+        assert "btn ghost-outline" in js[max(0, i - 120):i + 40], (
+            "`%s` is no longer on the site's secondary class" % cls)
+        assert "background:transparent" not in tag.replace(" ", ""), (
+            "`%s` carries the class AND its old inline background, which "
+            "wins the cascade -- the class does nothing" % cls)
+
+
+def test_a_disabled_lineup_button_looks_disabled():
+    """The roster's "Booked" button is rendered `disabled`, and until
+    2026-12-02 `.btn` had no disabled state in ANY of the page's
+    stylesheets -- so a disabled button kept its full background, its
+    shadow, its hover lift and `cursor: pointer`.
+
+    THE CASCADE IS THE SUBSTANCE HERE. `.btn:disabled` ties with
+    `.btn.primary` and `.btn.ghost-outline` at (0,2,0), so only source
+    order decides; and `.btn.primary:hover` is (0,2,1), which beats a
+    bare `.btn:disabled`. Both are asserted, because a rule that is
+    present but outranked is indistinguishable from no rule at all on
+    screen while looking perfectly correct in the file.
+    """
+    import re
+    css = (ROOT / "app" / "static" / "css" / "gigsfill.css").read_text(
+        encoding="utf-8")
+    bare = re.sub(r"/\*[\s\S]*?\*/", "", css)
+
+    # NOT `bare.find(".btn:disabled")`: that string is a prefix of
+    # `.btn:disabled:hover`, so deleting every plain arm and leaving only
+    # the hover one -- a button that looks live until the mouse is on it --
+    # satisfied the naive search. A mutation run caught exactly that. The
+    # arm has to END at a comma or the brace.
+    m_dis = re.search(r"\.btn(?::disabled|\[disabled\])\s*[,{]", bare)
+    assert m_dis, (
+        "`.btn` has no plain disabled arm -- only a `:hover` one would "
+        "leave a disabled button looking live until the pointer is on it")
+    i_dis = m_dis.start()
+    assert i_dis > 0, (
+        "`.btn` has no disabled state, so a disabled site button looks "
+        "exactly like a live one -- the Line-Up tab's Booked button, the "
+        "Email Center's Send Email and the contract pagination all ship "
+        "that way")
+
+    for mod in (".btn.primary", ".btn.ghost-outline"):
+        i = bare.find(mod)
+        assert 0 < i < i_dis, (
+            "`%s` is defined at %d and `.btn:disabled` at %d -- they tie "
+            "on specificity, so the disabled rule must come LAST or the "
+            "modifier's background wins and nothing looks disabled"
+            % (mod, i, i_dis))
+
+    assert ".btn:disabled:hover" in bare or ".btn[disabled]:hover" in bare, (
+        "`.btn.primary:hover` is (0,2,1) and outranks a plain "
+        "`.btn:disabled`, so hovering a disabled primary button puts the "
+        "gradient, the glow and the lift back")
+
+    blk = bare[i_dis:bare.index("}", i_dis)]
+    assert "not-allowed" in blk, (
+        "a disabled button still shows the pointer cursor, which is the "
+        "dead-button signal this repo keeps finding in other forms")
+
+
+def test_the_shared_stylesheet_was_redeployed():
+    """`gigsfill.css` is loaded by 26 pages and the cache-buster IS the
+    deploy: a `.btn:disabled` rule nobody is served is not a rule.
+    """
+    import glob
+    import re
+    vs = set()
+    for f in glob.glob(str(ROOT / "app" / "*.html")):
+        t = io.open(f, encoding="utf-8").read()
+        vs.update(re.findall(r"gigsfill\.css\?v=(\d+)", t))
+    assert vs, "no page links gigsfill.css with a cache-buster"
+    assert len(vs) == 1, (
+        "pages disagree about which gigsfill.css to load (%s), so some "
+        "are served the old file" % sorted(vs))
+    assert int(vs.pop()) >= 24, (
+        "gigsfill.css is still on an older ?v=, so the disabled-button "
+        "rule is not being served to anyone with the old file cached")

@@ -302,7 +302,7 @@
       + '<div style="margin-bottom:8px;">' + body + '</div>'
       + '<div id="lineupAskStatus" style="font-size:0.75rem;margin:0 0 6px;'
       + 'min-height:1em;"></div>'
-      + '<button type="button" id="lineupAskSend" class="btn-primary" '
+      + '<button type="button" id="lineupAskSend" class="btn primary" '
       + 'style="' + BTN + '">' + _esc(T.askDatesLabel) + '</button>'
       + '</div>';
   }
@@ -378,11 +378,19 @@
          it takes the site's colour, radius and hover from the class and
          keeps the tighter spacing it was asked for.
 
-         Every other button in this file carries the same undefined
-         `btn-primary` / `btn-secondary` class and has the same problem.
-         They are left alone here: the owner named this one, and
-         restyling a dense list of row buttons is a visible change
-         nobody has asked to see yet. Raised rather than swept. */
+         Every other button in this file carried the same undefined
+         class and had the same problem. They were left for a separate
+         pass and the owner asked for it the same day -- *"gig lineup
+         page, make other buttons same as we just changed, unpick, send
+         offer etc"* -- so all eight are now on `.btn` plus a modifier.
+
+         The MAPPING preserves the hierarchy the original author chose
+         rather than inventing a new one: `btn-primary` -> `btn primary`
+         (the gradient), `btn-secondary` -> `btn ghost-outline` (the
+         site's standalone bordered secondary, the same one the saved-card
+         row and the notes-to-artists dialog use). Each row already has
+         exactly one primary -- Pick, or Ask, or Send -- and the
+         secondaries beside it are Unpick and the per-act Send Offer. */
       + '<button type="button" id="lineupFinalizeBtn" class="btn primary" '
       + 'title="' + _esc(R().TEXT.finalizeTitle) + '" '
       + 'style="flex-shrink:0;' + BTN + '">Finalize Calendar</button>'
@@ -444,12 +452,12 @@
        detail, so the slot list never arrived. */
     var action;
     if (st.kind === 'booked') {
-      action = '<button type="button" class="btn-secondary" disabled '
+      action = '<button type="button" class="btn ghost-outline" disabled '
         + 'title="' + _esc(T.bookedTitle) + '" '
         + 'style="flex-shrink:0;' + BTN + '">'
         + _esc(T.bookedLabel) + '</button>';
     } else if (st.kind === 'picked') {
-      action = '<button type="button" class="btn-secondary lineup-pick-btn" '
+      action = '<button type="button" class="btn ghost-outline lineup-pick-btn" '
         + 'data-gig="' + gig.gig_id + '" data-artist="' + a.artist_id + '" '
         + 'data-action="unpick" '
         + 'style="flex-shrink:0;' + BTN + '">'
@@ -463,7 +471,7 @@
         + 'title="' + _esc(T.noSlotTitle) + '">'
         + _esc(T.noSlotLabel) + '</span>';
     } else if (st.kind === 'one') {
-      action = '<button type="button" class="btn-primary lineup-pick-btn" '
+      action = '<button type="button" class="btn primary lineup-pick-btn" '
         + 'data-gig="' + gig.gig_id + '" data-artist="' + a.artist_id + '" '
         + 'data-action="pick" data-slot="' + st.slotId + '" '
         + 'title="' + _esc(T.pickTitle) + '" '
@@ -483,7 +491,7 @@
         + 'border:1px solid var(--border,#334155);border-radius:6px;'
         + 'color:var(--text,#e2e8f0);font-size:0.74rem;padding:4px 6px;'
         + 'color-scheme:dark;">' + opts + '</select>'
-        + '<button type="button" class="btn-primary lineup-pick-btn" '
+        + '<button type="button" class="btn primary lineup-pick-btn" '
         + 'data-gig="' + gig.gig_id + '" data-artist="' + a.artist_id + '" '
         + 'data-action="pick" '
         + 'data-slot-from="lineupSlot_' + gig.gig_id + '_' + a.artist_id + '" '
@@ -597,7 +605,7 @@
             + '</select>';
         }
         offer = sel
-          + '<button type="button" class="btn-secondary lineup-offer-btn" '
+          + '<button type="button" class="btn ghost-outline lineup-offer-btn" '
           + 'data-gig="' + gig.gig_id + '" data-artist="' + aid + '" '
           + 'data-name="' + _esc(a.artist_name || '') + '" '
           + 'data-one="' + _esc(one) + '" '
@@ -610,7 +618,7 @@
       }
       var ask;
       if (st.kind === 'ask') {
-        ask = '<button type="button" class="btn-primary lineup-ask-btn" '
+        ask = '<button type="button" class="btn primary lineup-ask-btn" '
           + 'data-gig="' + gig.gig_id + '" data-artist="' + aid + '" '
           + 'title="' + _esc(T.askTitle) + '" '
           + 'style="flex-shrink:0;' + BTN + '">'
@@ -752,14 +760,12 @@
                 + _esc(T.offerDeadNote(o.picked_unavailable)) + '</div>'
               : '')
           + '</div>'
-          + '<button type="button" class="lineup-revoke" '
+          + '<button type="button" class="btn ghost-outline lineup-revoke" '
           + 'data-gig="' + gig.gig_id + '" '
           + 'data-artist="' + (parseInt(o.artist_id, 10) || 0) + '" '
           + 'data-name="' + _esc(o.artist_name) + '" '
           + 'title="' + _esc(T.revokeTitle) + '" '
-          + 'style="flex-shrink:0;' + BTN + 'font-weight:600;'
-          + 'background:transparent;border:1px solid var(--border,#334155);'
-          + 'border-radius:7px;color:var(--text-gray,#94a3b8);cursor:pointer;">'
+          + 'style="flex-shrink:0;' + BTN + '">'
           + _esc(T.revokeLabel) + '</button></div>';
         return;
       }
@@ -768,16 +774,21 @@
         : T.offerExpiredLabel;
       var color = o.state === 'accepted' ? '#4ade80' : '#f87171';
       /* The way out of a dead end: after a decline or an expiry neither
-         `pick` nor `invite_to_slot` can reach that act for that night. */
+         `pick` nor `invite_to_slot` can reach that act for that night.
+
+         `btn ghost-outline`, like Revoke above it. Both of these spelled
+         out `background: transparent`, a 1px `var(--border)` edge, a 7px
+         radius and `--text-gray` inline -- which is `.btn.ghost-outline`
+         re-typed, minus its hover. They sit in the same rows as Unpick
+         and Send Offer, so they are the same kind of control and now
+         take the same class and the same cyan hover. */
       var again = (o.state === 'declined' || o.state === 'expired')
-        ? '<button type="button" class="lineup-reopen" '
+        ? '<button type="button" class="btn ghost-outline lineup-reopen" '
           + 'data-gig="' + gig.gig_id + '" '
           + 'data-artist="' + (parseInt(o.artist_id, 10) || 0) + '" '
           + 'data-name="' + _esc(o.artist_name) + '" '
           + 'title="' + _esc(T.reopenTitle) + '" '
-          + 'style="flex-shrink:0;' + BTN + 'font-weight:600;'
-          + 'background:transparent;border:1px solid var(--border,#334155);'
-          + 'border-radius:7px;color:var(--text-gray,#94a3b8);cursor:pointer;">'
+          + 'style="flex-shrink:0;' + BTN + '">'
           + _esc(T.reopenLabel) + '</button>'
         : '';
       h += '<div style="display:flex;gap:10px;align-items:center;'
@@ -852,7 +863,7 @@
       + 'align-items:center;justify-content:space-between;flex-wrap:wrap;">'
       + '<span style="font-size:0.72rem;color:var(--text-gray,#94a3b8);'
       + 'line-height:1.5;min-width:0;">' + _esc(T.privacyNote) + '</span>'
-      + '<button type="button" class="btn-primary lineup-send-night" '
+      + '<button type="button" class="btn primary lineup-send-night" '
       + 'data-gig="' + gig.gig_id + '" '
       + 'title="' + _esc(T.sendNightTitle) + '" '
       + 'style="flex-shrink:0;' + BTN + '">'
