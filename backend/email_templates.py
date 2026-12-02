@@ -1526,21 +1526,85 @@ TEMPLATES = {
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">{{date}} has changed since you were offered it</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}} &mdash; <strong>{{venue_name}}</strong> has an offer out to you for this date, and since it was sent, {{what_changed}}. Nothing has been booked and your offer is still open &mdash; here is the set as it now stands, so you can answer with the right details in front of you.</p>
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 20px 0;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; margin-bottom: 24px;">
+<tbody>
+<tr><td style="padding: 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
 <tbody>
 <tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 110px;">Venue</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 600;">{{venue_name}}</td>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 80px;">Venue</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_name}}</td>
 </tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Address</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_address_link}}</td>
+</tr>
+{{#title}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Title</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{title}}</td>
+</tr>{{/title}}
 <tr>
 <td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Date</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 600;">{{date}}</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td>
+</tr>
+{{#artist_type}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_type}}</td>
+</tr>{{/artist_type}}
+{{#band_formats}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
+</tr>{{/band_formats}}
+{{#repertoire}}<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
+</tr>{{/repertoire}}
+{{slots_table_rows}}
+{{#notes_to_artist}}<tr>
+<td colspan="2" style="padding: 4px 0; border-top: 1px solid #e5e7eb;"></td>
 </tr>
 <tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{artist_type}}</td>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280; vertical-align: top;">Notes</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500; white-space: pre-wrap;">{{notes_to_artist}}</td>
+</tr>{{/notes_to_artist}}
+<tr>
+<td colspan="2" style="padding: 4px 0; border-top: 1px solid #e5e7eb;"></td>
 </tr>
-{{slots_table_rows}}
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Capacity</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_capacity}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Arrival</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{arrival_info}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Bar Tab</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{bar_tab}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Food Tab</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{food_tab}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Stage</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{stage_info}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Sound</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{sound_info}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Engineer</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{engineer_info}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lighting</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{lighting_info}}</td>
+</tr>
+</tbody>
+</table>
+</td></tr>
 </tbody>
 </table>
 <p style="margin: 0 0 18px 0; font-size: 14px; line-height: 1.6; color: #6b7280;">You have {{time_left_label}} left to answer &mdash; the offer closes {{offer_expires_human}}. Accepting books you for the set above, at the time and pay shown there.</p>

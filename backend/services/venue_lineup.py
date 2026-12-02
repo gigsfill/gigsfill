@@ -826,8 +826,27 @@ def _nudge_vars(db, gig, act):
     return out
 
 
-def _nudge_slot_rows(db, gig_row, artist_row, slots, ov_cents):
-    """One `<tr>` per slot: its time, its line-up, its pay.
+def _nudge_slot_rows(db, gig_row, artist_row, slots, ov_cents,
+                     with_lineup=True):
+    """A slot's time and line-up on one row, its PAY on the next.
+
+    2026-12-02, the owner, on an offer whose $400 had just been set back
+    to TBD: *"the TBD is stuck at the end of the lineup, it should be its
+    own line Pay TBD"*. The pay used to be appended to the time row as
+    `9:00 PM - 11:00 PM | Solo, Duo | TBD`, and a figure survives that
+    treatment only because `$400` carries its own marker. `TBD` is a
+    WORD at the end of a list of words, so it read as a third line-up
+    value. The ambiguity was always there; the dollar sign hid it.
+
+    `gig_hold`'s own single-slot builder has rendered Time and Pay as
+    two rows since it shipped, so this also ends a disagreement between
+    two emails about the same night.
+
+    `with_lineup=False` for a template that carries its own `Lineup`
+    row -- otherwise the act is told the line-up twice, two rows apart.
+    `venue_availability_nudge` has no such row, which is why its slot
+    rows must keep carrying it and why this is a parameter rather than a
+    removal.
 
     2026-11-22, the owner: *"it shows the two slots and times then for
     lineup shows slot 1 only. lets make this more useful and show each
@@ -873,14 +892,19 @@ def _nudge_slot_rows(db, gig_row, artist_row, slots, ov_cents):
         raw = srow.get("band_formats") or gig_row.get("band_formats") or ""
         lineup = ", ".join(
             x.strip() for x in str(raw).split(",") if x.strip())
-        bits = [b for b in (span, lineup) if b]
+        bits = [b for b in (span, lineup if with_lineup else "") if b]
         body = ('<span style="font-weight: 600;">'
                 + _html.escape(" \u00b7 ".join(bits)) + "</span>")
-        if pay:
-            body += ('<span style="color: #059669; font-weight: 600;"> '
-                     "\u00b7 " + _html.escape(_money(pay)) + "</span>")
         out.append(_cell(
             f"Slot {srow.get('slot_number')}" if multi else "Time", body))
+        # PAY ON ITS OWN ROW, directly under the slot it belongs to, so a
+        # multi-slot night still reads as a pair of rows per slot rather
+        # than a block of times followed by a block of figures.
+        if pay:
+            out.append(_cell(
+                "Pay",
+                '<span style="color: #059669; font-weight: 600;">'
+                + _html.escape(_money(pay)) + "</span>"))
 
     if not out:
         # Unreachable -- `nudge_for_availability` refuses an act that
@@ -3367,6 +3391,7 @@ def _notify_offers_of_edit(db, gig_id, before):
         return {"told": 0, "withdrawn": 0, "reason": "no offer was out"}
     gig = db.execute(
         text("""SELECT g.id, g.venue_id, g.date, g.status,
+                       g.title, g.notes,
                        COALESCE(g.is_draft, 0) AS is_draft, v.venue_name
                   FROM gigs g JOIN venues v ON v.id = g.venue_id
                  WHERE g.id = :gid"""),
@@ -3593,7 +3618,11 @@ def _offer_slot_rows(db, gig, artist_id, slot_row):
                   FROM artists WHERE id = :aid"""),
         {"aid": artist_id}).mappings().first() or {}
     ov_cents = _gp.override_cents(db, gig["venue_id"], artist_id)
-    return _nudge_slot_rows(db, gig_row, artist_row, [slot_row], ov_cents)
+    # `with_lineup=False`: since 2026-12-02 this email carries the full
+    # detail table `hold_offer_artist` uses, which has a `Lineup` row of
+    # its own. Repeating it inside the Time row said the same thing twice.
+    return _nudge_slot_rows(db, gig_row, artist_row, [slot_row], ov_cents,
+                            with_lineup=False)
 
 
 def _tell_act_the_offer_moved(db, gig, artist_id, artist_name, what, token,
@@ -3645,6 +3674,40 @@ def _tell_act_the_offer_moved(db, gig, artist_id, artist_name, what, token,
                                                artist_id=int(artist_id)))
     except Exception as e:
         logger.warning("offer-moved lineup vars failed gig=%s: %s",
+                       gig["id"], e)
+
+    # THE SAME DETAIL TABLE THE OFFER ITSELF CARRIED. 2026-12-02, the
+    # owner, pasting the hold-offer email beside this one: *"let's format
+    # this the same as the other emails... i like the text of the change
+    # email though."* So the words are untouched and the card below them
+    # is now `hold_offer_artist`'s: Venue, Address, Title, Date, Type,
+    # Lineup, Repertoire, the slot rows, Notes, then the room.
+    #
+    # `gig_id=` IS LOAD-BEARING (CLAUDE.md): without it this returns the
+    # venue's standing answers and silently ignores the gig's `ovr_*`
+    # snapshot, so a night with its own PA would be described with the
+    # room's. This email exists BECAUSE the night was just edited, which
+    # is the worst possible moment to quote a stale spec.
+    #
+    # Every key below is named by the template, and a key the template
+    # names that nothing supplies mails as a literal `{{tag}}` -- which
+    # happened to the blast this same morning, from helpers that were
+    # computed and then never used. Hence the hint in
+    # `admin-templates.js` moving in step, and the test that reads the
+    # body and the sender against each other.
+    variables["title"] = gig.get("title") or ""
+    try:
+        from backend.services.email_dispatch import _fetch_venue_detail_vars
+        _vv = _fetch_venue_detail_vars(
+            db, gig["venue_id"], gig_notes=gig.get("notes") or "",
+            gig_id=int(gig["id"]))
+        if _vv:
+            variables.update(_vv)
+    except Exception as e:
+        # Silent no-op, like the hold offer's own fetch: the act still
+        # needs to be told the night moved, and a missing Capacity row
+        # is a far smaller failure than not sending at all.
+        logger.warning("offer-moved venue detail failed gig=%s: %s",
                        gig["id"], e)
 
     for to in _nudge_recipients(db, artist_id):

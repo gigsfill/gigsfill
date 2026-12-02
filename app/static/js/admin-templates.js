@@ -57,7 +57,7 @@
        so each of these lists exactly what its sender in `venue_lineup`
        puts in `vars` -- `tests/test_email_template_editor.py` compares
        the hint against what the body declares. */
-    venue_offer_night_changed:           '{{artist_name}}, {{venue_name}}, {{date}}, {{what_changed}}, {{slots_table_rows}}, {{artist_type}}, {{time_left_label}}, {{offer_expires_human}}, {{accept_url}}, {{decline_url}}, {{artist_id}}, {{gig_id}}',
+    venue_offer_night_changed:           '{{artist_name}}, {{venue_name}}, {{date}}, {{what_changed}}, {{venue_address_link}}, {{title}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{slots_table_rows}}, {{notes_to_artist}}, {{venue_capacity}}, {{arrival_info}}, {{bar_tab}}, {{food_tab}}, {{stage_info}}, {{sound_info}}, {{engineer_info}}, {{lighting_info}}, {{time_left_label}}, {{offer_expires_human}}, {{accept_url}}, {{decline_url}}, {{artist_id}}, {{gig_id}}',
     venue_offer_slot_gone:               '{{artist_name}}, {{venue_name}}, {{date}}, {{why_ended}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{artist_id}}, {{gig_id}}',
     venue_offer_date_removed:            '{{artist_name}}, {{venue_name}}, {{date}}, {{why_ended}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{artist_id}}',
     hold_offer_slot_gone_venue:          '{{artist_name}}, {{venue_name}}, {{date}}, {{why_ended}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{venue_id}}, {{gig_id}}',

@@ -1990,9 +1990,17 @@ def test_the_nudge_quotes_the_slot_this_act_would_play(db, aztec,
     rows = v["slots_table_rows"]
     assert "$425.00" in rows, rows
     assert "9:30 PM" in rows, rows
-    # ONE row: this act is Full Band, so the Duo/Trio opener is not a slot
-    # it could play and has no business in an email asking whether it can.
-    assert rows.count("<tr>") == 1, rows
+    # ONE SLOT, which is now TWO rows: its time and its pay. The point of
+    # the assertion is unchanged -- this act is Full Band, so the Duo/Trio
+    # opener is not a slot it could play and has no business in an email
+    # asking whether it can. 2026-12-02 split the pay onto its own row
+    # (the owner: *"it should be its own line Pay TBD"*), so counting
+    # `<tr>` now counts rows and not slots; count the slot LABELS.
+    assert rows.count("<tr>") == 2, rows
+    assert rows.count(">Time<") + rows.count(">Slot ") == 1, (
+        "more than one slot is being described: %s" % rows)
+    assert rows.count(">Pay<") == 1, (
+        "the pay is not on exactly one row of its own: %s" % rows)
     assert "150" not in rows and "$400" not in rows, rows
     # And the row carries the line-up of the slot it describes, which is
     # the whole change -- the old shape named one line-up for the night.
@@ -3464,13 +3472,25 @@ def test_each_slot_carries_its_own_line_and_its_own_lineup(db, aztec,
     vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
     rows = no_transport[0]["vars"]["slots_table_rows"]
 
+    # TWO ROWS PER SLOT since 2026-12-02 -- the slot's time and line-up,
+    # then its pay on its own line (the owner: *"the TBD is stuck at the
+    # end of the lineup, it should be its own line Pay TBD"*). The pay
+    # row sits directly under the slot it belongs to, which is what keeps
+    # a two-slot night readable, so each slot is tested as its PAIR.
     cells = re.findall(r"<tr>.*?</tr>", rows, re.S)
-    assert len(cells) == 2, rows
+    assert len(cells) == 4, rows
+    assert [c for c in cells if ">Pay<" in c].__len__() == 2, (
+        "each slot should carry exactly one Pay row: %s" % rows)
 
     def _text(c):
         return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", c)).strip()
 
-    first, second = _text(cells[0]), _text(cells[1])
+    # Slot row + the pay row immediately after it, read as one unit.
+    first = _text(cells[0]) + " " + _text(cells[1])
+    second = _text(cells[2]) + " " + _text(cells[3])
+    assert ">Pay<" in cells[1] and ">Pay<" in cells[3], (
+        "the pay row is not directly under its own slot, so a two-slot "
+        "night reads as a block of times then a block of figures: %s" % rows)
     # Each row names its slot, its time, its line-up and its figure, and
     # the two do not borrow from each other.
     assert "Slot 1" in first and "Slot 2" in second, (first, second)

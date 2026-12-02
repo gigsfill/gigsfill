@@ -110,6 +110,23 @@
   padding: 7px 12px;
 }
 
+/* A ROW THAT OPENS SOMETHING SAYS SO. 2026-12-02: the Pending Hold
+   rows each open their own gig, so they need the affordance the whole
+   picked card already has. Scoped to `[data-gig]` -- a row without a
+   gig to open must not look pressable. */
+.vb-row[data-gig] {
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.vb-row[data-gig]:hover,
+.vb-row[data-gig]:focus-visible {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+.vb-row[data-gig]:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.5);
+  outline-offset: 1px;
+}
+
 .vb-rows {
   display: flex;
   flex-direction: column;

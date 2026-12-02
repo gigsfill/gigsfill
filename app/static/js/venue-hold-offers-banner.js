@@ -178,6 +178,35 @@
     banner.querySelectorAll('.vhob-group-cancel').forEach(btn => {
       btn.addEventListener('click', () => _seriesCancelAll(btn.dataset.rgid, btn));
     });
+
+    /* The row itself opens the gig. Bound AFTER the buttons above, and
+       filtered on what was actually pressed: an exhausted row carries
+       Open to All and Cancel Gig/Slots, and a click on either of those
+       must do that and nothing else. `closest` rather than a target
+       check because the press usually lands on the text INSIDE the
+       button. */
+    banner.querySelectorAll('.vb-row[data-gig]').forEach(row => {
+      const gid = parseInt(row.dataset.gig, 10);
+      if (!gid) return;
+      const go = (ev) => {
+        if (ev && ev.target && ev.target.closest(
+              'button, a, select, input, textarea')) {
+          return;
+        }
+        if (typeof window.openGigById !== 'function') {
+          // The calendar script owns the modal. Without it there is
+          // nothing to open, and a dead click is worse than a plain row.
+          console.warn('openGigById missing; hold-offer row cannot open');
+          return;
+        }
+        try { window.openGigById(gid); }
+        catch (e) { console.error('openGigById failed from hold row:', e); }
+      };
+      row.addEventListener('click', go);
+      row.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(ev); }
+      });
+    });
   }
 
   function _seriesGroupHtml(rgid, offers, isExpanded) {
@@ -377,9 +406,37 @@
        `exhausted` keeps its own red bubble styling, which outranks the
        shared row background on purpose: that state is the one the venue
        has to act on. */
-    const _rowStyle = isExhausted ? ' style="' + bubbleStyle + '"' : '';
+    /* EVERY ROW OPENS ITS OWN NIGHT. 2026-12-02, the owner: *"the
+       banner '1 Pending Hold', let's make each line that is displayed
+       clickable, it should open up the gig bubble for that gig so the
+       user can change it easily."*
+
+       `window.openGigById` is the door, not a second copy of the
+       modal-opening logic: it is what this banner's own Cancel
+       Gig/Slots button has used since Jun 2026, so it already resolves
+       the gig from the calendar's cache, re-fetches on a miss and hands
+       `openGigModal` the full object it expects. A row that built its
+       own path would be a second answer to "which gig is this" on a
+       screen where the first one already works.
+
+       The id goes on the ROW rather than on a link inside it because
+       the whole line is the target, and the exhausted rows already
+       carry two buttons of their own -- so the handler ignores any
+       click that landed on a control (see `_bind`). The series group
+       rows are built by `_seriesGroupHtml` and are NOT `.vb-row`, so
+       the selector cannot catch a header that stands for several
+       nights; the children it expands are these rows and do open. */
+    const _rowStyle = isExhausted
+      ? ' style="' + bubbleStyle + 'cursor:pointer;"'
+      : ' style="cursor:pointer;"';
     const _rowCls = 'vb-row ' + (bubbleCls || '');
-    return `<div class="${_rowCls.trim()}"${_rowStyle}>
+    const _gid = parseInt(o.gig_id, 10) || 0;
+    const _openable = _gid
+      ? ` data-gig="${_gid}" role="button" tabindex="0"`
+        + ` title="Open this gig to edit it"`
+        + ` aria-label="Open the gig on ${_esc(_fmtDate(o.gig_date))}"`
+      : '';
+    return `<div class="${_rowCls.trim()}"${_openable}${_rowStyle}>
       <div class="vb-grid">
         <span class="vb-date" style="color:#fcd34d;">${date}</span>
         <span class="vb-info" style="color:var(--text);">
