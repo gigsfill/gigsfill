@@ -54,7 +54,7 @@ const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const JS = read('app/static/js/venue-picked-banner.js');
 const PAGE = read('app/venue-create-gigs.html');
 
-const EXPECTED_CHECKS = 19;   /* 5 page + 9 populated + 4 edge */
+const EXPECTED_CHECKS = 21;   /* 5 page + 9 populated + 4 edge */
 let failed = 0;
 let checks = 0;
 const ok = (name, cond, extra) => {
@@ -198,6 +198,17 @@ const PICKS = envelope(GIGS);
        /DRAFT &mdash; publish it first|DRAFT — publish it first/.test(html));
     ok('and it points at the tab by its new name',
        /Gig Line-Up/.test(html), 'renamed 2026-12-01');
+    /* 2026-12-02, the owner: *"i like the banner above calendar, but
+       remove the pencil icons."* Both of them -- the section heading's
+       and one per row. The tick on each act chip is a different mark and
+       stays: it labels the ACT, not the row. */
+    ok('no pencil icons anywhere in the section',
+       html.indexOf('\u270F') < 0,
+       html.indexOf('\u270F') < 0 ? 'none'
+         : html.slice(Math.max(0, html.indexOf('\u270F') - 30),
+                      html.indexOf('\u270F') + 10));
+    ok('but each act still carries its tick',
+       html.indexOf('\u2713') > 0);
 
     /* The whole section is the control, which is what was asked for. */
     const card = t.banner().querySelector('.vpb-card');

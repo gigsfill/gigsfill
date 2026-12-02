@@ -585,9 +585,38 @@
        Hover pauses it, the same as `.blast-open` and the waitlist
        bubbles, so a venue reading a month of them is not fighting the
        animation to aim at one. */
+    /* `!important` BEATS AN ANIMATION, which is why the first version of
+       this did not blink. 2026-12-02, the owner: *"gig bubble that user
+       has picked an artist is not blinking."*
+
+       In the CSS cascade an `!important` AUTHOR declaration outranks an
+       animation declaration. The rule below used to carry
+       `box-shadow: ... !important` -- inherited from the old static
+       version -- so the keyframes' box-shadow was simply discarded, and
+       all that survived was `opacity: 1 -> 0.82`: an 18% fade on a small
+       bubble, which reads as nothing.
+
+       The three pulses on this page that DO work are the proof and the
+       pattern: `.blast-open`, `.pending-venue-approval` and
+       `.pending-contract-venue` set NO box-shadow in their own rules, so
+       their keyframes own it outright. This one now does the same, and
+       the shadow is declared only inside the keyframes.
+
+       `filter: brightness()` is added because it is what makes
+       `.blast-open` unmissable, and nothing here sets `filter` at all,
+       so no `!important` can block it. The opacity swing is deepened to
+       0.66 to match `.pending-venue-approval`'s 0.65 -- the depths that
+       were already known to read on this calendar.
+
+       THE LESSON FOR A TEST: "an animation is declared and its keyframes
+       exist" is not enough. An animation whose every animated property
+       is overridden by an `!important` in the same rule is inert and
+       looks perfectly correct in the source. */
     @keyframes gig-picked-pulse-venue {
-      0%, 100% { opacity: 1; box-shadow: 0 4px 12px rgba(139, 92, 246, 0.35); }
-      50%      { opacity: 0.82; box-shadow: 0 4px 18px rgba(167, 139, 250, 0.85); }
+      0%, 100% { opacity: 1;    filter: brightness(1);
+                 box-shadow: 0 4px 12px rgba(139, 92, 246, 0.4); }
+      50%      { opacity: 0.66; filter: brightness(1.5);
+                 box-shadow: 0 4px 22px rgba(167, 139, 250, 0.95); }
     }
     .calendar .gig.picked {
       background: linear-gradient(
@@ -595,7 +624,6 @@
         #8b5cf6,
         #6d28d9
       ) !important;
-      box-shadow: 0 4px 12px rgba(139, 92, 246, 0.35) !important;
       color: #ffffff !important;
       animation: gig-picked-pulse-venue 1.6s ease-in-out infinite !important;
       cursor: pointer;
@@ -608,7 +636,13 @@
        The bubble is still violet and still in the new banner above the
        calendar, so no information depends on the blink. */
     @media (prefers-reduced-motion: reduce) {
-      .calendar .gig.picked { animation: none !important; }
+      /* The shadow is declared only in the keyframes now, so with the
+         animation off it has to be restated here or the bubble loses the
+         depth its neighbours have. */
+      .calendar .gig.picked {
+        animation: none !important;
+        box-shadow: 0 4px 12px rgba(139, 92, 246, 0.4) !important;
+      }
     }
 
     /* An offer that is OUT — cyan (2026-11-24).
@@ -5093,7 +5127,7 @@
     });
   };
 </script>
-<script src="/app/static/js/venue-picked-banner.js?v=1" defer></script>
+<script src="/app/static/js/venue-picked-banner.js?v=2" defer></script>
 <script src="/app/static/js/venue-hold-offers-banner.js?v=20" defer></script>
 <script src="/app/static/js/sw-register.js?v=1"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>

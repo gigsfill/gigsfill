@@ -93,7 +93,13 @@
     document.head.appendChild(st);
   }
 
-  /* One row per night, listing the acts picked for it. */
+  /* One row per night, listing the acts picked for it.
+
+     NO PENCIL ICON. 2026-12-02, the owner: *"i like the banner above
+     calendar, but remove the pencil icons."* The date is the row's own
+     label and the section heading already says what these nights are;
+     an icon per row was repeating it twice over. The tick on each act
+     chip stays -- that marks the act, not the row. */
   function _rowHtml(g) {
     var names = (g.picks || []).map(function (p) {
       return '<span style="display:inline-block;margin:2px 4px 0 0;'
@@ -113,7 +119,7 @@
     return '<div style="display:flex;align-items:baseline;gap:8px;'
       + 'flex-wrap:wrap;font-size:0.82rem;color:var(--text);">'
       + '<span style="font-weight:700;white-space:nowrap;">'
-      + '✏️ ' + _esc(_fmtDate(g.date)) + '</span>'
+      + _esc(_fmtDate(g.date)) + '</span>'
       + (g.title ? '<span style="color:var(--text-muted);">'
                    + _esc(g.title) + '</span>' : '')
       + '<span>' + names + '</span>' + draft
@@ -204,7 +210,6 @@
       + 'padding:10px 14px;cursor:pointer;">'
       + '<div style="display:flex;align-items:center;gap:8px;'
       + 'margin-bottom:8px;flex-wrap:wrap;">'
-      + '<span style="font-size:1rem;">✏️</span>'
       + '<span style="font-size:0.78rem;font-weight:700;color:#c4b5fd;'
       + 'text-transform:uppercase;letter-spacing:0.06em;">'
       + _esc(label) + '</span>'

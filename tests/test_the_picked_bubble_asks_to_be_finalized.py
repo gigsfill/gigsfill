@@ -74,6 +74,82 @@ def test_the_picked_bubble_animates():
         "page, so the bubble does not move" % name)
 
 
+def test_nothing_in_the_rule_blocks_what_the_keyframes_animate():
+    """The reason the first version did not blink, and the reason the
+    first version of this FILE passed anyway.
+
+    2026-12-02, the owner: *"gig bubble that user has picked an artist is
+    not blinking."* The animation was declared, the keyframes existed,
+    and `test_the_picked_bubble_animates` above was green -- because in
+    the CSS cascade an **`!important` author declaration outranks an
+    animation declaration**. The rule carried
+    `box-shadow: ... !important`, inherited from the static version it
+    replaced, so the keyframes' box-shadow was discarded outright and all
+    that survived was `opacity: 1 -> 0.82`: an 18% fade on a small
+    bubble, which reads as nothing at all.
+
+    So "an animation is declared and its keyframes exist" is not a test
+    of anything. Every property a keyframe animates has to be absent from
+    the rule, or present WITHOUT `!important`. The three pulses that work
+    on this page -- `.blast-open`, `.pending-venue-approval`,
+    `.pending-contract-venue` -- all set no box-shadow in their own
+    rules, which is both the proof and the pattern.
+    """
+    css = _css()
+    body = _rule(css, ".calendar .gig.picked")
+    assert body, "the .picked rule is gone"
+    m = re.search(r"animation:\s*([\w-]+)", body)
+    assert m, "no animation on .picked"
+    kf = re.search(r"@keyframes\s+" + re.escape(m.group(1))
+                   + r"\s*\{([\s\S]*?\n\s*\})\s*\n", css)
+    assert kf, "keyframes not found for %s" % m.group(1)
+
+    animated = set(re.findall(r"([a-z-]+)\s*:", kf.group(1)))
+    animated.discard("")
+    assert animated, "the keyframes animate nothing"
+
+    blocked = sorted(
+        prop for prop in animated
+        if re.search(r"(^|;)\s*" + re.escape(prop) + r"\s*:[^;]*!important",
+                     body))
+    assert not blocked, (
+        "the .picked rule declares %s with !important, which outranks the "
+        "animation -- these properties will not move, and if they are the "
+        "only ones the keyframes touch the bubble does not blink at all. "
+        "Leave them out of the rule, as .blast-open does." % blocked)
+
+    # And the swing has to be deep enough to see. 0.82 was not.
+    fades = [float(x) for x in re.findall(r"opacity:\s*([\d.]+)",
+                                          kf.group(1))]
+    assert fades and min(fades) <= 0.75, (
+        "the deepest opacity in the pulse is %s; the first attempt used "
+        "0.82 and the owner reported it as not blinking. The two pulses "
+        "known to read on this calendar use 0.6 and 0.65."
+        % (min(fades) if fades else None))
+
+
+def test_the_pulse_uses_a_property_no_important_can_block():
+    """Belt and braces, and the reason `filter` is in there.
+
+    `background` and `color` on this rule are `!important` and have to be
+    -- they are what makes the bubble violet against its neighbours. So
+    the pulse leans on `filter: brightness()`, which nothing on this page
+    declares at all, which is exactly why `.blast-open` is the one pulse
+    nobody has ever reported as broken.
+    """
+    css = _css()
+    body = _rule(css, ".calendar .gig.picked") or ""
+    m = re.search(r"animation:\s*([\w-]+)", body)
+    kf = re.search(r"@keyframes\s+" + re.escape(m.group(1))
+                   + r"\s*\{([\s\S]*?\n\s*\})\s*\n", css)
+    assert "filter" in kf.group(1), (
+        "the pulse no longer animates `filter`, so it depends entirely on "
+        "properties a future !important in the rule could silence")
+    assert not re.search(r"(^|;)\s*filter\s*:", body), (
+        "the rule now declares `filter` itself, which can block the "
+        "animation the same way box-shadow did")
+
+
 def test_it_keeps_the_color_that_says_which_state_it_is():
     """`picked` is violet and `offer-out` is cyan, and the owner asked for
     those to stay distinguishable. A blinking bubble in the wrong hue is a
