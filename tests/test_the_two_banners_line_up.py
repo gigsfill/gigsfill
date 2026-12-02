@@ -351,23 +351,39 @@ def test_each_night_reads_as_its_own_area():
         "translucent white fill is how a panel reads here." % (r, g, b))
     assert a > 0, "the fill is fully transparent: %s" % body
 
-    # The border that does NOT depend on the accent. `[^)]` on purpose:
-    # this must be the plain rgba, not the var() one.
-    base = re.search(r"border:\s*\d+px\s+solid\s+rgba\(\s*[\d\s,]+?"
-                     r"([\d.]+)\s*\)", body)
+    # The border, which must not depend on a custom property resolving.
+    base = re.search(r"border:\s*\d+px\s+solid\s+"
+                     r"rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,"
+                     r"\s*([\d.]+)\s*\)", body)
     assert base, (
         "the row's border is built from a custom property only, so it "
         "disappears entirely if that property does not resolve -- the "
         "exact failure reported: %s" % body)
-    assert float(base.group(1)) >= 0.3, (
-        "the always-resolving border is %s opaque, too faint to read as "
-        "a section" % base.group(1))
+    br, bg, bb, ba = (int(base.group(1)), int(base.group(2)),
+                      int(base.group(3)), float(base.group(4)))
+    # NOT AN ALPHA FLOOR. The first version of this demanded alpha >= 0.3,
+    # which was written against a slate edge and silently measures the
+    # wrong thing once the colour changes: white at 0.16 is a brighter
+    # edge on this dark card than slate at 0.30. What makes an edge read
+    # is that it is LIGHTER than what it sits on, so that is the check --
+    # the same correction the fill assertion above needed.
+    assert (br + bg + bb) / 3 >= 128, (
+        "the row border is dark (%d,%d,%d) on a dark card, so the box has "
+        "no visible edge" % (br, bg, bb))
+    assert ba >= 0.12, (
+        "the border is %s opaque, too faint to read as a section" % ba)
 
     # And the tint, as a separate declaration that can fail alone.
-    assert re.search(r"border-color:\s*rgba\(var\(--vb-accent\)", body), (
-        "the row no longer takes its banner's colour; it should still "
-        "TINT with the accent, just not depend on it")
-    assert "border-radius" in body and "padding" in body, body
+    # The row border must NOT be the accent any more, and that is the
+    # whole of the fourth report: the top card PULSES its border between
+    # 0.5 and 0.95 of that same green while the bottom card is static, so
+    # a row edged at 0.6 of it was out-shone for most of every cycle and
+    # stopped reading as a section. A nested box takes a neutral edge; the
+    # colour-coding lives on the card.
+    assert not re.search(r"border-color:\s*rgba\(var\(--vb-accent\)", body), (
+        "the row border is back on the card's own hue, which is what made "
+        "the top banner's rows disappear into a pulsing green card four "
+        "times")
 
 
 def test_the_lower_banner_has_no_slot_count_chip():
@@ -399,3 +415,84 @@ def test_it_stacks_on_a_phone():
     assert re.search(r"@media[^{]*max-width[^{]*\{[\s\S]*?\.vb-grid\s*\{"
                      r"[^}]*grid-template-columns:\s*1fr", css), (
         "the grid does not collapse to one column at phone width")
+
+
+def test_the_cards_pulse_does_not_animate_an_edge():
+    """The fourth report's actual cause, which nothing pinned.
+
+    2026-12-02, the owner, for the fourth time: *"top banner is still not
+    the same as the lower banner...the lines of dates are not in there
+    own section like the lower banner date is!"*
+
+    The first three answers all measured the two banners and found them
+    identical -- same markup, same class, same computed background,
+    border, padding and parent, confirmed under the page's full cascade
+    in a real browser. They ARE identical. The asymmetry was that the
+    TOP card pulses and the bottom one (absent an exhausted hold) does
+    not, and the pulse animated `border-color` from 0.5 to 0.95 of the
+    same green the rows were bordered with at 0.6. For most of every
+    cycle the card's own edge was brighter than its rows' edges, in the
+    same hue, so they stopped reading as separate boxes.
+
+    A STILL CANNOT SEE THIS, which is the whole lesson: three
+    screenshots, a jsdom cascade dump and a computed-style comparison
+    all reported no difference, because at any single instant there is
+    none. So the rule is pinned as source text instead: a banner card's
+    keyframes may animate a GLOW, never an EDGE.
+
+    `box-shadow` is the signal -- it spreads outward into the page
+    rather than competing with anything inside the card.
+    """
+    js = (ROOT / "app" / "static" / "js"
+          / "venue-picked-banner.js").read_text(encoding="utf-8")
+    i = js.index("@keyframes vpb-pulse")
+    frames = js[i:js.index("'}',", i)]
+
+    assert "border-color" not in frames, (
+        "the card's pulse animates `border-color` again. The rows inside "
+        "it are bordered in the same accent, so the card's edge outshines "
+        "theirs for most of every cycle and they stop reading as their "
+        "own sections -- reported four times and invisible in any still")
+    # Per FRAME, not per keyframes block: a mutant that left the 0%/100%
+    # `box-shadow` alone and emptied the 50% one -- a pulse that pulses
+    # nothing -- satisfied a bare `"box-shadow" in frames`.
+    rest = [ln for ln in frames.splitlines() if "%" in ln and "{" in ln]
+    assert len(rest) >= 2, "the pulse no longer has two frames: %s" % frames
+    assert all("box-shadow" in ln for ln in rest), (
+        "a frame of the pulse sets no `box-shadow`, so the card either "
+        "does not glow or snaps between a glow and nothing: %s" % frames)
+    shadows = set(ln.split("box-shadow")[1] for ln in rest)
+    assert len(shadows) > 1, (
+        "every frame sets the SAME `box-shadow`, so nothing moves; this "
+        "card is the one thing on the calendar waiting on the venue and "
+        "the motion is the point")
+
+    # And the rows must not be tinted with the card's own colour, so this
+    # cannot come back by the other door.
+    css = (ROOT / "app" / "static" / "css"
+           / "venue-banners.css").read_text(encoding="utf-8")
+    bare = re.sub(r"/\*[\s\S]*?\*/", "", css)
+    start = bare.index(".vb-row {")
+    row = bare[start:bare.index("}", start)]
+    assert "--vb-accent" not in row, (
+        "the row box is tinted with `--vb-accent` -- the same colour as "
+        "the card around it. A nested box takes a neutral edge; the "
+        "colour-coding belongs to the card")
+
+
+def test_both_banner_assets_were_redeployed():
+    """The cache-buster IS the deploy. A row-box fix nobody is served is
+    not a fix -- and this one has been reported four times, so a stale
+    copy is the single most expensive thing that could happen to it.
+    """
+    page = (ROOT / "app" / "venue-create-gigs.html").read_text(
+        encoding="utf-8")
+    for name, floor in (("venue-banners.css", 5),
+                        ("venue-picked-banner.js", 4),
+                        ("venue-hold-offers-banner.js", 23)):
+        m = re.search(re.escape(name) + r"\?v=(\d+)", page)
+        assert m, "%s is loaded with no cache-buster" % name
+        assert int(m.group(1)) >= floor, (
+            "%s is still on ?v=%s (needs >= %d), so this change is not "
+            "being served to anyone with the old file cached"
+            % (name, m.group(1), floor))

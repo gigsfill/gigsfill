@@ -76,12 +76,21 @@
        bubbles it is about read as one signal rather than two unrelated
        bits of motion. Reduced-motion drops it; nothing here depends on
        it, since the section states its own count in words. */
+    /* THE PULSE IS A GLOW, NOT AN EDGE. It animated `border-color`
+       between 0.5 and 0.95 green, and the rows inside are bordered at
+       0.6 of that same green -- so the card's own edge spent most of
+       every cycle brighter than theirs, in the same hue, and the rows
+       stopped reading as separate sections. Four reports came out of
+       that, each one answered by measuring the two banners as identical
+       (they are) rather than by watching one move.
+
+       `box-shadow` alone keeps the attention signal -- this card is
+       the thing waiting on the venue -- without touching any edge the
+       rows have to be told apart from. */
     st.textContent = [
       '@keyframes vpb-pulse {',
-      '  0%, 100% { border-color: rgba(34,197,94,0.5);',
-      '             box-shadow: 0 0 0 rgba(34,197,94,0); }',
-      '  50%      { border-color: rgba(74,222,128,0.95);',
-      '             box-shadow: 0 0 14px rgba(34,197,94,0.35); }',
+      '  0%, 100% { box-shadow: 0 0 0 rgba(34,197,94,0); }',
+      '  50%      { box-shadow: 0 0 18px rgba(34,197,94,0.45); }',
       '}',
       '.vpb-card { animation: vpb-pulse 1.6s ease-in-out infinite; }',
       '.vpb-card:hover { animation: none; border-color:',
