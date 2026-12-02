@@ -43,6 +43,11 @@ PAGE_NAMES = {
     "not_found":      "a page that does not exist",
     "reset_password": "Password reset",
     "invite_accept":  "a band invitation",
+    # 2026-12-02. Lower case and indefinite like its neighbours: these
+    # read inside a sentence about somebody's trail, so "a venue's
+    # Preferred Artist invitation" fits where "Preferred Invite" would
+    # not.
+    "preferred_invite": "a venue's Preferred Artist invitation",
     "invite_declined":"a declined invitation",
     "showcase_rsvp":  "an artist's \"are you coming?\" page",
     "showcase_pitch_reply": "a venue answering an artist's pitch",

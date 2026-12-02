@@ -47,6 +47,12 @@
 <script src="/app/static/js/api-globals.js?v=19"></script>
 <script src="/app/static/js/gf-modals.js?v=15"></script>
 <script src="/app/static/js/preferred-invite.js?v=1" defer></script>
+<!-- Arrival is measured, declaratively, like every other page: this is
+     a real funnel step (invitation email -> this page -> Accept), and
+     the one place that can say how many invitations are read versus
+     answered. `tests/test_analytics_dedupe.py` fails on a page that
+     records nothing, which is how seven of them had drifted. -->
+<script src="/app/static/js/gf-track.js?v=4" data-page="preferred_invite"></script>
 
 <link href="/app/static/css/gigsfill-modern.css?v=3" rel="stylesheet"/>
 <link href="/app/static/css/mobile.css?v=7" rel="stylesheet"/>

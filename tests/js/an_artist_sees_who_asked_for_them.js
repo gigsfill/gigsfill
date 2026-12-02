@@ -41,7 +41,7 @@ const { JSDOM } = require('jsdom');
 const ROOT = path.resolve(__dirname, '..', '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
-const EXPECTED_CHECKS = 36;
+const EXPECTED_CHECKS = 39;
 let failed = 0;
 let checks = 0;
 const ok = (name, cond, extra) => {
@@ -248,15 +248,38 @@ function build() {
     ok('the zero ones are not among them',
        !/>0</.test(some.replace(/>0 of /g, '>')), 'a bubble still reads 0');
 
-    /* Source-side, because the two files are mirrors and the next
-       bubble added will be copied from one of them: every bubble is
-       introduced by a count test. */
+    /* NOT "every bubble is gated" -- that rule was too broad and it
+       broke a documented decision. `test_my_artists_revoked_banned.py`
+       pins the Revoked/Banned bubble as rendering AT ZERO, because "a
+       bubble hidden at zero cannot answer the question it is named
+       after -- and a venue only goes looking for this list because it
+       is not sure who is on it". That is the distinction: a bubble that
+       answers a QUESTION is useful at zero (is anyone banned?), one
+       that merely offers a FILTER is not (0 denied requests). Only the
+       one the owner named is asserted here. */
     for (const f of ['app/static/js/my-venues-redesign.js',
                      'app/static/js/my-artists.js']) {
       const src = read(f);
-      const ungated = (src.match(/^ *<div class="stat-bubble"/gm) || []).length;
-      ok(f.replace('app/static/js/', '') + ' gates every bubble on a count',
-         ungated === 0, ungated + ' bubble(s) render unconditionally');
+      ok(f.replace('app/static/js/', '') + ' hides the Denied bubble at zero',
+         /\$\{stats\.denied > 0 \? `<div class="stat-bubble"/.test(src),
+         'the 0-count Denied chip is back');
+    }
+
+    /* A BACKTICK INSIDE AN HTML COMMENT INSIDE A TEMPLATE LITERAL opens
+       a nested literal and the file stops parsing. I did it four times
+       on 2026-12-02, including once in the comment warning about the
+       previous three, so this is mechanical now rather than
+       remembered. `node --check` catches it, but only once it is
+       already written; this says which comment. */
+    for (const f of ['app/static/js/my-venues-redesign.js',
+                     'app/static/js/my-artists.js',
+                     'app/static/js/gig-hover-card.js']) {
+      const bad = (read(f).match(/<!--[\s\S]*?-->/g) || [])
+        .filter(c => c.indexOf('`') >= 0 || c.indexOf('${') >= 0);
+      ok(f.replace('app/static/js/', '')
+         + ' has no backtick or dollar-brace in an HTML comment',
+         bad.length === 0,
+         bad.length ? bad[0].replace(/\s+/g, ' ').slice(0, 90) : '');
     }
   }
 
@@ -283,6 +306,6 @@ function build() {
        /classList\.contains\('active'\)\)[\s\S]{0,80}?init\(\)/.test(js));
     const m = /my-venues-redesign\.js\?v=(\d+)/.exec(page);
     ok('the script is on a cache-buster past this change',
-       m && Number(m[1]) >= 25, m && m[1]);
+       m && Number(m[1]) >= 26, m && m[1]);
   }
 })();

@@ -237,9 +237,24 @@ def test_the_badge_does_not_count_someone_elses_thread(seeded):
 
 def test_the_rows_and_the_activity_center_both_offer_it():
     ma = pathlib.Path(ROOT, "app/static/js/my-artists.js").read_text()
-    assert ma.count("${_msgBtn}") == 4, (
-        "every status branch except banned: pending, denied/revoked, "
-        "approved, non-preferred")
+    # EVERY status branch except `banned` offers it. Asserted as that,
+    # not as a count: the number was 4 and became 5 when `invited` got
+    # its own branch on 2026-12-02, so a literal count fails against
+    # correct code the moment a status is added -- the same shape as the
+    # checks that pinned `date('now')` and the old sub-tab offsets. The
+    # rule is what matters, and a new status that forgets Message Artist
+    # should fail; a new status that remembers it should not.
+    import re as _re
+    _arms = _re.findall(r"status === '(\w+)' \? `([\s\S]*?)(?=` : (?:status|'')|\Z)",
+                        ma)
+    assert _arms, "the status branches are gone"
+    for _name, _body in _arms:
+        if _name == "banned":
+            assert "${_msgBtn}" not in _body, (
+                "a banned artist must not be offered a conversation")
+        else:
+            assert "${_msgBtn}" in _body, (
+                "the %s branch does not offer Message Artist" % _name)
     assert "openArtistChatModal" in ma
     assert "artist.preferred_status !== 'banned'" in ma
 

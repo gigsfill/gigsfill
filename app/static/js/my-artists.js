@@ -704,10 +704,16 @@ class MyArtists {
                beside two real counts. The majority of these were
                already gated; these were the odd ones out, in both
                mirror files. -->
-          ${stats.preferred > 0 ? `<div class="stat-bubble" onclick="myArtists.toggleFilter('preferred')" style="background: ${isActive('preferred') ? 'rgba(34, 197, 94, 0.3)' : 'rgba(34, 197, 94, 0.1)'}; border: 2px solid ${isActive('preferred') ? '#22c55e' : 'rgba(34, 197, 94, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('preferred') ? '0 0 12px rgba(34, 197, 94, 0.5)' : 'none'};">
+          <!-- UNGATED: the primary filter, and nobody asked for this
+               one. The owner's request was about the Denied chip
+               specifically; gating this as well was my own
+               generalisation, and hiding the default filter from an
+               account with nothing yet is the least useful moment to
+               hide it. -->
+          <div class="stat-bubble" onclick="myArtists.toggleFilter('preferred')" style="background: ${isActive('preferred') ? 'rgba(34, 197, 94, 0.3)' : 'rgba(34, 197, 94, 0.1)'}; border: 2px solid ${isActive('preferred') ? '#22c55e' : 'rgba(34, 197, 94, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('preferred') ? '0 0 12px rgba(34, 197, 94, 0.5)' : 'none'};">
             <span style="font-size: 0.9rem; font-weight: 600; color: #22c55e;">${stats.preferred}</span>
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Artists</span>
-          </div>` : ''}
+          </div>
 
 
           <!-- 2026-11-17, the owner: "My Artists tab, we should add another
@@ -762,10 +768,21 @@ class MyArtists {
                beside two real counts. The majority of these were
                already gated; these were the odd ones out, in both
                mirror files. -->
-          ${stats.revoked > 0 ? `<div class="stat-bubble" onclick="myArtists.toggleFilter('revoked')" style="background: ${isActive('revoked') ? 'rgba(245, 158, 11, 0.3)' : 'rgba(245, 158, 11, 0.1)'}; border: 2px solid ${isActive('revoked') ? '#f59e0b' : 'rgba(245, 158, 11, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('revoked') ? '0 0 12px rgba(245, 158, 11, 0.5)' : 'none'};" title="Artists you revoked preferred status from (${stats.revoked}) or banned (${stats.banned})">
+          <!-- UNGATED ON PURPOSE, and a prior decision I overrode.
+               tests/test_my_artists_revoked_banned.py pins this:
+               "A bubble hidden at zero cannot answer the question it is
+               named after -- and a venue only goes looking for this
+               list *because* it is not sure who is on it." That is
+               right, and it is why the blanket rule I applied on
+               2026-12-02 ("a bubble reading 0 is a dead filter") is too
+               broad: a bubble that answers a QUESTION is useful at
+               zero, while one that merely offers a FILTER is not.
+               Zero banned artists is an answer; zero denied requests is
+               noise. -->
+          <div class="stat-bubble" onclick="myArtists.toggleFilter('revoked')" style="background: ${isActive('revoked') ? 'rgba(245, 158, 11, 0.3)' : 'rgba(245, 158, 11, 0.1)'}; border: 2px solid ${isActive('revoked') ? '#f59e0b' : 'rgba(245, 158, 11, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('revoked') ? '0 0 12px rgba(245, 158, 11, 0.5)' : 'none'};" title="Artists you revoked preferred status from (${stats.revoked}) or banned (${stats.banned})">
             <span style="font-size: 0.9rem; font-weight: 600; color: #f59e0b;">${stats.revokedOrBanned}</span>
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Status Revoked/Banned</span>
-          </div>` : ''}
+          </div>
 
           ${stats.nonPreferred > 0 ? `<div class="stat-bubble" onclick="myArtists.toggleFilter('nonPreferred')" style="background: ${isActive('nonPreferred') ? 'rgba(56, 189, 248, 0.3)' : 'rgba(56, 189, 248, 0.1)'}; border: 2px solid ${isActive('nonPreferred') ? '#38bdf8' : 'rgba(56, 189, 248, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('nonPreferred') ? '0 0 12px rgba(56, 189, 248, 0.5)' : 'none'};" title="Artists who played a gig without being preferred (e.g. last-minute / open-window bookings)">
             <span style="font-size: 0.9rem; font-weight: 600; color: #38bdf8;">${stats.nonPreferred}</span>

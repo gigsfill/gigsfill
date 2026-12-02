@@ -1191,7 +1191,7 @@ TEMPLATES = {
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">That invitation has been withdrawn</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">{{artist_name}} &mdash; <strong>{{venue_name}}</strong> has taken back their invitation to join their Preferred Artists, so there is nothing left for you to answer.</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #6b7280;"><strong>Nothing else about your account has changed.</strong> You were never made preferred, so there is nothing here that has been taken away from you.</p>
-<a href="https://gigsfill.com/app/venue-profile.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#ffffff;border:1px solid #d1d5db;color:#374151;padding:12px 26px;border-radius:6px;font-size:14px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Helvetica Neue\',Arial,sans-serif;">See their venue page</a></td>
+<p style="margin: 0; font-size: 14px; line-height: 1.6; color: #6b7280;">You can still <a href="https://gigsfill.com/app/venue-profile.html?venue_id={{venue_id}}" style="color: #06b6d4; text-decoration: none; font-weight: 600;">look at {{venue_name}}</a> any time.</p></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">

@@ -433,10 +433,16 @@ class MyVenuesRedesign {
                beside two real counts. The majority of these were
                already gated; these were the odd ones out, in both
                mirror files. -->
-          ${stats.preferred > 0 ? `<div class="stat-bubble" onclick="myVenuesRedesign.toggleFilter('preferred')" style="background: ${isActive('preferred') ? 'rgba(34, 197, 94, 0.3)' : 'rgba(34, 197, 94, 0.1)'}; border: 2px solid ${isActive('preferred') ? '#22c55e' : 'rgba(34, 197, 94, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('preferred') ? '0 0 12px rgba(34, 197, 94, 0.5)' : 'none'};">
+          <!-- UNGATED: the primary filter, and nobody asked for this
+               one. The owner's request was about the Denied chip
+               specifically; gating this as well was my own
+               generalisation, and hiding the default filter from an
+               account with nothing yet is the least useful moment to
+               hide it. -->
+          <div class="stat-bubble" onclick="myVenuesRedesign.toggleFilter('preferred')" style="background: ${isActive('preferred') ? 'rgba(34, 197, 94, 0.3)' : 'rgba(34, 197, 94, 0.1)'}; border: 2px solid ${isActive('preferred') ? '#22c55e' : 'rgba(34, 197, 94, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('preferred') ? '0 0 12px rgba(34, 197, 94, 0.5)' : 'none'};">
             <span style="font-size: 0.9rem; font-weight: 600; color: #22c55e;">${stats.preferred}</span>
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Venues</span>
-          </div>` : ''}
+          </div>
 
           ${stats.pending > 0 ? `<div class="stat-bubble" onclick="myVenuesRedesign.toggleFilter('pending')" style="background: ${isActive('pending') ? 'rgba(249, 115, 22, 0.3)' : 'rgba(249, 115, 22, 0.1)'}; border: 2px solid ${isActive('pending') ? '#f97316' : 'rgba(249, 115, 22, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('pending') ? '0 0 12px rgba(249, 115, 22, 0.5)' : 'none'};" title="Venues you have asked for preferred status, waiting on an answer">
             <span style="font-size: 0.9rem; font-weight: 600; color: #f97316;">${stats.pending}</span>
