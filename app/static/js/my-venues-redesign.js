@@ -408,10 +408,18 @@ class MyVenuesRedesign {
         <h2 style="margin: 0; font-size: 1rem; white-space: nowrap;">My Venues</h2>
         
         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-          <div class="stat-bubble" onclick="myVenuesRedesign.toggleFilter('preferred')" style="background: ${isActive('preferred') ? 'rgba(34, 197, 94, 0.3)' : 'rgba(34, 197, 94, 0.1)'}; border: 2px solid ${isActive('preferred') ? '#22c55e' : 'rgba(34, 197, 94, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('preferred') ? '0 0 12px rgba(34, 197, 94, 0.5)' : 'none'};">
+          <!-- Gated on a count like every sibling bubble
+               (2026-12-02). A bubble is a FILTER, so one reading 0
+               offers a control that yields an empty list -- the
+               dead-button failure this repo keeps finding, and the
+               owner saw it as "0 Preferred Status Denied" sitting
+               beside two real counts. The majority of these were
+               already gated; these were the odd ones out, in both
+               mirror files. -->
+          ${stats.preferred > 0 ? `<div class="stat-bubble" onclick="myVenuesRedesign.toggleFilter('preferred')" style="background: ${isActive('preferred') ? 'rgba(34, 197, 94, 0.3)' : 'rgba(34, 197, 94, 0.1)'}; border: 2px solid ${isActive('preferred') ? '#22c55e' : 'rgba(34, 197, 94, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('preferred') ? '0 0 12px rgba(34, 197, 94, 0.5)' : 'none'};">
             <span style="font-size: 0.9rem; font-weight: 600; color: #22c55e;">${stats.preferred}</span>
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Venues</span>
-          </div>
+          </div>` : ''}
 
           ${stats.pending > 0 ? `<div class="stat-bubble" onclick="myVenuesRedesign.toggleFilter('pending')" style="background: ${isActive('pending') ? 'rgba(249, 115, 22, 0.3)' : 'rgba(249, 115, 22, 0.1)'}; border: 2px solid ${isActive('pending') ? '#f97316' : 'rgba(249, 115, 22, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('pending') ? '0 0 12px rgba(249, 115, 22, 0.5)' : 'none'};" title="Venues you have asked for preferred status, waiting on an answer">
             <span style="font-size: 0.9rem; font-weight: 600; color: #f97316;">${stats.pending}</span>
@@ -427,10 +435,18 @@ class MyVenuesRedesign {
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Status Revoked</span>
           </div>` : ''}
 
-          <div class="stat-bubble" onclick="myVenuesRedesign.toggleFilter('denied')" style="background: ${isActive('denied') ? 'rgba(239, 68, 68, 0.3)' : 'rgba(239, 68, 68, 0.1)'}; border: 2px solid ${isActive('denied') ? '#ef4444' : 'rgba(239, 68, 68, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('denied') ? '0 0 12px rgba(239, 68, 68, 0.5)' : 'none'};">
+          <!-- Gated on a count like every sibling bubble
+               (2026-12-02). A bubble is a FILTER, so one reading 0
+               offers a control that yields an empty list -- the
+               dead-button failure this repo keeps finding, and the
+               owner saw it as "0 Preferred Status Denied" sitting
+               beside two real counts. The majority of these were
+               already gated; these were the odd ones out, in both
+               mirror files. -->
+          ${stats.denied > 0 ? `<div class="stat-bubble" onclick="myVenuesRedesign.toggleFilter('denied')" style="background: ${isActive('denied') ? 'rgba(239, 68, 68, 0.3)' : 'rgba(239, 68, 68, 0.1)'}; border: 2px solid ${isActive('denied') ? '#ef4444' : 'rgba(239, 68, 68, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('denied') ? '0 0 12px rgba(239, 68, 68, 0.5)' : 'none'};">
             <span style="font-size: 0.9rem; font-weight: 600; color: #ef4444;">${stats.denied}</span>
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Status Denied</span>
-          </div>
+          </div>` : ''}
 
           ${stats.nonPreferred > 0 ? `<div class="stat-bubble" onclick="myVenuesRedesign.toggleFilter('nonPreferred')" style="background: ${isActive('nonPreferred') ? 'rgba(56, 189, 248, 0.3)' : 'rgba(56, 189, 248, 0.1)'}; border: 2px solid ${isActive('nonPreferred') ? '#38bdf8' : 'rgba(56, 189, 248, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('nonPreferred') ? '0 0 12px rgba(56, 189, 248, 0.5)' : 'none'};" title="Venues where you played a gig without being a preferred artist">
             <span style="font-size: 0.9rem; font-weight: 600; color: #38bdf8;">${stats.nonPreferred}</span>

@@ -267,8 +267,18 @@ def test_the_venues_my_artists_tab_lists_pending_requests():
     assert "preferred" in _defaults, _defaults
     assert "Preferred Status Pending" in js
     assert "stats.pending > 0 ?" in js
-    # To the LEFT of Denied, as asked.
-    assert js.index("Preferred Status Pending") < js.index("Preferred Status Denied")
+    # To the LEFT of Denied, as asked -- compared on the CODE, with
+    # comments stripped. On 2026-12-02 a comment explaining why the
+    # Denied bubble was gated quoted the owner's own words, "0 Preferred
+    # Status Denied", and this `index()` found the COMMENT first and
+    # reported a reordering that had not happened. Comments are not code
+    # (CLAUDE.md), and an ordering assertion is the one shape where a
+    # comment quoting the thing it explains is guaranteed to lie.
+    import re as _re3
+    _bare = _re3.sub(r"<!--[\s\S]*?-->", "", js)
+    _bare = _re3.sub(r"/\*[\s\S]*?\*/", "", _bare)
+    _bare = _re3.sub(r"(^|[^:])//[^\n]*", r"\1", _bare)
+    assert _bare.index("Preferred Status Pending") < _bare.index("Preferred Status Denied")
     assert "this.activeFilters.has('pending') && artist.preferred_status === 'pending'" in js
 
 

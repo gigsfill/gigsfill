@@ -41,7 +41,7 @@ const { JSDOM } = require('jsdom');
 const ROOT = path.resolve(__dirname, '..', '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
-const EXPECTED_CHECKS = 28;
+const EXPECTED_CHECKS = 33;
 let failed = 0;
 let checks = 0;
 const ok = (name, cond, extra) => {
@@ -205,6 +205,46 @@ function build() {
        shown ? shown.map(v => v.venue_name).join(',') : '(no filterVenues)');
   }
 
+  // ── a bubble is a filter, so none of them reads zero ─────────────────
+  {
+    /* 2026-12-02, the owner, seeing "0 Preferred Status Denied" beside
+       two real counts: *"yes fix that"*. A bubble is a FILTER, so one
+       reading 0 offers a control that yields an empty list -- the
+       dead-button failure this repo keeps finding. Most were already
+       gated on a count; `preferred` and `denied` were the odd ones out
+       here, and `preferred`, `denied` and `revoked` in the mirror
+       file. */
+    const { mv } = build();
+    mv.venues = [];
+    mv.render();
+    const empty = mv.container
+      ? mv.container.innerHTML
+      : (mv.render() || '');
+    ok('an artist with no venues gets no bubbles at all',
+       (String(empty).match(/stat-bubble/g) || []).length === 0,
+       String(empty).match(/stat-bubble/g) || []);
+
+    const { mv: mv2, w: w2 } = build();
+    mv2.venues = VENUES.slice();
+    mv2.render();
+    const some = w2.document.getElementById('myVenuesRedesigned').innerHTML;
+    const n = (some.match(/stat-bubble/g) || []).length;
+    ok('and exactly one bubble per non-zero count', n === 2, 'found ' + n);
+    ok('the zero ones are not among them',
+       !/>0</.test(some.replace(/>0 of /g, '>')), 'a bubble still reads 0');
+
+    /* Source-side, because the two files are mirrors and the next
+       bubble added will be copied from one of them: every bubble is
+       introduced by a count test. */
+    for (const f of ['app/static/js/my-venues-redesign.js',
+                     'app/static/js/my-artists.js']) {
+      const src = read(f);
+      const ungated = (src.match(/^ *<div class="stat-bubble"/gm) || []).length;
+      ok(f.replace('app/static/js/', '') + ' gates every bubble on a count',
+         ungated === 0, ungated + ' bubble(s) render unconditionally');
+    }
+  }
+
   // ── and the page actually carries the container + the load ───────────
   {
     const page = read('app/artist-book-gigs.html');
@@ -228,6 +268,6 @@ function build() {
        /classList\.contains\('active'\)\)[\s\S]{0,80}?init\(\)/.test(js));
     const m = /my-venues-redesign\.js\?v=(\d+)/.exec(page);
     ok('the script is on a cache-buster past this change',
-       m && Number(m[1]) >= 23, m && m[1]);
+       m && Number(m[1]) >= 24, m && m[1]);
   }
 })();
