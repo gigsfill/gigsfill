@@ -3000,7 +3000,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           ? 'Email these artists to ask for their availability:'
           : 'Nobody is on your artist list yet, so there is nobody to ask. '
             + 'Approve artists under My Artists and you can ask them from '
-            + 'the Line-up tab.';
+            + 'the Gig Line-Up tab.';
         wrap.appendChild(ask);
         if (roster.length) {
           const list = document.createElement('div');
@@ -3916,7 +3916,7 @@ async function renderCalendar() {
                    booked, and nobody has been told anything yet. */
                 slotDiv.title = `\u270F\uFE0F Pencilled in: ${slot.picked_artist_name}`
                   + ' \u2014 not confirmed. Nothing has been sent to them yet;'
-                  + ' use Finalize on the Line-up tab to send the offer.';
+                  + ' use Finalize on the Gig Line-Up tab to send the offer.';
               } else if (slotCls === 'open') {
                 slotDiv.title = '🟢 This slot is Open — artists can book it';
               } else if (slotCls === 'started') {

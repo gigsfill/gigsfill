@@ -168,6 +168,84 @@ ever failed three times.
 
 **A venue suspension is enforced in `services/venue_suspension.py`, not by the frontend.** `venues.payment_status = 'suspended'` used to be almost cosmetic: it hid the venue and dropped its gigs from the artist calendar, but no endpoint read it and the lockout was a modal on one page. 13 obligation-creating endpoints in `routes/gigs.py` now call `block_if_suspended` / `block_gig_if_suspended`; cancelling, denying, `booked_edit_gig`, contract signing and everything on Payments stay open **on purpose**, and `tests/test_a_suspension_that_actually_suspends.py` asserts both lists. Exemption is `billing_mode.card_required` — never a bespoke `is_test` check. The gate falls OPEN on a lookup error, deliberately. When adding an endpoint that commits a venue to paying, add the gate and add it to `GATED` in that test.
 
+**A row the gig OUTLIVES is a row that stops it being deleted.**
+`transactions.gig_id` has a FOREIGN KEY to `gigs` **and is NOT NULL**,
+and `PRAGMA foreign_keys` is ON for every connection here — so any
+surviving row makes `DELETE FROM gigs` fail outright, with the venue
+seeing a raw `IntegrityError`. `delete_gig_completely` had no
+`transactions` cleanup at all until 2026-12-02, and the row that blocked
+it was there ON PURPOSE: `cleanup_gig_records` preserves
+`status='free_trial'` rows for audit (the 2026-08-21 policy) and stamps
+"Gig cancelled" into their notes instead of removing them. That is right
+for a CANCEL, where the gig survives and the note still points at
+something, and fatal for a hard delete afterwards — so a venue could
+cancel a night and then never be rid of it, on every free-trial booked
+gig and no charged one. **Detaching is not available**: `gig_id` is NOT
+NULL, so the `SET gig_id = NULL` that `venue_reviews` gets in the same
+function throws. Keeping the row therefore means keeping the gig, and the
+choice is delete the row or refuse the delete. Money is refused a step
+earlier by `assert_no_charged_transactions`, which 409s — **not** by
+anything in `delete_gig_completely`, because `cleanup_gig_records` runs
+at its top and has always deleted every non-free-trial row first. Two
+things not to add back: a comment claiming the delete guards money (it
+does not, and the test asserting a loud log failed against correct code),
+and defensive `payment_cancellations` DELETEs here (it has NO ACTION
+foreign keys to both `transactions` and `gigs`, and with a real row in
+the fixture removing either DELETE changed nothing — that same cleanup
+already clears it). Unexercised cleanup is worse than none: it reads as
+the thing keeping the delete working. A test for any of this must assert
+`PRAGMA foreign_keys` is on, because the constraint IS the bug and a
+suite with keys off passes against the broken code.
+
+**An element id belongs to ONE page, and the venue calendar reaches for
+the artist page's.** `#modalOverlay`, `#modalBody` and `#modalActions`
+exist on `artist-book-gigs.html` only; `venue-create-gigs.html`'s modal
+is **`#gigModal`** (whose own class is `modal-overlay`, which is how the
+confusion survives a grep). `venue.create-gigs.js`'s cancelled-gig branch
+was written against `#modalOverlay`, so
+`getElementById('modalOverlay').classList.remove('hidden')` threw on null
+AFTER setting the title and inserting the banner — the modal never
+appeared and the bubble read as dead, four clicks in four seconds in the
+journal (2026-12-02). Note which derefs failed LOUDLY and which did not:
+`getElementById(...).x` throws, while `querySelector('#modalOverlay .x')`
+returns null and is usually guarded, so the CANCELLED watermark simply
+never drew and nobody noticed for weeks. Every other branch in that
+function uses the `modal` already in scope; so should any new one. The
+bad id came from `openVenueDayGigsModal`, which is **dead code** —
+nothing calls it — copied wholesale from the artist page; it is left
+alone, and `tests/js/a_cancelled_gig_still_opens.js` names it so its ids
+do not count against the live check while failing if it ever gains a
+caller. That suite's rule is the generalisable one: **every id a branch
+dereferences ON THE SPOT must exist in the page it ships with**, immediate
+derefs only — a lookup assigned and then guarded is safe however absent
+the id is, and a branch legitimately creates some of the ids it then looks
+up.
+
+**A pick nobody sent blinks, and has its own section above the calendar.**
+`.calendar .gig.picked` carried `animation: none !important` with a
+comment arguing a pick is "a quiet decision, not an action item"; that
+was right about the decision and wrong about the state it leaves behind,
+and it was reversed on the owner's request (2026-12-02). The **colour
+does not change** — violet is `picked`, cyan is `offer-out`, and
+"differentiate" was the owner's own word for that pair — so the blink is
+the new signal and the hue still says which state it is; hover pauses it
+and `prefers-reduced-motion` drops it, because nothing depends on the
+motion. `venue-picked-banner.js` draws the section, ABOVE
+`#venueHoldOffersBanner`, and that order is the substance: what is
+waiting on the VENUE, then what is waiting on an ARTIST. It reads
+**`/api/venues/{id}/lineup/picks`, the same feed `finalize` re-reads** —
+a banner with its own predicate would eventually count nights Finalize
+would not send, which is the one failure that feature cannot have. It
+**sends nothing**; the whole card is navigation. Empty renders NOTHING, a
+draft night is flagged rather than filtered (Finalize will not send one,
+and dropping it leaves a pick with nothing on screen to explain it), a
+failed poll leaves what is on screen alone, and with no `venue_id` in the
+URL it asks nothing rather than letting the server resolve a venue for
+it. The tab it points at is labelled **"Gig Line-Up"** since 2026-12-02,
+while its ADDRESS stays `lineup` — `switchTab('lineup')`, `?tab=lineup`
+and `#lineup-tab` are unchanged, and `gig-modal.js`'s "Nobody In Your
+Line-Up Is Free" is the BAND's line-up, not this tab.
+
 **The two calendar pages each have their own copy of `switchTab`, and a deep link needs it button-optional.** `venue-create-gigs-init.js` and `artist-book-gigs-init.js` both define one; a fix to either has to be applied to the sibling (the blank-page deref was fixed on the artist page 11-17 and on the venue page 11-18, by which time it had been live and latent for a day). Both now resolve the panel first, bail on an unknown tab name, and only then move `active`. Deep-link into a tab with **`?tab=<name>`** — the convention on both pages; there is no hash handling anywhere, so `#payments` is an inert fragment. Carry `venue_id`/`artist_id` through, or the page errors out.
 
 **`payment_failed` is terminal — nothing retries it.** The sweep reads `status IN ('scheduled','charge_retry')` only. So **`venue_suspension.lift_suspension` is the only thing that may set a venue back to `payment_status = 'active'`**: it lifts the flag *and* re-queues the charges, because lifting alone gives the venue its site back and leaves the artist unpaid forever. Three doors into it — `reinstate_for_payment_method` (a thin wrapper, used by `save_venue_payment_method` for a card and the `setup_intent.succeeded` webhook for ACH microdeposits, two paths that are easy to half-fix) and the admin `POST /api/admin/venues/{id}/lift-suspension` behind the Lift button in Venue Flags. It deliberately does **not** reset `charge_attempts` (same dead card ⇒ suspended again on the first failure, and the idempotency key is attempt-scoped) and does **not** notify the artists, because the re-queued charge has not cleared yet and "all sorted" is a promise it cannot keep — the settlement email closes that loop.

@@ -561,6 +561,34 @@
        and red would say "settled". Same gradient weight as its neighbours
        so the month reads as one palette, and no animation: a pick is a
        quiet decision, not an action item. */
+    /* IT BLINKS NOW, and that reverses the note above on purpose.
+       2026-12-01, the owner: *"when venue user has selected an artist but
+       hasn't finalized it in Line-up tab or sent them a direct offer yet,
+       so only they know they selected an artist, right now the gig bubble
+       is blue. let's make it a blinking blue, so user can easily tell
+       that they need to do something with these blinking gig bubbles."*
+
+       The comment above said a pick is "a quiet decision, not an action
+       item". That was right about the DECISION and wrong about the state
+       it leaves behind: a pick nobody sent is the one thing on this
+       calendar that is waiting on the venue and on nothing else, and it
+       expires by the date arriving. `payout_scheduler.
+       remind_unfinalized_picks` was added on 11-30 to chase exactly this
+       by email, which is the same admission one step later.
+
+       The COLOR does not change. Violet is `picked` and cyan is
+       `offer-out`, and the owner's word for that pair was
+       "differentiate" -- recolouring this to a literal blue would walk
+       into `offer-out`'s cyan or `open`'s green. The blink is the new
+       signal; the hue still says which state it is.
+
+       Hover pauses it, the same as `.blast-open` and the waitlist
+       bubbles, so a venue reading a month of them is not fighting the
+       animation to aim at one. */
+    @keyframes gig-picked-pulse-venue {
+      0%, 100% { opacity: 1; box-shadow: 0 4px 12px rgba(139, 92, 246, 0.35); }
+      50%      { opacity: 0.82; box-shadow: 0 4px 18px rgba(167, 139, 250, 0.85); }
+    }
     .calendar .gig.picked {
       background: linear-gradient(
         135deg,
@@ -569,7 +597,18 @@
       ) !important;
       box-shadow: 0 4px 12px rgba(139, 92, 246, 0.35) !important;
       color: #ffffff !important;
+      animation: gig-picked-pulse-venue 1.6s ease-in-out infinite !important;
+      cursor: pointer;
+    }
+    .calendar .gig.picked:hover {
       animation: none !important;
+      opacity: 1 !important;
+    }
+    /* Somebody who has asked not to see motion gets the colour only.
+       The bubble is still violet and still in the new banner above the
+       calendar, so no information depends on the blink. */
+    @media (prefers-reduced-motion: reduce) {
+      .calendar .gig.picked { animation: none !important; }
     }
 
     /* An offer that is OUT — cyan (2026-11-24).
@@ -2844,7 +2883,7 @@
        Preferences toggle reads, so the tab and the toggle cannot
        disagree. -->
   <button class="tab" id="lineupTabBtn" style="display:none;"
-          onclick="switchTab('lineup', this)">Line-up <span id="lineupBadge"></span></button>
+          onclick="switchTab('lineup', this)">Gig Line-Up <span id="lineupBadge"></span></button>
   <button class="tab" onclick="switchTab('emailcenter', this)">Settings</button>
   <button class="tab" onclick="switchTab('payments', this)">Payments</button>
   <button class="tab" onclick="switchTab('users', this)">Users <span id="usersBadge">(0)</span></button>
@@ -3074,6 +3113,20 @@
   </div>
 </section>
 
+<!-- Picked-but-not-sent banner — populated by venue-picked-banner.js
+     from GET /api/venues/{id}/lineup/picks.
+
+     ABOVE the pending-hold banner on purpose, and that order is the
+     point of it. 2026-12-01, the owner: *"let's add another section
+     above this one, same format, that shows all the gigs that have
+     artists selected but the offer hasn't gone out. make the entire
+     section clickable and if clicked take user to the Line-up tab page
+     so they can finalize these gigs."* The two sections are the two
+     halves of one question -- what is waiting on ME, then what is
+     waiting on an ARTIST -- so the one the venue can act on comes
+     first. -->
+<div id="venuePickedBanner"></div>
+
 <!-- Venue-side Pending Hold Offers banner — populated by
      venue-hold-offers-banner.js polling /api/me/venue-hold-offers.
      Sits above the calendar so the venue user sees the live state
@@ -3272,7 +3325,7 @@
 <!-- TAB: LINE-UP (Phase 3 of venue-controlled booking) -->
 <div class="tab-content" id="lineup-tab">
   <section class="panel">
-    <h2 style="margin:0 0 4px;font-size:1.05rem;">Line-up</h2>
+    <h2 style="margin:0 0 4px;font-size:1.05rem;">Gig Line-Up</h2>
     <p style="margin:0 0 14px;font-size:0.82rem;color:var(--text-gray);">
       Every published date someone has said they can play. Pick who you
       want for each night &mdash; <strong>nothing is sent until you press
@@ -4919,8 +4972,8 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=326"></script>
-<script src="/app/static/js/venue-lineup.js?v=18"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=327"></script>
+<script src="/app/static/js/venue-lineup.js?v=19"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=11" defer></script>
 <script src="/app/static/js/flyer-editor.js?v=43" defer></script>
@@ -5040,6 +5093,7 @@
     });
   };
 </script>
+<script src="/app/static/js/venue-picked-banner.js?v=1" defer></script>
 <script src="/app/static/js/venue-hold-offers-banner.js?v=20" defer></script>
 <script src="/app/static/js/sw-register.js?v=1"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>

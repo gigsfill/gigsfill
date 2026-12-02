@@ -898,6 +898,26 @@
              : (pickedActs.length ? 'rgba(34,197,94,0.8)'
                 : (offersOut.length ? 'rgba(6,182,212,0.8)'
                                     : 'var(--border,#334155)'));
+    /* The same decision at a quarter of the weight, for the border that
+       now runs all the way round the card.
+
+       2026-12-02, the owner, on this tab: *"add a separator line in
+       between each date so user can easily distinguish between days,
+       it's a little crowded now...i like the color bars on the left of
+       each date section, maybe use that color to surround each date"*.
+
+       Two values rather than one, because `edge` is tuned to be read as
+       a 3px bar against the page. The same alpha stretched round four
+       sides reads as a box shouting at you, and fifty of them is worse
+       than the crowding it was meant to fix -- so the surround is the
+       same hue, much quieter, and the left bar keeps the full strength
+       it had. A night with nothing decided stays on `--border`, which is
+       simply the ordinary card edge: the colour still means something
+       only when there is something to mean. */
+    var edgeSoft = gig.is_draft ? 'rgba(251,191,36,0.35)'
+                 : (pickedActs.length ? 'rgba(34,197,94,0.3)'
+                    : (offersOut.length ? 'rgba(6,182,212,0.3)'
+                                        : 'var(--border,#334155)'));
 
     /* Picked names in the HEADER, not only inside the body. Hiding the
        list must not hide the decision: without this a venue would have to
@@ -1020,10 +1040,20 @@
       body += '</div>';
     }
 
+    /* SURROUNDED, not just edged, and further apart. The separator the
+       owner asked for IS this border: once every date is enclosed, a
+       rule between two cards is a third line doing the second one's job.
+       `margin-bottom` goes 10 -> 16 because a border with nothing around
+       it reads as one tall box divided up, rather than a stack of
+       nights. `border-radius` is set explicitly so the full border
+       follows the card's corners even if `.content-card` ever stops
+       rounding them. */
     return '<section class="content-card lineup-gig" '
       + 'data-gig="' + gig.gig_id + '" '
-      + 'style="margin-bottom:10px;padding:12px 14px;'
-      + 'border-left:3px solid ' + edge + ';">'
+      + 'style="margin-bottom:16px;padding:12px 14px;'
+      + 'border:1px solid ' + edgeSoft + ';'
+      + 'border-left:3px solid ' + edge + ';'
+      + 'border-radius:8px;">'
       + head + body + '</section>';
   }
 
