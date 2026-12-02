@@ -100,8 +100,22 @@
      is edged in its banner's colour; if it is not, the row is still a
      row. A visual element should not be able to vanish because a
      variable did. */
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid rgba(148, 163, 184, 0.38);
+  /* A LIGHT fill, not a darker one. Reported three times, and the
+     third time with everything verified identical between the two
+     banners -- same class, same computed background, border, padding
+     and parent, confirmed by running both banners in one document and
+     reading `getComputedStyle`. There was no asymmetry left to find.
+
+     So the fix is not another theory about why one differed, it is
+     making the row read as a panel at all. `rgba(0,0,0,0.35)` is DARKER
+     than the tinted card behind it, and dark-on-dark barely separates;
+     a translucent WHITE fill is how a raised panel reads on a dark UI,
+     and it is what every other bubble in this app uses (`.hob-slot-
+     bubble` is `rgba(124,107,255,0.10)`, a light tint). With a solid
+     border at nearly half opacity on top, the row is a box whether or
+     not the accent variable resolves. */
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(148, 163, 184, 0.45);
   border-radius: 6px;
   padding: 7px 12px;
 }
@@ -109,7 +123,7 @@
 /* The tint, as its own declaration. Dropped on its own if the accent is
    unavailable, leaving the border above standing. */
 .vb-row {
-  border-color: rgba(var(--vb-accent), 0.5);
+  border-color: rgba(var(--vb-accent), 0.6);
 }
 
 .vb-rows {

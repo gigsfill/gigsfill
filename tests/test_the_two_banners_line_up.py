@@ -333,10 +333,23 @@ def test_each_night_reads_as_its_own_area():
     assert decls, "nothing styles .vb-row at all"
     body = " ".join(decls)
 
-    fill = re.search(r"background:\s*rgba\([^)]*?([\d.]+)\s*\)", body)
-    assert fill and float(fill.group(1)) >= 0.3, (
-        "the row fill is too transparent to read as a box on a tinted "
-        "card, which is what the owner reported: %s" % body)
+    # A fill that CONTRASTS with the card, which on a dark UI means a
+    # translucent WHITE one -- `rgba(255,255,255,0.055)` reads as a
+    # raised panel where `rgba(0,0,0,0.35)` was dark-on-dark and barely
+    # separated. An earlier draft of this test required alpha >= 0.3,
+    # which had the relationship backwards: it would now reject the fill
+    # that works and accept the one that did not.
+    fill = re.search(r"background:\s*rgba\(\s*(\d+)\s*,\s*(\d+)\s*,"
+                     r"\s*(\d+)\s*,\s*([\d.]+)\s*\)", body)
+    assert fill, "the row has no background fill at all: %s" % body
+    r, g, b, a = (int(fill.group(1)), int(fill.group(2)),
+                  int(fill.group(3)), float(fill.group(4)))
+    light = (r + g + b) / 3 >= 128
+    assert light, (
+        "the row fill is dark (%d,%d,%d) on an already-dark tinted card, "
+        "so it barely separates -- the thing reported three times. A "
+        "translucent white fill is how a panel reads here." % (r, g, b))
+    assert a > 0, "the fill is fully transparent: %s" % body
 
     # The border that does NOT depend on the accent. `[^)]` on purpose:
     # this must be the plain rgba, not the var() one.
