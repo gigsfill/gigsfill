@@ -221,6 +221,23 @@ derefs only — a lookup assigned and then guarded is safe however absent
 the id is, and a branch legitimately creates some of the ids it then looks
 up.
 
+**The lower banner is PENDING OFFERS; the word "hold" is the address, not
+the label.** 2026-12-02: the heading read *"N PENDING HOLDS"*, and `hold`
+is this codebase's internal word (`hold_status`, `gig_waitlist`,
+`/hold/respond/{token}`, the rotation) that had leaked onto the one line a
+venue reads above its calendar — a venue holds nothing, it has made an
+OFFER and is waiting on an artist. `venue-hold-offers-banner.js`'s
+`headerLabel` has TWO arms (the plain count and the *"N needs your call"*
+one) and both say it; a copy change to one only reads correctly whenever
+nothing is exhausted. **The element id `#venueHoldOffersBanner`, the feed
+`/api/me/venue-hold-offers` and the global
+`refreshVenueHoldOffersBanner` deliberately keep the old word** — same
+split as `lineup` the tab versus "Gig Line-Up" the label — and renaming
+them makes the banner silently never appear, so
+`tests/test_the_two_banners_line_up.py` pins the label AND the address.
+The label is lower case in source because `.vb-head-label` uppercases it,
+and the rendered heading is asserted in jsdom rather than grepped.
+
 **A pick nobody sent blinks, and has its own section above the calendar.**
 `.calendar .gig.picked` carried `animation: none !important` with a
 comment arguing a pick is "a quiet decision, not an action item"; that

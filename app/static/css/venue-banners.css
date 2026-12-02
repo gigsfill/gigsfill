@@ -28,7 +28,7 @@
  * fixed widths wide enough for their longest realistic content, so the
  * two banners' rows agree column for column.
  *
- * NOT `justify-content: space-between`, which is what the Pending Hold
+ * NOT `justify-content: space-between`, which is what the Pending Offers
  * row used to do and what *"I don't want these space across the page"*
  * rules out: that pushed the status to the far right edge, so no two
  * rows lined up and the eye had to travel the full width.
@@ -110,7 +110,7 @@
   padding: 7px 12px;
 }
 
-/* A ROW THAT OPENS SOMETHING SAYS SO. 2026-12-02: the Pending Hold
+/* A ROW THAT OPENS SOMETHING SAYS SO. 2026-12-02: the Pending Offers
    rows each open their own gig, so they need the affordance the whole
    picked card already has. Scoped to `[data-gig]` -- a row without a
    gig to open must not look pressable. */
@@ -212,7 +212,7 @@
   white-space: nowrap;
 }
 
-/* Anything the row adds below the three columns (the Pending Hold
+/* Anything the row adds below the three columns (the Pending Offers
    banner's Open to All / Cancel buttons) lines up under the DATE column,
    not under the whole row. */
 .vb-row-extra {

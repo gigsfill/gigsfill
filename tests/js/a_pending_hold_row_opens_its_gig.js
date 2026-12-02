@@ -1,5 +1,11 @@
 /**
- * Every line in the Pending Hold banner opens that night's gig modal.
+ * Every line in the Pending Offers banner opens that night's gig modal.
+ *
+ * (The banner was labelled PENDING HOLDS when this file was written and
+ * is labelled PENDING OFFERS now -- 2026-12-02, the owner. The filename
+ * keeps the old word for the same reason the element id and the feed URL
+ * do: it is the address `tests/test_the_two_banners_line_up.py` and the
+ * commit history point at, not the label.)
  *
  * 2026-12-02, the owner: *"the banner '1 Pending Hold', let's make each
  * line that is displayed clickable, it should open up the gig bubble for
@@ -166,6 +172,45 @@ function click(w, el) {
     check('it says plainly why nothing opened',
           warned.some(m => /openGigById/.test(m)),
           JSON.stringify(warned));
+    dom.window.close();
+  }
+
+  console.log('\n--- the heading the venue actually reads ---');
+  {
+    /* 2026-12-02, the owner: *"venue calendar, banner say PENDING HOLDS,
+       change to PENDING OFFERS"*. Rendered, not grepped: a source-text
+       check on a label is the shape that once looked like coverage over
+       a helper that had never run. */
+    const { w, dom } = await build([offer()]);
+    const head = w.document.querySelector(
+      '#venueHoldOffersBanner .vb-head-label');
+    const txt = (head && head.textContent || '').trim();
+    check('the heading is on screen', !!head, txt);
+    check('it says pending offer', /^1 pending offer$/.test(txt), txt);
+    check('and no longer says hold', !/hold/i.test(txt), txt);
+    dom.window.close();
+  }
+  {
+    const { w, dom } = await build([offer(), offer({ gig_id: 791 })]);
+    const txt = (w.document.querySelector(
+      '#venueHoldOffersBanner .vb-head-label').textContent || '').trim();
+    check('two of them pluralises', /^2 pending offers$/.test(txt), txt);
+    dom.window.close();
+  }
+  {
+    /* The OTHER arm. A mutant changing only the plain count leaves the
+       wording depending on whether anything is exhausted, which reads
+       correctly most of the time -- the hardest kind of copy bug to
+       notice. */
+    const { w, dom } = await build([offer({
+      hold_status: 'exhausted', current_offer: null,
+      needs_action: true, queued_count: 0, open_slot_count: 1 })]);
+    const txt = (w.document.querySelector(
+      '#venueHoldOffersBanner .vb-head-label').textContent || '').trim();
+    check('the needs-your-call arm says offer too',
+          /pending offer\b/.test(txt) && !/hold/i.test(txt), txt);
+    check('and still says what wants a decision',
+          /your call/.test(txt), txt);
     dom.window.close();
   }
 

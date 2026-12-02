@@ -2,7 +2,7 @@
  * venue-create-gigs.
  *
  * 2026-12-01, the owner: *"at the top of the calendar, we have a section
- * that shows the gigs that are Pending Hold, meaning venue sent these to
+ * that shows the gigs that are Pending Offers, meaning venue sent these to
  * artists and are waiting for them to respond. Let's add another section
  * above this one, same format, that shows all the gigs that have artists
  * selected but the offer hasn't gone out. make the entire section
@@ -111,7 +111,7 @@
      chip stays -- that marks the act, not the row. */
   function _rowHtml(g) {
     /* ONE NIGHT = ONE SECTION, and three columns that line up with the
-       Pending Hold banner below.
+       Pending Offers banner below.
 
        2026-12-02, the owner: *"let's put each line with a date in it's
        own little section, exactly as you have the Pending Hold section

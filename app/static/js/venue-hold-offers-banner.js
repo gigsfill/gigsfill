@@ -1,4 +1,4 @@
-/* venue-hold-offers-banner.js — Pending Hold Offers banner on
+/* venue-hold-offers-banner.js — the Pending Offers banner on
  * venue-create-gigs.
  *
  * Mirror of hold-offers-banner.js but from the venue perspective.
@@ -131,9 +131,24 @@
       return (a.gig_date || '').localeCompare(b.gig_date || '');
     });
 
+    /* PENDING OFFERS, not "pending holds" (2026-12-02, the owner:
+       *"venue calendar, banner say PENDING HOLDS, change to PENDING
+       OFFERS"*).
+
+       "Hold" is this codebase's internal word -- `hold_status`,
+       `gig_waitlist`, `/hold/respond/{token}`, the rotation -- and it
+       had leaked onto the one line a venue reads above its calendar. A
+       venue does not hold anything: it has made an OFFER and is waiting
+       on an artist to answer, which is also exactly how the banner
+       directly above this one is now framed (*"...picked · no offer
+       sent yet"*). The two lines read as one sentence about who owes
+       whom a move. The IDs and the feed keep the old word -- the banner
+       element is still `#venueHoldOffersBanner` and the endpoint still
+       `/api/me/venue-hold-offers` -- because that is the address, not
+       the label (the `lineup` / "Gig Line-Up" split of the same day). */
     const headerLabel = needsActionCount
-      ? `${offers.length} pending hold${offers.length === 1 ? '' : 's'} · ${needsActionCount} need${needsActionCount === 1 ? 's' : ''} your call`
-      : `${offers.length} pending hold${offers.length === 1 ? '' : 's'}`;
+      ? `${offers.length} pending offer${offers.length === 1 ? '' : 's'} · ${needsActionCount} need${needsActionCount === 1 ? 's' : ''} your call`
+      : `${offers.length} pending offer${offers.length === 1 ? '' : 's'}`;
 
     // Render groups first (exhausted ones bubble to top), then standalones.
     const groupKeys = Object.keys(groups).sort((a, b) => {

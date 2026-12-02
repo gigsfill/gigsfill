@@ -403,7 +403,7 @@ def test_the_lower_banner_has_no_slot_count_chip():
     """
     code = _code(HOLD)
     assert "slotChip" not in code, (
-        "the slot-count chip is back in the Pending Hold rows")
+        "the slot-count chip is back in the Pending Offers rows")
     assert "booked ·" not in code and "booked &middot;" not in code, (
         "something is rendering a '0/1 booked - 1 open' style chip again")
 
@@ -480,6 +480,65 @@ def test_the_cards_pulse_does_not_animate_an_edge():
         "colour-coding belongs to the card")
 
 
+def test_the_lower_banner_says_PENDING_OFFERS():
+    """2026-12-02, the owner: *"venue calendar, banner say PENDING HOLDS,
+    change to PENDING OFFERS"*.
+
+    "Hold" is this codebase's INTERNAL word -- `hold_status`,
+    `gig_waitlist`, `/hold/respond/{token}`, the rotation -- and it had
+    leaked onto the one line a venue reads above its own calendar. A
+    venue does not hold anything; it has made an offer and is waiting on
+    an artist, which is also how the banner directly above this one is
+    framed (*"...picked - no offer sent yet"*), so the two now read as
+    one sentence about who owes whom a move.
+
+    The label is uppercased by `.vb-head-label`'s `text-transform`, which
+    is why the source says "pending offer" in lower case and the screen
+    says PENDING OFFERS. Asserted on the SOURCE string rather than the
+    rendered one for that reason, and comments are stripped first because
+    the new block quotes the old wording and the owner's request.
+    """
+    code = _code(HOLD)
+    assert "pending hold" not in code.lower(), (
+        "the banner still calls them holds: %r"
+        % re.findall(r"[^\n]*pending hold[^\n]*", code, re.I))
+    # Both arms -- the plain count and the "N needs your call" one. A
+    # mutant changing only one leaves the wording depending on whether
+    # anything is exhausted, which is the hardest kind of copy bug to
+    # notice because most of the time it reads correctly.
+    arms = re.findall(r"pending offer\$\{", code)
+    assert len(arms) == 2, (
+        "expected both header arms to say 'pending offer', found %d: %r"
+        % (len(arms), re.findall(r"[^\n]*pending[^\n]*", code)))
+    assert "s' : ''" in code or "'' : 's'" in code, (
+        "the label no longer pluralises, so one offer reads 'offers'")
+
+
+def test_the_banner_keeps_hold_as_its_ADDRESS():
+    """The label changed; the address did not.
+
+    `#venueHoldOffersBanner` and `/api/me/venue-hold-offers` are what the
+    page and the server agree on -- the same split as `lineup` the tab
+    versus "Gig Line-Up" the label, settled earlier the same day. A sweep
+    that renamed the word everywhere would break the element lookup and
+    404 the feed, and the banner would simply never appear: the failure
+    this pins is a silent one.
+    """
+    code = _code(HOLD)
+    assert "venueHoldOffersBanner" in code, (
+        "the banner element id was renamed with the label; the page's own "
+        "div is `venueHoldOffersBanner` and nothing would be found")
+    assert "/api/me/venue-hold-offers" in code, (
+        "the feed URL was renamed with the label; that endpoint is "
+        "`/api/me/venue-hold-offers` and this would 404 into an empty "
+        "banner")
+    page = PAGE.read_text(encoding="utf-8")
+    assert 'id="venueHoldOffersBanner"' in page, (
+        "the page's banner div was renamed too")
+    assert "refreshVenueHoldOffersBanner" in code, (
+        "the global other scripts call after a hold action is gone")
+
+
 def test_both_banner_assets_were_redeployed():
     """The cache-buster IS the deploy. A row-box fix nobody is served is
     not a fix -- and this one has been reported four times, so a stale
@@ -489,7 +548,7 @@ def test_both_banner_assets_were_redeployed():
         encoding="utf-8")
     for name, floor in (("venue-banners.css", 5),
                         ("venue-picked-banner.js", 4),
-                        ("venue-hold-offers-banner.js", 23)):
+                        ("venue-hold-offers-banner.js", 25)):
         m = re.search(re.escape(name) + r"\?v=(\d+)", page)
         assert m, "%s is loaded with no cache-buster" % name
         assert int(m.group(1)) >= floor, (
