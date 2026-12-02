@@ -129,3 +129,52 @@ def test_the_cache_buster_moved():
     assert int(m.group(1)) >= 19, (
         "venue-lineup.js is still on ?v=%s, so this change is not being "
         "served to anyone with the old file cached" % m.group(1))
+
+
+def test_the_finalize_button_uses_a_class_the_site_defines():
+    """2026-12-02, the owner: *"gig line-up tab, the button 'Finalize
+    Calendar', let's make this button look like the rest of the site
+    buttons."*
+
+    It said `class="btn-primary"`, hyphenated, and `.btn-primary` is
+    defined in NONE of the stylesheets `venue-create-gigs.html` loads.
+    The site's button is `.btn` plus a modifier, so the hyphenated name
+    matched nothing and the button rendered as a bare browser control.
+
+    This asserts the class is one the page can actually resolve, by
+    reading the stylesheets rather than hardcoding a name -- a test that
+    simply required the string "btn primary" would pass just as happily
+    if `.btn` were renamed tomorrow.
+    """
+    import re
+    page = (ROOT / "app" / "venue-create-gigs.html").read_text(
+        encoding="utf-8")
+    js = JS.read_text(encoding="utf-8")
+    js = re.sub(r"/\*[\s\S]*?\*/",
+                lambda m: re.sub(r"[^\n]", " ", m.group(0)), js)
+
+    m = re.search(r'id="lineupFinalizeBtn"\s*\+?\s*class="([^"]+)"', js) \
+        or re.search(r'class="([^"]+)"[^>]*id="lineupFinalizeBtn"', js)
+    assert m, "the Finalize Calendar button is gone or lost its id"
+    classes = m.group(1).split()
+
+    # Gather every selector the page's own stylesheets define.
+    sheets = re.findall(r'href="(/app/static/css/[^"?]+)', page)
+    assert sheets, "the page links no stylesheets at all"
+    css = ""
+    for href in sheets:
+        f = ROOT / href.lstrip("/").replace("app/", "app/", 1)
+        if f.exists():
+            css += f.read_text(encoding="utf-8")
+    css += "\n".join(mm.group(1) for mm in
+                     re.finditer(r"<style[^>]*>([\s\S]*?)</style>", page))
+
+    defined = [c for c in classes
+               if re.search(r"\." + re.escape(c) + r"(?![-\w])", css)]
+    assert defined, (
+        "the Finalize Calendar button's class(es) %s are defined in none "
+        "of the page's stylesheets, so it renders as a bare browser "
+        "button -- which is what the owner reported" % classes)
+    assert "btn" in classes, (
+        "the button does not carry the base `.btn` class, so it gets "
+        "none of the site's button shape: %s" % classes)

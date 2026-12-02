@@ -80,17 +80,36 @@
 /* One row = one night, in its own little section -- *"exactly as you
    have the Pending Hold section below it"*. */
 .vb-row {
-  /* EACH NIGHT IS VISIBLY ITS OWN AREA. 2026-12-02, the owner: *"the top
-     banner, you didn't put each line its own area like the Pending Hold
-     date line."* The class and the markup were both already right and
-     served -- what was missing was contrast: a near-transparent fill
-     with a 30%-alpha border, sitting on a tinted card, read as one
-     block of text rather than a stack of sections. Darker fill, a
-     stronger edge and tighter vertical padding so more rows still fit. */
+  /* EACH NIGHT IS VISIBLY ITS OWN AREA, and the border does not depend
+     on anything resolving.
+
+     2026-12-02, the owner, twice -- the second time with a screenshot
+     showing the Pending Hold row correctly boxed and the two rows above
+     it not, from IDENTICAL markup: both banners emit `class="vb-row"`
+     with no inline style, which was confirmed by running the real
+     banner and dumping the DOM. Identical elements cannot render
+     differently from the same rule, so the suspect is the one thing
+     that differs between them: `rgba(var(--vb-accent), ...)`. A custom
+     property that fails to resolve makes the whole declaration invalid
+     and the browser DROPS it -- leaving no border at all, which is
+     exactly the symptom, and only on whichever banner's accent did not
+     come through.
+
+     So the box is now built from values that always resolve, and the
+     accent only TINTS it afterwards. If `--vb-accent` is fine the row
+     is edged in its banner's colour; if it is not, the row is still a
+     row. A visual element should not be able to vanish because a
+     variable did. */
   background: rgba(0, 0, 0, 0.35);
-  border: 1px solid rgba(var(--vb-accent), 0.45);
+  border: 1px solid rgba(148, 163, 184, 0.38);
   border-radius: 6px;
   padding: 7px 12px;
+}
+
+/* The tint, as its own declaration. Dropped on its own if the accent is
+   unavailable, leaving the border above standing. */
+.vb-row {
+  border-color: rgba(var(--vb-accent), 0.5);
 }
 
 .vb-rows {

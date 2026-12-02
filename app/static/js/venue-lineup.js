@@ -360,7 +360,30 @@
       + ((openNights === 1) ? ' night' : ' nights')
       + '. <span style="color:var(--text-gray);">Nothing has gone out '
       + 'yet.</span></div>'
-      + '<button type="button" id="lineupFinalizeBtn" class="btn-primary" '
+      /* `btn primary`, TWO classes. 2026-12-02, the owner: *"gig
+         line-up tab, the button 'Finalize Calendar', let's make this
+         button look like the rest of the site buttons."*
+
+         It said `class="btn-primary"`, hyphenated -- and `.btn-primary`
+         is defined in NONE of the seven stylesheets this page loads.
+         The site's button is `.btn` plus a modifier (`.btn.primary`,
+         `.btn.ghost`), so the hyphenated name matched nothing and the
+         button rendered as a bare browser control: no gradient, no
+         radius, no hover. It had never looked like a GigsFill button.
+
+         `BTN` stays on it. That padding exists because of the owner's
+         2026-11-21 note -- *"Finalize Calendar button, make it have
+         same spacing as Pick button"* -- and `.btn`'s own `8px 16px`
+         would make it taller than the row buttons beside it again. So
+         it takes the site's colour, radius and hover from the class and
+         keeps the tighter spacing it was asked for.
+
+         Every other button in this file carries the same undefined
+         `btn-primary` / `btn-secondary` class and has the same problem.
+         They are left alone here: the owner named this one, and
+         restyling a dense list of row buttons is a visible change
+         nobody has asked to see yet. Raised rather than swept. */
+      + '<button type="button" id="lineupFinalizeBtn" class="btn primary" '
       + 'title="' + _esc(R().TEXT.finalizeTitle) + '" '
       + 'style="flex-shrink:0;' + BTN + '">Finalize Calendar</button>'
       + '</div>' + warn + _unpicked(openNights) + '</div>';

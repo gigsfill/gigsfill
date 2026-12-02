@@ -312,36 +312,71 @@ def test_each_night_reads_as_its_own_area():
     """*"the top banner, you didn't put each line its own area like the
     Pending Hold date line."*
 
-    The class and the markup were both already right and being served --
-    what was missing was CONTRAST. A near-transparent fill with a
-    30%-alpha border, sitting on a tinted card, read as one block of text
-    rather than a stack of sections. So this pins the thing that was
-    actually wrong rather than the class name, which was never the
-    problem.
+    Reported twice, the second time with a screenshot showing the
+    Pending Hold row correctly boxed and the two rows above it not --
+    from IDENTICAL markup. Running the real banner and dumping the DOM
+    confirmed both emit `class="vb-row"` with no inline style, so the
+    only thing that differed was `rgba(var(--vb-accent), ...)`: a custom
+    property that fails to resolve makes the whole declaration invalid
+    and the browser DROPS it, leaving no border at all.
+
+    So the box is built from values that always resolve and the accent
+    only TINTS it afterwards. Both halves are asserted, because the
+    point is that the row survives the tint being unavailable.
     """
     css = _css()
-    row = re.search(r"(?m)^\.vb-row\s*\{([^}]*)\}", css)
-    assert row, "the .vb-row rule is gone"
-    body = " ".join(row.group(1).split())
+
+    decls = []
+    for m in re.finditer(r"([^{}]+)\{([^}]*)\}", css):
+        if re.search(r"(?<![-\w])\.vb-row(?![-\w])", m.group(1)):
+            decls.append(" ".join(m.group(2).split()))
+    assert decls, "nothing styles .vb-row at all"
+    body = " ".join(decls)
 
     fill = re.search(r"background:\s*rgba\([^)]*?([\d.]+)\s*\)", body)
-    assert fill, "the row has no background fill, so it cannot read as a box: %s" % body
-    assert float(fill.group(1)) >= 0.3, (
-        "the row fill is %s opaque; below about 0.3 on a tinted card the "
-        "rows stop reading as separate areas, which is what the owner "
-        "reported" % fill.group(1))
+    assert fill and float(fill.group(1)) >= 0.3, (
+        "the row fill is too transparent to read as a box on a tinted "
+        "card, which is what the owner reported: %s" % body)
 
-    # `.*?`, not `[^)]*?`: the border alpha sits after a NESTED closing
-    # paren -- `rgba(var(--vb-accent), 0.45)` -- which a negated-class
-    # pattern cannot cross. The first draft reported "the row has no
-    # border" against a row that plainly has one.
-    edge = re.search(r"border:\s*\d+px\s+solid\s+rgba\(.*?,\s*"
+    # The border that does NOT depend on the accent. `[^)]` on purpose:
+    # this must be the plain rgba, not the var() one.
+    base = re.search(r"border:\s*\d+px\s+solid\s+rgba\(\s*[\d\s,]+?"
                      r"([\d.]+)\s*\)", body)
-    assert edge, "the row has no border: %s" % body
-    assert float(edge.group(1)) >= 0.4, (
-        "the row border is %s opaque; it was 0.3 and did not read as a "
-        "section" % edge.group(1))
+    assert base, (
+        "the row's border is built from a custom property only, so it "
+        "disappears entirely if that property does not resolve -- the "
+        "exact failure reported: %s" % body)
+    assert float(base.group(1)) >= 0.3, (
+        "the always-resolving border is %s opaque, too faint to read as "
+        "a section" % base.group(1))
+
+    # And the tint, as a separate declaration that can fail alone.
+    assert re.search(r"border-color:\s*rgba\(var\(--vb-accent\)", body), (
+        "the row no longer takes its banner's colour; it should still "
+        "TINT with the accent, just not depend on it")
     assert "border-radius" in body and "padding" in body, body
+
+
+def test_the_lower_banner_has_no_slot_count_chip():
+    """*"lower banner, lets lose the bubble '0/1 booked · 1 open'...no
+    need for this as this entire banner will go away when they are all
+    finalized."*
+
+    The chip answered "how much of this night is still open", and the
+    banner's existence already answers it: a night appears here only
+    while an offer is out and unanswered. It was a second, noisier way
+    of saying the same thing, in the column that has to stay narrow for
+    the two banners to line up.
+
+    The COUNTS are still returned by the endpoint and used elsewhere;
+    only the chip is gone, so this checks the rendered string rather
+    than the field names.
+    """
+    code = _code(HOLD)
+    assert "slotChip" not in code, (
+        "the slot-count chip is back in the Pending Hold rows")
+    assert "booked ·" not in code and "booked &middot;" not in code, (
+        "something is rendering a '0/1 booked - 1 open' style chip again")
 
 
 def test_it_stacks_on_a_phone():

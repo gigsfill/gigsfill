@@ -347,17 +347,20 @@
       ? 'background:rgba(239,68,68,0.10);border:1.5px solid #ef4444;border-radius:6px;padding:10px 14px;'
       : 'background:rgba(0,0,0,0.2);border-radius:6px;padding:10px 14px;border:1px solid rgba(124,107,255,0.25);';
 
-    // Slot counts chip — "2/3 booked" or "1 of 2 open" — sits inline
-    // next to the date so the venue sees gig progress at a glance.
-    const booked = o.booked_slot_count || 0;
-    const total = o.total_slot_count || 0;
-    const open = o.open_slot_count || 0;
-    let slotChip = '';
-    if (total > 0) {
-      const isFull = open === 0 && booked === total;
-      const color = isFull ? '#22c55e' : (open === total ? '#94a3b8' : '#fcd34d');
-      slotChip = `<span style="font-size:0.74rem;font-weight:600;color:${color};background:rgba(148,163,184,0.10);border:1px solid rgba(148,163,184,0.25);border-radius:999px;padding:1px 8px;white-space:nowrap;" title="${booked} of ${total} slot${total === 1 ? '' : 's'} booked, ${open} open">${booked}/${total} booked · ${open} open</span>`;
-    }
+    /* NO SLOT-COUNT CHIP. 2026-12-02, the owner: *"lower banner, lets
+       lose the bubble '0/1 booked · 1 open'...no need for this as this
+       entire banner will go away when they are all finalized."*
+
+       The chip answered "how much of this night is still open", and the
+       banner's existence already answers it: a night only appears here
+       while an offer is out and unanswered, and the whole section
+       disappears once there is nothing pending. The count was a second,
+       noisier way of saying the same thing, in the column that has to
+       stay narrow for the two banners to line up.
+
+       `booked_slot_count` / `total_slot_count` / `open_slot_count` are
+       still returned by the endpoint and still used elsewhere; only
+       this one chip is gone. */
 
     /* THREE COLUMNS, shared with the banner above (venue-banners.css).
        2026-12-02, the owner: *"Let's vertically line up the info in both
@@ -380,7 +383,7 @@
       <div class="vb-grid">
         <span class="vb-date" style="color:#fcd34d;">${date}</span>
         <span class="vb-info" style="color:var(--text);">
-          ${statusLine}${slotChip}
+          ${statusLine}
         </span>
         <span class="vb-title">${titleText}</span>
       </div>
