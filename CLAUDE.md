@@ -585,6 +585,37 @@ which is worse than silence. The three reasons and their sentences are
 `_PICKED_SLOT_MESSAGES` and `gf-lineup-row.js`'s `gfOfferedSlot`, pinned
 against each other.
 
+**A BOOKED night is the state after that, and three feeds go quiet at
+once.** The Gig Line-Up board (`get_venue_availability` ->
+`venue-lineup.js:_gigCard`) drew the plain undecided grey card for a fully
+booked date and its counts line read *"Nobody available yet · nobody on
+your list to ask · 0 open slots"* about a night with an act on stage:
+`available` filters `source='availability'` and a booked act's row is
+`source='hold'`, `offers_for_gig` reports an accepted offer as `accepted`
+rather than `out`, and `open_slots` is 0. `gig.booked` is the fourth feed
+(2026-12-02), from **`gig_artists.slots_on`**, so the bubble names the act
+the calendar and the booking email name. The red is
+`.calendar .gig.booked`'s own pair (`239,68,68` / `#fca5a5`) and booked
+outranks picked and offered the way the calendar resolves its classes.
+**The state test needs BOTH halves** — `booked.length && !open_slots`:
+`open_slots` alone is 0 on a legacy single-slot gig that is wide open, and
+`booked` alone is non-empty on a part-booked night that still needs
+filling, where reddening says *finished* about work that remains. NOT
+`gigs.status === 'booked'`, which the calendar uses: it stays `open` while
+every slot sits in `pending_venue_approval`, and a second definition of
+the same question drifts — so it is deliberately absent from the payload.
+A single-slot gig keeps its act on `gigs.artist_id` and may have **no
+`gig_slots` rows at all**, so `slots_on` correctly answers nobody; without
+the fallback the card reddens an empty-looking night and names no act,
+which reads as a rendering failure rather than a data one. Two sentences
+had to stop giving advice about a date nothing can be added to (the counts
+line, and the disclosure label's *"Add artists"*), and making the label
+true needed `_bookedBlock` — `_offersBlock` only covers a night booked
+THROUGH the line-up, since an artist who booked directly leaves no offer
+row. `gf-lineup-row.js`'s `BOOKED_SLOT_NOTES` is the one JS copy of
+`gig_artists._STATUS_NOTE`, and `tests/js/a_booked_night_is_red.js`
+compares them key for key.
+
 **An Activity Center row says whose SIDE it is written for, and that is
 not the same question as its context ids.** In-app copy is second person,
 so a row reads correctly to exactly one audience — and `notifications` is

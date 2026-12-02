@@ -80,8 +80,11 @@ def test_the_two_colour_sets_agree_about_every_state():
         return m.group(1)
 
     hard, soft = _ternary("edge"), _ternary("edgeSoft")
-    # The same three questions, in the same order.
-    for cond in ("gig.is_draft", "pickedActs.length", "offersOut.length"):
+    # The same FOUR questions, in the same order. `bookedFull` joined
+    # them on 2026-12-02 and is the exact shape this test was written
+    # for: a state added to one ternary and not the other.
+    for cond in ("gig.is_draft", "bookedFull", "pickedActs.length",
+                 "offersOut.length"):
         assert cond in hard, "edge no longer asks about %s" % cond
         assert cond in soft, (
             "edgeSoft does not ask about %s, so its border will disagree "
@@ -92,7 +95,7 @@ def test_the_two_colour_sets_agree_about_every_state():
         % (" ".join(hard.split()), " ".join(soft.split())))
     # Same hues, different weights. A soft value that reused the bar's
     # own alpha is the thing this was written to avoid.
-    for hue in ("251,191,36", "34,197,94", "6,182,212"):
+    for hue in ("251,191,36", "239,68,68", "34,197,94", "6,182,212"):
         assert hue in soft, "edgeSoft lost the %s hue" % hue
     assert "0.8)" not in soft, (
         "edgeSoft is using the bar's full alpha, which is what made fifty "
@@ -127,7 +130,7 @@ def test_the_cache_buster_moved():
     page = (ROOT / "app" / "venue-create-gigs.html").read_text(encoding="utf-8")
     m = re.search(r"venue-lineup\.js\?v=(\d+)", page)
     assert m, "venue-lineup.js is loaded without a cache-buster"
-    assert int(m.group(1)) >= 21, (
+    assert int(m.group(1)) >= 22, (
         "venue-lineup.js is still on ?v=%s, so this change is not being "
         "served to anyone with the old file cached" % m.group(1))
 

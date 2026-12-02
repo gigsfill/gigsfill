@@ -26,6 +26,7 @@ logger = logging.getLogger("gigsfill.waitlist")
 
 from backend.services import gig_pay as _gp
 from backend.services import venue_lineup as _vl
+from backend.services import gig_artists as _ga
 from backend.services import notification_service as _nsvc_wl
 from backend.services.venue_clock import VenueClock as _VenueClock
 
@@ -2245,6 +2246,13 @@ def get_venue_availability(venue_id: int, days: int = 400,
                    g.date, g.start_time, g.end_time, g.title, g.pay,
                    g.artist_type AS gig_artist_type,
                    COALESCE(g.is_multi_slot, 0) AS is_multi_slot,
+                   -- 2026-12-02, for the BOOKED state below. This is
+                   -- NOT the answer to "who is on this gig" -- it is
+                   -- NULL on every slot-booked night, which is what
+                   -- `services/gig_artists` exists to fix -- and is read
+                   -- here only as the fallback for a single-slot gig
+                   -- that has no `gig_slots` rows at all.
+                   g.artist_id AS gig_artist_id,
                    w.waitlist_id,
                    w.artist_id, w.marked_at,
                    w.artist_name,
@@ -2333,6 +2341,11 @@ def get_venue_availability(venue_id: int, days: int = 400,
 
     # Grouped by gig, because that is the unit the venue decides in.
     out, index = [], {}
+    # gig_id -> `gigs.artist_id`, kept OUT of the payload on purpose: it
+    # is the legacy single-slot column and a surface that reads it to
+    # name the act gets NULL on every slot-booked night. Used below only
+    # where `gig_slots` has nothing to say.
+    legacy_artist = {}
     for r in rows:
         gid = r["gig_id"]
         if gid not in index:
@@ -2344,6 +2357,35 @@ def get_venue_availability(venue_id: int, days: int = 400,
                 "is_multi_slot": bool(r["is_multi_slot"]),
                 "open_slots": r["open_slots"],
                 "available": [],
+                # WHO IS ON THE NIGHT (2026-12-02, the owner: *"dec 5 gig
+                # is booked. gig lineup tab, this gig should be colored
+                # red, so user sees its booked, and we should show the
+                # artist in a bubble like the other pending dates
+                # shown"*).
+                #
+                # Before this the board had no idea: a fully booked night
+                # arrived with `available` empty (a booked act's waitlist
+                # row is `source='hold'`, not `'availability'`), `offers`
+                # empty (`offers_for_gig` reports an accepted offer as
+                # `accepted`, not `out`) and `open_slots` 0 -- so it drew
+                # the plain undecided card and the counts line read
+                # *"Nobody available yet / nobody on your list to ask /
+                # 0 open slots"* about a night that was settled. The
+                # worst shape of this failure: an accurate query stating
+                # the opposite of the truth.
+                #
+                # Filled per gig below from `gig_artists.slots_on`, the
+                # one right answer to that question (CLAUDE.md), so the
+                # bubble on this board and the name on the calendar
+                # cannot disagree about who is playing.
+                #
+                # Deliberately NOT accompanied by `gigs.status`. "Is this
+                # night done" is answered here by `booked` and
+                # `open_slots` together, which cannot redden a night
+                # nobody is on; `gigs.status` is a second definition of
+                # the same thing and the two drift (it stays `open` while
+                # every slot sits in `pending_venue_approval`).
+                "booked": [],
                 # 2026-11-21: who has NOT answered this night. Filled in
                 # below, once, per gig -- `awaiting_reply` runs a query per
                 # gig and this loop sees one row per (gig, act), so doing it
@@ -2359,6 +2401,7 @@ def get_venue_availability(venue_id: int, days: int = 400,
                 "offers": [],
             }
             out.append(index[gid])
+            legacy_artist[gid] = r["gig_artist_id"]
         # A night nobody has answered arrives as ONE row with every `w.*`
         # column NULL (the LEFT JOIN above). The gig is already in `out` by
         # here, which is the point -- it shows with an empty `available`.
@@ -2435,6 +2478,55 @@ def get_venue_availability(venue_id: int, days: int = 400,
             logger.warning("[AVAIL] offers_for_gig failed venue=%s gig=%s: %s",
                            venue_id, _g["gig_id"], _oe)
             _g["offers"] = []
+        # And who is BOOKED on it (2026-12-02). A fourth question, a
+        # fourth try: a night that is settled must not be able to blank
+        # a board the venue plans on.
+        #
+        # `gig_artists.slots_on` rather than a query of our own, because
+        # "who is on this gig" had three different wrong answers in this
+        # tree before that module existed, and the name in this bubble
+        # has to be the name on the calendar.
+        try:
+            _bk = _ga.slots_on(db, _g["gig_id"])
+            _g["booked"] = [{
+                "artist_id": _b.get("artist_id"),
+                "artist_name": _b.get("artist_name") or "Unknown Artist",
+                "slot_id": _b.get("slot_id"),
+                "slot_number": _b.get("slot_number"),
+                # Not every taken slot is a plain booking --
+                # `pending_contract`, `awaiting_venue_contract` and
+                # `pending_venue_approval` are on the bill too, and the
+                # last one is waiting on the VENUE. The board says which
+                # it is rather than calling all four "booked".
+                "slot_status": _b.get("status"),
+                "start_time": _b.get("start_time"),
+                "end_time": _b.get("end_time"),
+            } for _b in _bk]
+            # THE SINGLE-SLOT FALLBACK. A single-slot gig keeps its act
+            # on `gigs.artist_id` and may have no `gig_slots` rows at
+            # all (creation writes them only when the payload carries
+            # slots), so `slots_on` answers "nobody" for a night that is
+            # booked. Without this the card would go red off `status`
+            # with no act named in it -- the half-fix, and the one shape
+            # of this bug that looks like a rendering failure.
+            if not _g["booked"] and legacy_artist.get(_g["gig_id"]):
+                _aid = legacy_artist[_g["gig_id"]]
+                _nm = db.execute(
+                    text("SELECT name FROM artists "
+                         "WHERE id = :aid AND deleted_at IS NULL"),
+                    {"aid": _aid}).scalar()
+                if _nm:
+                    _g["booked"] = [{
+                        "artist_id": _aid, "artist_name": _nm,
+                        "slot_id": None, "slot_number": None,
+                        "slot_status": "booked",
+                        "start_time": _g.get("start_time"),
+                        "end_time": _g.get("end_time"),
+                    }]
+        except Exception as _be:
+            logger.warning("[AVAIL] booked lookup failed venue=%s gig=%s: %s",
+                           venue_id, _g["gig_id"], _be)
+            _g["booked"] = []
 
     return {
         "venue_id": venue_id,

@@ -446,6 +446,22 @@
        a finalized pick leaves the roster by design. These are the words
        for the state that was missing. */
     offerOutHeading: 'Offer out',
+    /* THE NIGHT IS BOOKED (2026-12-02, the owner: *"dec 5 gig is booked.
+       gig lineup tab, this gig should be colored red, so user sees its
+       booked, and we should show the artist in a bubble like the other
+       pending dates shown, use the red color so we are consistent"*).
+
+       Distinct from `bookedLabel` / `bookedTitle` above, which label the
+       disabled Pick button on ONE act's row -- *"Already booked"* is
+       about that act, and these are about the date. The red is the
+       calendar's own booked red (`.calendar .gig.booked` is #ef4444 ->
+       #b91c1c with a #fca5a5 edge), which is what "consistent" meant:
+       the one night the venue sees as red on its calendar must not be
+       the grey undecided card on this tab. */
+    boardBookedLabel: 'Booked',
+    boardBookedTitle: 'This act is booked on this date. Nothing on this '
+      + 'tab can change that \u2014 cancel the booking from the gig '
+      + 'itself.',
     offerOutTitle: 'This act has been emailed an offer for the slot named '
       + 'here. Accepting books them. Nobody else can take the slot while '
       + 'the offer is open.',
@@ -795,6 +811,23 @@
     return OFFERED_SLOT_SHORT[reason] || '';
   }
 
+  /* What a taken slot is called when it is not a plain booking.
+     `gig_artists.TAKEN_STATUSES` puts four statuses on the bill and only
+     one of them is finished -- `pending_venue_approval` is waiting on the
+     VENUE, which is the one the venue most needs to see named. The
+     Python side of this map is `gig_artists._STATUS_NOTE`; this is its
+     only JS copy, and `tests/js/a_booked_night_is_red.js` fails if the
+     two drift. */
+  var BOOKED_SLOT_NOTES = {
+    pending_contract:        'contract pending',
+    awaiting_venue_contract: 'awaiting your signature',
+    pending_venue_approval:  'awaiting your approval'
+  };
+
+  function bookedNote(slotStatus) {
+    return BOOKED_SLOT_NOTES[String(slotStatus || '')] || '';
+  }
+
   /* Assigned by name, not as an object literal, so a check that greps for
      a surface's dependency on this module cannot be satisfied by a stub
      (the lesson from `gf-party-size.js`). */
@@ -828,6 +861,8 @@
     offerUrgent: offerUrgent,
     offerWindowText: offerWindowText,
     unpickedNote: unpickedNote,
+    bookedNote: bookedNote,
+    BOOKED_SLOT_NOTES: BOOKED_SLOT_NOTES,
     remainingText: remainingText,
     offerWindowOptions: offerWindowOptions,
     daysUntil: daysUntil,
