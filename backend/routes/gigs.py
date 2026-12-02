@@ -1930,13 +1930,62 @@ def list_gigs(request: Request, artist_id: int = None,
                            -- chips to just the booked artist's matches. NULL
                            -- on open slots; falls back to gig requirements then.
                            a.band_formats as artist_band_formats,
-                           a.styles      as artist_styles
+                           a.styles      as artist_styles,
+                           -- IS AN OFFER OUT ON THIS SLOT, AND IS IT MINE?
+                           -- 2026-12-02, the owner, on the hover card:
+                           -- *"do the same for Artist Calendar also, make
+                           -- it consistent"*.
+                           --
+                           -- The venue's own feed (`/venues/{id}/gigs`)
+                           -- selects `offered_artist_name` and the hover
+                           -- card names the act there, because it is that
+                           -- venue's own business. This feed is
+                           -- ARTIST-facing and deliberately answers only
+                           -- YES/NO: a private invitation to another act
+                           -- is not this viewer's to read, and naming it
+                           -- would also tell every artist in radius who
+                           -- they are competing with. The card says
+                           -- "Pending Offer" with no name unless the
+                           -- offer is the viewer's own.
+                           --
+                           -- Same four conditions as the venue feed's
+                           -- subquery, so the two cannot disagree about
+                           -- whether an offer is live: sent, not
+                           -- declined, not expired, artist not
+                           -- tombstoned. `datetime('now')` is correct
+                           -- here -- `offer_expires_at` is naive UTC
+                           -- written by `finalize` from `utcnow()`, and
+                           -- an offer's deadline is a duration, not a
+                           -- date on anybody's calendar.
+                           EXISTS (SELECT 1 FROM gig_waitlist ow
+                                     JOIN artists oa ON oa.id = ow.artist_id
+                                    WHERE ow.picked_slot_id = gs.id
+                                      AND ow.source = 'hold'
+                                      AND ow.offer_sent = 1
+                                      AND (ow.offer_declined = 0
+                                           OR ow.offer_declined IS NULL)
+                                      AND (ow.offer_expires_at IS NULL
+                                           OR ow.offer_expires_at
+                                              > datetime('now'))
+                                      AND oa.deleted_at IS NULL
+                           ) AS offer_out,
+                           EXISTS (SELECT 1 FROM gig_waitlist ow2
+                                    WHERE ow2.picked_slot_id = gs.id
+                                      AND ow2.source = 'hold'
+                                      AND ow2.offer_sent = 1
+                                      AND (ow2.offer_declined = 0
+                                           OR ow2.offer_declined IS NULL)
+                                      AND (ow2.offer_expires_at IS NULL
+                                           OR ow2.offer_expires_at
+                                              > datetime('now'))
+                                      AND ow2.artist_id = :aid
+                           ) AS offer_is_mine
                     FROM gig_slots gs
                     LEFT JOIN artists a ON gs.artist_id = a.id
                     WHERE gs.gig_id = :gid
                     ORDER BY gs.slot_number ASC
                 """),
-                {"gid": gig["id"]}
+                {"gid": gig["id"], "aid": artist_id}
             ).mappings().all()
             gig["slots"] = _enrich_pay_summary([dict(s) for s in slots],
                                                viewer_formats=_viewer_formats,

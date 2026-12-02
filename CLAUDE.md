@@ -867,6 +867,47 @@ knowing: the cancel path sets `offer_declined = 1`, so until that date
 `respond_to_hold_offer` told the act *"You already responded to this
 offer"* — check the gig's status before that branch.
 
+**The hover card is ONE file on three pages, and its per-slot lines are
+where an offer out becomes visible.** `gig-hover-card.js` serves
+venue-create-gigs, artist-book-gigs and public-gigs, so a change there is
+"consistent" for free — and a cache-buster bumped on two of the three is
+the usual way that is lost. Its header used to be a SUMMARY
+(*"Open — 2 slots"*), which is wrong the moment the slots disagree, and
+it could not have known better: a slot with an offer out is
+`status='open'` with a `source='hold'` row pointing at it, so every
+branch read it as Open. Since 2026-12-02 it draws one block per slot
+(number + hours, then the state) and the summary is GONE rather than kept
+beside them; a single-slot gig keeps its header, having nothing to
+disagree with. Two rows per slot because the card's width is **fixed at
+336px** — `positionCard` needs the exact size before it measures, so the
+card cannot grow — and a long act name therefore needs
+`overflow-wrap: anywhere`, not `break-word`, which does nothing to a
+single unbroken token. **Consistent in shape, not in disclosure**: the
+venue feed selects `offered_artist_name` and the card names the act; the
+artist-facing `/gigs` answers only `offer_out` / `offer_is_mine` and
+never the name, because another act's private invitation is not every
+artist in radius's business. The card renders what it is handed and
+invents nothing, so that boundary lives in the two SQL subqueries, whose
+four liveness conditions (sent, not declined, not expired, not
+tombstoned) are copied from each other deliberately — a drift there
+shows one calendar a locked slot and the other an open one. An offered
+act's name needs `offered_artist_id` to be a profile link, since
+`artist_id` is NULL on a slot nobody has booked.
+
+**THREE branches answer "what is this gig", and the per-slot bubble takes
+the one nobody looks at.** `payloadFromGig` branches on
+`slots.length > 1`, then on `total_slots_count > 1` (the *"slots were
+never hydrated"* fallback), then single-slot. `venue.create-gigs.js`
+draws one bubble PER SLOT on a multi-slot night and hands the card
+`slots: [slot]` — its own comment says the trim is meant to reach the
+SINGLE-slot branch — but the fallback's guard was the slot COUNT alone,
+which a trimmed payload still satisfies. So slot 2's own bubble
+announced the whole night's *"Open — 2 slots"*. That guard now also
+requires the slots to be genuinely absent. Both the summary branch and
+the single-slot branch produce the sentence *"Open — N slots"* / "Open",
+so a report quoting it does not say which branch you are in: check
+whether the bubble is the gig's or a slot's before fixing one of them.
+
 **A venue-facing surface that reads `source='availability'` is blind to a
 sent offer.** `venue_lineup.finalize` flips the picked `gig_waitlist` row
 to `source='hold'` and stamps `finalized_at`, and `roster_for_gig`,

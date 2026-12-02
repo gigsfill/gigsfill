@@ -128,16 +128,21 @@
    the middle (clickable when artist_id is known), small status pill
    on the right. Each line is its own row in a flex column. */
 .gf-gig-hover-card .gf-ghc-slots {
-  /* 4-column grid — icon | time | name | tag. Icon column added Jun
-     2026 so a multi-slot gig with mixed types (e.g. 2 Live Band + 1
-     DJ) shows a vertical icon column the artist can scan to see why
-     a given row would/wouldn't be bookable for them. */
-  display: grid;
-  grid-template-columns: max-content max-content 1fr max-content;
-  column-gap: 10px;
-  row-gap: 6px;
-  align-items: center;
-  margin: 8px 0 4px;
+  /* ONE BLOCK PER SLOT, two lines each (2026-12-02): the number and
+     hours on top, what the slot is DOING underneath.
+
+     This was a 4-column grid — icon | time | name | tag — read across
+     one row per slot. It cannot carry a slot label as well: the card's
+     width is FIXED at 336px (positionCard needs the exact size before
+     it measures, so the card cannot grow to fit its contents), and
+     "Slot 2 · 9:00 PM – 11:00 PM · Pending Offer · Test Artist New" is
+     not a 336px line. Stacking also lets a long band name wrap without
+     squeezing the hours into two lines, which is what a `1fr` name
+     column does to them. */
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 2px 0 4px;
   padding: 8px 10px;
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.06);
@@ -145,37 +150,63 @@
   font-size: 0.78rem;
   line-height: 1.35;
 }
-.gf-gig-hover-card .gf-ghc-slot-line {
-  display: contents;
+.gf-gig-hover-card .gf-ghc-slot-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
-.gf-gig-hover-card .gf-ghc-slot-icon {
-  font-size: 0.85rem;
-  line-height: 1;
-  min-width: 1em;
-  text-align: center;
-  opacity: 0.9;
+/* The number and the hours, on one line. `baseline` rather than
+   `center` so the emoji icon does not lift the text off its line. */
+.gf-gig-hover-card .gf-ghc-slot-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.gf-gig-hover-card .gf-ghc-slot-label {
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.92);
+  white-space: nowrap;
+}
+/* The state line, indented under its slot so the eye reads the pair as
+   one block rather than as four unrelated lines. `flex-wrap` because a
+   long act name after a tag pill must wrap, not overflow the card. */
+.gf-gig-hover-card .gf-ghc-slot-state {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 14px;
+  min-width: 0;
+}
+.gf-gig-hover-card .gf-ghc-slot-state .gf-ghc-slot-who,
+.gf-gig-hover-card .gf-ghc-slot-state .gf-ghc-artist-link {
+  /* `anywhere`, not `break-word`: a single unbroken 40-character band
+     name has no break opportunity, and `break-word` would let it push
+     the fixed-width card into a horizontal scroll. */
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .gf-gig-hover-card .gf-ghc-slot-time {
   font-size: 0.74rem;
   color: rgba(255, 255, 255, 0.78);
   white-space: nowrap;
 }
-.gf-gig-hover-card .gf-ghc-slot-tag-empty {
-  /* Empty cell placeholder for rows with no tag (open slots) so the
-     3-column grid stays aligned and an open row's name doesn't widen
-     into the tag column. */
-  display: inline-block;
-  min-width: 1px;
-}
 .gf-gig-hover-card .gf-ghc-slot-who {
   color: #e5e5e5;
 }
-.gf-gig-hover-card .gf-ghc-slot-line .gf-ghc-artist-link {
+/* `.gf-ghc-slot-row`, not `.gf-ghc-slot-line` (2026-12-02): the row
+   class was renamed when these became two-line blocks, and this rule
+   kept the OLD name -- so every artist name inside a slot row silently
+   lost its link colour and its pointer while still being a link. A
+   screenshot does not catch that; a grep for the old class does. */
+.gf-gig-hover-card .gf-ghc-slot-row .gf-ghc-artist-link {
   color: #67e8f9;
   cursor: pointer;
   text-decoration: none;
 }
-.gf-gig-hover-card .gf-ghc-slot-line .gf-ghc-artist-link:hover {
+.gf-gig-hover-card .gf-ghc-slot-row .gf-ghc-artist-link:hover {
   text-decoration: underline;
 }
 .gf-gig-hover-card .gf-ghc-slot-tag {
@@ -198,6 +229,21 @@
   color: #fcd34d;
   background: rgba(245, 158, 11, 0.1);
   border-color: rgba(245, 158, 11, 0.35);
+}
+/* AN OFFER OUT IS CYAN AND A PICK IS VIOLET, which is what the calendar
+   bubbles these cards are anchored to already say: `.gig.offer-out` is
+   #67e8f9 and `.gig.picked` is #c4b5fd (venue-create-gigs.html), and
+   `venue-banners.css` carries the same pair. A hover card that recoloured
+   the state it describes would read as a different state. */
+.gf-gig-hover-card .gf-ghc-slot-tag-offer {
+  color: #67e8f9;
+  background: rgba(6, 182, 212, 0.12);
+  border-color: rgba(6, 182, 212, 0.4);
+}
+.gf-gig-hover-card .gf-ghc-slot-tag-picked {
+  color: #c4b5fd;
+  background: rgba(139, 92, 246, 0.12);
+  border-color: rgba(139, 92, 246, 0.4);
 }
 
 /* Lineup + Style chips — one chip per token (no comma-separated string).

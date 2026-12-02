@@ -180,7 +180,22 @@
         header = parts.join(' · ') + ' — ';
         artistChips = _uniq(takenSlots);
       }
-    } else if ((parseInt(g.total_slots_count) || 0) > 1) {
+    } else if (!(Array.isArray(g.slots) && g.slots.length)
+               && (parseInt(g.total_slots_count) || 0) > 1) {
+      /* THE SLOTS MUST ACTUALLY BE MISSING (2026-12-02). This branch is
+         the fallback for a gig whose `slots` array never arrived, and
+         its guard was the slot COUNT alone -- so it also caught the
+         deliberately TRIMMED payload `venue.create-gigs.js` builds for
+         a per-slot bubble (`slots: [slot]`, one entry, while the gig's
+         `total_slots_count` is still 2).
+
+         The result was the owner's report: hovering slot 2's own bubble
+         announced *"Open — 2 slots"* -- the whole night's count on a
+         bubble that stands for ONE slot, and "Open" about a slot with
+         an offer out. `venue.create-gigs.js` says in its own comment
+         that trimming to one slot is meant to route the card through
+         the SINGLE-slot branch below; this condition is what stopped it
+         arriving there. */
       // Multi-slot gig whose .slots array hasn't been hydrated yet
       // (slot fetch failed, race condition, or an endpoint we missed).
       // Without this branch we'd fall through to the single-slot
@@ -212,8 +227,37 @@
       const _artistId   = g.artist_id   || (slot0 && slot0.artist_id)   || null;
       const _artistName = g.artist_name || g.artistName || (slot0 && slot0.artist_name) || '';
       const _status     = (slot0 && slot0.status) || g.status;
-      isOpenHere = (_status === 'open' || !_artistId) && !_artistName;
-      if (isOpenHere) {
+      /* AN OFFER OUT REACHES THIS BRANCH TOO (2026-12-02). The venue
+         calendar draws one bubble PER SLOT on a multi-slot night and
+         hands the card `slots: [slot]`, which routes it here
+         deliberately -- this branch is the one that puts the name back
+         in the header as a chip. It read `artist_id` / `artist_name`
+         and nothing else, and both are NULL on a slot with an offer
+         out, so it answered "Open" under a bubble the calendar had
+         just painted cyan and labelled OFFERED: the hover card
+         contradicting the thing it is anchored to.
+
+         Same privacy split as the per-slot lines: the venue's feed
+         carries `offered_artist_name` and this names the act, the
+         artist-facing feed carries only the flags and this does not. */
+      const _s0Offer = slot0 && (slot0.offered_artist_name
+                                 || Number(slot0.offer_out));
+      const _s0Picked = slot0 && !_s0Offer && slot0.picked_artist_name;
+      isOpenHere = (_status === 'open' || !_artistId) && !_artistName
+                   && !_s0Offer && !_s0Picked;
+      if (!_artistId && !_artistName && _s0Offer) {
+        header = 'Pending Offer';
+        const _oName = slot0.offered_artist_name
+          || (Number(slot0.offer_is_mine) ? 'You' : '');
+        if (_oName) {
+          header = 'Pending Offer \u2014 ';
+          artistChips = [{ id: slot0.offered_artist_id || null,
+                           name: _oName }];
+        }
+      } else if (!_artistId && !_artistName && _s0Picked) {
+        header = 'Picked \u2014 ';
+        artistChips = [{ id: null, name: slot0.picked_artist_name }];
+      } else if (isOpenHere) {
         header = 'Open';
       } else {
         if (_status === 'awaiting_venue_contract' || _status === 'pending_contract'
@@ -272,6 +316,32 @@
         const typeIcon = _slotIconMap[slotType] || '🎵';
         let who = '', tag = '', tagClass = '';
         const st = s.status || '';
+        /* AN OFFER OUT IS NOT AN OPEN SLOT, and until 2026-12-02 this
+           card could not tell them apart. 2026-12-02, the owner:
+           *"venue calendar, hovering on gig bubble that has an offer out
+           to artist, at the top says 'Open - 2 slots'. Let's show each
+           slot as it's own line ... Slot 2: Pending Offer - Test Artist
+           New"*.
+
+           A slot with an offer out is `status='open'` with a
+           `source='hold'` waitlist row pointing at it, so every branch
+           below read it as Open -- the `source='hold'` blindness of
+           2026-11-24 in its last unfixed surface. Nobody can book that
+           slot while the offer stands, so "Open" was an accurate column
+           saying the opposite of the truth.
+
+           TWO FEEDS, ONE SHAPE, DIFFERENT PRIVACY. The venue's
+           `/venues/{id}/gigs` selects `offered_artist_name` and this
+           names the act, because it is that venue's own business. The
+           artist-facing `/gigs` deliberately answers only `offer_out` /
+           `offer_is_mine` -- another act's private invitation is not
+           this viewer's to read -- so the same line reads "Pending
+           Offer" with no name there, and names the viewer's OWN act
+           when the offer is theirs. The card renders whichever the feed
+           gave it and invents nothing. */
+        const _offerName = s.offered_artist_name || '';
+        const _offerOut = !!(_offerName || Number(s.offer_out));
+        const _offerMine = !!Number(s.offer_is_mine);
         if (st === 'booked') {
           who = s.artist_name || 'Booked';
           tag = 'Booked'; tagClass = 'gf-ghc-slot-tag-booked';
@@ -279,6 +349,17 @@
           who = s.artist_name || 'Pending';
           tag = st === 'pending_venue_approval' ? 'Pending Approval' : 'Pending Countersign';
           tagClass = 'gf-ghc-slot-tag-pending';
+        } else if (st === 'open' && _offerOut) {
+          who = _offerName || (_offerMine ? 'You' : '');
+          tag = 'Pending Offer'; tagClass = 'gf-ghc-slot-tag-offer';
+        } else if (st === 'open' && s.picked_artist_name) {
+          /* Pencilled in, nothing sent. The sibling silence: the venue
+             calendar already paints this slot violet, so a hover card
+             reading "Open" over a violet bubble contradicted the thing
+             it was anchored to. Venue-only -- the artist feed has no
+             such column, and a pick is not an offer to anybody yet. */
+          who = s.picked_artist_name;
+          tag = 'Picked'; tagClass = 'gf-ghc-slot-tag-picked';
         } else if (st === 'open') {
           who = 'Open'; tag = ''; tagClass = '';
         } else {
@@ -286,7 +367,25 @@
           who = s.artist_name || st || '—';
           tag = st; tagClass = '';
         }
-        return { time, who, tag, tagClass, artistId: s.artist_id || null, typeIcon, slotType };
+        /* The slot NUMBER, which the owner's own wording leads with.
+           `slot_number` is the stable handle across a rebuild (every
+           save re-INSERTs the rows), and it is what every other surface
+           calls this slot -- the offer email, the picker, the modal. */
+        const slotNumber = s.slot_number || null;
+        /* WHOSE id this row links to. `artist_id` is NULL on a slot
+           nobody has booked, so an offered act's name rendered as plain
+           text while every other name on the card was a profile link --
+           and the venue reading "who is this again?" is exactly the
+           moment the link is wanted. `offered_artist_id` comes from the
+           venue feed only; the artist feed has none, by design, so that
+           side gets a name-less tag and no link to resolve. A PICKED
+           act has no id column anywhere, so it stays plain text rather
+           than getting an invented one. */
+        const linkId = s.artist_id || (_offerName ? s.offered_artist_id : null)
+                       || null;
+        return { time, who, tag, tagClass, slotNumber,
+                 artistId: linkId, typeIcon, slotType,
+                 offerMine: _offerMine };
       });
     }
 
@@ -409,14 +508,22 @@
       rows.push(`<div class="gf-ghc-banner">${p.bannerHtml}</div>`);
     }
 
+    /* The per-slot lines REPLACE the summary header, so a multi-slot gig
+       does not get both. `slotLines` is only built for 2+ slots, which
+       is exactly the case the one-liner could be wrong about -- a
+       single-slot gig keeps its header, because there is nothing for it
+       to disagree with. */
+    const _perSlot = !!(p.slotLines && p.slotLines.length);
+
     // Backward-compat: older payloads used a flat `header` string.
-    if (p.header && !p.headerPrefix && !(p.artistChips && p.artistChips.length)) {
+    if (!_perSlot && p.header && !p.headerPrefix
+        && !(p.artistChips && p.artistChips.length)) {
       rows.push(`<div class="gf-ghc-header${p.isOpen ? ' gf-ghc-open-header' : ''}">${esc(p.header)}</div>`);
     }
     // Header: "Open" or "Booked — Fridays Past". Artist names render with
     // a data-artist-id sentinel so we can swap them for vanity-URL links
     // once /api/vanity-lookup resolves.
-    if (p.headerPrefix || (p.artistChips && p.artistChips.length)) {
+    if (!_perSlot && (p.headerPrefix || (p.artistChips && p.artistChips.length))) {
       const chipsHtml = (p.artistChips || []).map((c, i) => {
         const sep = i > 0 ? ' · ' : '';
         if (!c.name) return '';
@@ -433,6 +540,66 @@
       );
     }
 
+    // PER-SLOT BREAKDOWN, AT THE TOP, replacing the summary header for a
+    // multi-slot gig. 2026-12-02, the owner: *"Let's show each slot as
+    // it's own line on hover at the top. Slot 1: Open, then below have
+    // 'Slot 2: Pending Offer - Test Artist New'"*.
+    //
+    // It used to sit BELOW the date, under a header that read
+    // "Open — 2 slots" — a summary that is wrong the moment the slots
+    // disagree with each other, which is every night with an offer out
+    // on one of them. The lines say what each slot is, so the summary
+    // they replace is gone rather than kept beside them: two statements
+    // of the same fact drift, and the one-liner is the one that cannot
+    // be right.
+    //
+    // TWO ROWS PER SLOT, not one. A single row would be
+    // "Slot 2 · 9:00 PM – 11:00 PM · Pending Offer · Test Artist New"
+    // inside a 336px card, and the card's width is fixed (positionCard
+    // needs the exact size before measurement, so it cannot grow). The
+    // state and the act therefore get their own line under the slot's
+    // number and hours, which also means a long band name wraps instead
+    // of squeezing the hours. Measured in a real browser, not assumed:
+    // jsdom has no layout engine.
+    if (p.slotLines && p.slotLines.length) {
+      const linesHtml = p.slotLines.map(s => {
+        const whoText = s.who || '';
+        const whoHtml = !whoText ? ''
+          : (s.artistId
+             ? `<span class="gf-ghc-artist-link" data-artist-id="${s.artistId}">${esc(whoText)}</span>`
+             : `<span class="gf-ghc-slot-who">${esc(whoText)}</span>`);
+        const tagHtml = s.tag
+          ? `<span class="gf-ghc-slot-tag ${esc(s.tagClass || '')}">${esc(s.tag)}</span>`
+          : '';
+        /* NO TYPE ICON ON THESE LINES. 2026-12-02, the owner: *"get rid
+           of the icons in the multi slot lines"*. It was here from Jun
+           2026, when these rows were a 4-column grid and the icons made
+           a scannable vertical column; stacked into two-line blocks they
+           no longer line up into anything, so each one is just a glyph
+           in front of a slot number. The gig's type still shows as a
+           badge further down the card, which is where a single answer
+           belongs. `typeIcon` and `slotType` stay ON the payload -- the
+           data costs nothing and a caller may want them -- but nothing
+           renders them here. */
+        const label = s.slotNumber ? `Slot ${esc(s.slotNumber)}` : '';
+        // An open slot with nothing on it gets the word Open as its
+        // STATE, not as a name: "Slot 1 / Open" reads as the answer to
+        // "what is slot 1 doing", which is the question the card is
+        // being asked.
+        const stateHtml = tagHtml || whoHtml
+          ? `<div class="gf-ghc-slot-state">${tagHtml}${whoHtml}</div>`
+          : '';
+        return `<div class="gf-ghc-slot-row">
+          <div class="gf-ghc-slot-head">
+            ${label ? `<span class="gf-ghc-slot-label">${label}</span>` : ''}
+            <span class="gf-ghc-slot-time">${esc(s.time)}</span>
+          </div>
+          ${stateHtml}
+        </div>`;
+      }).join('');
+      rows.push(`<div class="gf-ghc-slots">${linesHtml}</div>`);
+    }
+
     // Optional gig title — shown as a small dimmed subhead between the
     // status header and the date block.
     if (p.title) {
@@ -444,40 +611,6 @@
     if (p.date) dt.push(`<div class="gf-ghc-date">${esc(p.date)}</div>`);
     if (p.time) dt.push(`<div class="gf-ghc-time">${esc(p.time)}</div>`);
     if (dt.length) rows.push(`<div class="gf-ghc-dt">${dt.join('')}</div>`);
-
-    // Per-slot breakdown — one line per slot with time, name (clickable
-    // via artist-link sentinel), and small status tag. Renders only when
-    // payloadFromGig built slotLines (multi-slot gigs).
-    if (p.slotLines && p.slotLines.length) {
-      // Layout note (Jun 2026): .gf-ghc-slots is a CSS grid with three
-      // columns — time | name | tag. Each .gf-ghc-slot-line uses
-      // display:contents so its three children participate directly in
-      // the parent grid, which means the name column starts at the
-      // SAME x-position across every row regardless of how wide each
-      // row's time string is. No dot separator any more — vertical
-      // alignment does the visual separation.
-      const linesHtml = p.slotLines.map(s => {
-        const whoHtml = s.artistId
-          ? `<span class="gf-ghc-artist-link" data-artist-id="${s.artistId}">${esc(s.who)}</span>`
-          : `<span class="gf-ghc-slot-who">${esc(s.who)}</span>`;
-        const tagHtml = s.tag
-          ? `<span class="gf-ghc-slot-tag ${esc(s.tagClass || '')}">${esc(s.tag)}</span>`
-          : '<span class="gf-ghc-slot-tag-empty"></span>';
-        // Type icon sits in its own grid cell BEFORE the time so the
-        // viewer can scan a vertical icon column to spot the type
-        // mix of a multi-slot gig.
-        const iconHtml = s.typeIcon
-          ? `<span class="gf-ghc-slot-icon" title="${esc(s.slotType || '')}">${s.typeIcon}</span>`
-          : '<span class="gf-ghc-slot-icon"></span>';
-        return `<div class="gf-ghc-slot-line">
-          ${iconHtml}
-          <span class="gf-ghc-slot-time">${esc(s.time)}</span>
-          ${whoHtml}
-          ${tagHtml}
-        </div>`;
-      }).join('');
-      rows.push(`<div class="gf-ghc-slots">${linesHtml}</div>`);
-    }
 
     // Venue + street address — both clickable to open Google/Apple maps.
     const loc = [];
