@@ -96,8 +96,25 @@ class MyVenuesRedesign {
                 ${inv.venue_absorbs_artist_fee ? ' &middot; <span style="color:#22c55e;">covers all fees</span>' : ''}
               </div>
             </div>
+            <!-- A BUTTON, not a hyperlink in a row of buttons. 2026-12-02,
+                 the owner: *"change 'View venue' to 'View Venue' and make it
+                 look the same as 'Decline' button, that it has an outline
+                 around it, so it's obvious button"*. Same padding, radius,
+                 border and weight as Decline below, in cyan rather than
+                 grey because it is the one control here that decides
+                 nothing.
+                 target=_blank so the invitation is still on screen when
+                 they come back -- the owner's own workflow: "open the
+                 venue page in another tab, check them out, then go back
+                 and decide". Without it this navigated away and the
+                 banner, with its Accept and Decline, went with it. -->
             <a href="/app/venue-profile.html?venue_id=${encodeURIComponent(inv.venue_id)}"
-               style="font-size:0.78rem;color:#06b6d4;text-decoration:none;white-space:nowrap;">View venue</a>
+               target="_blank" rel="noopener"
+               title="Open this venue's page in a new tab — this invitation stays here"
+               style="padding:5px 14px;border-radius:5px;cursor:pointer;font-size:0.78rem;
+                      font-weight:600;background:transparent;color:#06b6d4;
+                      border:1px solid rgba(6,182,212,0.55);text-decoration:none;
+                      white-space:nowrap;">View Venue</a>
             <button type="button" onclick="myVenuesRedesign.respondToInvite(${inv.id}, 'accept')"
               style="padding:5px 14px;border-radius:5px;border:none;cursor:pointer;font-size:0.78rem;
                      font-weight:600;background:#22c55e;color:#fff;white-space:nowrap;">Accept</button>

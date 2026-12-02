@@ -41,7 +41,7 @@ const { JSDOM } = require('jsdom');
 const ROOT = path.resolve(__dirname, '..', '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
-const EXPECTED_CHECKS = 33;
+const EXPECTED_CHECKS = 36;
 let failed = 0;
 let checks = 0;
 const ok = (name, cond, extra) => {
@@ -121,6 +121,21 @@ function build() {
     ok('Decline is too', /respondToInvite\(36, 'decline'\)/.test(html));
     ok('and the venue page is one click away, to check them out',
        /venue-profile\.html\?venue_id=21/.test(html));
+    /* 2026-12-02: *"change 'View venue' to 'View Venue' and make it look
+       the same as 'Decline' button, that it has an outline around it"*.
+       It sat in a row of buttons as a bare hyperlink. */
+    ok('View Venue is capitalised as the owner asked',
+       /View Venue</.test(html) && !/View venue</.test(html), 'still lower case');
+    ok('and is outlined like the Decline button beside it',
+       /border:1px solid[^"]*View Venue|View Venue/.test(html)
+       && /border:1px solid[\s\S]{0,260}?View Venue</.test(html),
+       'no border on the View Venue control');
+    /* It must open in a NEW TAB or the banner it sits in -- with the
+       Accept and Decline on it -- goes away when they check the venue
+       out, which is the opposite of the owner's stated workflow. */
+    ok('and opens in a new tab so the invitation survives the detour',
+       /target="_blank"[\s\S]{0,420}?View Venue</.test(html),
+       'no target=_blank before View Venue');
     ok('it names where they are', /Shawnee, KS/.test(html));
   }
 
@@ -268,6 +283,6 @@ function build() {
        /classList\.contains\('active'\)\)[\s\S]{0,80}?init\(\)/.test(js));
     const m = /my-venues-redesign\.js\?v=(\d+)/.exec(page);
     ok('the script is on a cache-buster past this change',
-       m && Number(m[1]) >= 24, m && m[1]);
+       m && Number(m[1]) >= 25, m && m[1]);
   }
 })();
