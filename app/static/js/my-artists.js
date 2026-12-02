@@ -452,11 +452,19 @@ class MyArtists {
       'Withdraw This Invitation',
       `<div class="gf-notice gf-notice--warning" style="margin-bottom:14px;">`
       + `Take back your Preferred Artist invitation to <strong>${safeName}</strong>?</div>`
+      /* NO CLAIM ABOUT BOOKING. 2026-12-02, the owner: *"lose the line
+         'and they can still find and play your gigs.' not true"*. At a
+         `venue_books` venue it is flatly false -- `block_direct_booking`
+         409s an artist on all three booking doors, which is the whole
+         point of that mode -- so the reassurance was wrong for exactly
+         the venue that prompted this feature. What is true in every mode
+         is the narrower thing: an invitation grants nothing, so
+         withdrawing it takes nothing away. */
       + `<p>They are emailed to say the invitation has been withdrawn, so a `
       + `dead "Review Invitation" link does not leave them guessing. `
       + `<strong>Nothing else changes:</strong> they were never made `
-      + `preferred, and they can still find and play your gigs. You can `
-      + `invite them again later.</p>`,
+      + `preferred, so there is nothing to take away. You can invite them `
+      + `again later.</p>`,
       [
         { text: 'Cancel', style: 'ghost' },
         {

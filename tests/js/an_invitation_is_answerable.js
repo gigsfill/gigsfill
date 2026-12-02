@@ -37,7 +37,7 @@ function code(src) {
   return src.replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 }
 
-const EXPECTED_CHECKS = 22;
+const EXPECTED_CHECKS = 32;
 let failed = 0;
 let checks = 0;
 const ok = (name, cond, extra) => {
@@ -77,6 +77,27 @@ process.on('exit', () => {
      branch ? 'branch found' : 'BRANCH NOT FOUND');
   ok('it still offers Ban, like the other states',
      /banArtistFromSearch/.test(branch));
+  /* 2026-12-02: *"let's add the Withdraw Invitation button also, no need
+     to have users clicking around to find functions"*. The chip without
+     it was a state with nothing to do about it. */
+  ok('and a Withdraw Invitation button, right there on the row',
+     /withdrawInviteFromSearch\(/.test(branch));
+  ok('the handler exists', /async function withdrawInviteFromSearch\(/.test(vcg));
+  ok('it uses the same server door as My Artists',
+     /withdraw-invitation/.test(vcg));
+  /* The row id, not the artist id. Every action on this relationship is
+     keyed by `preferred_artists.id`, and this feed returned the artist
+     id and the status and not the row. */
+  ok('the page keeps the invitation row id',
+     /invitedPreferredIds\s*=\s*new Map\(/.test(vcg));
+  ok('and the button refuses to act without one',
+     /if \(!preferredId\)/.test(vcg));
+  /* NEITHER dialog may claim the act can still book. At a venue_books
+     venue `block_direct_booking` 409s all three doors -- the owner:
+     *"lose the line 'and they can still find and play your gigs.' not
+     true"*. */
+  ok('the search dialog makes no booking promise',
+     !/still find and play/.test(vcg), 'the untrue line is back');
 }
 
 // ── 2. My Artists ───────────────────────────────────────────────────────
@@ -108,11 +129,31 @@ process.on('exit', () => {
      would be false here. The owner asked for "a Revoke button"; this is
      the same button under the true word. */
   const h = ma.indexOf('async withdrawInvitation(');
-  const body = h >= 0 ? ma.slice(h, h + 2600) : '';
+  const _next = h >= 0 ? ma.indexOf('\n  async ', h + 10) : -1;
+  const body = h >= 0 ? ma.slice(h, _next > h ? _next : h + 5000) : '';
   ok('its dialog says the act will be emailed',
      /email/i.test(body), body ? 'handler found' : 'HANDLER NOT FOUND');
   ok('and closes before the request, so the result does not stack on it',
-     /closeAllModals[\s\S]{0,400}?withdraw-invitation/.test(body));
+     /closeAllModals[\s\S]{0,700}?withdraw-invitation/.test(body));
+  ok('its dialog makes no booking promise either',
+     !/still find and play/.test(body), 'the untrue line is back');
+}
+
+// ── and nor does the email, which is the half the ARTIST reads ─────────
+{
+  const tpl = read('backend/email_templates.py');
+  const i = tpl.indexOf('"artist_preferred_invite_withdrawn"');
+  const body = i >= 0 ? tpl.slice(i, i + 3000) : '';
+  ok('the withdrawal template exists', !!body);
+  /* The claim was false for exactly the venue that prompted the feature:
+     a `venue_books` room refuses every artist-initiated booking. What is
+     true in every mode is the narrower thing -- an invitation grants
+     nothing, so withdrawing takes nothing away. */
+  ok('the withdrawal email makes no booking promise',
+     !!body && !/still find and play/.test(body), 'the untrue line is back');
+  ok('it still says nothing was taken away',
+     /nothing (here )?that has been taken away|nothing to take away/i.test(body),
+     'the reassurance went with the false clause');
 }
 
 // ── 3. the splash page ──────────────────────────────────────────────────

@@ -8467,6 +8467,8 @@ function initializeArtistSearch(venueId, venueData) {
   let cities = [];
   let preferredArtistIds = new Set(); // v93: Track which artists are already preferred
   let invitedArtistIds = new Set();   // 2026-12-02: ...and which have an invitation out, which is a third state this row had no branch for
+  let invitedPreferredIds = new Map(); // artist_id -> preferred_artists.id,
+                                       // so the row can act on the invitation
   
   const searchArtistInput = document.getElementById('searchArtist');
   const searchCityInput = document.getElementById('searchArtistCity');
@@ -8583,6 +8585,15 @@ function initializeArtistSearch(venueId, venueData) {
            re-invite an already-invited act. The row now says so
            instead. */
         invitedArtistIds = new Set(preferred.filter(p => p.status === 'invited').map(p => p.artist_id));
+        /* ...and WHICH ROW, because every action on this relationship is
+           keyed by the `preferred_artists` id, not the artist's. Without
+           it the row could say "Invitation Sent" and offer nothing to do
+           about it -- the owner: *"let's add the Withdraw Invitation
+           button also, no need to have users clicking around to find
+           functions"*. */
+        invitedPreferredIds = new Map(preferred
+          .filter(p => p.status === 'invited' && p.preferred_id)
+          .map(p => [p.artist_id, p.preferred_id]));
       } else if (response.status === 404) {
         // Endpoint not implemented yet - silently skip
       } else {
@@ -9146,7 +9157,8 @@ function initializeArtistSearch(venueId, venueData) {
             <span style="padding:5px 10px;font-size:0.8rem;background:rgba(127,29,29,0.3);border:1px solid rgba(239,68,68,0.4);color:#fca5a5;border-radius:6px;white-space:nowrap;">🚫 Banned</span>
             <button onclick="unbanArtistFromSearch(${_aid_safe}, '${_aname_a}', ${_vid_safe})" class="btn ghost" style="padding:5px 10px;font-size:0.8rem;white-space:nowrap;" title="Remove ban — artist can request preferred status again">Remove Ban</button>
           ` : invitedArtistIds.has(artist.id) ? `
-            <span style="padding:5px 10px;font-size:0.8rem;background:rgba(6,182,212,0.18);border:1px solid rgba(6,182,212,0.5);color:#22d3ee;border-radius:6px;white-space:nowrap;" title="You invited this artist and they have not answered yet. Manage it under My Artists.">\u2709 Invitation Sent</span>
+            <span style="padding:5px 10px;font-size:0.8rem;background:rgba(6,182,212,0.18);border:1px solid rgba(6,182,212,0.5);color:#22d3ee;border-radius:6px;white-space:nowrap;" title="You invited this artist and they have not answered yet.">\u2709 Invitation Sent</span>
+            <button onclick="withdrawInviteFromSearch(${parseInt(invitedPreferredIds.get(artist.id), 10) || 0}, '${_aname_a}')" class="btn ghost" style="padding:5px 10px;font-size:0.8rem;white-space:nowrap;" title="Take back this invitation. They are emailed to say so.">Withdraw Invitation</button>
             <button onclick="banArtistFromSearch(${_aid_safe}, '${_aname_a}', ${_vid_safe})" class="btn" style="padding:5px 10px;font-size:0.8rem;background:#7f1d1d;border:1px solid #ef4444;color:#fca5a5;white-space:nowrap;" title="Ban artist from ever booking a gig at this venue">\ud83d\udeab Ban</button>
           ` : isPreferred ? `
             <span style="padding:5px 10px;font-size:0.8rem;background:rgba(34,197,94,0.2);border:1px solid #22c55e;color:#22c55e;border-radius:6px;white-space:nowrap;">✓ Preferred</span>
@@ -9398,6 +9410,68 @@ async function invitePreferredFromSearch(artistId, artistName, venueId) {
             window.showErrorModal
               ? window.showErrorModal('Could not send', `Could not invite ${safeName}. Please try again.`)
               : alert(`Could not invite ${safeName}.`);
+          }
+        } }
+    ]
+  );
+}
+
+// Withdraw an invitation this venue sent and the act has not answered.
+// 2026-12-02, the owner: *"let's add the Withdraw Invitation button
+// also, no need to have users clicking around to find functions"*.
+//
+// Deliberately the same words, the same server door and the same
+// consequence as `myArtists.withdrawInvitation` -- two buttons for one
+// gesture must not be two different gestures. The copy is shorter here
+// because this page's dialogs are, but it carries the one thing the
+// venue cannot see: that an email goes.
+async function withdrawInviteFromSearch(preferredId, artistName) {
+  const safeName = (window._vcg_esc ? _vcg_esc(artistName) : artistName) || 'this artist';
+  if (!preferredId) {
+    window.showErrorModal
+      ? window.showErrorModal('Could not withdraw',
+          'This page does not know which invitation that is. Reload and try again.')
+      : alert('Reload and try again.');
+    return;
+  }
+  if (!window.showStyledModal) return;
+  window.showStyledModal(
+    'Withdraw This Invitation',
+    `<p style="margin:0 0 10px 0;">Take back your Preferred Artist invitation to
+       <strong>${safeName}</strong>?</p>
+     <p style="margin:0;color:var(--text-gray);font-size:0.85rem;line-height:1.55;">
+       They are emailed to say the invitation has been withdrawn, so a dead
+       &ldquo;Review Invitation&rdquo; link does not leave them guessing.
+       <strong>They were never made preferred, so there is nothing to take
+       away.</strong> You can invite them again later.</p>`,
+    [
+      { text: 'Cancel', style: 'ghost' },
+      { text: 'Withdraw & Notify', style: 'danger', onClick: async () => {
+          /* Close before the request: async handler, so `gf-modals`
+             leaves the close to us, and the result modal would
+             otherwise stack on a dialog still offering to withdraw the
+             same invitation again. */
+          if (typeof window.closeAllModals === 'function') {
+            try { window.closeAllModals(); } catch (_e) { /* none open */ }
+          }
+          try {
+            const r = await fetch(
+              `/api/preferred-artists/${preferredId}/withdraw-invitation`,
+              { method: 'POST', credentials: 'include' });
+            if (!r.ok) throw new Error(await r.text());
+            if (window.artistSearch) {
+              await window.artistSearch.loadPreferredArtists();
+              window.artistSearch.displayArtists();
+            }
+            window.showSuccessModal && window.showSuccessModal(
+              'Invitation Withdrawn',
+              `${safeName} has been emailed. You can invite them again any time.`);
+          } catch (e) {
+            console.error('withdrawInviteFromSearch failed', e);
+            window.showErrorModal
+              ? window.showErrorModal('Could not withdraw',
+                  `Could not withdraw the invitation to ${safeName}. Please try again.`)
+              : alert(`Could not withdraw the invitation to ${safeName}.`);
           }
         } }
     ]

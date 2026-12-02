@@ -1546,7 +1546,17 @@ def get_venue_preferred_artists(
                 a.state,
                 a.artist_type,
                 a.band_formats,
-                a.styles
+                a.styles,
+                -- The ROW's id, which every action on this relationship
+                -- is keyed by (2026-12-02). This feed returned the
+                -- artist id and the status and not the row, so the
+                -- Search Artists page could render an "Invitation Sent"
+                -- chip and had nothing to hang a Withdraw button on --
+                -- the owner: *"no need to have users clicking around to
+                -- find functions"*. Aliased `preferred_id`, the name
+                -- `preferred-artists-with-gigs` already uses, so the
+                -- two feeds agree about what to call it.
+                pa.id AS preferred_id
             FROM preferred_artists pa
             JOIN artists a ON pa.artist_id = a.id
             JOIN users u ON a.user_id = u.id
