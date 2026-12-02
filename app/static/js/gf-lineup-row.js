@@ -223,7 +223,13 @@
    * 'picked'  pencilled in; the control is Un-pick.
    * 'noslot'  nothing open tonight that this act can play. SAY so rather
    *           than offer a Pick the server refuses: the act may have
-   *           answered before the slots were re-typed.
+   *           answered before the slots were re-typed. `blockedByOffer`
+   *           distinguishes the OTHER reason the list can be empty
+   *           (2026-12-02): every slot this act matches is already out to
+   *           somebody else, so `pick` refuses it. Same empty list, two
+   *           opposite sentences -- one says the act does not fit the
+   *           night, the other says the night is spoken for and this act
+   *           is the fallback.
    * 'one'     exactly one slot matches, so there is no choice to make.
    * 'choose'  several match, and `pick` refuses to choose FOR the venue --
    *           deliberately, since that is the auto-booking it asked not to
@@ -242,7 +248,8 @@
       return { kind: 'picked', slots: slots, slotNumber: num, slotId: 0 };
     }
     if (!slots.length) {
-      return { kind: 'noslot', slots: slots, slotNumber: null, slotId: 0 };
+      return { kind: 'noslot', slots: slots, slotNumber: null, slotId: 0,
+               blockedByOffer: !!a.blocked_by_offer };
     }
     if (slots.length === 1) {
       return { kind: 'one', slots: slots, slotNumber: null,
@@ -289,10 +296,18 @@
     var askable = (a.can_nudge === undefined ? fits : !!a.can_nudge)
       && !locallyAsked;
     var canOffer = slots.length > 0;
-    if (askable) return { kind: 'ask', slots: slots, canOffer: canOffer };
+    /* WHY Offer Slot is gone (2026-12-02). `matching_slots` arrives
+       already narrowed past any slot with a live offer out, so `canOffer`
+       falls false on its own -- but a button that merely disappears is
+       indistinguishable from a broken one, which is the lesson
+       `_awaitingBlock`'s empty state is already written around. The venue
+       reads this beside an "Offer Out" block naming who holds it. */
+    var blockedByOffer = !canOffer && !!a.blocked_by_offer;
+    if (askable) return { kind: 'ask', slots: slots, canOffer: canOffer,
+                          blockedByOffer: blockedByOffer };
     return {
       kind: (locallyAsked || a.nudged_at) ? 'asked' : 'waiting',
-      slots: slots, canOffer: canOffer,
+      slots: slots, canOffer: canOffer, blockedByOffer: blockedByOffer,
     };
   }
 
@@ -360,6 +375,19 @@
     pickLabel: 'Pick',
     noSlotLabel: 'No matching slot',
     noSlotTitle: "No open slot on this date matches this act's type.",
+    /* The night is spoken for, not a bad fit (2026-12-02). A slot with an
+       offer out is still `status='open'` -- accepting is what books it --
+       so every "which slots are free" query read it as offerable, and
+       both this label and `pick` itself had to learn to narrow. The
+       sentence points at the act holding it rather than naming them,
+       because the Offer Out block sits directly above and does. */
+    promisedLabel: 'Slot offered out',
+    promisedTitle: 'Every slot this act could play is already offered to '
+      + 'somebody else, and they can still accept. Revoke that offer and '
+      + 'this act becomes pickable again.',
+    promisedNote: 'Nothing to offer them while this night\u2019s offer is '
+      + 'open \u2014 Ask still works, and tells them it is availability '
+      + 'you are collecting.',
     pickTitle: 'Pencil this act in. Nothing is sent and nobody is told '
       + 'until you finalize.',
     pickChooseTitle: 'Pencil this act into the slot you choose. Nothing is '
@@ -445,7 +473,7 @@
        to "No act has marked itself available for this date yet", because
        a finalized pick leaves the roster by design. These are the words
        for the state that was missing. */
-    offerOutHeading: 'Offer out',
+    offerOutHeading: 'Offer Out',
     /* THE NIGHT IS BOOKED (2026-12-02, the owner: *"dec 5 gig is booked.
        gig lineup tab, this gig should be colored red, so user sees its
        booked, and we should show the artist in a bubble like the other

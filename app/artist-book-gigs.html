@@ -678,23 +678,37 @@
       box-shadow: 0 4px 12px rgba(239, 68, 68, 0.35) !important;
     }
 
-    /* BOOKED BY ME — electric cyan (my gigs) */
-    /* BOOKED IS RED, the same red the venue calendar paints (2026-12-01,
-       the owner: *"on the artist calendar pages, we should also show
-       booked gigs as Red gig bubbles instead of blue currently. this keeps
-       artist and venue colors in sync"*). The values are COPIED from
-       `venue-create-gigs.html`'s `.calendar .gig.booked` rather than
-       picked again, so "in sync" is a fact about one pair of numbers.
-       `color: #000000` went with the cyan: black on #b91c1c is unreadable,
-       and the venue's own rule sets no text colour, leaving the light
-       default. */
+    /* BOOKED BY ME — electric cyan, and this is a REVERT (2026-12-02).
+       It was made red on 2026-12-01 to match the venue calendar, and the
+       owner undid it the next day on the reason the original colour
+       existed for: *"i fucked up the gig bubble colors earlier. Now I
+       know why we had Blue as this artist's booked gigs, so they stand
+       out from Red that show booked gigs with OTHER artists booked. So,
+       let's change this back on artist page."*
+
+       The two calendars are answering different questions with the same
+       vocabulary, which is why "in sync" was the wrong goal here. On the
+       VENUE calendar every booked night is the venue's own, so one red
+       says "filled". On the ARTIST calendar red and blue are the whole
+       distinction between a night somebody else is playing and a night
+       THIS act is playing -- the bubble text is an icon, a time and the
+       venue name, so the colour carries it alone. Syncing the two made
+       an artist's own gigs indistinguishable from everyone else's.
+
+       The gradient, glow and `color: #000000` are the exact values from
+       before the red change (git a295b0a), not new ones -- black on
+       #00d9ff is correct and was only dropped because black on #b91c1c
+       is unreadable. `.calendar .gig.partial` on `public-gigs.html` also
+       uses this pair, for a half-booked night; different page, different
+       class vocabulary, and no bubble on either page carries both. */
     .calendar .gig.booked-mine {
       background: linear-gradient(
         135deg,
-        #ef4444,
-        #b91c1c
+        #00d9ff,
+        #00a8cc
       ) !important;
-      box-shadow: 0 4px 12px rgba(239, 68, 68, 0.35) !important;
+      box-shadow: 0 4px 12px rgba(0, 217, 255, 0.35) !important;
+      color: #000000 !important;
     }
 
     /* BOOKED BY OTHER — same as .booked (red) */
@@ -890,7 +904,7 @@
     .calendar .gig.booked,
     .calendar .gig.booked-other,
     .calendar .gig.pending-contract      { --gig-edge:#fca5a5 }
-    .calendar .gig.booked-mine           { --gig-edge:#fca5a5 }
+    .calendar .gig.booked-mine           { --gig-edge:#a5f3fc }
     .calendar .gig.pending-venue-approval{ --gig-edge:#a5f3fc }
     .calendar .gig.pending-contract-mine,
     .calendar .gig.waitlisted-mine       { --gig-edge:#93c5fd }
@@ -907,10 +921,22 @@
        drawn on — these are at 0.6 opacity and struck through on purpose. */
     .calendar .gig.started,
     .calendar .gig.blocked               { --gig-edge:#6b7280 }
-    /* A held gig the viewer is being offered keeps the `started` class and is
-       repainted purple inline, so it needs its own edge or it gets the grey
-       one over a purple bubble. */
-    .calendar .gig.hold-offer            { --gig-edge:#c4b5fd }
+    /* A gig the viewer is being offered is repainted BLUE inline and
+       blinks, so it needs its own edge or it gets the grey `started` one
+       over a blue bubble. 2026-12-02, the owner: *"when they have an
+       offer out to them, blinking blue, when they book it, solid blue
+       like before."* -- so offered and booked are one hue with the blink
+       as the difference.
+
+       Deliberately NOT the same blue as `.booked-mine`: a still
+       screenshot cannot see an animation, and a bubble that differs from
+       my booked night only by blinking is one a report cannot tell apart
+       (this repo spent four reports on exactly that). #3b82f6 is the
+       "waiting on you" blue `pending-contract-mine` and
+       `waitlisted-mine` already blink in, which is the same family of
+       state, and it is a step along from the cyan rather than a sixth
+       hue. */
+    .calendar .gig.hold-offer            { --gig-edge:#93c5fd }
 
     .calendar .gig {
       border: 1px solid var(--gig-edge, rgba(255,255,255,0.22)) !important;
@@ -1560,7 +1586,7 @@
   })();
 </script>
     <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-    <script src="/app/static/js/artist.book-gigs.js?v=209" type="module"></script>
+    <script src="/app/static/js/artist.book-gigs.js?v=210" type="module"></script>
 <script src="/app/static/js/profile-analytics.js?v=1"></script>
 <script src="/app/static/js/preferred-note.js?v=2"></script>
     <style>
@@ -3371,15 +3397,15 @@
 <script src="/app/static/js/messages.js?v=17"></script>
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
-<script src="/app/static/js/gf-lineup-row.js?v=16"></script>
-<script src="/app/static/js/gig-modal.js?v=97"></script>
+<script src="/app/static/js/gf-lineup-row.js?v=17"></script>
+<script src="/app/static/js/gig-modal.js?v=98"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
 <script src="/app/static/js/artist-booked-gigs-modal.js?v=6"></script>
 <!-- Bulk availability: one hand-booking venue's dates, line by line
      (2026-11-21). Reads the calendar's own gig rows and reuses its
      eligibility rule -- no new endpoint. See the file header. -->
-<script src="/app/static/js/artist-availability-bulk.js?v=2"></script>
+<script src="/app/static/js/artist-availability-bulk.js?v=3"></script>
 <script src="/app/static/js/band-calendar.js?v=43"></script>
 <script src="/app/static/js/artist-availability-marks.js?v=8"></script>
 <!-- The two showcase dialogs, shared with artist-showcases.html. Must load

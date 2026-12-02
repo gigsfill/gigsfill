@@ -726,7 +726,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     // Bypass status check since held gigs technically stay
     // status='open' but are hidden from search.
     if (gig.id && holdOfferGigIds.has(gig.id)) {
-      return {blink: true, color: '#7c6bff'};  // purple — same as banner
+      // Blue, not the banner's purple (2026-12-02, the owner: *"when
+      // they have an offer out to them, blinking blue, when they book it,
+      // solid blue like before"*). The banner keeps #7c6bff -- it has no
+      // neighbouring bubbles to contrast against, and the thing that had
+      // to change is the calendar's own vocabulary.
+      return {blink: true, color: '#3b82f6'};
     }
     if (gig.status !== 'open') return {blink: false};
 
@@ -821,7 +826,40 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
         if (_myHeldEntry.status === 'booked') return 'booked-mine';
       }
-      return 'started';
+      /* THE OFFEREE still gets the locked base plus the blue blink the
+         render loop paints over it -- that is the one artist for whom
+         this night really is closed to anything but Accept or Decline. */
+      if (gig.id && holdOfferGigIds.has(gig.id)) return 'started';
+      /* EVERYBODY ELSE, at a venue that books its own line-up, falls
+         through to the ordinary states (2026-12-02).
+         The owner: *"on the artist calendar, the gig bubbles for Aztec
+         that have offers out show up Black, this isn't right. they are
+         technically still collecting 'are you available' data, so we
+         don't want to discourage artists from clicking on them. They
+         should show green until they are officially booked which they
+         show as Red."*
+
+         He is right, and the reason the branch was written is the reason
+         it has to split. The grey-black `started` paint means "there is
+         nothing you can do here", which is true of a CANCELLATION
+         rotation -- `book_slot` and `book_gig` both 403 a held gig, so a
+         green bubble there would be a Book button that cannot work. It
+         is false of a line-up offer at a `venue_books` venue, where
+         nobody books anything anyway: the only gesture is "I'm
+         Available", `declare_availability` takes it whatever the night's
+         hold state is, and the venue wants exactly that -- a fallback
+         for a decline.
+
+         So the discriminator is the venue's booking mode, not the hold.
+         `venue_books` is on this payload already (`list_gigs` selects it
+         from `booking_mode.venue_books_sql`) because the bulk
+         availability list needs it synchronously. */
+      if (gig.venue_books) {
+        // Fall through. A fully booked night still resolves to red
+        // below; an unfilled one goes back to green.
+      } else {
+        return 'started';
+      }
     }
 
     // Pending venue approval (same-day booking) — show cyan pulse for the requesting artist,
@@ -1574,16 +1612,24 @@ document.addEventListener("DOMContentLoaded", async () => {
             div.onmouseleave = function() { this.style.animationPlayState = 'running'; };
           }
           // Held gig where THIS artist is the current offeree: paint a
-          // purple blink overlay on top of the black 'started' base so
-          // it reads as 'live offer waiting on you'. Without this the
+          // blinking BLUE overlay on top of the 'started' base so it
+          // reads as 'live offer waiting on you'. Without this the
           // bubble looked locked-and-done to the very artist who needs
           // to act.
+          //
+          // Blue since 2026-12-02 (it was purple): the owner's pairing
+          // is *"offer out to them, blinking blue... when they book it,
+          // solid blue"*, so an offer and the booking it becomes are one
+          // hue with the blink as the difference. A step lighter than
+          // `.booked-mine`'s cyan on purpose -- a still cannot see an
+          // animation, so two states differing only by blinking are two
+          // states a bug report cannot tell apart.
           if (gigClass === 'started' && holdOfferGigIds.has(g.id)) {
             // Keeps the `started` class for every other purpose, but needs its
-            // own so the bubble border matches the purple it is repainted with
+            // own so the bubble border matches the blue it is repainted with
             // instead of inheriting the grey `started` edge.
             div.classList.add('hold-offer');
-            div.style.cssText = 'background: linear-gradient(135deg, #7c6bff, #6052e0) !important; animation: gig-blast-pulse 1.2s ease-in-out infinite !important; color: #fff !important; cursor: pointer;';
+            div.style.cssText = 'background: linear-gradient(135deg, #3b82f6, #2563eb) !important; animation: gig-blast-pulse 1.2s ease-in-out infinite !important; color: #fff !important; cursor: pointer;';
             div.title = '🎯 You\'re up — open to accept or decline this offer';
             div.onmouseenter = function() { this.style.animationPlayState = 'paused'; };
             div.onmouseleave = function() { this.style.animationPlayState = 'running'; };
@@ -1751,7 +1797,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       // of the site so text stays light-on-dark and readable.
       const _accent = (
         gigClass === 'open'                   ? '#10b981' :
-        gigClass === 'booked-mine'            ? '#ef4444' :
+        gigClass === 'booked-mine'            ? '#00d9ff' :
         gigClass === 'pending-contract-mine'  ? '#3b82f6' :
         gigClass === 'pending-venue-approval' ? '#06b6d4' :
         gigClass === 'booked-other'           ? '#ef4444' :

@@ -247,6 +247,28 @@
       + rows.map(rowHtml).join('');
   }
 
+  /* A filled night somebody ELSE holds, which a cancellation reopens --
+     as opposed to a night that is over, or one this act is already
+     waiting on. Listed rather than tested as "not open", because the
+     default has to be the conservative one: a new class arriving in this
+     module gets the dead chip, not a button that may 409. */
+  const FILLED_BUT_ASKABLE = ['booked', 'booked-other', 'pending-contract'];
+
+  /* The one button, in its two states. Both sentences come from
+     `gig-modal.js`'s `gfAvailabilityTitle` -- that file owns this gesture
+     and its footer button reads the same pair, so the two surfaces cannot
+     describe one button differently. No local fallback copy on purpose:
+     a second spelling that only appears when a script is missing is the
+     drift this is avoiding, and a button with no tooltip still works. */
+  function availBtn(gid, full) {
+    const t = (typeof window.gfAvailabilityTitle === 'function')
+      ? window.gfAvailabilityTitle(full, false) : '';
+    return '<button class="_gig-btn _gig-btn-sm _gig-btn-cyan" '
+      + (t ? 'title="' + esc(t) + '" ' : '')
+      + 'onclick="window._abgAvailBulkMark(' + gid + ')"'
+      + '>I\u2019m Available</button>';
+  }
+
   function rowHtml(r) {
     const g = r.g;
     const gid = parseInt(g.id, 10) || 0;
@@ -262,8 +284,7 @@
         + 'title="Take back &quot;I can play this date&quot;">Un-Available</button>';
       note = '<span style="color:#5eead4;">✓ You said you can play</span>';
     } else if (r.cls === 'open') {
-      action = '<button class="_gig-btn _gig-btn-sm _gig-btn-cyan" '
-        + 'onclick="window._abgAvailBulkMark(' + gid + ')">I’m Available</button>';
+      action = availBtn(gid, false);
     } else if (r.cls === 'booked-mine' || r.cls === 'pending-contract-mine') {
       action = '<span style="padding:3px 9px;font-size:0.7rem;background:rgba(59,130,246,0.16);'
         + 'border:1px solid rgba(59,130,246,0.4);border-radius:5px;color:#93c5fd;'
@@ -281,6 +302,26 @@
       action = '<span style="padding:3px 9px;font-size:0.7rem;background:rgba(148,163,184,0.12);'
         + 'border:1px solid rgba(148,163,184,0.25);border-radius:5px;color:#94a3b8;'
         + 'white-space:nowrap;">Filled</span>';
+      /* AND the answer, AFTER the chip (2026-12-02, the owner: *"put this
+         after the 'Filled' icon, so user can see this gig is filled, but
+         can still mark it as Available for them too"*). At a hand-booking
+         venue a filled night still takes availability --
+         `join_waitlist`'s own `venue_books` branch: *"availability is the
+         point here, so the booked/open distinction does not apply"* -- so
+         the chip says what the night IS and the button is what the act
+         may do about it. The same change the gig modal's footer got the
+         same day, one surface along.
+
+         NOT every state in this arm. `started` is a night underway or
+         over -- there is nothing to be available for, and a gig whose
+         date has passed is 409'd anyway. `pending-venue-approval` and
+         `waitlisted-mine` are this act's OWN pending states, where the
+         answer has already been given in another form. The arm that gets
+         it is the one the owner is looking at: somebody else holds the
+         night, and a cancellation would reopen it. */
+      if (FILLED_BUT_ASKABLE.indexOf(r.cls) >= 0) {
+        action += availBtn(gid, true);
+      }
     }
 
     return '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;'

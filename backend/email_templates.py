@@ -1394,7 +1394,7 @@ TEMPLATES = {
 <tr>
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Can you play {{date}}?</h1>
-<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}} &mdash; <strong>{{venue_name}}</strong> is putting together its line-up and asked about you for this date.</p>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}} &mdash; <strong>{{venue_name}}</strong> is putting together its line-up and wants to know whether you are free this date. <strong>This is not an offer and nothing is booked</strong> &mdash; they are collecting availability.</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 20px 0;">
 <tbody>
 <tr>
@@ -1408,9 +1408,9 @@ TEMPLATES = {
 {{slots_table_rows}}
 </tbody>
 </table>
-<p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #6b7280;">{{venue_name}} books its own line-up, so there is nothing to claim &mdash; tell them you can play and they pick who plays. Saying yes holds nothing and commits you to nothing.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #6b7280;">{{venue_name}} books its own line-up, so there is nothing to claim here &mdash; say you can play and you go on their list for this date, and they choose who plays. Nothing is held for you, no date is reserved, and you are committed to nothing. They may be asking several acts about this night, and some may already be further along, so treat it as a question rather than a hold. If they do pick you, you get a separate offer email with the set time and the pay, and <strong>that</strong> is the one you accept or decline.</p>
 <a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Mark Yourself Available</a>
-<p style="margin: 20px 0 0 0; font-size: 13px; color: #9ca3af;">If you cannot make it, you can ignore this &mdash; there is nothing to decline.</p></td>
+<p style="margin: 20px 0 0 0; font-size: 13px; color: #9ca3af;">If you cannot make it, you can ignore this &mdash; there is nothing to decline, and it counts against you nowhere.</p></td>
 </tr>
 <tr>
 <td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">

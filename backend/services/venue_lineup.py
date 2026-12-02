@@ -250,6 +250,13 @@ def roster_for_gig(db, gig_id):
             logger.warning("roster_for_gig: slot match failed for gig %s "
                            "artist %s: %s", gig_id, r["artist_id"], e)
             slots = []
+        # The Pick button is drawn from `matching_slots`, and `pick` now
+        # refuses a slot already out to somebody else -- so the list the
+        # button is built from has to be the narrowed one, or the screen
+        # offers a click the gate answers 409. `blocked_by_offer` is what
+        # makes the resulting empty list say the true thing: promised
+        # while that offer is open, not "nothing here fits this act".
+        offerable = _offerable_slots(db, gig_id, r["artist_id"], slots)
         out.append({
             "waitlist_id": r["waitlist_id"],
             "artist_id": r["artist_id"],
@@ -274,12 +281,13 @@ def roster_for_gig(db, gig_id):
             "picked_slot_number": r["picked_slot_number"],
             "picked_slot_start": r["picked_slot_start"],
             "picked_slot_end": r["picked_slot_end"],
+            "blocked_by_offer": bool(slots) and not offerable,
             "matching_slots": [{
                 "slot_id": sl["id"] if "id" in sl.keys() else sl.get("id"),
                 "slot_number": sl["slot_number"] if "slot_number" in sl.keys() else sl.get("slot_number"),
                 "start_time": sl["start_time"] if "start_time" in sl.keys() else sl.get("start_time"),
                 "end_time": sl["end_time"] if "end_time" in sl.keys() else sl.get("end_time"),
-            } for sl in (slots or [])],
+            } for sl in (offerable or [])],
         })
     return out
 
@@ -451,6 +459,24 @@ def awaiting_reply(db, venue_id, gig_id):
             logger.warning("awaiting_reply: slot match failed gig=%s "
                            "artist=%s: %s", gig_id, r["artist_id"], e)
             slots = []
+        # 2026-12-02, the owner, looking at a night with an offer out:
+        # *"below, for other artists, we still have the Offer Slot and Ask
+        # button. I don't think these should be visible because we
+        # currently have an offer out! However, the Ask button is just
+        # letting the artist know about this date and for them to say if
+        # they are available or not. So, maybe we keep the Ask button
+        # visible"*.
+        #
+        # That split already had a name in this codebase.
+        # `gf-lineup-row.askState`'s own comment: *"canOffer is separate
+        # from kind on purpose: Offer Slot is offered whether or not Ask
+        # is, because the two are refused for different reasons."*
+        # `canOffer` reads `matching_slots`, so narrowing THAT is what
+        # takes the Offer Slot button away; `matches_a_slot` and
+        # `can_nudge` go on reading the unnarrowed list, so Ask survives.
+        # Asking an act whether it is free is honest however the night is
+        # promised -- the venue is gathering a fallback for a decline.
+        offerable = _offerable_slots(db, gig_id, r["artist_id"], slots)
         out.append({
             "artist_id": r["artist_id"],
             "artist_name": r["artist_name"] or "Artist",
@@ -503,6 +529,7 @@ def awaiting_reply(db, venue_id, gig_id):
             "can_nudge": bool(slots) and (
                 not r["nudged_at"]
                 or str(r["nudged_at"])[:19] <= nudge_cutoff),
+            "blocked_by_offer": bool(slots) and not offerable,
             "matching_slots": [{
                 "slot_id": sl["id"] if "id" in sl.keys() else sl.get("id"),
                 "slot_number": (sl["slot_number"] if "slot_number" in sl.keys()
@@ -511,7 +538,7 @@ def awaiting_reply(db, venue_id, gig_id):
                                else sl.get("start_time")),
                 "end_time": (sl["end_time"] if "end_time" in sl.keys()
                              else sl.get("end_time")),
-            } for sl in (slots or [])],
+            } for sl in (offerable or [])],
         })
     return out
 
@@ -1049,6 +1076,73 @@ def picks_for_venue(db, venue_id, gig_ids=None, artist_ids=None):
 
 # ── picking ───────────────────────────────────────────────────────────────
 
+def promised_slot_ids(db, gig_id, exclude_artist_id=None):
+    """Slot ids on this gig that are already promised to somebody.
+
+    A slot with a live offer out is `status='open'` -- acceptance is what
+    books it -- so every "which slots are free" query in this tree reads
+    it as open. That is right for the act holding the offer and wrong for
+    everybody else, and until 2026-12-02 nothing narrowed it: the gig
+    modal's chase list drew an Offer Slot button on a slot already out to
+    another act, and `pick`'s own clash check could not see it either,
+    because that check filters `source = 'availability'` and `finalize`
+    flips the row to `source = 'hold'` -- the same blindness CLAUDE.md
+    records for the four screens that read an offer out as "nobody has
+    answered". Two acts could hold live offers for one slot; the first to
+    accept booked it and the second met `offered_slots`' *"already
+    filled"*.
+
+    Derived from `offers_for_gig` rather than from a sixth copy of the
+    four liveness conditions (sent, not declined, not expired, not
+    tombstoned) -- that function is the one place `state == 'out'` is
+    worked out, and a private copy here would drift the way the
+    composed-HTML key sets did.
+
+    A rotation hold carries no `picked_slot_id` ("you are next, choose a
+    slot"), so it promises no particular slot and reserves nothing here;
+    that night is held shut by `hold_status` instead.
+
+    `exclude_artist_id` leaves that act's own offer out of the answer, so
+    a caller asking on behalf of one artist is never told its own slot is
+    taken.
+    """
+    try:
+        offers = offers_for_gig(db, gig_id)
+    except Exception as e:
+        # Fall OPEN, loudly. The gate that matters is `pick`, which asks
+        # again at click time; emptying a venue's offerable slots because
+        # one read failed would read as "nothing fits this act" on every
+        # row at once.
+        logger.warning("promised_slot_ids: offer read failed on gig=%s: %s",
+                       gig_id, e)
+        return set()
+    out = set()
+    for o in offers:
+        if o.get("state") != "out" or not o.get("slot_id"):
+            continue
+        if (exclude_artist_id is not None
+                and int(o["artist_id"]) == int(exclude_artist_id)):
+            continue
+        out.add(int(o["slot_id"]))
+    return out
+
+
+def _offerable_slots(db, gig_id, artist_id, slots):
+    """`slots` minus the ones already promised to another act.
+
+    Separate from `_open_slots_matching` on purpose. "Could this act play
+    it" and "may this act be offered it" are different questions, and the
+    first one still has callers that need the wider answer -- the chase
+    list keeps its Ask button alive off `matches_a_slot`, which is
+    computed from the unnarrowed list, because asking an act whether it is
+    free that night is honest however the night is currently promised.
+    """
+    promised = promised_slot_ids(db, gig_id, exclude_artist_id=artist_id)
+    if not promised:
+        return list(slots or [])
+    return [s for s in (slots or []) if int(s["id"]) not in promised]
+
+
 def _open_slots_matching(db, gig_id, artist_id):
     """Open slots on this gig that this artist can actually play.
 
@@ -1141,6 +1235,30 @@ def pick(db, venue_id, gig_id, artist_id, slot_id=None):
         raise LineupError(
             409, f"{clash['name']} is already picked for that slot. "
                  f"Un-pick them first.")
+
+    # And the same question one state further on. The clash check above
+    # filters `source = 'availability'`, and `finalize` flips a sent row
+    # to `source = 'hold'` -- so a slot whose offer has already GONE OUT
+    # was invisible to it. Pick, finalize, pick again on the same slot and
+    # two acts held live offers for it; the first to accept booked it and
+    # the second met `offered_slots`' *"already filled"*, about a slot the
+    # venue had promised twice. This is the `source='availability'`
+    # blindness CLAUDE.md records for the four screens that read an offer
+    # out as "nobody has answered", in the one place it could mis-send.
+    promised = promised_slot_ids(db, gig_id, exclude_artist_id=artist_id)
+    if slot_id in promised:
+        _who = db.execute(
+            text("""SELECT a.name FROM gig_waitlist w
+                     JOIN artists a ON a.id = w.artist_id
+                    WHERE w.gig_id = :gid AND w.picked_slot_id = :sid
+                      AND w.source = 'hold' AND w.offer_sent = 1
+                      AND w.artist_id != :aid
+                    LIMIT 1"""),
+            {"gid": gig_id, "sid": slot_id, "aid": artist_id}).scalar()
+        raise LineupError(
+            409, f"That slot is already offered to "
+                 f"{_who or 'another act'}, and they can still accept it. "
+                 f"Revoke that offer first, or pick a different slot.")
 
     db.execute(
         text("""UPDATE gig_waitlist
@@ -1299,6 +1417,14 @@ def _why_not_sendable(db, p, today_iso, venue_id=None):
     matching = _open_slots_matching(db, p["gig_id"], p["artist_id"])
     if int(p["picked_slot_id"]) not in {int(s["id"]) for s in matching}:
         return "the act no longer matches that slot"
+    # Re-asked here for the reason every rule in this function is: a pick
+    # is a decision the venue may have made days ago, and in between it
+    # can have offered that slot to somebody else through the other door.
+    # Its own sentence -- "no longer matches that slot" would be a false
+    # explanation of a true refusal.
+    if int(p["picked_slot_id"]) in promised_slot_ids(
+            db, p["gig_id"], exclude_artist_id=p["artist_id"]):
+        return "that slot is already offered to another act"
     return None
 
 

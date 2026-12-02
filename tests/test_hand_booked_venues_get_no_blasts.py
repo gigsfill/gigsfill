@@ -38,6 +38,7 @@ until today "I'm Available" was a one-way door -- see
 `test_availability_is_visible.py` for the read bug that preceded it.
 """
 import datetime as _dt
+import re
 import pathlib
 import sqlite3
 import types
@@ -595,14 +596,28 @@ def test_withdrawing_is_offered_even_when_every_slot_is_taken():
     list, still told "you responded you can play" by the banner, and
     with no button at all -- the one state where getting out matters
     most.
+
+    PINNED AS AN INVARIANT, not as a literal. This test quoted the whole
+    line and broke on 2026-12-02 when the guard gained a second clause
+    (`&& !data.venue_books`, so a hand-booking venue takes availability on
+    a full night too) -- correct code, red test, the shape
+    `test_review_gate.py` had when it pinned `date('now')`. What has to
+    hold is narrower and does not change: `already` comes FIRST, so no
+    arrangement of the rest can suppress the way out.
+
+    The behavioral half is `tests/js/a_booked_night_still_takes_availability.js`,
+    which renders the real footer in both states.
     """
     js = (ROOT / "app/static/js/gig-modal.js").read_text()
     start = js.index("function _availabilityBtn")
     body = js[start:js.index("\n}", start)]
     code = _js_code_lines(body)
-    assert "if (!already && !openBookable.length) return ''" in code, (
-        "the no-open-slots guard must apply to the OFFER only")
-    assert "if (!openBookable.length) return ''" not in code
+    m = re.search(r"if \(([^)]*)\) return '';", code)
+    assert m, "the no-open-slots guard is gone entirely"
+    assert m.group(1).strip().startswith("!already"), (
+        "the guard no longer leads with !already, so an act that has "
+        "answered can lose its way out: " + m.group(1))
+    assert "openBookable.length" in m.group(1), m.group(1)
 
 
 def test_the_hover_card_says_it_too():

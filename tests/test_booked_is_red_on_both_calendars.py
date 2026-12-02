@@ -1,4 +1,26 @@
-"""Booked is red on the artist calendar too, and a booked night is public.
+"""A booked night is public, and on the ARTIST calendar it is blue again.
+
+2026-12-02, the owner reversed the colour half of this file the day after
+asking for it: *"i fucked up the gig bubble colors earlier. Now I know why
+we had Blue as this artist's booked gigs, so they stand out from Red that
+show booked gigs with OTHER artists booked. So, let's change this back on
+artist page. when they have an offer out to them, blinking blue, when they
+book it, solid blue like before."*
+
+The colour tests below now pin the REVERT, and the reason for it rather
+than the numbers alone: on the venue calendar every booked night is the
+venue's own, so one red means "filled"; on the artist calendar red versus
+blue is the entire distinction between a night somebody else is playing
+and a night THIS act is playing, and the bubble's text is an icon, a time
+and a venue name. Syncing the two made an artist's own gigs
+indistinguishable from everybody else's.
+
+The `list_public_gigs` half of this file is untouched -- that was the
+other, unrelated fault in the same message, and it is still correct.
+
+Original header:
+
+Booked is red on the artist calendar too, and a booked night is public.
 
 2026-12-01, the owner, in one message: *"on venue public calendar, the gig
 for tonight that is now booked, is not showing on the public calendar as a
@@ -36,6 +58,17 @@ GIGS_PY = (ROOT / "backend/routes/gigs.py").read_text()
 def _rule(css, selector):
     i = css.index(selector)
     return css[i:css.index("}", i)]
+
+
+def _decls(css):
+    """`css` with every /* ... */ comment blanked, newlines kept.
+
+    Every rule in these files explains itself in prose directly above
+    itself, and several of those explanations quote OTHER rules' selectors
+    and colours by name. A plain `in` against the raw file therefore finds
+    the sentence and reads it as the code."""
+    return re.sub(r"/\*[\s\S]*?\*/",
+                  lambda m: re.sub(r"[^\n]", " ", m.group(0)), css)
 
 
 # ── the night is public once somebody is on it ──────────────────────────
@@ -77,49 +110,62 @@ def test_the_sql_comments_carry_no_braces():
 
 # ── and it is red, the same red ─────────────────────────────────────────
 
-def test_the_artist_booked_bubble_uses_the_venues_gradient():
+def test_my_booked_night_is_blue_and_not_the_venues_red():
+    """THE REVERT. The artist bubble must NOT be the venue's red, because
+    red on this calendar is reserved for a night another act is playing --
+    which is the distinction the sync destroyed."""
     mine = _rule(ARTIST_HTML, ".calendar .gig.booked-mine {")
+    for col in ("#00d9ff", "#00a8cc"):
+        assert col in mine, f"the artist bubble is missing {col}"
+    assert "#ef4444" not in mine and "#b91c1c" not in mine, (
+        "booked-mine is red again, so an act's own gigs are "
+        "indistinguishable from everybody else's")
+
+
+def test_somebody_elses_booked_night_is_still_red():
+    """The other half of the pair, and the half that did not move. With
+    only one of the two correct the distinction is still gone."""
+    other = _rule(ARTIST_HTML, ".calendar .gig.booked-other {")
     booked = _rule(VENUE_HTML, ".calendar .gig.booked {")
     for col in ("#ef4444", "#b91c1c"):
-        assert col in mine, f"the artist bubble is missing {col}"
-        assert col in booked, f"the venue bubble is missing {col} -- resync"
-    assert "#00d9ff" not in mine and "#00a8cc" not in mine, (
-        "the cyan gradient is back")
+        assert col in other, f"booked-other is missing {col}"
+        assert col in booked, f"the venue bubble is missing {col}"
 
 
-def test_the_two_shadows_match():
+def test_the_glow_follows_its_own_fill():
+    """A red glow under a cyan bubble is the leftover this revert is most
+    likely to leave: the gradient and the box-shadow are separate
+    declarations and only one of them names the hue obviously."""
     mine = _rule(ARTIST_HTML, ".calendar .gig.booked-mine {")
-    booked = _rule(VENUE_HTML, ".calendar .gig.booked {")
-    pat = r"box-shadow:\s*([^;!]+)"
-    assert re.search(pat, mine).group(1).strip() == \
-        re.search(pat, booked).group(1).strip(), (
-        "the glow no longer matches the venue's")
+    m = re.search(r"box-shadow:\s*([^;!]+)", mine)
+    assert m, mine
+    assert "0, 217, 255" in m.group(1), m.group(1)
+    other = _rule(ARTIST_HTML, ".calendar .gig.booked-other {")
+    m2 = re.search(r"box-shadow:\s*([^;!]+)", other)
+    assert "239, 68, 68" in m2.group(1), m2.group(1)
 
 
-def test_the_black_text_went_with_the_cyan():
-    """Black on #b91c1c is unreadable, and the venue's own rule sets no
-    text colour at all -- it leaves the light default."""
+def test_the_black_text_came_back_with_the_cyan():
+    """It is a LIGHT cyan: the default light text is unreadable on it.
+    Black was dropped only because black on #b91c1c is unreadable, so it
+    has to return with the fill or the bubble's own label disappears."""
     mine = _rule(ARTIST_HTML, ".calendar .gig.booked-mine {")
-    assert "#000000" not in mine, "black text on a dark red bubble"
-    booked = _rule(VENUE_HTML, ".calendar .gig.booked {")
-    assert "color:" not in booked.replace("background:", ""), (
-        "the venue rule now sets a text colour, so the artist one should "
-        "copy it rather than omit one")
-    assert ".gig-row.booked-mine {" not in ARTIST_HTML, (
-        "the list row still forces black text")
+    assert "#000000" in mine, "light text on a light cyan bubble"
+    other = _rule(ARTIST_HTML, ".calendar .gig.booked-other {")
+    assert "#000000" not in other, "black text on a dark red bubble"
 
 
-def test_the_edge_matches_the_venues():
+def test_the_edge_follows_the_fill_too():
     i = ARTIST_HTML.index(".calendar .gig.booked-mine           { --gig-edge")
-    assert "#fca5a5" in ARTIST_HTML[i:i + 80], ARTIST_HTML[i:i + 80]
-    j = VENUE_HTML.index(".calendar .gig.booked,")
-    assert "#fca5a5" in VENUE_HTML[j:j + 200], "the venue edge moved -- resync"
+    assert "#a5f3fc" in ARTIST_HTML[i:i + 80], ARTIST_HTML[i:i + 80]
+    j = ARTIST_HTML.index(".calendar .gig.booked-other,")
+    assert "#fca5a5" in ARTIST_HTML[j:j + 200], ARTIST_HTML[j:j + 200]
 
 
-def test_a_different_state_kept_its_own_edge():
-    """`pending-venue-approval` shared the cyan edge and is NOT booked --
-    its bubble is still cyan, so moving it would have left an edge that
-    matches nothing."""
+def test_pending_venue_approval_kept_its_edge():
+    """It shares the cyan edge with `booked-mine` again, which is where it
+    started -- its bubble is cyan too. Pinned so a later pass does not
+    "fix" an edge that matches on purpose."""
     i = ARTIST_HTML.index(".calendar .gig.pending-venue-approval{ --gig-edge")
     assert "#a5f3fc" in ARTIST_HTML[i:i + 80]
 
@@ -141,15 +187,19 @@ def _accent_for(cls):
 
 def test_the_js_accent_agrees_with_the_css():
     """The bubble is painted by CSS and the list row by this map, so the
-    two disagreeing means one view is red and the other is not."""
-    assert _accent_for("booked-mine") == "#ef4444"
+    two disagreeing means the calendar is blue and the day list is red.
+    This is the half a colour revert forgets, because the map is 1000
+    lines away from the stylesheet and in another file."""
+    assert _accent_for("booked-mine") == "#00d9ff"
 
 
-def test_booked_by_anybody_is_now_one_colour():
-    """The judgment this encodes: on the venue calendar booked is booked,
-    so syncing means `booked-mine` and `booked-other` share a colour. The
-    act's own name on the bubble is what distinguishes them now."""
-    assert _accent_for("booked-mine") == _accent_for("booked-other") == "#ef4444"
+def test_the_two_booked_states_are_two_colours():
+    """The judgment the revert restored: mine and somebody else's are the
+    one distinction this calendar cannot afford to lose, because the
+    bubble text is an icon, a time and a venue name -- it never says who
+    is playing."""
+    assert _accent_for("booked-mine") != _accent_for("booked-other")
+    assert _accent_for("booked-other") == "#ef4444"
 
 
 def test_the_other_booked_mine_sites_carry_no_colour():
@@ -197,14 +247,29 @@ def test_the_three_states_are_three_colours():
         "a FULL night is no longer red, so the pair no longer contrasts")
 
 
-def test_blue_is_the_shade_booked_mine_vacated():
-    """Nothing new was invented and nothing is used twice: the artist
-    calendar's booked-mine gave up this exact gradient when booked went
-    red."""
+def test_the_public_partial_keeps_the_cyan_it_was_given():
+    """It was handed this gradient on 2026-12-01 as the one `booked-mine`
+    had vacated, and `booked-mine` took it back on 2026-12-02 -- so the
+    pair is now shared ACROSS the two pages, deliberately.
+
+    Not a clash: `partial` does not exist on the artist calendar (a
+    half-booked night resolves to `open` there) and `booked-mine` does not
+    exist on the public one, so no bubble ever carries both meanings and
+    no single screen shows the hue twice. Pinned with the reason, because
+    the obvious "fix" is to move one of them and neither page wants it
+    moved."""
     partial = _rule(PUBLIC_HTML, ".calendar .gig.partial {")
-    mine = _rule(ARTIST_HTML, ".calendar .gig.booked-mine {")
-    assert "#00d9ff" in partial and "#00d9ff" not in mine, (
-        "both surfaces claim the cyan, or neither does")
+    assert "#00d9ff" in partial and "#00a8cc" in partial, partial
+    # COMMENTS STRIPPED FIRST. The `booked-mine` rule's own prose names
+    # `.calendar .gig.partial` to explain why the two pages share the
+    # gradient, so an unstripped search finds the explanation and calls it
+    # a declaration -- the tenth time a check in this repo has read its
+    # own comment (CLAUDE.md).
+    assert ".gig.partial" not in _decls(ARTIST_HTML), (
+        "the artist calendar grew a `partial` state, so the two pages now "
+        "DO show this gradient side by side -- pick a new hue for one")
+    assert ".gig.booked-mine" not in _decls(PUBLIC_HTML), (
+        "the public calendar grew `booked-mine`, same problem")
 
 
 def test_the_light_fill_keeps_its_black_text():

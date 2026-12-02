@@ -691,6 +691,94 @@ which is worse than silence. The three reasons and their sentences are
 `_PICKED_SLOT_MESSAGES` and `gf-lineup-row.js`'s `gfOfferedSlot`, pinned
 against each other.
 
+**A slot with an offer out is `status='open'`, and that made it offerable
+to everybody.** Accepting is what books a slot, so the row stays open
+while the offer is live — which is why `_list_open_hold_slots` reads it
+as free, and why **`pick`'s clash check could not see it either**: that
+check filters `source = 'availability'` and `finalize` flips a sent row
+to `source = 'hold'`. Pick A, finalize, pick B on the same slot,
+finalize, and two acts hold live offers for one slot; the first to accept
+books it and the second meets `offered_slots`' *"already filled"* about a
+slot the venue promised twice (2026-12-02). The 2026-11-24
+`source='availability'` blindness, this time somewhere it could MIS-SEND.
+**`venue_lineup.promised_slot_ids` is the one answer** and is derived from
+`offers_for_gig` — the single place `state == 'out'` is worked out — not
+from a sixth copy of the four liveness conditions. It falls OPEN on a read
+failure, loudly: `pick` asks again at click time, and emptying every row's
+offerable list at once renders as *"nothing fits this act"* on the whole
+panel. A rotation hold (`picked_slot_id IS NULL`) promises no particular
+slot and reserves nothing here; that night is held shut by `hold_status`.
+Consulted in four places: `pick`, `_why_not_sendable` (its own sentence —
+*"no longer matches that slot"* would be a false explanation of a true
+refusal), and `_offerable_slots`, which narrows `matching_slots` in
+`roster_for_gig` and `awaiting_reply`. **Narrow `matching_slots` and
+NOTHING else**: `askState`'s own comment is the rule — *"canOffer is
+separate from kind on purpose: Offer Slot is offered whether or not Ask
+is"* — so `canOffer` reads the narrowed list and `matches_a_slot` /
+`can_nudge` read the unnarrowed one. Narrow those too and the row reads
+*"Does not fit this night"*: no Ask, no Offer Slot and a false reason,
+when asking an act whether it is free is honest however the night is
+promised (a decline is exactly when the venue needs the answer). The empty
+list now has two opposite meanings, hence `blocked_by_offer` and
+`gf-lineup-row`'s `promisedLabel` / `promisedTitle` / `promisedNote` —
+*"No matching slot"* about a night the act fits perfectly sends the venue
+hunting a fault in the act's profile. `pick` resolves the slot ITSELF when
+exactly one matches, off the unnarrowed `_open_slots_matching`, so the
+gate has to be in `pick` and not only in the feeds. The Ask email
+(`venue_availability_nudge`) says it is **not an offer**, that nothing is
+held, that several acts may be in the running, and that the OFFER email is
+the answerable one; it deliberately does not narrow its slot table, since
+it describes the shape of the evening rather than offering any of it.
+
+**The artist calendar's reds and blues answer a different question from
+the venue's, and syncing them cost the only distinction it has.** Made red
+to match the venue on 2026-12-01 and reverted on 2026-12-02 on the
+owner's own reasoning: *"Now I know why we had Blue as this artist's
+booked gigs, so they stand out from Red that show booked gigs with OTHER
+artists booked."* On the VENUE calendar every booked night is the venue's
+own, so one red means *filled*. On the ARTIST calendar the bubble's text
+is an icon, a time and a venue name — it never says who is playing — so
+`booked-mine` versus `booked-other` is carried by colour alone.
+`booked-mine` is `#00d9ff → #00a8cc`, black text, `#a5f3fc` edge (the
+values from before the sync, not new ones); an offer out to this act is
+`#3b82f6 → #2563eb` blinking, edge `#93c5fd` — blue as asked and
+deliberately NOT the booked blue, because **a still screenshot cannot see
+an animation** and two states differing only by blinking are two a report
+cannot tell apart. Three sites, far apart, and a colour change forgets the
+last two: the stylesheet in `artist-book-gigs.html`, the `--gig-edge` map
+a hundred lines below it, and the day-list accent chain in
+`artist.book-gigs.js`. `public-gigs.html`'s `.gig.partial` shares the cyan
+on purpose — neither class exists on the other's page.
+
+**A held night is not locked for everybody, and the discriminator is the
+booking MODE.** `getGigClass`'s first branch returned `'started'` —
+grey-black, struck through — for any gig with `hold_status` set, and that
+paint means *"there is nothing you can do here"*. True of a CANCELLATION
+rotation: `book_gig` and `book_slot` both 403 a held gig, so green there
+would be a Book button that cannot work. False of a line-up offer at a
+`venue_books` venue, where nobody books anything — the only gesture is
+"I'm Available", `declare_availability` takes it whatever the hold state
+is, and a fallback for a decline is what the venue wants. So `venue_books`
+decides (it is on the `/gigs` payload already, for the bulk availability
+list), and the OFFEREE alone keeps the locked base, with the blue blink
+over it. The same mode split was missing from the gig modal's
+`other_booked` / `other_pending_approval` arm: a booked night offered
+*"Join Waitlist — Get notified if this slot opens up"*, a row only the
+hold rotation reads and mail nothing sends. It is the one arm of six whose
+control is not a Book button, which is why the 2026-11-21 sweep missed it.
+`_availabilityBtn` also early-returned on a night with no open slot, so
+the honest replacement was suppressed too and the footer rendered empty —
+although `join_waitlist`'s own `venue_books` branch says *"availability is
+the point here, so the booked/open distinction does not apply"*. The bulk
+list (`artist-availability-bulk.js`) is the SECOND surface offering this
+gesture and had the same dead chip; its button is gated on a positive list
+(`booked`, `booked-other`, `pending-contract`) rather than on "not open",
+so a new class arriving there gets the chip and not a button that may 409.
+Both surfaces' tooltips come from **`window.gfAvailabilityTitle(full,
+multi)`** in `gig-modal.js`, which owns the gesture; neither keeps a local
+spelling, not even as a fallback — a second wording that appears only
+when a script is missing is the drift the shared one exists to stop.
+
 **A BOOKED night is the state after that, and three feeds go quiet at
 once.** The Gig Line-Up board (`get_venue_availability` ->
 `venue-lineup.js:_gigCard`) drew the plain undecided grey card for a fully

@@ -1524,7 +1524,30 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
           s.status === 'open' && s.relationship === 'open_bookable'
         );
         const _artistHasSlot = (data.slots || []).some(s => s.is_my_slot);
-        if (vType === 'artist' && !isPast && !slotStarted && !_artistHasSlot) {
+        /* NOT at a venue that books its own line-up (2026-12-02). The
+           owner, on a booked night at Aztec: *"Fifty Proof sees it as red
+           bubble, clicks it, opens popup. Has Join Waitlist button and
+           'Get notified if this slot opens up.'...this is inaccurate,
+           instead should just have the I'm available button, etc since
+           this venue curates own calendar. on a normal venue setup, this
+           is perfect."*
+
+           Both halves of that control are false here. The BUTTON writes a
+           `source='cancellation'` row, which only the hold rotation ever
+           reads -- and the rotation is what a hand-booking venue has
+           opted out of: it picks from availability and sends through
+           `finalize`. And the SENTENCE promises a notification that
+           nothing would send. The honest answer on this night is the same
+           one every other slot state here gives in this mode: the
+           date-wide "I'm Available" in the footer, which `_availabilityBtn`
+           now renders on a full night too.
+
+           The five other `relationship` arms grew their `venue_books`
+           branch on 2026-11-21 and this pair was missed, because it is
+           the only one whose control is not a Book button -- which is
+           also why it survived: nothing about it looked like booking. */
+        if (vType === 'artist' && !isPast && !slotStarted && !_artistHasSlot
+            && !data.venue_books) {
           const wls = data.waitlist_status || {};
           if (data.preferred_status === 'approved') {
             if (wls.on_waitlist) {
@@ -1883,6 +1906,39 @@ function _banner(color, title, body) {
  * `fn('${jsAttr(name)}')`.
  */
 
+/* What "I'm Available" promises, in the two states it has.
+ *
+ * 2026-12-02, the owner, about the bulk list: *"add hover text for 'I'm
+ * Available' and different text for 'I'm Available' after the 'Filled'
+ * icon that says 'This Gig is currently filled, but if you can play too,
+ * mark it so the Venue knows if there is a cancellation or change.'"*
+ *
+ * TWO surfaces offer this gesture -- the gig modal's footer button and
+ * `artist-availability-bulk.js`'s per-row button -- and the footer's
+ * full-night wording was written the same afternoon. Exported rather than
+ * duplicated for the reason most of CLAUDE.md is about: one button
+ * described two ways is a drift nothing fails on, because a sentence is
+ * not a code path.
+ *
+ * Here rather than in the bulk module because this file owns the gesture
+ * (`_availabilityBtn`, `_gmMarkAvailable`) and is loaded on both pages
+ * the modal appears on, while the bulk list is loaded on one of them.
+ *
+ * `full` is the fact, not the venue mode: at an `artist_books` venue
+ * nothing calls this at all.
+ */
+window.gfAvailabilityTitle = function (full, multi) {
+  if (full) {
+    return 'This date is currently filled \u2014 but if you could play it '
+      + 'too, mark it so the venue knows, in case of a cancellation or '
+      + 'change. Nothing is booked and nobody is emailed.';
+  }
+  return 'Tell this venue you can play this date'
+    + (multi ? ' \u2014 any of its sets' : '')
+    + '. They choose who plays; nothing is booked and nobody is emailed '
+    + 'yet.';
+};
+
 function _availabilityBtn(data) {
   const openBookable = (data.slots || []).filter(
     s => s.relationship === 'open_bookable');
@@ -1913,7 +1969,20 @@ function _availabilityBtn(data) {
      availability list, still told "you responded you can play" by the
      banner, and with no button to take it back -- the one state where
      getting out matters most, since the night is gone. */
-  if (!already && !openBookable.length) return '';
+  /* A FULL night still takes availability at a hand-booking venue
+     (2026-12-02). `join_waitlist`'s `venue_books` branch says it in its
+     own comment -- *"availability is the point here, so the booked/open
+     distinction does not apply"* -- and it checks only cancelled, past
+     and suspended. So the guard that mattered is the one below it, and
+     this one was turning the only control the night has into nothing:
+     the slot rows say "Booked", the waitlist control is gone in this
+     mode, and the footer went empty.
+
+     Still guarded for an `artist_books` venue, where an act with no open
+     slot to claim genuinely has nothing to press -- this function is
+     only called when `venue_books` is set, so the test is belt rather
+     than branch, and it keeps the function honest if that ever changes. */
+  if (!already && !openBookable.length && !data.venue_books) return '';
   const gigId = parseInt(data.id, 10) || 0;
   const viewerId = parseInt(data.viewer_id, 10) || 0;
   if (_needsReaffirm) {
@@ -1951,9 +2020,16 @@ function _availabilityBtn(data) {
       Mark as Un-Available
     </button>`;
   }
+  /* The night is already full, and the button is still right -- but its
+     tooltip must not imply a set is going spare. A hand-booking venue
+     picks from this list, so an answer on a booked night is the fallback
+     it reads when somebody cancels. From `gfAvailabilityTitle` rather
+     than spelled here, because the bulk list offers the same two states
+     and a second copy is how two screens come to describe one button
+     differently. */
+  const _full = !openBookable.length;
   return `<button class="_gig-btn _gig-btn-primary"
-    title="Tell this venue you can play this date${multi
-      ? ' — any of its sets' : ''}. They choose who plays; nothing is booked and nobody is emailed yet."
+    title="${_esc(window.gfAvailabilityTitle(_full, multi))}"
     onclick="window._gmMarkAvailable(${gigId},${viewerId},${jsAttr(data.date || '')})">
     I'm Available${multi ? ' This Date' : ''}
   </button>`;
@@ -2432,8 +2508,16 @@ function _availabilityRoster(data, vType) {
           onclick="window._gmUnpick(${venueId},${gigId},${aid})">${_esc(T.unpickLabel)}</button>
       </div>`;
     } else if (st.kind === 'noslot') {
+      /* Two reasons the matched list can be empty, and they are opposite
+         (2026-12-02): nothing open tonight fits this act, or everything
+         that fits is already offered to somebody else -- which `pick`
+         now refuses, so the button must not be here either. Reading the
+         second as the first tells the venue its act does not suit a
+         night it suits perfectly. */
+      const _nsT = st.blockedByOffer ? T.promisedTitle : T.noSlotTitle;
+      const _nsL = st.blockedByOffer ? T.promisedLabel : T.noSlotLabel;
       action = `<span style="font-size:0.72rem;color:var(--text-muted,#64748b);"
-        title="${_esc(T.noSlotTitle)}">${_esc(T.noSlotLabel)}</span>`;
+        title="${_esc(_nsT)}">${_esc(_nsL)}</span>`;
     } else if (st.kind === 'one') {
       action = `<button class="_gig-btn _gig-btn-sm _gig-btn-primary"
         title="${_esc(T.pickTitle)}"
@@ -3546,7 +3630,19 @@ function _awaitingBlock(data) {
                 + _esc(T2.draftLabel) + '</span>'
               : '<div style="flex-shrink:0;display:flex;align-items:center;'
             + 'gap:6px;">'
-            + _inviteControl(a, aid, venueId, gigId)
+            + (_inviteControl(a, aid, venueId, gigId)
+               /* The button is drawn from `matching_slots`, which the
+                  server now narrows past any slot with a live offer out,
+                  so it drops out on its own. A control that merely
+                  vanishes is the shape a dead button has -- and this row
+                  is being read seconds after the venue pressed Send --
+                  so say what happened, and that Ask still works. */
+               || (_as.blockedByOffer
+                   ? '<span style="font-size:0.68rem;max-width:230px;'
+                     + 'color:var(--text-muted,#64748b);" title="'
+                     + _esc(T2.promisedTitle) + '">'
+                     + _esc(T2.promisedNote) + '</span>'
+                   : ''))
             + (askable
                 ? '<button type="button" class="_gig-btn _gig-btn-xs '
                   + '_gig-btn-cyan" '

@@ -465,11 +465,19 @@
     } else if (st.kind === 'noslot') {
       /* Say so instead of a Pick button the server would refuse -- the act
          may have answered before the slots were re-typed. Same sentence as
-         the modal's, from the same constant. */
+         the modal's, from the same constant.
+
+         Two reasons the list can be empty and they are opposite
+         (2026-12-02): nothing here fits this act, or everything that
+         fits is already offered to somebody else and `pick` refuses it.
+         Reading the second as the first tells a venue its act does not
+         suit a night it suits perfectly. */
       action = '<span style="flex-shrink:0;font-size:0.72rem;'
         + 'color:var(--text-gray,#94a3b8);" '
-        + 'title="' + _esc(T.noSlotTitle) + '">'
-        + _esc(T.noSlotLabel) + '</span>';
+        + 'title="' + _esc(st.blockedByOffer ? T.promisedTitle
+                                             : T.noSlotTitle) + '">'
+        + _esc(st.blockedByOffer ? T.promisedLabel : T.noSlotLabel)
+        + '</span>';
     } else if (st.kind === 'one') {
       action = '<button type="button" class="btn primary lineup-pick-btn" '
         + 'data-gig="' + gig.gig_id + '" data-artist="' + a.artist_id + '" '
@@ -615,6 +623,14 @@
           + 'title="' + _esc(R().offerTitle(one)) + '" '
           + 'style="flex-shrink:0;' + BTN + '">'
           + _esc(T.offerLabel) + '</button>';
+      } else if (st.blockedByOffer) {
+        /* Not nothing. The button vanishing on its own is the shape a
+           dead button has, and the venue has just pressed Send -- so the
+           row says what happened and that Ask is still worth pressing. */
+        offer = '<span style="flex-shrink:0;font-size:0.68rem;'
+          + 'color:var(--text-gray,#94a3b8);max-width:220px;" '
+          + 'title="' + _esc(T.promisedTitle) + '">'
+          + _esc(T.promisedNote) + '</span>';
       }
       var ask;
       if (st.kind === 'ask') {
