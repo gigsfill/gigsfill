@@ -38,6 +38,7 @@
     artist_gig_cancelled:              '{{artist_name}}, {{venue_name}}, {{gig_date}}, {{gig_time}}, {{city}}, {{state}}',
     artist_preferred_request:          '{{artist_name}}, {{venue_name}}, {{#venue_books}}/{{#artist_books}} sections',
     artist_preferred_invited:          '{{artist_name}}, {{venue_name}}, {{message}}, {{has_message}}, {{requires_w9}}, {{#venue_books}}/{{#artist_books}} sections',
+    artist_preferred_invite_withdrawn: '{{artist_name}}, {{venue_name}}, {{venue_id}}',
     // 2026-11-25: the hold-offer pair had NO hint at all, which is the
     // quieter half of the owner's rule -- admin can edit the body of the
     // most consequential artist email on the platform with no list of

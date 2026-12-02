@@ -245,7 +245,17 @@ def test_the_venues_my_artists_tab_lists_pending_requests():
     yet." The count and the filter both already existed; no bubble turned it
     on, so the artists waiting on a decision were reachable from nowhere."""
     js = pathlib.Path(ROOT, "app/static/js/my-artists.js").read_text()
-    assert "new Set(['preferred', 'pending'])" in js
+    # The SET, not the exact literal: `invited` joined the default on
+    # 2026-12-02 and this assertion pinned the old string, so it failed
+    # against correct code -- the same shape as the checks that pinned
+    # `date('now')` and the fixed sub-tab offsets. What matters is that
+    # `pending` is ON by default, which is what the owner asked for.
+    import re as _re
+    _m = _re.search(r"activeFilters\s*=\s*new Set\(\[([^\]]*)\]\)", js)
+    assert _m, "the default filter set is gone"
+    _defaults = {t.strip().strip("'\"") for t in _m.group(1).split(",") if t.strip()}
+    assert "pending" in _defaults, _defaults
+    assert "preferred" in _defaults, _defaults
     assert "Preferred Status Pending" in js
     assert "stats.pending > 0 ?" in js
     # To the LEFT of Denied, as asked.

@@ -8466,6 +8466,7 @@ function initializeArtistSearch(venueId, venueData) {
   let filteredArtists = [];
   let cities = [];
   let preferredArtistIds = new Set(); // v93: Track which artists are already preferred
+  let invitedArtistIds = new Set();   // 2026-12-02: ...and which have an invitation out, which is a third state this row had no branch for
   
   const searchArtistInput = document.getElementById('searchArtist');
   const searchCityInput = document.getElementById('searchArtistCity');
@@ -8572,6 +8573,16 @@ function initializeArtistSearch(venueId, venueData) {
         const preferred = await response.json();
         preferredArtistIds = new Set(preferred.filter(p => p.status === 'approved').map(p => p.artist_id));
         bannedArtistIds = new Set(preferred.filter(p => p.is_banned || p.status === 'banned').map(p => p.artist_id));
+        /* AN INVITATION ALREADY SENT (2026-12-02, the owner: *"after I
+           send, this button should change to 'Invitation Sent' or
+           something"*). The `invited` status has existed since
+           2026-09-29 and this page only ever kept the `approved` rows,
+           so a venue that had just invited somebody was shown the same
+           green "Invite as Preferred…" button again -- and pressing it
+           re-sends the email, because `make-preferred` is happy to
+           re-invite an already-invited act. The row now says so
+           instead. */
+        invitedArtistIds = new Set(preferred.filter(p => p.status === 'invited').map(p => p.artist_id));
       } else if (response.status === 404) {
         // Endpoint not implemented yet - silently skip
       } else {
@@ -9134,6 +9145,9 @@ function initializeArtistSearch(venueId, venueData) {
           ${bannedArtistIds.has(artist.id) ? `
             <span style="padding:5px 10px;font-size:0.8rem;background:rgba(127,29,29,0.3);border:1px solid rgba(239,68,68,0.4);color:#fca5a5;border-radius:6px;white-space:nowrap;">🚫 Banned</span>
             <button onclick="unbanArtistFromSearch(${_aid_safe}, '${_aname_a}', ${_vid_safe})" class="btn ghost" style="padding:5px 10px;font-size:0.8rem;white-space:nowrap;" title="Remove ban — artist can request preferred status again">Remove Ban</button>
+          ` : invitedArtistIds.has(artist.id) ? `
+            <span style="padding:5px 10px;font-size:0.8rem;background:rgba(6,182,212,0.18);border:1px solid rgba(6,182,212,0.5);color:#22d3ee;border-radius:6px;white-space:nowrap;" title="You invited this artist and they have not answered yet. Manage it under My Artists.">\u2709 Invitation Sent</span>
+            <button onclick="banArtistFromSearch(${_aid_safe}, '${_aname_a}', ${_vid_safe})" class="btn" style="padding:5px 10px;font-size:0.8rem;background:#7f1d1d;border:1px solid #ef4444;color:#fca5a5;white-space:nowrap;" title="Ban artist from ever booking a gig at this venue">\ud83d\udeab Ban</button>
           ` : isPreferred ? `
             <span style="padding:5px 10px;font-size:0.8rem;background:rgba(34,197,94,0.2);border:1px solid #22c55e;color:#22c55e;border-radius:6px;white-space:nowrap;">✓ Preferred</span>
             <button onclick="banArtistFromSearch(${_aid_safe}, '${_aname_a}', ${_vid_safe})" class="btn" style="padding:5px 10px;font-size:0.8rem;background:#7f1d1d;border:1px solid #ef4444;color:#fca5a5;white-space:nowrap;" title="Ban artist from ever booking a gig at this venue">🚫 Ban</button>

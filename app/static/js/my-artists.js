@@ -30,7 +30,17 @@ class MyArtists {
     // Preferred AND pending: a request waiting on this venue is the one
     // thing on this screen that needs an answer, and until 2026-11-17 no
     // bubble turned it on (see the stat bubbles in render()).
-    this.activeFilters = new Set(['preferred', 'pending']);
+    /* `invited` joins the default set (2026-12-02, the owner: *"after
+       preferred request send by venue, that artist should be listed
+       under My Artists ... and it should show the status, a Revoke
+       button"*). The status has existed since 2026-09-29 and no
+       venue-facing surface read it: the feed returns the row, this
+       filter dropped it, and `statusBadge` had no branch for it -- so
+       an artist the venue had just invited vanished from the one list
+       that is meant to show the venue's relationships. It belongs ON
+       by default for the same reason `pending` is: a relationship
+       waiting on an ANSWER is the one the venue came here to see. */
+    this.activeFilters = new Set(['preferred', 'pending', 'invited']);
     this.expandedArtists = new Set();
     this.showPastGigs = false; // Track if showing past gigs
     this.collapsedGigs = new Set(); // Track collapsed gig sections
@@ -94,6 +104,7 @@ class MyArtists {
       pastGigs: 0,
       preferred: 0,
       pending: 0,
+      invited: 0,
       denied: 0,
       revoked: 0,
       nonPreferred: 0,
@@ -127,6 +138,7 @@ class MyArtists {
       if (artist.is_banned || artist.preferred_status === 'banned') stats.banned++;
       else if (artist.preferred_status === 'approved') stats.preferred++;
       else if (artist.preferred_status === 'pending') stats.pending++;
+      else if (artist.preferred_status === 'invited') stats.invited++;
       else if (artist.preferred_status === 'denied') stats.denied++;
       // 2026-11-20, the owner: *"venue side, My Artists, we should add
       // 'Preferred Status Revoked/Banned' and put these artists in this
@@ -241,6 +253,7 @@ class MyArtists {
       if (this.activeFilters.has('gigs') && artist.gigs_count > 0) return true;
       if (this.activeFilters.has('preferred') && artist.preferred_status === 'approved') return true;
       if (this.activeFilters.has('pending') && artist.preferred_status === 'pending') return true;
+      if (this.activeFilters.has('invited') && artist.preferred_status === 'invited') return true;
       if (this.activeFilters.has('denied') && artist.preferred_status === 'denied') return true;
       // One filter behind the merged "Preferred Status Revoked/Banned"
       // bubble (2026-11-20). `banned` stays accepted as an alias so an
@@ -409,6 +422,71 @@ class MyArtists {
               console.error('makePreferred failed', e);
               window.showErrorModal && window.showErrorModal('Could not send invitation', 'Please try again.');
               return false;
+            }
+          }
+        }
+      ]
+    );
+  }
+
+  async withdrawInvitation(preferredId, artistName) {
+    /* Take back an invitation the artist has not answered.
+     *
+     * 2026-12-02, the owner asked for "a Revoke button" on an invited
+     * row and, asked what it should do, chose **withdraw and email
+     * them**. The wording here is "Withdraw", not "Revoke", because the
+     * act never had preferred status to revoke -- `invited` grants
+     * nothing, every privilege check tests `approved` -- so the only
+     * thing being taken back is the ASK.
+     *
+     * The dialog says the email will go, because that is the part the
+     * venue cannot see and might not expect. It closes BEFORE the
+     * request (async handler, so `gf-modals` leaves the close to us);
+     * without that the result modal stacks on a dialog still offering
+     * to withdraw the same invitation again -- the mistake the sibling
+     * invite handler records having made.
+     */
+    const safeName = this.escapeHtml ? this.escapeHtml(artistName) : artistName;
+    if (!window.showStyledModal) return;
+    window.showStyledModal(
+      'Withdraw This Invitation',
+      `<div class="gf-notice gf-notice--warning" style="margin-bottom:14px;">`
+      + `Take back your Preferred Artist invitation to <strong>${safeName}</strong>?</div>`
+      + `<p>They are emailed to say the invitation has been withdrawn, so a `
+      + `dead "Review Invitation" link does not leave them guessing. `
+      + `<strong>Nothing else changes:</strong> they were never made `
+      + `preferred, and they can still find and play your gigs. You can `
+      + `invite them again later.</p>`,
+      [
+        { text: 'Cancel', style: 'ghost' },
+        {
+          text: 'Withdraw & Notify', style: 'danger',
+          onClick: async () => {
+            if (typeof window.closeAllModals === 'function') {
+              try { window.closeAllModals(); } catch (_e) { /* none open */ }
+            }
+            try {
+              if (window.apiPostSafe) {
+                await window.apiPostSafe(
+                  `/api/preferred-artists/${preferredId}/withdraw-invitation`, {});
+              } else {
+                const r = await fetch(
+                  `/api/preferred-artists/${preferredId}/withdraw-invitation`,
+                  { method: 'POST', credentials: 'include' });
+                if (!r.ok) throw new Error(await r.text());
+              }
+              await this.loadArtists();
+              this.render();
+              window.showSuccessModal && window.showSuccessModal(
+                'Invitation Withdrawn',
+                `${safeName} has been emailed. They are off your list and can be invited again any time.`);
+            } catch (error) {
+              console.error('Error withdrawing invitation:', error);
+              window.showErrorModal && window.showErrorModal(
+                'Could Not Withdraw',
+                (error && error.message)
+                  ? `Could not withdraw this invitation: ${error.message}`
+                  : 'Could not withdraw this invitation. Please try again.');
             }
           }
         }
@@ -629,6 +707,10 @@ class MyArtists {
             <span style="font-size: 0.9rem; font-weight: 600; color: #f97316;">${stats.pending}</span>
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Preferred Status Pending</span>
           </div>` : ''}
+          ${stats.invited > 0 ? `<div class="stat-bubble" onclick="myArtists.toggleFilter('invited')" style="background: ${isActive('invited') ? 'rgba(6, 182, 212, 0.3)' : 'rgba(6, 182, 212, 0.1)'}; border: 2px solid ${isActive('invited') ? '#22d3ee' : 'rgba(6, 182, 212, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('invited') ? '0 0 12px rgba(6, 182, 212, 0.5)' : 'none'};" title="Artists YOU invited who have not answered yet. They become preferred only if they accept.">
+            <span style="font-size: 1rem; font-weight: 700; color: #22d3ee;">${stats.invited}</span>
+            <span style="font-size: 0.75rem; color: var(--text-muted); margin-left: 4px;">Invitation Sent</span>
+          </div>` : ''}
 
           <div class="stat-bubble" onclick="myArtists.toggleFilter('denied')" style="background: ${isActive('denied') ? 'rgba(239, 68, 68, 0.3)' : 'rgba(239, 68, 68, 0.1)'}; border: 2px solid ${isActive('denied') ? '#ef4444' : 'rgba(239, 68, 68, 0.3)'}; padding: 4px 8px; border-radius: 4px; cursor: pointer; transition: all 0.2s; box-shadow: ${isActive('denied') ? '0 0 12px rgba(239, 68, 68, 0.5)' : 'none'};">
             <span style="font-size: 0.9rem; font-weight: 600; color: #ef4444;">${stats.denied}</span>
@@ -779,6 +861,13 @@ class MyArtists {
       statusBadge = '<span style="background: rgba(34, 197, 94, 0.2); border: 1px solid rgba(34, 197, 94, 0.5); color: #22c55e; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 500;">Preferred</span>';
     } else if (status === 'pending') {
       statusBadge = '<span style="background: rgba(249, 115, 22, 0.2); border: 1px solid rgba(249, 115, 22, 0.5); color: #f97316; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 500;">Pending</span>';
+    } else if (status === 'invited') {
+      /* CYAN, not the amber `pending` wears, because the two are
+         opposite directions of the same wait: amber means the VENUE owes
+         an answer, cyan means an ARTIST does -- the same pairing the
+         calendar banners use. And the words say which: "Pending" is
+         about them, "Invitation Sent" is about us. */
+      statusBadge = '<span style="background: rgba(6, 182, 212, 0.2); border: 1px solid rgba(6, 182, 212, 0.5); color: #22d3ee; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 500;" title="You invited this artist. They become preferred only if they accept.">Invitation Sent</span>';
     } else if (status === 'denied') {
       statusBadge = '<span style="background: rgba(239, 68, 68, 0.2); border: 1px solid rgba(239, 68, 68, 0.5); color: #ef4444; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 500;">Denied</span>';
     } else if (status === 'revoked') {
@@ -944,6 +1033,18 @@ class MyArtists {
               <button onclick="event.stopPropagation(); myArtists.approveArtist(${artist.preferred_id})" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #22c55e; border: 1px solid #22c55e; line-height: 1.4; font-weight: 500;" title="Approve as Preferred Artist — they can book your gigs directly">Approve</button>
               <button onclick="event.stopPropagation(); myArtists.banArtist(${_aid_safe}, '${_aname_a}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #7f1d1d; border: 1px solid #ef4444; color: #fca5a5; line-height: 1.4; font-weight: 500;" title="Ban artist from ever booking a gig at this venue">🚫 Ban</button>
               <button onclick="event.stopPropagation(); myArtists.forgetPreferred(${artist.preferred_id}, '${_aname_a}')" class="btn ghost" style="padding: 3px 8px; font-size: 0.8rem; line-height: 1.4;" title="Remove from this list — clears the request and your decision. Past gigs are unaffected and they can ask again.">🗑️</button>
+            ` : status === 'invited' ? `
+              ${_msgBtn}
+              ${_canRate}
+              <!-- "Withdraw Invitation", not "Revoke". Revoke is the
+                   approved-row action and carries its own confirmation
+                   ("Revoke the preferred status for X"), which would be
+                   false here: the act never had preferred status, so
+                   there is nothing of theirs to take back. What there
+                   IS, is an email they have already received -- which
+                   is why this sends a second one. -->
+              <button onclick="event.stopPropagation(); myArtists.withdrawInvitation(${artist.preferred_id}, '${_aname_a}')" class="btn ghost" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500;" title="Take back this invitation. They are emailed to say so, and nothing else about their account changes.">Withdraw Invitation</button>
+              <button onclick="event.stopPropagation(); myArtists.banArtist(${_aid_safe}, '${_aname_a}')" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #7f1d1d; border: 1px solid #ef4444; color: #fca5a5; line-height: 1.4; font-weight: 500;" title="Ban artist from ever booking a gig at this venue">🚫 Ban</button>
             ` : status === 'approved' ? `
               ${_msgBtn}
               ${_canRate}

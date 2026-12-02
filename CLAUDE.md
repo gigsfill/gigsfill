@@ -191,6 +191,34 @@ what the server refused. Not waived: a rotation hold at an
 reached it; and a bare "must not raise" there tests Stripe onboarding,
 since W-9 and payout gates run after the frequency one.
 
+**`preferred_artists.status` has FOUR live values and `invited` is the
+one nothing reads.** `make_artist_preferred` has written it since
+2026-09-29 (`invited` grants nothing — every privilege check tests
+`approved`), and for three months no venue-facing surface knew the value
+existed: `venue.create-gigs.js` kept only the `approved` ids so the
+Search Artists row re-offered Invite, which RE-SENDS the email;
+`my-artists.js` had no filter arm, stat bubble, badge or action buttons,
+so the feed returned the row and the UI dropped it; and the invitation
+email's button pointed at the act's own profile page. `pending` is the
+same wait in the other direction and has the full treatment — when
+adding a status, that is the checklist. The accept/decline endpoints
+(`/api/artists/{id}/preferred-invitations`,
+`/api/preferred-invitations/{id}/respond`) existed with nothing pointing
+at them; **`app/preferred-invite.html` is the splash page that does**,
+and it LISTS rather than taking an invitation id, because a withdrawn
+invitation then reads as "nothing waiting" rather than a 404 and because
+a page that let the server resolve the act would repeat
+`_artist_for_user` — here badly enough to let somebody ACCEPT another
+act's invitation. **Withdrawing is its own door**
+(`POST /api/preferred-artists/{id}/withdraw-invitation`): the generic
+DELETE refuses anything but `revoked`/`denied`, and an `invited` row is
+the one case where nothing of the artist's is dropped but they HAVE been
+emailed — so it removes the row (a new `withdrawn` status would read as
+BLOCKED to `gig_modal`'s `preferred_status not in ('approved', None)`
+arm) and sends `artist_preferred_invite_withdrawn`. The venue's invite
+note is stored in `request_note` so the splash page shows what the email
+showed, and must be read BEFORE the write that stores it.
+
 **A venue suspension is enforced in `services/venue_suspension.py`, not by the frontend.** `venues.payment_status = 'suspended'` used to be almost cosmetic: it hid the venue and dropped its gigs from the artist calendar, but no endpoint read it and the lockout was a modal on one page. 13 obligation-creating endpoints in `routes/gigs.py` now call `block_if_suspended` / `block_gig_if_suspended`; cancelling, denying, `booked_edit_gig`, contract signing and everything on Payments stay open **on purpose**, and `tests/test_a_suspension_that_actually_suspends.py` asserts both lists. Exemption is `billing_mode.card_required` — never a bespoke `is_test` check. The gate falls OPEN on a lookup error, deliberately. When adding an endpoint that commits a venue to paying, add the gate and add it to `GATED` in that test.
 
 **A row the gig OUTLIVES is a row that stops it being deleted.**

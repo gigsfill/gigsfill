@@ -136,9 +136,12 @@ def test_the_checklist_endpoint_actually_substitutes_the_sentence(db):
     db.execute(text("CREATE TABLE onboarding_visits (id INTEGER PRIMARY KEY "
                     "AUTOINCREMENT, entity_type TEXT, entity_id INTEGER, "
                     "task_key TEXT, visited_at DATETIME)"))
-    db.execute(text("CREATE TABLE venue_tax_settings (id INTEGER PRIMARY KEY "
-                    "AUTOINCREMENT, venue_id INTEGER, require_w9 INTEGER, "
-                    "updated_at DATETIME)"))
+    # `venue_tax_settings` is created by `tests/conftest.py` as of
+    # 2026-12-02, so this local CREATE now collides ("table already
+    # exists"). Removed rather than made IF NOT EXISTS: the local copy
+    # had drifted -- no `NOT NULL UNIQUE` on `venue_id`, which
+    # production and conftest both carry -- and a local copy of a schema
+    # is correct exactly until the real one is tightened.
     db.execute(text("INSERT INTO users (id, first_name, last_name, email, "
                     "   password_hash, is_admin) "
                     "VALUES (47, 'A', 'B', 'o@e.com', 'x', 'false')"))

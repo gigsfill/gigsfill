@@ -830,20 +830,33 @@ def make_artist_preferred(venue_id: int, artist_id: int,
     if existing and existing["status"] == "approved":
         return {"ok": True, "status": "approved", "already": True}
 
+    # Read BEFORE the write below, which now stores it. It used to sit
+    # between the write and the send, which is fine while only the email
+    # needs it and an UnboundLocalError the moment the row does.
+    _message = (data.get("message") or "").strip()[:500] if isinstance(data, dict) else ""
+
+    # THE NOTE IS STORED, not just mailed (2026-12-02). It went into the
+    # email and the in-app row and nowhere else, so the splash page the
+    # act decides on -- `app/preferred-invite.html` -- would have shown
+    # less than the email that sent them there, which is the wrong way
+    # round for the screen that carries the buttons. `request_note` is
+    # the column for "the note attached to this relationship request";
+    # `my-artists.js` renders it only for a `pending` row, so a venue's
+    # own note cannot surface where an artist's request note belongs.
     if existing:
-        db.execute(text("UPDATE preferred_artists SET status = 'invited' WHERE id = :id"),
-                   {"id": existing["id"]})
+        db.execute(text("UPDATE preferred_artists SET status = 'invited', "
+                        "request_note = :note WHERE id = :id"),
+                   {"id": existing["id"], "note": _message or None})
         row_id = existing["id"]
     else:
         db.execute(text("""
-            INSERT INTO preferred_artists (venue_id, artist_id, status)
-            VALUES (:vid, :aid, 'invited')
-        """), {"vid": venue_id, "aid": artist_id})
+            INSERT INTO preferred_artists (venue_id, artist_id, status,
+                                           request_note)
+            VALUES (:vid, :aid, 'invited', :note)
+        """), {"vid": venue_id, "aid": artist_id, "note": _message or None})
         row_id = db.execute(text(
             "SELECT id FROM preferred_artists WHERE venue_id = :vid AND artist_id = :aid"
         ), {"vid": venue_id, "aid": artist_id}).scalar()
-
-    _message = (data.get("message") or "").strip()[:500] if isinstance(data, dict) else ""
 
     # In-app notification + email to every artist user. Wrapped so a mail
     # failure can't roll back the invitation itself — the artist would
@@ -915,6 +928,130 @@ def make_artist_preferred(venue_id: int, artist_id: int,
     return {"ok": True, "status": "invited", "preferred_id": row_id}
 
 
+@router.post("/api/preferred-artists/{id}/withdraw-invitation")
+def withdraw_preferred_invitation(id: int,
+                                  user=Depends(get_current_user),
+                                  db=Depends(get_db)):
+    """The venue takes back an invitation the artist has not answered.
+
+    2026-12-02, the owner, on an invited artist in My Artists: *"it should
+    show the status, a Revoke button, etc"*, and, asked what withdrawing
+    should do: **withdraw and email them**.
+
+    WHY THIS IS NOT THE GENERIC DELETE. `DELETE /api/preferred-artists/{id}`
+    refuses anything but a settled `revoked` / `denied` row, and its
+    reasons are good ones: deleting a `pending` row drops a request the
+    artist is waiting on, and deleting an `approved` one removes booking
+    access without telling anybody. An `invited` row is a third case --
+    there is no access to remove and nothing of the artist's to drop --
+    but it has one thing the others do not: **the artist was emailed**.
+    So this door exists to send that second email, and the generic DELETE
+    stays as it is. A DELETE that quietly mails somebody is a surprise.
+
+    WHY THE ROW IS REMOVED rather than parked in a new status. Every
+    status value is read in a dozen places -- `statusBadge`, the My
+    Artists filters, and `gig_modal`'s `preferred_status not in
+    ('approved', None)` arm, which treats anything unrecognised as
+    BLOCKED. A `withdrawn` status would therefore make an artist who was
+    invited and un-invited worse off at an `artist_books` venue than one
+    who was never invited at all. Deleting restores exactly the state
+    before the invitation: they can be invited again, or ask. The
+    `log_admin_action` call keeps the audit trail that the row itself no
+    longer carries.
+    """
+    from backend.utils import check_venue_access, get_all_entity_users
+
+    row = db.execute(
+        text("""SELECT pa.id, pa.venue_id, pa.artist_id, pa.status,
+                       a.name AS artist_name, v.venue_name
+                  FROM preferred_artists pa
+                  JOIN artists a ON a.id = pa.artist_id
+                  JOIN venues  v ON v.id = pa.venue_id
+                 WHERE pa.id = :id"""), {"id": id}).mappings().first()
+    if not row:
+        # Already gone. Idempotent on purpose: a double-click on the
+        # trashcan must not raise a red modal at the venue, the same
+        # reasoning the generic DELETE gives.
+        return {"ok": True, "withdrawn": 0}
+
+    check_venue_access(db, row["venue_id"], user.id)
+
+    status = (row["status"] or "").lower()
+    if status != "invited":
+        # Each of the others has its own door, and saying which is the
+        # difference between a dead button and an answer.
+        _advice = {
+            "approved": "They have already accepted. Use Revoke.",
+            "pending":  "They asked YOU. Use Deny to turn the request down.",
+            "denied":   "They already declined; there is nothing to withdraw.",
+            "revoked":  "That status was already revoked.",
+            "banned":   "That artist is banned from this venue.",
+        }.get(status, "There is no invitation outstanding.")
+        raise HTTPException(409, f"{row['artist_name']}: {_advice}")
+
+    try:
+        from backend.utils import log_admin_action
+        log_admin_action(
+            db, user, "preferred_invitation_withdrawn",
+            target_table="preferred_artists", target_id=row["id"],
+            before=dict(row),
+            metadata={"venue_id": int(row["venue_id"]),
+                      "artist_id": int(row["artist_id"]),
+                      "artist_name": row["artist_name"]},
+        )
+    except Exception:
+        pass
+
+    db.execute(text("DELETE FROM preferred_artists WHERE id = :id"), {"id": id})
+    db.commit()
+
+    # TELL THE ACT. They were emailed "You've Been Invited" and their
+    # Review Invitation link now answers 409, so silence here is the
+    # dead-link failure `notify_offer_revoked` exists to end. Wrapped:
+    # the withdrawal is committed above and a mail failure must not
+    # un-withdraw it.
+    try:
+        from backend.email_service import EmailService
+        from backend.services.notification_service import create_notification
+        email_service = EmailService(db)
+        for au in (get_all_entity_users(db, "artist", row["artist_id"]) or []):
+            try:
+                create_notification(
+                    db, user_id=au["user_id"],
+                    notification_type="artist_preferred_invite_withdrawn",
+                    title=(f"{row['venue_name']} withdrew their Preferred "
+                           f"Artist invitation"),
+                    message=(f"{row['artist_name']} is no longer being asked "
+                             f"to join {row['venue_name']}'s preferred list. "
+                             f"Nothing else about your account changed, and "
+                             f"you can still play their gigs."),
+                    venue_id=int(row["venue_id"]),
+                    artist_id=int(row["artist_id"]),
+                    entity_type="artist", entity_id=int(row["artist_id"]),
+                )
+            except Exception as _ne:
+                logger.warning("[PREFERRED_WITHDRAW] notification failed for "
+                               "user %s: %s", au["user_id"], _ne)
+            email_service.send_notification_email(
+                user_email=au["email"], user_id=au["user_id"],
+                notification_type="artist_preferred_invite_withdrawn",
+                variables={
+                    "venue_name": row["venue_name"],
+                    "artist_name": row["artist_name"],
+                    "venue_id": str(row["venue_id"]),
+                    "artist_id": str(row["artist_id"]),
+                },
+            )
+        db.commit()
+    except Exception as e:
+        logger.error("[PREFERRED_WITHDRAW] notify failed venue=%s artist=%s: %s",
+                     row["venue_id"], row["artist_id"], e)
+
+    logger.info("[PREFERRED_WITHDRAW] venue %s withdrew invitation to artist "
+                "%s (row %s)", row["venue_id"], row["artist_id"], row["id"])
+    return {"ok": True, "withdrawn": 1, "artist_id": row["artist_id"]}
+
+
 @router.get("/api/artists/{artist_id}/preferred-invitations")
 def list_preferred_invitations(artist_id: int,
                                user=Depends(get_current_user), db=Depends(get_db)):
@@ -924,6 +1061,9 @@ def list_preferred_invitations(artist_id: int,
     check_artist_access(db, artist_id, user.id)
     rows = db.execute(text("""
         SELECT pa.id, pa.venue_id, pa.created_at,
+               -- The venue's own note, stored since 2026-12-02 so the
+               -- splash page shows what the email showed.
+               pa.request_note AS venue_note,
                v.venue_name, v.city, v.state, v.description,
                v.avg_rating, v.review_count,
                COALESCE(v.absorbs_artist_fee, 0) AS venue_absorbs_artist_fee
@@ -939,11 +1079,24 @@ def list_preferred_invitations(artist_id: int,
     # is not. Same gate as the gig modal's "you keep 100%" badge; see
     # platform_fees.artist_pays_a_share.
     from backend.services import platform_fees as _pf
+    from backend.services import booking_mode as _bmode
     _share = _pf.artist_share_exists(db) if rows else False
     out = []
     for r in rows:
         d = dict(r)
         d["venue_absorbs_artist_fee"] = bool(d.get("venue_absorbs_artist_fee")) and _share
+        # HOW THIS VENUE FILLS ITS DATES, so the page can say the true
+        # thing about what being preferred there means. The invitation
+        # email already branches on it (`booking_vars`) -- four emails
+        # once promised the act they could "auto-book gigs at this
+        # venue", which is precisely what `block_direct_booking`
+        # refuses at a hand-booking venue. The page that carries the
+        # Accept button must not be the one that gets it wrong.
+        try:
+            d.update(_bmode.booking_vars(db, int(r["venue_id"])))
+        except Exception as _be:
+            logger.warning("booking_vars failed for venue %s: %s",
+                           r["venue_id"], _be)
         out.append(d)
     return out
 
