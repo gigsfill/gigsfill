@@ -10,8 +10,22 @@
  *             how much time they have, who's queued behind them, who
  *             declined. Actions: Skip current artist, Release hold,
  *             Reorder waitlist.
- *   - exhausted: everyone said no / timed out. Show open slot summary.
- *                Actions: Open to all, Cancel empty slots.
+ *   - exhausted: everyone said no / timed out, OR the hold rows have been
+ *                swept and only `hold_status` is left. Show open slot
+ *                summary. Two actions, both of which depend on the
+ *                venue's BOOKING MODE for their wording:
+ *                  - `open_all`, whose entire server effect is
+ *                    `UPDATE gigs SET hold_status = NULL`. At an
+ *                    `artist_books` venue that opens the empty slots for
+ *                    real ("Open Empty Slots To All"); at a
+ *                    `venue_books` one it opens nothing, because
+ *                    `block_direct_booking` 409s every booking door on
+ *                    the MODE, so the honest name is "Leave Slot
+ *                    Un-Filled". One action, two labels -- a second
+ *                    button would do the identical thing.
+ *                  - `cancel_empty`, which DELETEs the empty slot rows
+ *                    and, when no booked or in-flight slot survives,
+ *                    deletes the whole gig. Say so.
  *
  * Looks like a regular content card (same vocabulary as the other
  * modal sections) with an amber accent so it stands out as the
@@ -75,37 +89,140 @@
     const isActive = data.hold_status === 'active';
     const isExhausted = data.hold_status === 'exhausted';
 
+    /* 2026-12-03, the owner, comparing a booked single-slot night with a
+       booked multi-slot one: *"the Dec 5 single slot gig has everything we
+       need, it doesn't force user to decide to delete gig or anything. it
+       just has the gig booked, keeps the availability info present ...
+       multi-slots should behave the same way. we shouldn't force the user
+       to do anything with the open slots if they don't want to, like my
+       aztec example, maybe having open slot 1 is fine for them and they'll
+       never fill them, who knows."*
+
+       So the panel stops SHOUTING at a night that already has somebody on
+       it. The two things it offers are unchanged; what changes is that
+       they are offered rather than demanded, and that the panel says in
+       words that leaving the slot alone is a real option.
+
+       It is quiet only when a slot is actually booked. With NOTHING booked
+       the amber stays, because at that point the night has nobody on it at
+       all -- and at an `artist_books` venue leaving it in `exhausted` is
+       not harmless: `book_gig` and `book_slot` 403 a held gig, so the date
+       sits shut to every artist until the venue clears it. That is the one
+       case where doing nothing really does cost something, and the copy
+       below says which case the venue is in rather than nagging in both. */
+    const bookedCount = data.booked_slot_count || 0;
+    const settled = isExhausted && bookedCount > 0;
+
     const panel = document.createElement('div');
     panel.id = PANEL_ID;
-    panel.style.cssText = 'background:rgba(245,158,11,0.06);border:1px solid rgba(245,158,11,0.35);border-radius:8px;padding:14px 16px;margin:0 0 18px 0;';
+    panel.style.cssText = settled
+      ? 'background:rgba(148,163,184,0.07);border:1px solid rgba(148,163,184,0.28);border-radius:8px;padding:14px 16px;margin:0 0 18px 0;'
+      : 'background:rgba(245,158,11,0.06);border:1px solid rgba(245,158,11,0.35);border-radius:8px;padding:14px 16px;margin:0 0 18px 0;';
 
+    const headLabel = isExhausted
+      ? (settled ? 'Open Slot — Nothing Required' : 'Hold Finished')
+      : 'Hold Active';
     let html = `
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
-        <span style="font-size:1.05rem;">🔒</span>
-        <span style="font-size:0.85rem;font-weight:700;color:#fcd34d;text-transform:uppercase;letter-spacing:0.06em;">
-          ${isExhausted ? 'Hold Exhausted — Action Needed' : 'Hold Active'}
+        <span style="font-size:1.05rem;">${settled ? '🎵' : '🔒'}</span>
+        <span style="font-size:0.85rem;font-weight:700;color:${settled ? '#cbd5e1' : '#fcd34d'};text-transform:uppercase;letter-spacing:0.06em;">
+          ${headLabel}
         </span>
       </div>`;
 
     if (isExhausted) {
       // ── Exhausted state: big resolution buttons ──
+      /* The lead sentence used to assert that "every artist on your hold
+         list either declined or didn't respond in time", which is not
+         true in two of the three states that reach this panel.
+         `hold_status='exhausted'` with NO hold rows left is one of them
+         (gig 780, 2026-12-03: the rows had been swept, so `from_lineup`
+         was false and this panel appeared on a hand-booking venue
+         speaking the rotation's vocabulary about a list that was never
+         there). Branch on the mode first, then on whether a list
+         actually exists to describe. */
+      const vBooks = !!data.venue_books;
+      const hadList = Array.isArray(data.waitlist) && data.waitlist.length > 0;
+      const nOpen = data.open_slot_count;
+      const slotWord = nOpen === 1 ? 'slot' : 'slots';
+      const lead = vBooks
+        ? `You book your own line-up here, so nothing goes out to any artist unless you send an offer from the Gig Line-Up tab.`
+        : (hadList
+            ? `Every artist on your hold list either declined or didn't respond in time.`
+            : `The hold rotation on this date has finished.`);
+      /* The closing sentence used to be "N slots still need someone --
+         your call:", which frames an empty slot as an outstanding task on
+         every night, booked or not. It is only true in one of the three
+         cases below, and the owner's point is that a venue may be
+         perfectly happy leaving a slot empty for ever.
+
+         `settled` (something IS booked) means nothing is at stake either
+         way. Unbooked at a `venue_books` venue also costs nothing, since
+         no artist could book the date regardless. Unbooked at an
+         `artist_books` venue is the one case worth saying something about,
+         because `hold_status` is what keeps `book_gig` / `book_slot`
+         403ing -- so the night stays shut to every artist until the venue
+         clears it. That is information, not pressure, and it is the only
+         arm that still asks for a decision. */
+      const slotsPhrase = nOpen === 1 ? 'empty slot' : nOpen + ' empty slots';
+      const tail = settled
+        ? 'The night is booked. The ' + slotsPhrase + ' can stay open as long as'
+          + ' you like \u2014 nothing here needs doing. If you want to, you can:'
+        : (vBooks
+            ? 'Nothing is waiting on you \u2014 the ' + slotWord + ' can stay empty'
+              + ' as long as you like. If you want to, you can:'
+            : 'While this date is held no artist can book the ' + slotsPhrase
+              + ', so it stays unfilled until you pick one of these:');
       html += `<p style="font-size:0.84rem;color:var(--text-gray);margin:0 0 12px 0;">
-        Every artist on your hold list either declined or didn't respond in time.
-        ${data.open_slot_count} slot${data.open_slot_count === 1 ? '' : 's'} still need${data.open_slot_count === 1 ? 's' : ''} someone — your call:
+        ${lead} ${tail}
       </p>`;
       if (data.open_slots && data.open_slots.length) {
         html += '<div style="font-size:0.78rem;color:var(--text);margin-bottom:10px;">Empty: ' +
           data.open_slots.map(s => `Slot ${s.slot_number} (${_fmtTime(s.start_time)}–${_fmtTime(s.end_time)})`).join(', ') +
           '</div>';
       }
+      /* One action, two honest names. Both buttons below would POST the
+         same `open_all`, whose whole server-side effect is
+         `UPDATE gigs SET hold_status = NULL`: at an `artist_books` venue
+         that genuinely opens the empty slots, because `book_gig` and
+         `book_slot` 403 a held gig; at a `venue_books` venue it changes
+         nothing an artist can do, because `block_direct_booking` 409s
+         all three doors on the MODE whatever `hold_status` says. So a
+         separate "Leave Slot Un-Filled" button would be a second
+         control with one effect -- two buttons the venue cannot tell
+         apart -- and the fix is the label, not another door.
+
+         `_hasBookedSlot` decides the DESTRUCTIVE button's wording, not
+         this one: `cancel_empty` DELETEs the empty slot rows and, when
+         no booked or in-flight slot remains, deletes the whole gig
+         through `delete_gig_completely`. */
+      const hasBooked = (data.booked_slot_count || 0) > 0;
+      const openLabel = vBooks ? 'Leave Slot Un-Filled' : 'Open Empty Slots To All';
+      const openTitle = vBooks
+        ? `Keep the empty ${slotWord} on the gig and stop asking you about `
+          + `${nOpen === 1 ? 'it' : 'them'}. Nothing is sent to any artist and `
+          + `nobody can book ${nOpen === 1 ? 'it' : 'them'} on their own — you `
+          + `stay the only one who can fill ${nOpen === 1 ? 'it' : 'them'}, from `
+          + `the Gig Line-Up tab, whenever you are ready. Booked slots stay booked.`
+        : `Let any matching artist in your area book the empty ${slotWord} from `
+          + `their own calendar. The hold list ends here. Nothing is cancelled `
+          + `or deleted and booked slots stay booked.`;
+      const cancelTitle = hasBooked
+        ? `Delete the empty ${slotWord} from this gig, leaving the booked `
+          + `${slotWord === 'slot' ? 'one' : 'ones'} in place. The gig stays on `
+          + `your calendar. This cannot be undone.`
+        : `Delete the empty ${slotWord}. Nothing else is booked on this gig, so `
+          + `this removes the whole gig from your calendar. This cannot be undone.`;
       html += `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
         <button type="button" id="holdResolveOpenBtn"
+          title="${_esc(openTitle)}"
           style="padding:7px 16px;background:rgba(34,197,94,0.16);border:1px solid rgba(34,197,94,0.5);border-radius:5px;color:#86efac;cursor:pointer;font-size:0.82rem;font-weight:600;">
-          Open empty slots to all
+          ${_esc(openLabel)}
         </button>
         <button type="button" id="holdResolveCancelBtn"
+          title="${_esc(cancelTitle)}"
           style="padding:7px 16px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.45);border-radius:5px;color:#f87171;cursor:pointer;font-size:0.82rem;font-weight:600;">
-          Cancel empty slots
+          Delete Empty ${nOpen === 1 ? 'Slot' : 'Slots'}
         </button>
       </div>`;
     } else {
@@ -161,9 +278,11 @@
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               <button type="button" class="hold-bucket-add" data-type="${_esc(b.artist_type)}"
-                style="padding:5px 12px;background:rgba(124,107,255,0.15);border:1px solid rgba(124,107,255,0.45);border-radius:4px;color:#c4b5fd;cursor:pointer;font-size:0.74rem;font-weight:600;">+ Add ${_esc(b.artist_type)} artist</button>
+                title="Open the artist picker so you can add ${_esc(b.artist_type)} acts to this gig's hold list. The picker only shows acts whose type matches an open slot. Nothing is sent until the rotation reaches them."
+                style="padding:5px 12px;background:rgba(124,107,255,0.15);border:1px solid rgba(124,107,255,0.45);border-radius:4px;color:#c4b5fd;cursor:pointer;font-size:0.74rem;font-weight:600;">+ Add ${_esc(b.artist_type)} Artist</button>
               <button type="button" class="hold-bucket-cancel" data-type="${_esc(b.artist_type)}"
-                style="padding:5px 12px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.45);border-radius:4px;color:#f87171;cursor:pointer;font-size:0.74rem;font-weight:600;">Cancel ${_esc(b.artist_type)} slot${slotCnt === 1 ? '' : 's'}</button>
+                title="Mark every open ${_esc(b.artist_type)} slot on this gig as cancelled, so nobody can book ${slotCnt === 1 ? 'it' : 'them'}. Booked slots of any type are untouched and the other artist-type rotations keep running."
+                style="padding:5px 12px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.45);border-radius:4px;color:#f87171;cursor:pointer;font-size:0.74rem;font-weight:600;">Cancel ${_esc(b.artist_type)} Slot${slotCnt === 1 ? '' : 's'}</button>
             </div>`;
           } else if (b.state === 'exhausted') {
             cardBg = 'rgba(239,68,68,0.08)';
@@ -173,9 +292,11 @@
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               <button type="button" class="hold-bucket-add" data-type="${_esc(b.artist_type)}"
-                style="padding:5px 12px;background:rgba(124,107,255,0.15);border:1px solid rgba(124,107,255,0.45);border-radius:4px;color:#c4b5fd;cursor:pointer;font-size:0.74rem;font-weight:600;">+ Add another ${_esc(b.artist_type)}</button>
+                title="Open the artist picker and queue more ${_esc(b.artist_type)} acts behind the ones that declined. The rotation restarts with whoever you add."
+                style="padding:5px 12px;background:rgba(124,107,255,0.15);border:1px solid rgba(124,107,255,0.45);border-radius:4px;color:#c4b5fd;cursor:pointer;font-size:0.74rem;font-weight:600;">+ Add Another ${_esc(b.artist_type)}</button>
               <button type="button" class="hold-bucket-cancel" data-type="${_esc(b.artist_type)}"
-                style="padding:5px 12px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.45);border-radius:4px;color:#f87171;cursor:pointer;font-size:0.74rem;font-weight:600;">Cancel ${_esc(b.artist_type)} slot${slotCnt === 1 ? '' : 's'}</button>
+                title="Mark every open ${_esc(b.artist_type)} slot on this gig as cancelled, so nobody can book ${slotCnt === 1 ? 'it' : 'them'}. Booked slots of any type are untouched and the other artist-type rotations keep running."
+                style="padding:5px 12px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.45);border-radius:4px;color:#f87171;cursor:pointer;font-size:0.74rem;font-weight:600;">Cancel ${_esc(b.artist_type)} Slot${slotCnt === 1 ? '' : 's'}</button>
             </div>`;
           }
           html += `<div style="background:${cardBg};border:${cardBorder};border-radius:6px;padding:9px 12px;">
@@ -270,7 +391,8 @@
         // Add-artist affordance
         html += `<div style="margin:6px 0 12px 0;">
           <button type="button" id="holdAddArtistBtn"
-            style="padding:5px 12px;background:rgba(34,197,94,0.10);border:1px solid rgba(34,197,94,0.35);border-radius:5px;color:#86efac;cursor:pointer;font-size:0.74rem;font-weight:600;">+ Add Artist(s) to Waitlist</button>
+            title="Queue more acts behind the ones already on this gig's hold list. They are offered the date in order, one at a time, only if everyone ahead of them declines or runs out of time. Nothing is sent when you add them."
+            style="padding:5px 12px;background:rgba(34,197,94,0.10);border:1px solid rgba(34,197,94,0.35);border-radius:5px;color:#86efac;cursor:pointer;font-size:0.74rem;font-weight:600;">+ Add Artist(s) To Waitlist</button>
           <div id="holdAddArtistPicker" style="display:none;margin-top:6px;border:1px solid var(--border);border-radius:5px;padding:6px;max-height:200px;overflow:auto;background:rgba(0,0,0,0.2);"></div>
         </div>`;
       }
@@ -283,9 +405,15 @@
           Skip Current Artist
         </button>` : ''}
         <button type="button" id="holdReleaseBtn"
-          title="End the hold immediately and open the gig to all artists. The current offer (if any) is cancelled."
+          title="${_esc(data.venue_books
+            ? 'End the hold on this date now. Any offer that is out is cancelled '
+              + '(the artist is not emailed). Because you book your own line-up '
+              + 'the date does NOT open to other artists \u2014 you stay the only '
+              + 'one who can fill it.'
+            : 'End the hold immediately and open the gig to all artists. The '
+              + 'current offer (if any) is cancelled.')}"
           style="padding:6px 12px;background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.4);border-radius:5px;color:#93c5fd;cursor:pointer;font-size:0.78rem;font-weight:600;">
-          Release Hold (Open to All)
+          ${data.venue_books ? 'End Hold' : 'Release Hold (Open to All)'}
         </button>
       </div>`;
     }
@@ -307,10 +435,15 @@
     }
 
     // Wire up the buttons
-    _wireButtons(gigId, panel);
+    _wireButtons(gigId, panel, data);
   }
 
-  function _wireButtons(gigId, panel) {
+  /* `data` is the hold-status payload. It is passed in rather than
+     re-fetched because every dialog below has to describe what THIS
+     gig's state makes the action do -- the booking mode decides the
+     wording of `open_all`, and the booked-slot count decides whether
+     `cancel_empty` deletes a row or the whole gig. */
+  function _wireButtons(gigId, panel, data) {
     const skip = panel.querySelector('#holdSkipCurrentBtn');
     if (skip) skip.addEventListener('click', () => _action(gigId, 'skip', skip));
     const release = panel.querySelector('#holdReleaseBtn');
@@ -322,50 +455,99 @@
       // cancelEmpty below do (see comment on line 309).
       const ok = window.showConfirm
         ? await new Promise(res => window.showConfirm(
-            'Release Hold?',
-            'This ends the current hold rotation and re-opens the gig to any preferred artist immediately. The artist currently holding an offer will lose their exclusive window.',
+            data.venue_books ? 'End the hold on this date?' : 'Release Hold?',
+            data.venue_books
+              ? 'This ends the hold rotation now. The artist currently holding '
+                + 'an offer loses their exclusive window (they are not emailed). '
+                + 'Because you book your own line-up, the date does NOT open to '
+                + 'other artists.'
+              : 'This ends the current hold rotation and re-opens the gig to any '
+                + 'preferred artist immediately. The artist currently holding an '
+                + 'offer will lose their exclusive window.',
             () => res(true),
             () => res(false),
             { tone: 'warning', confirmStyle: 'danger',
-              confirmLabel: 'Release Hold', cancelLabel: 'Keep Hold Active' }
+              confirmLabel: data.venue_books ? 'End Hold' : 'Release Hold',
+              cancelLabel: 'Keep Hold Active' }
           ))
         : confirm('Release this hold and open the gig to all artists?');
       if (!ok) return;
       _action(gigId, 'release', release);
     });
-    // Both actions get explicit confirmation modals (Jun 2026) so the
-    // venue clearly understands which behavior they're triggering.
-    // "Open to all" leaves the open slots BOOKABLE for any artist
-    // (no slot mutation); "Cancel empty slots" marks each open slot
-    // status='cancelled' (the slot rows stay, just non-bookable).
-    // Per a user report where Open-to-All was thought to delete a
-    // slot — neither action deletes from the DB.
+    /* Both actions get explicit confirmation modals (Jun 2026) so the
+       venue clearly understands which behavior they're triggering.
+
+       The description that used to sit here -- "Cancel empty slots marks
+       each open slot status='cancelled' (the slot rows stay, just
+       non-bookable) ... neither action deletes from the DB" -- stopped
+       being true at the Jul 2026 spec rewrite, which made
+       `resolve-exhausted` DELETE the empty slot rows and, when no booked
+       or in-flight slot survives, delete the WHOLE GIG through
+       `delete_gig_completely`. The series sibling in
+       `venue-hold-offers-banner.js` was updated to say so ("If a gig has
+       no booked slots, the whole gig is removed from your calendar") and
+       this per-gig copy was not, so the bulk button told the truth while
+       the single-gig one promised the rows would stay -- on the more
+       common path, since an exhausted hold usually means nothing is
+       booked yet (2026-12-03). The dialog now reads the booked count and
+       names whichever of the two things will happen. */
+    const _nOpenSlots = data.open_slot_count;
+    const _openSlotWord = _nOpenSlots === 1 ? 'slot' : 'slots';
+    const _hasBookedSlot = (data.booked_slot_count || 0) > 0;
     const openAll = panel.querySelector('#holdResolveOpenBtn');
     if (openAll) openAll.addEventListener('click', async () => {
+      /* Same action either way (`UPDATE gigs SET hold_status = NULL`),
+         two different true things to say about it -- see the render
+         block above for why the mode decides and not a second button. */
+      const _t = data.venue_books
+        ? [`Leave the empty ${_openSlotWord} un-filled?`,
+           `The empty ${_openSlotWord} will stay on this gig and this notice `
+           + `will go away. Because you book your own line-up, nothing is sent `
+           + `to any artist and no artist can book `
+           + `${_nOpenSlots === 1 ? 'it' : 'them'} on their own — you can offer `
+           + `${_nOpenSlots === 1 ? 'it' : 'them'} from the Gig Line-Up tab `
+           + `whenever you are ready. Nothing is cancelled or deleted.`,
+           'Leave Un-Filled', 'Not Yet']
+        : ['Open empty slots to all artists?',
+           'Your hold list is done. Clicking confirm will keep every empty slot '
+           + 'OPEN for any matching artist to book — nothing is cancelled or '
+           + 'deleted. Booked slots stay booked.',
+           'Open to All', 'Not Yet'];
       const ok = window.showConfirm
         ? await new Promise(res => window.showConfirm(
-            'Open empty slots to all artists?',
-            'Your hold list is done. Clicking confirm will keep every empty slot OPEN for any artist to book — nothing is cancelled or deleted. Booked slots stay booked.',
+            _t[0], _t[1],
             () => res(true),
             () => res(false),
-            { confirmLabel: 'Open to All', cancelLabel: 'Not Yet', confirmStyle: 'success' }
+            { confirmLabel: _t[2], cancelLabel: _t[3], confirmStyle: 'success' }
           ))
-        : confirm('Open empty slots to all artists? Empty slots stay open; nothing is deleted.');
+        : confirm(_t[0]);
       if (!ok) return;
       _action(gigId, 'open_all', openAll);
     });
     const cancelEmpty = panel.querySelector('#holdResolveCancelBtn');
     if (cancelEmpty) cancelEmpty.addEventListener('click', async () => {
+      const _body = _hasBookedSlot
+        ? `This DELETES the empty ${_openSlotWord} from this gig. The booked `
+          + `${_hasBookedSlot && data.booked_slot_count === 1 ? 'slot stays' : 'slots stay'} `
+          + `and the gig stays on your calendar. This cannot be undone.`
+        : `This DELETES the empty ${_openSlotWord}. Nothing else is booked on `
+          + `this gig, so the WHOLE GIG is removed from your calendar. This `
+          + `cannot be undone.`;
       const ok = window.showConfirm
         ? await new Promise(res => window.showConfirm(
-            'Cancel the empty slots?',
-            'This will mark every empty (unbooked) slot as cancelled, so no artist can book them. Booked slots stay booked. The slot rows themselves stay on the gig — they just become non-bookable.',
+            _hasBookedSlot
+              ? `Delete the empty ${_openSlotWord}?`
+              : `Delete this gig?`,
+            _body,
             () => res(true),
             () => res(false),
             { tone: 'warning', confirmStyle: 'danger',
-              confirmLabel: 'Cancel Empty Slots', cancelLabel: 'Keep Open' }
+              confirmLabel: _hasBookedSlot
+                ? `Delete Empty ${_nOpenSlots === 1 ? 'Slot' : 'Slots'}`
+                : 'Delete Gig',
+              cancelLabel: 'Keep Open' }
           ))
-        : confirm('Cancel the empty slots? Booked slots stay.');
+        : confirm(_body);
       if (!ok) return;
       _action(gigId, 'cancel_empty', cancelEmpty);
     });
@@ -715,13 +897,40 @@
         }
         // Surface a success message describing what actually happened
         // — confirms to the venue that nothing was deleted unexpectedly.
+        /* Report what actually happened. Two things were wrong here.
+           `cancelled_count` is not a field this endpoint returns -- it
+           answers `deleted_count` -- so the count always fell through
+           the `|| 'the'` arm and the singular/plural test always lost;
+           and the sentence described the Jun 2026 behaviour ("the rows
+           stay on the gig in a cancelled state") rather than the Jul
+           2026 DELETE, including the case where the whole gig goes.
+           The server already says which of those it did, so prefer its
+           `message` and keep a local string only as the fallback. */
         if (typeof window.showSuccessModal === 'function') {
-          const msg = (kind === 'open_all')
-            ? 'Empty slots are now open for any artist to book. The slot rows are still there — they just left the hold cycle.'
-            : (kind === 'cancel_empty')
-                ? `Cancelled ${data.cancelled_count || 'the'} empty slot${(data.cancelled_count === 1) ? '' : 's'}. The rows stay on the gig in a cancelled state; booked slots are unaffected.`
-                : (data.message || 'Done.');
-          try { window.showSuccessModal('Done', msg); } catch (_) {}
+          let msg;
+          if (kind === 'open_all') {
+            /* The mode-aware sentence is the SERVER's, not a second copy
+               here: `data` in this function is the POST response, which
+               carries no `venue_books`, so a branch on it here would
+               silently always take the artist_books arm and say "open
+               for any artist to book" at a hand-booking venue -- the
+               exact sentence this change exists to stop. The fallback is
+               therefore deliberately mode-free. */
+            msg = data.message || 'Done — the hold on this date has ended.';
+          } else if (kind === 'cancel_empty') {
+            const n = data.deleted_count;
+            msg = data.message || (data.gig_deleted
+              ? 'Gig deleted — nothing was booked on it.'
+              : `Deleted ${n == null ? 'the' : n} empty slot${n === 1 ? '' : 's'}; `
+                + 'the booked slots and the gig are unchanged.');
+          } else {
+            msg = data.message || 'Done.';
+          }
+          try {
+            window.showSuccessModal(
+              (kind === 'cancel_empty' && data.gig_deleted) ? 'Gig deleted' : 'Done',
+              msg);
+          } catch (_) {}
         }
       } else {
         btn.textContent = '✗ ' + (data.message || data.error || 'Failed');

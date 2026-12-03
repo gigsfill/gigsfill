@@ -3929,7 +3929,7 @@ TEMPLATES = {
 <td style="padding: 20px;">
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
 <tbody>
-{{#title}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Event</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{title}}</td></tr>{{/title}}
+{{#title}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Title</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{title}}</td></tr>{{/title}}
 <tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Date</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td></tr>
 {{#artist_type}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Type</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_type}}</td></tr>{{/artist_type}}
 {{#band_formats}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Lineup</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td></tr>{{/band_formats}}{{#repertoire}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Repertoire</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td></tr>{{/repertoire}}

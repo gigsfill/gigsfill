@@ -11903,12 +11903,44 @@ def get_hold_status(gig_id: int, user=Depends(get_current_user), db=Depends(get_
     _n = int(_lineup_rows.get("n") or 0)
     _fin = int(_lineup_rows.get("fin") or 0)
 
+    # 2026-12-03: whether this venue books its own line-up, so the panel
+    # can stop promising something the server will refuse. `open_all`
+    # does exactly one thing -- `UPDATE gigs SET hold_status = NULL` --
+    # which at an `artist_books` venue really does open the empty slots
+    # (`book_gig` / `book_slot` 403 a held gig), and at a `venue_books`
+    # one changes nothing an artist can see, because
+    # `block_direct_booking` 409s all three doors on the MODE regardless
+    # of `hold_status`. Same action, two truths: "Open Empty Slots To
+    # All" is simply false at a hand-booking venue, where the honest
+    # name for it is "Leave Slot Un-Filled".
+    #
+    # Falls to False on a lookup failure to match what the booking gate
+    # itself does -- `mode_of` returns ARTIST_BOOKS and
+    # `block_direct_booking` falls open -- so the label and the gate
+    # agree even when neither can read the mode. Promising a venue the
+    # slot stays un-filled and then letting an artist book it is the
+    # worse direction to be wrong in.
+    try:
+        from backend.services import booking_mode as _bm_hold
+        _hold_venue_books = bool(_bm_hold.venue_books_for_gig(db, gig_id))
+    except Exception as _bme:
+        logger.warning(
+            f"hold-status booking-mode lookup failed for gig {gig_id}: {_bme}")
+        _hold_venue_books = False
+
     return {
         "is_held": True,
         # True only when EVERY hold row came from Finalize. A gig that has
         # both -- a staged hold list plus a later line-up offer -- keeps
         # this panel, because the rotation it describes is still real.
+        #
+        # Note `_n == 0` makes this False, so a gig whose hold rows have
+        # been swept keeps the panel too (gig 780, 2026-12-03: an Aztec
+        # night with hold_status='exhausted' and no rows left). That is
+        # why the panel's own copy cannot assume a hold list declined --
+        # see `waitlist` being empty in the exhausted state.
         "from_lineup": bool(_n and _n == _fin),
+        "venue_books": _hold_venue_books,
         "hold_status": gig["hold_status"],
         "offer_window_hours": gig["hold_offer_window_hours"] or 24,
         "current_offer": current_offer,
@@ -12063,7 +12095,23 @@ def release_hold(gig_id: int, user=Depends(get_current_user), db=Depends(get_db)
     )
     db.commit()
     logger.info(f"[HOLD] gig={gig_id} released to open by venue user={user.id}")
-    return {"ok": True, "message": "Hold released. Gig is now open to all artists."}
+    # Same mode split as `resolve-exhausted`'s `open_all` below: clearing
+    # `hold_status` opens the night at an `artist_books` venue and opens
+    # nothing at a `venue_books` one, where `block_direct_booking` 409s
+    # every door on the MODE. This is the sibling copy of that sentence
+    # and was the same falsehood (2026-12-03).
+    try:
+        from backend.services import booking_mode as _bm_rel
+        _vb = bool(_bm_rel.venue_books_for_gig(db, gig_id))
+    except Exception as _e:
+        logger.warning(f"release_hold mode lookup failed gig={gig_id}: {_e}")
+        _vb = False
+    return {"ok": True, "venue_books": _vb,
+            "message": (
+                "Hold ended. Because you book your own line-up, the date does "
+                "not open to other artists \u2014 you stay the only one who can "
+                "fill it."
+            ) if _vb else "Hold released. Gig is now open to all artists."}
 
 
 @router.post("/api/gigs/{gig_id}/hold/skip-current")
@@ -12683,7 +12731,29 @@ def resolve_exhausted_hold(gig_id: int, data: dict,
             {"gid": gig_id}
         )
         db.commit()
-        return {"ok": True, "message": "Empty slots are now open to all artists."}
+        # 2026-12-03: one UPDATE, two truths. Clearing `hold_status` lets
+        # any matching artist book the empty slots at an `artist_books`
+        # venue (`book_gig` / `book_slot` 403 a held gig), and changes
+        # nothing an artist can do at a `venue_books` one, where
+        # `block_direct_booking` 409s all three doors on the MODE. So the
+        # old flat "open to all artists" was simply false for a
+        # hand-booking venue. The sentence lives here rather than in
+        # `hold-mgmt.js` because that handler only sees this response,
+        # which carries no mode -- a branch there would always take the
+        # artist_books arm.
+        try:
+            from backend.services import booking_mode as _bm_res
+            _vb = bool(_bm_res.venue_books_for_gig(db, gig_id))
+        except Exception as _e:
+            logger.warning(f"resolve-exhausted mode lookup failed gig={gig_id}: {_e}")
+            _vb = False
+        return {"ok": True, "venue_books": _vb,
+                "message": (
+                    "Left un-filled. The empty slots stay on the gig and "
+                    "nothing was sent to any artist \u2014 you book your own "
+                    "line-up, so you can offer them from the Gig Line-Up tab "
+                    "whenever you are ready."
+                ) if _vb else "Empty slots are now open to all artists."}
 
     if action == "cancel_empty":
         # Jul 2026 spec rewrite: DELETE empty slot rows. If the gig has

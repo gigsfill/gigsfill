@@ -219,6 +219,46 @@ arm) and sends `artist_preferred_invite_withdrawn`. The venue's invite
 note is stored in `request_note` so the splash page shows what the email
 showed, and must be read BEFORE the write that stores it.
 
+**An empty slot is not an outstanding task, and `open_all` is one
+UPDATE with two meanings.** `resolve-exhausted`'s `open_all` arm and
+`/hold/release` both do exactly `UPDATE gigs SET hold_status = NULL`. At
+an `artist_books` venue that really does open the empty slots, because
+`book_gig` / `book_slot` 403 a held gig; at a `venue_books` venue it
+opens nothing an artist can use, because `block_direct_booking` 409s all
+three doors on the MODE whatever `hold_status` says. So *"Open Empty
+Slots To All"* was simply false at a hand-booking venue, where the honest
+name is **"Leave Slot Un-Filled"** — the same button, not a second one,
+since a second would be two controls with one effect. The mode-dependent
+SENTENCE lives on the server, because `hold-mgmt.js`'s handler sees only
+the POST response: a branch written there takes the artist_books arm
+every time. `venue_books` is on `GET /hold-status` too, for the label the
+panel picks before anything is pressed. Both senders need it —
+`release_hold` was the sibling copy carrying the same falsehood.
+The panel also stopped SHOUTING (2026-12-03, the owner: *"we shouldn't
+force the user to do anything with the open slots if they don't want to
+... maybe having open slot 1 is fine for them and they'll never fill
+them"*). With a slot booked it goes quiet — slate, not amber, *"Open Slot
+— Nothing Required"* — and the old *"N slots still need someone — your
+call"* is gone, because it was true in only one of three cases: a booked
+night and an unbooked `venue_books` night both cost nothing, while an
+unbooked `artist_books` night is the one that still asks, and says WHY
+(`hold_status` is what keeps the booking doors 403ing, so the date sits
+shut to every artist until it clears). Two traps. **`cancel_empty`
+DELETEs** — the Jul 2026 rewrite — and deletes the WHOLE GIG via
+`delete_gig_completely` when no booked or in-flight slot survives, which
+is the usual exhausted shape; the series copy in
+`venue-hold-offers-banner.js` was updated to say so and the per-gig
+dialog still promised *"the slot rows themselves stay on the gig"*, while
+its success line read `data.cancelled_count`, a field the endpoint has
+never returned. And **`from_lineup` is `bool(_n and _n == _fin)`, which
+is False when `_n` is 0**, so a gig whose hold rows have been swept shows
+this rotation panel even at a hand-booking venue (gig 780) — the copy
+must not assert that a hold list declined when `waitlist` is empty.
+`tests/js/a_hand_booked_venue_opens_nothing.js` reads the rendered
+labels, hover text and the words `showConfirm` is really called with; a
+colour assertion there must tolerate jsdom re-serializing
+`rgba(245,158,11,…)` **with spaces**, which made one check unfailable.
+
 **A venue suspension is enforced in `services/venue_suspension.py`, not by the frontend.** `venues.payment_status = 'suspended'` used to be almost cosmetic: it hid the venue and dropped its gigs from the artist calendar, but no endpoint read it and the lockout was a modal on one page. 13 obligation-creating endpoints in `routes/gigs.py` now call `block_if_suspended` / `block_gig_if_suspended`; cancelling, denying, `booked_edit_gig`, contract signing and everything on Payments stay open **on purpose**, and `tests/test_a_suspension_that_actually_suspends.py` asserts both lists. Exemption is `billing_mode.card_required` — never a bespoke `is_test` check. The gate falls OPEN on a lookup error, deliberately. When adding an endpoint that commits a venue to paying, add the gate and add it to `GATED` in that test.
 
 **A row the gig OUTLIVES is a row that stops it being deleted.**

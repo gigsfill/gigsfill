@@ -165,27 +165,32 @@ def test_the_title_row_shares_a_table_with_the_date_row():
 # the checker can see the bug it was written for
 # --------------------------------------------------------------------------
 
-_BROKEN_ROW = (
-    '{{#title}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">'
-    'Event</td><td style="padding: 6px 0; font-size: 14px; color: #111827; '
-    'font-weight: 500;">{{title}}</td></tr>{{/title}}\n')
-
-
 def _reintroduce_the_bug() -> str:
-    """Put the `Event` row back where it was: in the outer card table, right
-    after the logo row."""
+    """Put the title row back where it was: in the outer card table, right
+    after the logo row.
+
+    The row is found by its SHAPE, not by its label. The label was `Event`
+    when this was written and became `Title` hours later, on the owner's
+    *"yes change to match the others"* -- and keying on the word made both
+    reconstruction tests fail against correct code, which is the
+    pinning-the-leftovers mistake `test_review_gate.py` made with
+    `date('now')`. What is under test is which table the row sits in.
+    """
     body = TEMPLATES["venue_contract_sign_needed"]["body"]
     detail = [l for l in body.split("\n")
-              if l.startswith("{{#title}}") and ">Event</td>" in l]
+              if l.startswith("{{#title}}") and "{{title}}" in l]
     assert len(detail) == 1, (
-        "venue_contract_sign_needed no longer has exactly one Event row; "
-        "this test's reconstruction of the bug needs repointing")
+        "venue_contract_sign_needed no longer has exactly one {{#title}} "
+        "row; this test's reconstruction of the bug needs repointing")
+    # Strip the `width: 130px` the detail-table siblings carry, so the
+    # reconstruction is the row as it actually shipped in the card.
+    broken_row = detail[0].replace(" width: 130px;", "") + "\n"
     body = body.replace(detail[0] + "\n", "", 1)
     logo = [l for l in body.split("\n") if "gigsfill-logo_light.png" in l]
     assert len(logo) == 1, "expected exactly one logo row to anchor on"
     i = body.index(logo[0]) + len(logo[0])
     j = body.index("</tr>", i) + len("</tr>\n")
-    return body[:j] + _BROKEN_ROW + body[j:]
+    return body[:j] + broken_row + body[j:]
 
 
 def test_the_ragged_table_check_can_see_the_bug():
