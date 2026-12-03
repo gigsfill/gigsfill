@@ -9,6 +9,10 @@ from backend.utils import get_all_entity_users
 from backend.utils import utcnow_naive
 from backend.services.venue_clock import VenueClock as _VenueClock
 from backend.services import notification_service as _nsvc_pa
+# Module-level, not function-local: this file's preferred-venues feed
+# interpolates `venue_books_sql` into a query the artist calendar polls,
+# and a local import there would be re-run on every call.
+from backend.services import booking_mode as _bm_pa
 logger = logging.getLogger("gigsfill.preferred_artists")
 
 router = APIRouter()
@@ -365,7 +369,21 @@ def artist_preferred_venues(
                 pa.frequency_days_override,
                 pa.pay_dollars_override,
                 pa.pay_cents_override,
-                pa.created_at
+                pa.created_at,
+                -- Does this venue book its own line-up? (2026-12-02)
+                --
+                -- The artist calendar's "Mark Available Dates" button has
+                -- to be decidable without a gig in hand -- the owner: *"if
+                -- artist is a preferred artist of any venue that curates
+                -- their own dates, this button should always be shown"* --
+                -- and this is the feed that already knows which venues
+                -- have approved this act.
+                --
+                -- Through `booking_mode.venue_books_sql`, never a bare
+                -- `= 'venue_books'`: that would disagree with `normalize`
+                -- on any stored value not already lower-case, and it is
+                -- the blasts that read it.
+                """ + _bm_pa.venue_books_sql("v") + """ AS venue_books
             FROM preferred_artists pa
             JOIN venues v ON v.id = pa.venue_id
             WHERE pa.artist_id = :aid

@@ -35,12 +35,25 @@ const SRC = fs.readFileSync(
   path.resolve(__dirname, '../../app/static/js/artist.book-gigs.js'), 'utf8');
 
 let failed = 0;
+let checks = 0;
 const ok = (name, cond, extra) => {
+  checks++;
   if (!cond) failed++;
   console.log((cond ? 'PASS  ' : 'FAIL  ') + name +
               (extra === undefined ? '' : '  ' + extra));
 };
+/* A COUNT, not just the failure tally. This suite died mid-run on
+   2026-12-02 (a sliced function calling a helper that was not sliced with
+   it) and exited 0, because nothing had been marked failed -- so the
+   crash was indistinguishable from a clean run. */
+const EXPECTED_CHECKS = 13;
 process.on('exit', () => {
+  if (checks !== EXPECTED_CHECKS) {
+    console.log('\nFAIL  ran ' + checks + ' checks, not ' + EXPECTED_CHECKS
+                + ' -- did the suite throw?');
+    process.exitCode = 1;
+    return;
+  }
   if (failed) { console.log(failed + ' FAILED'); process.exitCode = 1; }
 });
 
@@ -88,7 +101,15 @@ function sandbox(over) {
     window: win,
   };
   const names = Object.keys(scope);
-  const body = sliceFn(SRC, 'getGigClass') + '\n'
+  /* `_nightTakenByOthers` comes WITH `getGigClass`, which calls it
+     (2026-12-02). Slicing one without the other throws
+     `ReferenceError` on the first case that reaches the availability
+     branch -- and a THROW is not a FAIL: this file's `process.on('exit')`
+     only inspects the failure counter, so the suite died mid-run and
+     said nothing, and a sweep that greps output rather than checking
+     exit codes called it green. */
+  const body = sliceFn(SRC, '_nightTakenByOthers') + '\n'
+             + sliceFn(SRC, 'getGigClass') + '\n'
              + sliceFn(SRC, 'getGigHoverTitle') + '\n'
              + 'return { getGigClass: getGigClass, getGigHoverTitle: getGigHoverTitle };';
   // eslint-disable-next-line no-new-func

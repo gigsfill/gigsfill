@@ -790,6 +790,62 @@ document.addEventListener("DOMContentLoaded", async () => {
     return {blink: false};
   }
 
+  /* Has somebody else filled this night? (2026-12-02)
+   *
+   * FROM THE SLOTS, which is the second version of this function. The
+   * first read `gig.total_slots_count` and `gig.booked_slots_count` --
+   * and `GET /gigs` does not select either. They exist on
+   * `/api/artists/{id}/booked-gigs`, a different endpoint, which is how
+   * they came to be in `getGigClass` at all: the `status === 'booked'`
+   * branch below reads them too and is harmless when they are absent
+   * (`undefined || 0` is 0, the downgrade-to-open test fails, and it
+   * returns 'booked' anyway). Here the same absence inverted the answer:
+   * `total > 0` was false for every gig, so no night was ever taken and
+   * Aztec's Dec 5 stayed teal. CLAUDE.md names this exactly -- *"a filter
+   * reading a column its query never selected looks perfectly correct and
+   * filters nothing, because .get() returns None and None means 'not
+   * answered'"*. The test passed because its fixture supplied the two
+   * fields the real feed does not.
+   *
+   * `slots` IS attached to every row by `list_gigs`, unconditionally,
+   * with `status` and `artist_id` per slot -- the same source
+   * `artist-availability-bulk.js` names the booked act from.
+   *
+   * NOT `gigs.status`: it stays 'open' while every slot sits in
+   * `pending_venue_approval`, and this calendar already has four other
+   * readings of "is this booked" that would then disagree.
+   *
+   * FULLY taken, not partly: a two-slot night with one act on it still
+   * needs filling, and reddening it would say "finished" about work that
+   * remains.
+   */
+  function _nightTakenByOthers(gig) {
+    const aid = parseInt(artistId, 10);
+    /* The one definition of "taken", the same four statuses
+       `member_availability.COMMITTED_SLOT_STATUSES` holds server-side. */
+    const TAKEN = ['booked', 'pending_contract', 'awaiting_venue_contract',
+                   'pending_venue_approval'];
+    const slots = (gig && gig.slots) || [];
+    if (slots.length) {
+      let free = 0;
+      let mine = 0;
+      for (const s of slots) {
+        if (TAKEN.indexOf(String(s.status || '')) < 0) { free++; continue; }
+        if ((parseInt(s.artist_id, 10) || 0) === aid) mine++;
+      }
+      /* `mine` is not dead weight. `isMyGig` above would catch the
+         viewer's own booking -- but it reads `myGigs`, a SEPARATE fetch
+         (`/api/my/gigs`), and a paint between the two feeds landing would
+         otherwise call the act's own booked night somebody else's and
+         paint it red instead of blue. */
+      return free === 0 && mine === 0;
+    }
+    /* No slot rows at all: a legacy single-slot gig keeps its act on
+       `gigs.artist_id`, which is NULL on every slot-booked gig. */
+    const legacy = parseInt(gig.artist_id, 10) || 0;
+    return !!legacy && legacy !== aid;
+  }
+
   function getGigClass(gig) {
     // Held gig (Jun 2026): hold_status='active'|'exhausted'. The
     // gig isn't bookable by clicking the calendar bubble — the
@@ -946,9 +1002,26 @@ document.addEventListener("DOMContentLoaded", async () => {
      * upload, an offer to answer), and this is the opposite -- the artist
      * has done their part and the venue has the next move. Checked after
      * the booked/pending states and `!isMyGig`, so an act that was
-     * actually booked sees the booking rather than its own old answer. */
+     * actually booked sees the booking rather than its own old answer.
+     *
+     * BUT NOT over a night somebody ELSE has filled (2026-12-02, the
+     * owner, about Aztec's Dec 5: *"I marked it as I'm Available, but
+     * it's also currently booked by another artist, so should show Red
+     * gig bubble"*). "After the booked states" above was true of
+     * `pending_contract` and `pending_venue_approval`, which have their
+     * own branches higher up -- and false of a plain booked night, whose
+     * branch is BELOW this one. So answering a night turned it teal and
+     * hid the fact that it was gone, which is the worst direction for
+     * this screen: the act reads its own answer as the state of the night
+     * and stops looking for work that evening.
+     *
+     * The answer is not lost, it is outranked: the bulk list's row still
+     * shows it (and still lets the act withdraw it), and this is the one
+     * place the two surfaces are allowed to differ, because a calendar
+     * bubble has one colour and a list row has a line of text. */
     if (window._myAvailabilityGigIds
-        && window._myAvailabilityGigIds.has(gig.id) && !isMyGig) {
+        && window._myAvailabilityGigIds.has(gig.id) && !isMyGig
+        && !_nightTakenByOthers(gig)) {
       return "available-mine";
     }
 
@@ -3210,6 +3283,53 @@ document.addEventListener("DOMContentLoaded", async () => {
   } catch (error) {
   }
 
+  /* PUBLISHED BEFORE THE FIRST AWAIT, and that placement is the whole
+   * fix for a button that appeared only sometimes (2026-12-02, the owner:
+   * *"Mark Available Dates button sometimes shows up and sometimes
+   * doesn't. when i refresh page it goes away."*).
+   *
+   * This module is one big async IIFE. These three used to be published
+   * ~300 lines below, at the bottom of the file with every other export
+   * -- which in an async IIFE means AFTER every `await` above them has
+   * resolved. So the order on a fresh load was: load everything, then
+   * `applyFilters()` -> `renderCalendar()` -> `_abgSyncAvailBulkBtn()`,
+   * which read `window._abgAllGigs` while it was still `undefined`,
+   * found no venues behind the button and left it hidden. The
+   * `defineProperty` ran a moment later, so any LATER paint -- the
+   * 60-second poll, a month change, a filter tweak -- revealed it. That
+   * is both halves of the symptom: it turns up if you wait or interact,
+   * and a fresh load hides it again.
+   *
+   * `_abgGigClass` had the same hole one line down, which is worse than a
+   * missing button: `artist-availability-bulk.js` falls back to
+   * `cls = 'open'` when it cannot reach the function, so a bulk list
+   * opened in that window would offer "I'm Available" on every row,
+   * booked and blocked ones included.
+   *
+   * Safe to hoist: all three are `get:` accessors over `let` bindings
+   * declared at the top of the module, so they read whatever the current
+   * value is rather than capturing an empty array.
+   *
+   * The UNFILTERED list, deliberately -- `_abgGigs` is the
+   * search-filtered copy, and an artist who had typed a city into the
+   * filter would have got a bulk list missing the dates they came to
+   * mark, with nothing on screen saying why. And the bulk list reuses
+   * `getGigClass` rather than re-deciding who may mark what: a second
+   * copy of that rule is how the two screens would start disagreeing
+   * about the same night. */
+  Object.defineProperty(window, '_abgAllGigs',
+                        { get: () => allGigs, configurable: true });
+  window._abgGigClass = getGigClass;
+  /* The act's preferred rows, for the same button. It must not depend on
+     a gig existing at all (2026-12-02, the owner: *"if artist is a
+     preferred artist of any venue that curates their own dates, this
+     button should always be shown"*) -- a hand-booking venue that has
+     approved this act and posted nothing yet is a venue the act should
+     still be able to open and see "no dates posted" about, rather than
+     wonder where the button went. */
+  Object.defineProperty(window, '_abgPreferredVenues',
+                        { get: () => preferredVenues, configurable: true });
+
   await loadGigs();
   await loadMyGigs();
   await loadArtistAvailability();   // 2026-11-21: colours the bubbles
@@ -3503,20 +3623,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   window.loadHoldOfferGigIds = loadHoldOfferGigIds;
   // Expose gigs array so waitlist functions (defined on window) can access it
   Object.defineProperty(window, '_abgGigs', { get: () => gigs, configurable: true });
-  /* The UNFILTERED list, and the eligibility rule that paints the
-   * calendar. Both for the bulk "mark my available dates" screen
-   * (2026-11-21, the owner: *"like a simple list showing the dates from a
-   * particular venue, line by line, with the I'm Available button, or the
-   * button to turn it off again"*).
-   *
-   * `_abgGigs` above is the SEARCH-FILTERED copy -- an artist who had
-   * typed a city into the filter would have got a bulk list missing the
-   * dates they came to mark, with nothing on screen saying why. And the
-   * list reuses `getGigClass` rather than re-deciding who may mark what:
-   * a second copy of that rule is how the bulk screen and the calendar
-   * would start disagreeing about the same night. */
-  Object.defineProperty(window, '_abgAllGigs', { get: () => allGigs, configurable: true });
-  window._abgGigClass = getGigClass;
+  /* `_abgAllGigs`, `_abgGigClass` and `_abgPreferredVenues` are published
+     EARLY now -- see the block above `await loadGigs()`. Left here as a
+     signpost because this is where every other export lives, and the
+     next reader will look for them here. */
   /* The same sentence the calendar bubble's tooltip carries. Exposed so the
      bulk list can say WHY a date it is showing cannot be marked -- "wrong
      type of artist for this gig", "your preferred status was revoked" --
@@ -4358,9 +4468,41 @@ window.loadArtistAvailability = async function () {
     const data = await res.json();
     window._myAvailabilityGigIds = new Set(
       (data.gig_ids || []).map(id => parseInt(id, 10)));
+    /* THE THIRD STATE (2026-12-02). Available / said nothing / can't play
+       are three facts, and the middle one is the point of the feature:
+       before `gig_artist_declines` reached a screen, a venue could not
+       tell an act that had not looked at a date from one that had and
+       could not play it.
+       Same fetch as the availability set so the two cannot disagree about
+       the same night, and the same silent-empty failure mode -- losing a
+       button state costs a glow, while guessing would tell the act it had
+       said no to a night it had not. */
+    window._myUnavailableGigIds = new Set(
+      (data.unavailable_gig_ids || []).map(id => parseInt(id, 10)));
   } catch (e) {
     /* leave whatever was there; an empty set is the safe default */
   }
+};
+
+/* The calendar's wrapper over `gig-modal.js`'s `gfSetUnavailable`, which
+ * owns the write. Thin, and it exists only to supply the act from the URL
+ * -- the bulk list calls this, the modal's footer calls the owner
+ * directly.
+ *
+ * The write moved OUT of this file on 2026-12-02: the modal footer's
+ * decline button was gated on this global, and on a night the act had
+ * already answered that button is the footer's ONLY availability control,
+ * so a stale or missing copy of this script left a dead end. A control
+ * whose existence depends on another file is the cross-file version of a
+ * disabled button.
+ */
+window._abgSetUnavailable = async function (gigId, on) {
+  const params = new URLSearchParams(window.location.search);
+  const artistId = parseInt(params.get('artist_id'), 10) || 0;
+  if (typeof window.gfSetUnavailable !== 'function') {
+    return { ok: false, message: 'Page is still loading \u2014 try again.' };
+  }
+  return window.gfSetUnavailable(gigId, artistId, on);
 };
 
 window.loadArtistWaitlists = async function() {

@@ -161,8 +161,31 @@
   }
 
   // ── Venue picker ────────────────────────────────────────────────────
+  /* `venuesWithDates()` plus every approved hand-booking venue that has
+     posted nothing, so the picker matches the button that opened it
+     (2026-12-02). A button that is always shown and a picker that
+     sometimes says "nothing to mark" is the same inconsistency one step
+     later; the per-venue list already has an honest empty state
+     ("This venue has no upcoming dates posted"), so the right answer is
+     to let the act reach it. */
+  function pickerVenues() {
+    const out = venuesWithDates();
+    const seen = {};
+    out.forEach(function (v) { seen[String(v.venue_id)] = 1; });
+    handBookingVenuesApproved().forEach(function (r) {
+      const k = String(r.venue_id);
+      if (seen[k]) return;
+      seen[k] = 1;
+      out.push({ venue_id: r.venue_id, venue_name: r.venue_name || 'Venue',
+                 total: 0, marked: 0 });
+    });
+    return out.sort(function (a, b) {
+      return String(a.venue_name || '').localeCompare(String(b.venue_name || ''));
+    });
+  }
+
   function openPicker() {
-    const vs = venuesWithDates();
+    const vs = pickerVenues();
     if (!vs.length) {
       if (typeof showStyledModal === 'function') {
         showStyledModal('Nothing To Mark Yet',
@@ -181,10 +204,15 @@
     // `jsAttr` that makes its argument safe stay on ONE line -- which is
     // what `tests/js/onclick_venue_name_escaping.js` can actually see.
     const rows = vs.map(v => {
-      const tally = v.total + ' date' + (v.total === 1 ? '' : 's')
-        + (v.marked
-            ? ' · <span style="color:#5eead4;">' + v.marked + ' marked</span>'
-            : '');
+      /* "no dates posted yet" rather than "0 dates", which reads as a
+         count that failed to load. A venue reaches this row by having
+         approved the act, not by having a calendar. */
+      const tally = v.total
+        ? (v.total + ' date' + (v.total === 1 ? '' : 's')
+           + (v.marked
+               ? ' · <span style="color:#5eead4;">' + v.marked + ' marked</span>'
+               : ''))
+        : 'no dates posted yet';
       return `<button onclick="window._abgAvailBulkOpen(${parseInt(v.venue_id, 10) || 0}, ${jsAttr(v.venue_name)})" style="display:flex;width:100%;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;margin-bottom:8px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.10);border-radius:9px;cursor:pointer;text-align:left;color:#e2e8f0;font-size:0.9rem;font-weight:600;" onmouseover="this.style.borderColor='rgba(94,234,212,0.5)'" onmouseout="this.style.borderColor='rgba(255,255,255,0.10)'">`
         + `<span>${esc(v.venue_name)}</span>`
         + `<span style="font-size:0.75rem;font-weight:500;color:#94a3b8;white-space:nowrap;">${tally}</span>`
@@ -228,10 +256,20 @@
     const rows = rowsForVenue(STATE.venueId);
     const sub = document.getElementById('availBulkSub');
     const markedN = rows.filter(r => r.cls === 'available-mine').length;
-    const openN = rows.filter(r => r.cls === 'open').length;
+    const noN = rows.filter(r => isUnavailable(r.g.id)
+                                 && r.cls !== 'available-mine').length;
+    /* "Still to answer" has to mean it. It counted every open night,
+       including the ones the act had already said no to -- the same
+       conflation of silence and a no that the buttons exist to end,
+       printed as a number (2026-12-02). */
+    const openN = rows.filter(r => (r.cls === 'open' || r.cls === 'blast-open')
+                                   && !isUnavailable(r.g.id)).length;
     if (sub) {
+      sub.style.color = '';
       sub.textContent = rows.length
-        ? (markedN + ' marked available · ' + openN + ' still to answer')
+        ? (markedN + ' available'
+           + (noN ? ' · ' + noN + ' not available' : '')
+           + ' · ' + openN + ' still to answer')
         : '';
     }
     if (!rows.length) {
@@ -254,19 +292,114 @@
      module gets the dead chip, not a button that may 409. */
   const FILLED_BUT_ASKABLE = ['booked', 'booked-other', 'pending-contract'];
 
-  /* The one button, in its two states. Both sentences come from
-     `gig-modal.js`'s `gfAvailabilityTitle` -- that file owns this gesture
-     and its footer button reads the same pair, so the two surfaces cannot
-     describe one button differently. No local fallback copy on purpose:
-     a second spelling that only appears when a script is missing is the
-     drift this is avoiding, and a button with no tooltip still works. */
-  function availBtn(gid, full) {
-    const t = (typeof window.gfAvailabilityTitle === 'function')
-      ? window.gfAvailabilityTitle(full, false) : '';
-    return '<button class="_gig-btn _gig-btn-sm _gig-btn-cyan" '
-      + (t ? 'title="' + esc(t) + '" ' : '')
-      + 'onclick="window._abgAvailBulkMark(' + gid + ')"'
-      + '>I\u2019m Available</button>';
+  /* THE THREE-STATE CONTROL (2026-12-02).
+   *
+   * The owner: *"artists don't have a way to say 'I'm Not Available', so
+   * nobody knows if the artist hasn't seen this date yet so hasn't
+   * responded or they have but can't play... So, maybe we have 'I'm
+   * Available' and 'Un-Available' buttons, both are unclicked by default.
+   * When clicked, they glow bright so artist can easily see that's what
+   * they've chosen."*
+   *
+   * Three states, and the MIDDLE one is the feature: "has not answered"
+   * and "answered no" were indistinguishable before, which is why a venue
+   * kept asking acts that had already said no.
+   *
+   * ONLY THE ANSWER NOT GIVEN IS SHOWN (2026-12-02). The owner, having
+   * counted five buttons across the gig modal's footer: *"if new gig,
+   * artist hasn't responded have 'I'm Available' and 'Can't Play'
+   * buttons. If artist clicks 'I'm Available', just show the 'Can't Play'
+   * button... If they click 'Can't Play', only show the 'I'm Available'
+   * button."* So the blank slate offers both and every answered state
+   * offers one -- the way to change your mind, never a third control. The
+   * state you are IN is carried by the row's note and tint, in words,
+   * which is what a colour-blind reader needs anyway.
+   *
+   * `isUnavailable` is a separate set from `isAvailable`, not its
+   * inverse: the server keeps them mutually exclusive (a decline
+   * withdraws any availability row first) and the UI reads both rather
+   * than deriving one, so a half-applied write shows as neither lit
+   * instead of as the opposite answer.
+   *
+   * GLOW, not just colour: the owner is colour-blind, so the lit state
+   * carries a ring and a check as well as a fill, and the unlit pair are
+   * plain outlines of equal weight -- neither is the default.
+   *
+   * "CAN'T PLAY", not "Un-Available", which is what the owner's sketch
+   * called it. That phrase is already taken, by an explicit decision of
+   * his own: the gig modal's footer button reads "Mark as Un-Available"
+   * and means WITHDRAW MY YES -- *"change button label to Mark as
+   * Un-Available"*, 2026-11-21, pinned by
+   * `tests/test_gig_modal_buttons.py`. Withdrawing a yes and saying you
+   * cannot play are different acts -- the first returns to silence, the
+   * second is an answer the venue reads and every sender skips -- so they
+   * cannot share a name. This is the wording the reminder email's own
+   * decline link already uses: *"Can't play this one"*.
+   */
+  function stateBtns(gid, opts) {
+    const o = opts || {};
+    const yes = !!o.isAvailable;
+    const no = !!o.isUnavailable;
+    const availTitle = (typeof window.gfAvailabilityTitle === 'function')
+      ? window.gfAvailabilityTitle(!!o.full, false) : '';
+    const YES_ON = 'background:rgba(13,148,136,0.22);'
+      + 'border:1px solid #5eead4;color:#ccfbf1;';
+    const NO_ON = 'background:rgba(239,68,68,0.20);'
+      + 'border:1px solid #fca5a5;color:#fee2e2;';
+    const BASE = 'font-size:0.7rem;padding:4px 10px;border-radius:6px;'
+      + 'cursor:pointer;white-space:nowrap;line-height:1.3;';
+    /* Declaring availability CLEARS a prior decline, server side and
+       unconditionally (`join_waitlist` -> `clear_decline`), which is what
+       keeps the two answers exclusive in this direction -- otherwise an
+       act that changed its mind would hold both. */
+    const yesClick = 'window._abgAvailBulkMark(' + gid + ')';
+    const noClick = 'window._abgAvailBulkNo(' + gid + ',1)';
+    const yesTitle = availTitle;
+    /* From `gig-modal.js`'s `gfCantPlayTitle`, which the modal's own
+       footer button reads too -- this control exists on both surfaces and
+       a second spelling is how they come to describe one button
+       differently. No local fallback copy: a wording that surfaces only
+       when a script is missing is the drift being avoided, and a button
+       with no tooltip still works. */
+    const noTitle = (typeof window.gfCantPlayTitle === 'function')
+      ? window.gfCantPlayTitle() : '';
+    /* The answer NOT given. Both when neither has been. */
+    const showYes = !yes;
+    const showNo = !no;
+    return '<div style="display:flex;gap:6px;flex-wrap:wrap;">'
+      + (showYes
+          ? '<button type="button" style="' + BASE + YES_ON + '" '
+            + (yesTitle ? 'title="' + esc(yesTitle) + '" ' : '')
+            + 'onclick="' + yesClick + '">I\u2019m Available</button>'
+          : '')
+      + (showNo
+          ? '<button type="button" style="' + BASE + NO_ON + '" '
+            + (noTitle ? 'title="' + esc(noTitle) + '" ' : '')
+            + 'onclick="' + noClick + '">Can\u2019t Play</button>'
+          : '')
+      + '</div>';
+  }
+
+  function isUnavailable(gid) {
+    return !!(window._myUnavailableGigIds
+              && window._myUnavailableGigIds.has(parseInt(gid, 10)));
+  }
+
+  /* Who is on this night, for a row the act does not hold. Reads the
+     slots `/gigs` already returns rather than `gigs.artist_id`, which is
+     NULL on every slot-booked gig -- and never `artist_name` at gig
+     level, which is the same NULL one step along. Returns '' rather than
+     a placeholder: a row saying "Booked -- Artist" is worse than one
+     saying "Filled". */
+  function _bookedName(g) {
+    const taken = ['booked', 'pending_contract', 'awaiting_venue_contract',
+                   'pending_venue_approval'];
+    const names = ((g && g.slots) || [])
+      .filter(function (s) { return taken.indexOf(String(s.status || '')) >= 0; })
+      .map(function (s) { return String(s.artist_name || '').trim(); })
+      .filter(Boolean);
+    if (!names.length) return '';
+    return names.length === 1 ? names[0] : names.join(', ');
   }
 
   function rowHtml(r) {
@@ -276,15 +409,22 @@
     const time = fmtTime(g.start_time)
       + (g.end_time ? ' – ' + fmtTime(g.end_time) : '');
 
+    const said = isUnavailable(gid);
     let action, tint = '', note = '';
     if (marked) {
       tint = 'background:rgba(13,148,136,0.09);box-shadow:inset 3px 0 0 #0d9488;';
-      action = '<button class="_gig-btn _gig-btn-sm _gig-btn-danger" '
-        + 'onclick="window._abgAvailBulkUnmark(' + gid + ')" '
-        + 'title="Take back &quot;I can play this date&quot;">Un-Available</button>';
+      action = stateBtns(gid, { isAvailable: true, full: false });
       note = '<span style="color:#5eead4;">✓ You said you can play</span>';
-    } else if (r.cls === 'open') {
-      action = availBtn(gid, false);
+    } else if (said && (r.cls === 'open' || r.cls === 'blast-open')) {
+      /* They answered NO. Its own tint and its own line, because this is
+         the state the whole feature exists to make visible: an act
+         scanning this list has to see at a glance which nights it has
+         dealt with, in either direction, and which it has not looked at. */
+      tint = 'background:rgba(239,68,68,0.07);box-shadow:inset 3px 0 0 #ef4444;';
+      action = stateBtns(gid, { isUnavailable: true, full: false });
+      note = '<span style="color:#fca5a5;">✓ You said you cannot play</span>';
+    } else if (r.cls === 'open' || r.cls === 'blast-open') {
+      action = stateBtns(gid, { full: false });
     } else if (r.cls === 'booked-mine' || r.cls === 'pending-contract-mine') {
       action = '<span style="padding:3px 9px;font-size:0.7rem;background:rgba(59,130,246,0.16);'
         + 'border:1px solid rgba(59,130,246,0.4);border-radius:5px;color:#93c5fd;'
@@ -299,9 +439,25 @@
       // booked-other / pending-contract / started / waitlist-*: the night
       // is taken or gone. Shown rather than dropped, because a venue's
       // year of dates with silent holes in it reads as a loading bug.
-      action = '<span style="padding:3px 9px;font-size:0.7rem;background:rgba(148,163,184,0.12);'
-        + 'border:1px solid rgba(148,163,184,0.25);border-radius:5px;color:#94a3b8;'
-        + 'white-space:nowrap;">Filled</span>';
+      /* NAMED, and red (2026-12-02, the owner: *"the popup list should
+         still show this gig as red, 'Booked - Test Artist New'"*). The
+         chip said "Filled" and the row looked like every other -- so a
+         night the act had marked itself available for gave no hint that
+         somebody else already had it, which is the same fact the calendar
+         bubble was hiding by painting itself teal.
+
+         The name comes off the gig's own slots, which `/gigs` already
+         returns; absent (a legacy single-slot gig whose act is on
+         `gigs.artist_id` with no slot rows) it stays the bare word rather
+         than inventing one. */
+      const who = _bookedName(g);
+      tint = 'background:rgba(239,68,68,0.08);box-shadow:inset 3px 0 0 #ef4444;';
+      action = '<span style="padding:3px 9px;font-size:0.7rem;background:rgba(239,68,68,0.14);'
+        + 'border:1px solid rgba(239,68,68,0.40);border-radius:5px;color:#fca5a5;'
+        + 'white-space:nowrap;">' + (who ? 'Booked' : 'Filled') + '</span>';
+      if (who) {
+        note = '<span style="color:#fca5a5;">Booked \u2014 ' + esc(who) + '</span>';
+      }
       /* AND the answer, AFTER the chip (2026-12-02, the owner: *"put this
          after the 'Filled' icon, so user can see this gig is filled, but
          can still mark it as Available for them too"*). At a hand-booking
@@ -320,7 +476,8 @@
          it is the one the owner is looking at: somebody else holds the
          night, and a cancellation would reopen it. */
       if (FILLED_BUT_ASKABLE.indexOf(r.cls) >= 0) {
-        action += availBtn(gid, true);
+        action += stateBtns(gid, { isAvailable: marked, isUnavailable: said,
+                                   full: true });
       }
     }
 
@@ -359,6 +516,35 @@
     setTimeout(renderList, 1400);
   }
 
+  /* "I can't play this one", and the way back out of it.
+     Through `window._abgSetUnavailable`, the calendar's own door -- the
+     same decision as `mark`/`unmark` delegating to `_gmMarkAvailable` /
+     `_gmUnmarkAvailable` rather than calling the API here. A second copy
+     of the write path is how this screen and the gig modal would come to
+     disagree about what a press does. */
+  async function setNo(gigId, on) {
+    if (STATE.busy) return;
+    STATE.busy = true;
+    let res = null;
+    try {
+      if (typeof window._abgSetUnavailable === 'function') {
+        res = await window._abgSetUnavailable(gigId, !!Number(on));
+      }
+    } finally { STATE.busy = false; }
+    renderList();
+    /* The SERVER's own refusal, shown in place. Each one names the
+       control that would work instead -- "cancel your slot from the gig
+       itself", "decline that offer" -- so a generic failure message would
+       send the act hunting for a button already on screen. */
+    if (res && !res.ok && res.message) {
+      const sub2 = document.getElementById('availBulkSub');
+      if (sub2) {
+        sub2.textContent = res.message;
+        sub2.style.color = '#fca5a5';
+      }
+    }
+  }
+
   async function unmark(gigId) {
     if (STATE.busy) return;
     STATE.busy = true;
@@ -376,18 +562,51 @@
       .get('artist_id'), 10) || 0;
   }
 
+  /* Every hand-booking venue that has APPROVED this act, whether or not
+     it has posted a date yet.
+
+     2026-12-02, the owner: *"if artist is a preferred artist of any venue
+     that curates their own dates, this button should always be shown."*
+     The old rule needed an upcoming gig in the loaded set, which made the
+     button's presence depend on a fetch -- and on an init-order bug that
+     left `_abgAllGigs` undefined for the first paint (see
+     artist.book-gigs.js, where these exports are now published before the
+     first `await`). A venue that approved this act and has posted nothing
+     yet is still a venue the act should be able to open and read "no
+     dates posted" about.
+
+     `approved` only: a pending or denied row grants nothing, and
+     `declare_availability` would refuse. */
+  function handBookingVenuesApproved() {
+    const pv = (typeof window._abgPreferredVenues !== 'undefined'
+                && window._abgPreferredVenues) || [];
+    return pv.filter(function (r) {
+      return r && String(r.status || '') === 'approved'
+             && Number(r.venue_books) === 1;
+    });
+  }
+
   /* Reveal the header button only when there is something behind it.
      Called from `renderCalendar`, so it re-decides on every paint: the
-     gigs arrive after the button is in the DOM, and a venue switching
+     feeds arrive after the button is in the DOM, and a venue switching
      its booking mode should bring the button with it on the next load.
      Hidden-by-default and revealed is the safe direction -- a JS error
      here leaves a button that does nothing out of sight, rather than
-     offering every artist on the platform an empty modal. */
+     offering every artist on the platform an empty modal.
+
+     EITHER source will do. The preferred list is the owner's rule and the
+     race-free one; the gig list is kept as the second arm because an act
+     can hold availability at a venue whose preferred status was later
+     revoked (`roster_only_sql` keeps showing those dates on purpose --
+     *"someone who answered before losing preferred status must not watch
+     the date disappear"*), and that act still needs the way back in to
+     withdraw. */
   window._abgSyncAvailBulkBtn = function () {
     const btn = document.getElementById('artistMarkAvailBtn');
     if (!btn) return;
     let n = 0;
-    try { n = venuesWithDates().length; } catch (_) { n = 0; }
+    try { n = handBookingVenuesApproved().length; } catch (_) { n = 0; }
+    if (!n) { try { n = venuesWithDates().length; } catch (_) { n = 0; } }
     btn.style.display = n ? '' : 'none';
   };
 
@@ -396,6 +615,7 @@
   window._abgAvailBulkClose = close;
   window._abgAvailBulkMark = mark;
   window._abgAvailBulkUnmark = unmark;
+  window._abgAvailBulkNo = setNo;
   /* Called after a withdrawal that started elsewhere, same contract as
      `_abgRefreshAvailabilityLists` in the booked-gigs modal. */
   window._abgAvailBulkRefresh = function () {
