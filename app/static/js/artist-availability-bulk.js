@@ -342,12 +342,17 @@
     const no = !!o.isUnavailable;
     const availTitle = (typeof window.gfAvailabilityTitle === 'function')
       ? window.gfAvailabilityTitle(!!o.full, false) : '';
-    /* The SAME pair the badges use, from `TONES`, so pressing a button
-       and seeing the badge it becomes is one continuous colour rather
-       than two shades that nearly match. The owner: *"bright green like
-       other pages, so it's obvious"*. */
-    const YES_ON = TONES.yes + 'font-weight:700;';
-    const NO_ON = TONES.no + 'font-weight:700;';
+    /* SOLID, and no longer borrowed from `TONES` -- which they were for a
+       day, on the reasoning that a button and the badge it becomes should
+       be one continuous colour. The owner found the real problem with
+       that: *"the notification on the left 'You Said You Can't Play'
+       looks exactly like the 'Can't Play', so user will think they are
+       all buttons to push."* A badge that matches its button IS a button
+       to the eye. Filled means pressable; hollow means "this is true". */
+    const YES_ON = 'background:' + GREEN + ';border:1px solid ' + GREEN
+      + ';color:' + ON_GREEN + ';font-weight:700;';
+    const NO_ON = 'background:' + RED + ';border:1px solid ' + RED
+      + ';color:' + ON_RED + ';font-weight:700;';
     const BASE = 'font-size:0.7rem;padding:4px 10px;border-radius:6px;'
       + 'cursor:pointer;white-space:nowrap;line-height:1.3;';
     /* Declaring availability CLEARS a prior decline, server side and
@@ -418,18 +423,32 @@
     return names.length === 1 ? names[0] : names.join(', ');
   }
 
-  /* A STATUS, drawn as a button-shaped pill (2026-12-02, the owner:
-     *"put these in a button looking button, colored, so the user can
-     easily see what the status is of each"*).
+  /* A STATUS, drawn as a HOLLOW pill -- and the hollowness is the whole
+     point (2026-12-03, the owner: *"here's the problem...the notification
+     on the left 'You Said You Can't Play' looks exactly like the 'Can't
+     Play', so user will think they are all buttons to push. not good. so,
+     let's make the notifications on the Left, hollow, not filled in like
+     button. Just make the Red and Green hollow buttons look like the
+     bubbles on My Venues for 'Preferred' for green, and the same but Red
+     for the others."*).
 
-     Same BASE geometry as the real buttons in `stateBtns`, so a row reads
-     as one control strip rather than as text beside buttons -- and the
-     word is always spelled out, never carried by the colour alone, which
-     is the owner's own constraint (he is colour-blind). The tick is the
-     second cue on the two answers the act gave itself. */
-  const BADGE = 'display:inline-block;font-size:0.7rem;padding:4px 10px;'
-    + 'border-radius:6px;white-space:nowrap;line-height:1.3;'
-    + 'font-weight:600;';
+     This REVERSES the day before, when these were given the buttons' own
+     geometry *"so a row reads as one control strip"*. That was the wrong
+     goal: a filled badge beside a filled button is two buttons, and the
+     one that does nothing is the one the eye lands on first. FILLED means
+     pressable; HOLLOW means "this is what is true".
+
+     The geometry is `my-venues-redesign.js`'s `statusBadge` -- 4px
+     radius, 0.8rem, weight 500 against the buttons' 6px, 0.7rem, 700 --
+     so the difference is shape and weight as well as fill, which is what
+     a colour-blind reader has to go on.
+
+     The word is always spelled out, never carried by the colour alone,
+     which is the owner's own constraint. The tick is the second cue on
+     the two answers the act gave itself. */
+  const BADGE = 'display:inline-block;font-size:0.8rem;padding:4px 8px;'
+    + 'border-radius:4px;white-space:nowrap;line-height:1.3;'
+    + 'font-weight:500;';
   /* 2026-12-03, the owner: *"Make the button 'You Said You Are
      Available' and the actual button 'I'm Available' bright green like
      other pages, so it's obvious. then, Make 'You Said You Can't Play'
@@ -448,9 +467,27 @@
      two equal answers rather than a primary and a secondary. */
   const GREEN = '#10b981';
   const RED = '#ef4444';
+  /* BLACK ON THE GREEN, WHITE ON THE RED, which is not an inconsistency
+     -- it is the calendar's own pair, copied (2026-12-03, the owner:
+     *"i like the green bubbles, but we need the text to be black, same as
+     on the calendar."*).
+     `.calendar .gig.open` sets `color: #000000` and `.calendar .gig.booked`
+     sets no colour at all, leaving the light default, for the reason
+     `test_booked_is_red_on_both_calendars.py` already records: black on a
+     dark red is unreadable and light text on this green is washed out.
+     The fill decides the text, so the two go together or neither does. */
+  const ON_GREEN = '#000000';
+  const ON_RED = '#ffffff';
+  /* THE BADGES' tints, from `my-venues-redesign.js`'s own `statusBadge`
+     pair -- "Preferred" and "Denied" -- so the hollow pills on this page
+     and that one are one look. Its green is `#22c55e`, which is NOT the
+     buttons' `#10b981`: a consequence of the owner naming that bubble as
+     the model, and a second reason the two cannot be confused. */
+  const BADGE_GREEN = '#22c55e';
+  const BADGE_RED = '#ef4444';
   const TONES = {
-    yes:     'background:' + GREEN + ';border:1px solid ' + GREEN + ';color:#ffffff;',
-    no:      'background:' + RED + ';border:1px solid ' + RED + ';color:#ffffff;',
+    yes:     'background:rgba(34,197,94,0.2);border:1px solid rgba(34,197,94,0.5);color:' + BADGE_GREEN + ';',
+    no:      'background:rgba(239,68,68,0.2);border:1px solid rgba(239,68,68,0.5);color:' + BADGE_RED + ';',
     booked:  'background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.45);color:#fca5a5;',
     mine:    'background:rgba(59,130,246,0.18);border:1px solid rgba(59,130,246,0.5);color:#bfdbfe;',
     quiet:   'background:rgba(148,163,184,0.12);border:1px solid rgba(148,163,184,0.30);color:#cbd5e1;',

@@ -51,7 +51,7 @@ const code = (s) => s.replace(/\/\*[\s\S]*?\*\//g,
                               (m) => m.replace(/[^\n]/g, ' '))
                      .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 
-const EXPECTED_CHECKS = 67;
+const EXPECTED_CHECKS = 75;
 let failed = 0, checks = 0;
 const ok = (name, cond, extra) => {
   checks++;
@@ -200,11 +200,14 @@ function rows(html) {
      the badge's colour is the second cue and the sentence the first. */
   ok('and says in WORDS which answer it gave',
      /✓ You Said You Are Available/.test(h));
-  ok('as a button-shaped badge, not bare coloured text',
-     /border-radius:6px[^"]*"[^>]*>✓ You Said You Are Available/.test(h)
-     || /✓ You Said You Are Available/.test(
-          (h.match(/<span style="[^"]*border-radius:6px[^"]*">[^<]*<\/span>/g)
-           || []).join('')));
+  /* A HOLLOW pill, not a filled one and not bare text. 2026-12-03, the
+     owner: *"the notification on the left 'You Said You Can't Play' looks
+     exactly like the 'Can't Play', so user will think they are all
+     buttons to push. not good."* So the badge must be a pill AND must not
+     look like the button beside it -- see section 3f, which pins the
+     distinction itself. */
+  ok('as a pill, not bare coloured text',
+     /border-radius:4px[^"]*"[^>]*>✓ You Said You Are Available/.test(h));
   ok('with no chosen-state button to press back to silence',
      !/✓ I’m Available/.test(h));
 }
@@ -333,7 +336,10 @@ function rows(html) {
      pill with the same geometry the real buttons use, and each spells its
      state in words -- the owner is colour-blind, so the colour is the
      second cue and never the only one. */
-  const BADGE_RE = /<span style="[^"]*border-radius:6px[^"]*">([^<]+)<\/span>/g;
+  /* 4px is the badge radius, copied from `my-venues-redesign.js`'s
+     `statusBadge`; the buttons are 6px. The difference is deliberate and
+     is what section 3f asserts. */
+  const BADGE_RE = /<span style="[^"]*border-radius:4px[^"]*">([^<]+)<\/span>/g;
   const cases = [
     ['booked-other', 'Booked — Test Artist New'],
     ['available-mine', '✓ You Said You Are Available'],
@@ -433,6 +439,82 @@ function rows(html) {
   ok('and the site red',
      new RegExp("RED = '" + RED + "'").test(bulk), 'red drifted');
 
+  /* THE TEXT COLOUR GOES WITH THE FILL (2026-12-03, the owner: *"i like
+     the green bubbles, but we need the text to be black, same as on the
+     calendar."*). Not an inconsistency between the two: it is the
+     calendar's own pair. `.calendar .gig.open` sets `color: #000000` on
+     this same green; `.calendar .gig.booked` sets none at all, leaving
+     the light default, because black on a dark red is unreadable --
+     `test_booked_is_red_on_both_calendars.py` records that already. */
+  const calOpen = (function () {
+    /* Its own stripped copy: `page` is declared further down this block,
+       and a `const` is not hoisted -- reaching it from here throws
+       `Cannot access 'page' before initialization`, which killed the
+       suite mid-run rather than failing a check. The count guard above is
+       what made that visible instead of silent. */
+    const html = PAGE.replace(/\/\*[\s\S]*?\*\//g,
+                              (m) => m.replace(/[^\n]/g, ' '));
+    const i = html.indexOf('.calendar .gig.open {');
+    return i < 0 ? '' : html.slice(i, html.indexOf('}', i));
+  })();
+  ok('the calendar\u2019s green bubble still uses black text',
+     /color:\s*#000000/.test(calOpen), calOpen.trim().slice(0, 120));
+  /* THE BADGES ARE HOLLOW, and that is what this block is about now
+     (2026-12-03). They were given the buttons' own fill the day
+     before, which made the status indistinguishable from the control
+     beside it -- the owner: *"the notification on the left 'You Said
+     You Can't Play' looks exactly like the 'Can't Play', so user will
+     think they are all buttons to push. not good."* FILLED means
+     pressable; HOLLOW means "this is true".
+
+     The tints are `my-venues-redesign.js`'s `statusBadge` pair, named
+     by the owner as the model -- so the badge green is `#22c55e` and
+     NOT the buttons' `#10b981`, a second reason the two cannot be
+     mistaken for each other. RENDERED, never read off the source:
+     those lines build their colours from constants, so a source search
+     for a hex finds only the constant's name, which is how the first
+     version of this check failed against correct code. */
+  const yesInk = build({ 1: 'available-mine' })
+    .match(/<span style="([^"]*)">\u2713 You Said You Are Available<\/span>/);
+  ok('the green badge is HOLLOW, not a solid fill',
+     !!yesInk && /background:rgba\(34,197,94,0\.2\)/.test(yesInk[1])
+     && yesInk[1].indexOf('background:' + GREEN) < 0,
+     yesInk && yesInk[1]);
+  ok('and matches the My Venues Preferred bubble',
+     !!yesInk && /border:1px solid rgba\(34,197,94,0\.5\)/.test(yesInk[1])
+     && /color:#22c55e/.test(yesInk[1]), yesInk && yesInk[1]);
+  const MV = fs.readFileSync(
+    path.join(ROOT, 'app/static/js/my-venues-redesign.js'), 'utf8');
+  ok('which is still what that page draws, so the pair is one look',
+     /rgba\(34, 197, 94, 0\.2\)[\s\S]{0,160}?>Preferred</.test(MV),
+     'the My Venues bubble moved; resync');
+  const noInk = (function () {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>',
+      { url: 'http://localhost/app/artist-book-gigs.html?artist_id=38',
+        runScripts: 'outside-only' });
+    const w = dom.window;
+    w.formatTime = (t) => t;
+    w.jsAttr = (v) => JSON.stringify(String(v == null ? '' : v));
+    w.eval(MODAL);
+    w.eval(BULK);
+    w._abgAllGigs = [{ id: 1, venue_id: 400, venue_name: 'The Aztec',
+                       venue_books: 1, date: '2099-12-01',
+                       start_time: '21:00', end_time: '23:00', pay: 400,
+                       status: 'open',
+                       slots: [{ slot_id: 1, slot_number: 1,
+                                 status: 'open', artist_id: null }] }];
+    w._myAvailabilityGigIds = new Set();
+    w._myUnavailableGigIds = new Set([1]);
+    w._abgGigClass = () => 'open';
+    w._abgGigHoverTitle = () => '';
+    w._abgAvailBulkOpen(400, 'The Aztec');
+    return w.document.getElementById('artistAvailBulkOverlay').innerHTML
+      .match(/<span style="([^"]*)">\u2713 You Said You Can't Play<\/span>/);
+  })();
+  ok('the red badge is hollow too, like that page\u2019s Denied bubble',
+     !!noInk && /background:rgba\(239,68,68,0\.2\)/.test(noInk[1])
+     && /color:#ef4444/.test(noInk[1]), noInk && noInk[1]);
+
   /* The CALENDAR is where those two values already live. A page that
      changed its open-gig green without changing this would leave the
      owner's "like other pages" false. */
@@ -446,8 +528,21 @@ function rows(html) {
      two shades that nearly match. */
   const yes = build({ 1: 'available-mine' });
   const yesBadge = (yes.match(/<span style="[^"]*">\u2713 You Said You Are Available<\/span>/) || [])[0] || '';
-  ok('the YES badge is solid green on screen',
-     yesBadge.indexOf('background:' + GREEN) >= 0, yesBadge.slice(0, 120));
+  /* THE RULE, generalised: no badge may share a button's fill. This is
+     the one check that would have caught what the owner reported, and
+     it holds whatever the two palettes become. */
+  const unanswered = build({ 1: 'open' });
+  const solidFills = (unanswered.match(/background:#[0-9a-f]{6}/gi) || []);
+  ok('the buttons carry solid fills',
+     solidFills.length >= 2, JSON.stringify(solidFills));
+  const allBadges = (unanswered + build({ 1: 'available-mine' })
+                     + build({ 1: 'booked-other' }))
+    .match(/<span style="[^"]*border-radius:4px[^"]*"/gi) || [];
+  ok('and not one badge does',
+     allBadges.length > 0
+     && !allBadges.some(s => /background:#[0-9a-f]{6}/i.test(s)),
+     JSON.stringify(allBadges.filter(
+       s => /background:#[0-9a-f]{6}/i.test(s))));
   const no = build({ 1: 'open' });
   ok('the unanswered row\u2019s I\u2019m Available button is that green too',
      new RegExp('background:' + GREEN + '[^"]*"[^>]*>I\u2019m Available').test(no)
@@ -469,11 +564,18 @@ function rows(html) {
      button that sizes or paints itself. */
   const css = fs.readFileSync(
     path.join(ROOT, 'app/static/css/gig-modal.css'), 'utf8');
-  for (const [cls, hex] of [['_gig-btn-green', GREEN], ['_gig-btn-red', RED]]) {
+  for (const [cls, hex, ink] of [['_gig-btn-green', GREEN, '#000000'],
+                                 ['_gig-btn-red', RED, '#ffffff']]) {
     const i = css.indexOf('.' + cls + ' {');
     ok('gig-modal.css defines .' + cls, i >= 0);
-    ok('.' + cls + ' is ' + hex,
-       i >= 0 && css.slice(i, css.indexOf('}', i)).indexOf(hex) >= 0);
+    const rule = i >= 0 ? css.slice(i, css.indexOf('}', i)) : '';
+    ok('.' + cls + ' is ' + hex, rule.indexOf(hex) >= 0);
+    /* Comments stripped: this rule explains its own text colour by
+       quoting the calendar's, so an unstripped search finds the sentence
+       and calls it the declaration. */
+    const decls = rule.replace(/\/\*[\s\S]*?\*\//g, ' ');
+    ok('.' + cls + ' writes its text ' + ink,
+       new RegExp('color:\\s*' + ink).test(decls), decls.trim().slice(0, 140));
   }
   const m = code(MODAL);
   ok('the footer\u2019s offer button takes the green class',

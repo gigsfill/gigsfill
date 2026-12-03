@@ -713,8 +713,30 @@ them exclusive by withdrawing any availability row FIRST, through
 states refuse with the control that would work instead: booked on the
 night, holding a live offer, cancelled, or past on the VENUE's clock.
 Clearing is ungated beyond access — un-saying it is always safe.
+**FILLED means pressable, HOLLOW means "this is what is true"** -- on the
+bulk list the status badges are hollow and the two answer BUTTONS are
+solid, and that distinction is load-bearing: they were briefly given the
+buttons' geometry and then their fills, and the owner's report is the
+consequence (*"the notification on the left 'You Said You Can't Play'
+looks exactly like the 'Can't Play', so user will think they are all
+buttons to push"*). A badge that matches its button is a button to the
+eye. The badge tints and geometry are `my-venues-redesign.js`'s
+`statusBadge` pair (the "Preferred" and "Denied" bubbles), so its green is
+`#22c55e` and NOT the buttons' `#10b981` -- deliberately different, and
+the shape and weight differ too, which is what a colour-blind reader has
+to go on. Pin the RULE (no badge carries a solid fill; the buttons do),
+not the literals.
+
 **The two answers an artist gives are `#10b981` and `#ef4444`, solid, on
-both surfaces.** That green IS "like other pages" — `.gig.open` on all
+both surfaces.** **The fill decides the text**: black
+(`#000000`) on the green and white on the red, which is the calendar's
+own pair copied -- `.calendar .gig.open` sets black on this same green
+and `.calendar .gig.booked` sets none at all, because black on a dark red
+is unreadable and light text on this green is washed out. Named
+`ON_GREEN` / `ON_RED` beside the fills so the two cannot be changed
+apart, and the test reads the RENDERED badge: that declaration is built
+from the constants, so a source search for the hex finds only their
+names. That green IS "like other pages" — `.gig.open` on all
 three calendars and the artist page's CONNECTED pill — and the red is
 `.gig.booked`'s; copied, never picked again, with a test asserting the
 page still holds the value. **Solid for an ANSWER, tinted for a fact

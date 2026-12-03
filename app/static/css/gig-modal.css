@@ -177,7 +177,12 @@
    answer, so it must not borrow that button's look. */
 ._gig-btn-green {
   background: #10b981;
-  color: #ffffff;
+  /* BLACK, like `.calendar .gig.open`, which sets `color: #000000` on this
+     same green (2026-12-03, the owner: *"i like the green bubbles, but we
+     need the text to be black, same as on the calendar."*). Its red
+     sibling keeps white for the reason the calendar's own rule records:
+     black on a dark red is unreadable. The fill decides the text. */
+  color: #000000;
   border: 1px solid #10b981;
   font-weight: 700;
 }
