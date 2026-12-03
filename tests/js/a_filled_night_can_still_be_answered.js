@@ -51,7 +51,7 @@ const code = (s) => s.replace(/\/\*[\s\S]*?\*\//g,
                               (m) => m.replace(/[^\n]/g, ' '))
                      .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 
-const EXPECTED_CHECKS = 38;
+const EXPECTED_CHECKS = 67;
 let failed = 0, checks = 0;
 const ok = (name, cond, extra) => {
   checks++;
@@ -84,11 +84,35 @@ function build(classes) {
   w.jsAttr = (v) => JSON.stringify(String(v == null ? '' : v));
   w.eval(MODAL);
   w.eval(BULK);
-  w._abgAllGigs = Object.keys(classes).map((id, i) => ({
-    id: parseInt(id, 10), venue_id: 400, venue_name: 'The Aztec',
-    venue_books: 1, date: '2099-12-0' + (i + 1), start_time: '21:00',
-    end_time: '23:00', pay: 400, status: 'open',
-  }));
+  /* `slots` is part of the shape, not decoration: `list_gigs` attaches it
+     to every row and `_bookedName` reads it to name the act on a filled
+     night. A fixture without it made that function answer '' and the
+     badge read a bare "Filled" -- the test agreeing with a payload the
+     endpoint never sends, which is the mistake that let a broken
+     `_nightTakenByOthers` ship earlier the same day. A taken slot is
+     staged for every class that means somebody holds the night. */
+  const TAKEN_BY_OTHERS = ['booked', 'booked-other', 'pending-contract'];
+  w._abgAllGigs = Object.keys(classes).map((id, i) => {
+    const cls = classes[id];
+    const g = {
+      id: parseInt(id, 10), venue_id: 400, venue_name: 'The Aztec',
+      venue_books: 1, date: '2099-12-0' + (i + 1), start_time: '21:00',
+      end_time: '23:00', pay: 400, status: 'open', slots: [],
+    };
+    if (TAKEN_BY_OTHERS.indexOf(cls) >= 0) {
+      g.status = 'booked';
+      g.slots = [{ slot_id: 1, slot_number: 1, status: 'booked',
+                   artist_id: 77, artist_name: 'Test Artist New' }];
+    } else if (cls === 'booked-mine' || cls === 'pending-contract-mine') {
+      g.status = 'booked';
+      g.slots = [{ slot_id: 1, slot_number: 1, status: 'booked',
+                   artist_id: 38, artist_name: 'Fifty Proof' }];
+    } else {
+      g.slots = [{ slot_id: 1, slot_number: 1, status: 'open',
+                   artist_id: null, artist_name: null }];
+    }
+    return g;
+  });
   w._myAvailabilityGigIds = new Set();
   w._abgGigClass = (g) => classes[String(g.id)] || 'open';
   w._abgGigHoverTitle = () => 'why';
@@ -111,8 +135,8 @@ function rows(html) {
 // ── 1. the row the owner is looking at ─────────────────────────────────
 {
   const h = build({ 1: 'booked-other' });
-  ok('the Filled chip is still there, so the state is visible',
-     /Filled/.test(h));
+  ok('the state is still visible, and now names who has it',
+     /Booked — Test Artist New/.test(h));
   ok('and the answer is offered as well', /I’m Available/.test(h));
   ok('through the same mark handler the open rows use',
      /_abgAvailBulkMark\(1\)/.test(h));
@@ -167,21 +191,33 @@ function rows(html) {
   const h = build({ 1: 'available-mine' });
   ok('an answered night offers only the other answer',
      /Can’t Play/.test(h) && !/I’m Available/.test(h));
+  /* RELABELLED and re-shaped 2026-12-02: *"change '✓ You said you can
+     play' to '✓ You Said You Are Available'. And put this response and
+     'You Said You Can't Play' and 'Booked-Test Artist New' and any other
+     response you have for this page, put these in a button looking
+     button, colored, so the user can easily see what the status is of
+     each."* The words are what carry it -- the owner is colour-blind, so
+     the badge's colour is the second cue and the sentence the first. */
   ok('and says in WORDS which answer it gave',
-     /You said you can play/.test(h));
+     /✓ You Said You Are Available/.test(h));
+  ok('as a button-shaped badge, not bare coloured text',
+     /border-radius:6px[^"]*"[^>]*>✓ You Said You Are Available/.test(h)
+     || /✓ You Said You Are Available/.test(
+          (h.match(/<span style="[^"]*border-radius:6px[^"]*">[^<]*<\/span>/g)
+           || []).join('')));
   ok('with no chosen-state button to press back to silence',
      !/✓ I’m Available/.test(h));
 }
 {
   const h = build({ 1: 'booked-mine' });
   ok('a night this act is booked on says so',
-     /You’re booked/.test(h));
+     /You’re Booked/.test(h));
   ok('and is not asked about', !/I’m Available/.test(h));
 }
 {
   const h = build({ 1: 'blocked' });
   ok('a night not open to this act is unchanged',
-     /Not open to you/.test(h) && !/I’m Available/.test(h));
+     /Not Open To You/.test(h) && !/I’m Available/.test(h));
 }
 
 // ── 3b. THE THREE-STATE CONTROL ────────────────────────────────────────
@@ -235,7 +271,7 @@ function rows(html) {
   ok('and the way to change it declares availability',
      /_abgAvailBulkMark\(1\)/.test(h));
   ok('the row says which answer it gave, in words',
-     /You said you cannot play/.test(h));
+     /You Said You Can't Play/.test(h));
   /* "Still to answer" has to mean it: the tally counted every open night,
      including the ones already declined -- the same conflation of silence
      and a no, printed as a number. */
@@ -266,6 +302,194 @@ function rows(html) {
      /return _cantPlay;/.test(m));
   ok('neither surface spells the decline sentence itself',
      !/cannot play this date\. Press again/.test(code(BULK)));
+}
+
+// ── 3d. every status is a badge, and the duplicate chip is gone ───────
+{
+  /* 2026-12-02: *"you have Booked button above 'I'm Available' button.
+     let's lose that, since you put Booked - Test artist New after
+     Price."* The filled row carried the state TWICE -- a dead "Booked"
+     chip in the action slot, directly above the live button, and the
+     named sentence in the sub-line. */
+  const h = build({ 1: 'booked-other' });
+  /* ONCE, anywhere in the row. Counting is what catches it: the chip and
+     the badge both say "Booked", so an absence test on one of them passes
+     while the other duplicates it -- and the first version of this check
+     was satisfied by a mutant whose chip was simply overwritten a few
+     lines later, which is an equivalent mutant rather than a pass. */
+  ok('the word Booked appears once in the row, not twice',
+     (h.match(/>\s*Booked(?:\s|<|—)/g) || []).length === 1,
+     JSON.stringify(h.match(/>\s*Booked[^<]*/g)));
+  ok('the state is still named, once, with the act',
+     (h.match(/Booked — Test Artist New/g) || []).length === 1,
+     'named zero times, or twice');
+  ok('and the live button is still there',
+     /_abgAvailBulkMark\(1\)/.test(h));
+}
+{
+  /* *"put these in a button looking button, colored, so the user can
+     easily see what the status is of each."* Asserted as a PROPERTY of
+     every status this page can show, rather than one example: each is a
+     pill with the same geometry the real buttons use, and each spells its
+     state in words -- the owner is colour-blind, so the colour is the
+     second cue and never the only one. */
+  const BADGE_RE = /<span style="[^"]*border-radius:6px[^"]*">([^<]+)<\/span>/g;
+  const cases = [
+    ['booked-other', 'Booked — Test Artist New'],
+    ['available-mine', '✓ You Said You Are Available'],
+    ['booked-mine', 'You’re Booked'],
+    ['blocked', 'Not Open To You'],
+    ['started', 'Filled'],
+  ];
+  for (const [cls, text] of cases) {
+    const h = build({ 1: cls });
+    const found = [];
+    let m;
+    BADGE_RE.lastIndex = 0;
+    while ((m = BADGE_RE.exec(h)) !== null) found.push(m[1].trim());
+    ok('a ' + cls + ' row shows its status as a badge',
+       found.indexOf(text) >= 0, JSON.stringify(found));
+  }
+  /* And the one state that must NOT get a badge: nothing said. A label
+     reading "no answer yet" on every untouched night in a year of them
+     is noise, and the blank slate IS the state. */
+  const open = build({ 1: 'open' });
+  const openBadges = [];
+  let m2;
+  BADGE_RE.lastIndex = 0;
+  while ((m2 = BADGE_RE.exec(open)) !== null) openBadges.push(m2[1].trim());
+  ok('an unanswered night carries no status badge',
+     !openBadges.some(t => /You Said|Booked|Filled|Not Open/.test(t)),
+     JSON.stringify(openBadges));
+}
+
+// ── 3e. a filled night the act has also answered carries BOTH ────────
+{
+  /* Both facts are true at once at a hand-booking venue: somebody else
+     holds the night, and this act has said it could play it (which is
+     what the venue reads when that booking falls through). A row showing
+     only one of the two loses whichever it drops -- and the answer is
+     the half the act itself pressed.
+
+     THE GAP A MUTATION FOUND: nothing combined the two states, so
+     deleting the second badge passed every check. */
+  const dom3 = new JSDOM('<!doctype html><html><body></body></html>',
+    { url: 'http://localhost/app/artist-book-gigs.html?artist_id=38',
+      runScripts: 'outside-only' });
+  const w3 = dom3.window;
+  w3.formatTime = (t) => t;
+  w3.jsAttr = (v) => JSON.stringify(String(v == null ? '' : v));
+  w3.eval(MODAL);
+  w3.eval(BULK);
+  const filled = {
+    id: 1, venue_id: 400, venue_name: 'The Aztec', venue_books: 1,
+    date: '2099-12-01', start_time: '21:00', end_time: '23:00', pay: 400,
+    status: 'booked',
+    slots: [{ slot_id: 1, slot_number: 1, status: 'booked', artist_id: 77,
+              artist_name: 'Test Artist New' }],
+  };
+  w3._abgAllGigs = [filled];
+  w3._abgGigClass = () => 'booked-other';
+  w3._abgGigHoverTitle = () => '';
+
+  w3._myAvailabilityGigIds = new Set([1]);
+  w3._myUnavailableGigIds = new Set();
+  w3._abgAvailBulkOpen(400, 'The Aztec');
+  const yes = w3.document.getElementById('artistAvailBulkOverlay').innerHTML;
+  ok('a filled night names who has it',
+     /Booked — Test Artist New/.test(yes));
+  ok('AND carries the answer this act gave',
+     /✓ You Said You Are Available/.test(yes));
+
+  w3._myAvailabilityGigIds = new Set();
+  w3._myUnavailableGigIds = new Set([1]);
+  w3._abgAvailBulkOpen(400, 'The Aztec');
+  const no = w3.document.getElementById('artistAvailBulkOverlay').innerHTML;
+  ok('and the other answer, when that is the one given',
+     /Booked — Test Artist New/.test(no)
+     && /You Said You Can't Play/.test(no));
+  ok('never both answers at once',
+     !(/You Said You Are Available/.test(no)));
+}
+
+// ── 3f. the two answers are loud, and the same loud on both surfaces ──
+{
+  /* 2026-12-03, the owner: *"Make the button 'You Said You Are Available'
+     and the actual button 'I'm Available' bright green like other pages,
+     so it's obvious. then, Make 'You Said You Can't Play' and 'Can't
+     Play', more red."*
+
+     The numbers are COPIED, not picked: #10b981 is `.gig.open`'s green on
+     all three calendars and the "CONNECTED" pill on the artist page, and
+     #ef4444 is `.gig.booked`'s red. Asserted against the stylesheet that
+     ships with the page, so "like other pages" stays a fact about one
+     pair of values rather than a resemblance. */
+  const GREEN = '#10b981';
+  const RED = '#ef4444';
+
+  const bulk = code(BULK);
+  ok('the bulk list uses the site green',
+     new RegExp("GREEN = '" + GREEN + "'").test(bulk), 'green drifted');
+  ok('and the site red',
+     new RegExp("RED = '" + RED + "'").test(bulk), 'red drifted');
+
+  /* The CALENDAR is where those two values already live. A page that
+     changed its open-gig green without changing this would leave the
+     owner's "like other pages" false. */
+  const page = PAGE.replace(/\/\*[\s\S]*?\*\//g,
+                            (m) => m.replace(/[^\n]/g, ' '));
+  ok('the calendar\u2019s open bubble is still that green',
+     page.indexOf(GREEN) >= 0, 'the page green moved; resync');
+
+  /* Rendered, not just declared: the badge and the button the act presses
+     have to be the same colour, or pressing one and seeing the other is
+     two shades that nearly match. */
+  const yes = build({ 1: 'available-mine' });
+  const yesBadge = (yes.match(/<span style="[^"]*">\u2713 You Said You Are Available<\/span>/) || [])[0] || '';
+  ok('the YES badge is solid green on screen',
+     yesBadge.indexOf('background:' + GREEN) >= 0, yesBadge.slice(0, 120));
+  const no = build({ 1: 'open' });
+  ok('the unanswered row\u2019s I\u2019m Available button is that green too',
+     new RegExp('background:' + GREEN + '[^"]*"[^>]*>I\u2019m Available').test(no)
+     || /background:#10b981/.test(no), 'the button and its badge disagree');
+  ok('and its Can\u2019t Play button is the red',
+     /background:#ef4444/.test(no));
+  /* A fact about the NIGHT stays tinted, so the act's own decision is the
+     loudest thing in its row. Two solid reds would make a venue's booking
+     shout as loudly as the act's answer. */
+  const filled = build({ 1: 'booked-other' });
+  const bookedBadge = (filled.match(/<span style="[^"]*">Booked \u2014 Test Artist New<\/span>/) || [])[0] || '';
+  ok('but a Booked badge stays tinted, not solid',
+     !!bookedBadge && bookedBadge.indexOf('background:' + RED) < 0
+     && /rgba\(239,68,68/.test(bookedBadge), bookedBadge.slice(0, 120));
+
+  /* THE SECOND SURFACE. The gig modal's footer offers the same two
+     answers and was on the purple primary and the grey ghost -- real
+     classes rather than inline, because the footer's own test forbids a
+     button that sizes or paints itself. */
+  const css = fs.readFileSync(
+    path.join(ROOT, 'app/static/css/gig-modal.css'), 'utf8');
+  for (const [cls, hex] of [['_gig-btn-green', GREEN], ['_gig-btn-red', RED]]) {
+    const i = css.indexOf('.' + cls + ' {');
+    ok('gig-modal.css defines .' + cls, i >= 0);
+    ok('.' + cls + ' is ' + hex,
+       i >= 0 && css.slice(i, css.indexOf('}', i)).indexOf(hex) >= 0);
+  }
+  const m = code(MODAL);
+  ok('the footer\u2019s offer button takes the green class',
+     /_gig-btn-green"[\s\S]{0,200}?_gmMarkAvailable/.test(m));
+  ok('and its decline takes the red one',
+     /_gig-btn-red"[\s\S]{0,200}?gmCantPlayDateBtn/.test(m));
+  /* NOT `_gig-btn-danger`, which is the tinted red of a destructive
+     action (Cancel My Slot). Answering "I can't play" is not destructive,
+     and borrowing that look would equate the two. */
+  ok('the decline is not dressed as a destructive action',
+     !/_gig-btn-danger"[\s\S]{0,120}?gmCantPlayDateBtn/.test(m));
+  /* A CSS change is not live until every page's ?v= moves. */
+  for (const mm of PAGE.matchAll(/gig-modal\.css\?v=(\d+)/g)) {
+    ok('the stylesheet\u2019s cache-buster moved', parseInt(mm[1], 10) >= 4,
+       mm[0]);
+  }
 }
 
 // ── 4. one pair of sentences, not two ──────────────────────────────────

@@ -342,10 +342,12 @@
     const no = !!o.isUnavailable;
     const availTitle = (typeof window.gfAvailabilityTitle === 'function')
       ? window.gfAvailabilityTitle(!!o.full, false) : '';
-    const YES_ON = 'background:rgba(13,148,136,0.22);'
-      + 'border:1px solid #5eead4;color:#ccfbf1;';
-    const NO_ON = 'background:rgba(239,68,68,0.20);'
-      + 'border:1px solid #fca5a5;color:#fee2e2;';
+    /* The SAME pair the badges use, from `TONES`, so pressing a button
+       and seeing the badge it becomes is one continuous colour rather
+       than two shades that nearly match. The owner: *"bright green like
+       other pages, so it's obvious"*. */
+    const YES_ON = TONES.yes + 'font-weight:700;';
+    const NO_ON = TONES.no + 'font-weight:700;';
     const BASE = 'font-size:0.7rem;padding:4px 10px;border-radius:6px;'
       + 'cursor:pointer;white-space:nowrap;line-height:1.3;';
     /* Declaring availability CLEARS a prior decline, server side and
@@ -385,6 +387,20 @@
               && window._myUnavailableGigIds.has(parseInt(gid, 10)));
   }
 
+  /* HAS THIS ACT SAID YES -- asked of the SET, not of the row's class.
+     `r.cls === 'available-mine'` was the test, and it stopped being
+     equivalent the moment a booked night came to outrank the act's own
+     answer (`getGigClass`'s `_nightTakenByOthers`, the same day): on a
+     filled row the class is `booked-other`, so the act's own yes became
+     invisible to this file and the row dropped the badge it had pressed
+     for. `isUnavailable` always read its set directly, which is why the
+     decline half of the same row was unaffected -- the asymmetry is what
+     hid it. */
+  function isAvailable(gid) {
+    return !!(window._myAvailabilityGigIds
+              && window._myAvailabilityGigIds.has(parseInt(gid, 10)));
+  }
+
   /* Who is on this night, for a row the act does not hold. Reads the
      slots `/gigs` already returns rather than `gigs.artist_id`, which is
      NULL on every slot-booked gig -- and never `artist_name` at gig
@@ -402,6 +418,48 @@
     return names.length === 1 ? names[0] : names.join(', ');
   }
 
+  /* A STATUS, drawn as a button-shaped pill (2026-12-02, the owner:
+     *"put these in a button looking button, colored, so the user can
+     easily see what the status is of each"*).
+
+     Same BASE geometry as the real buttons in `stateBtns`, so a row reads
+     as one control strip rather than as text beside buttons -- and the
+     word is always spelled out, never carried by the colour alone, which
+     is the owner's own constraint (he is colour-blind). The tick is the
+     second cue on the two answers the act gave itself. */
+  const BADGE = 'display:inline-block;font-size:0.7rem;padding:4px 10px;'
+    + 'border-radius:6px;white-space:nowrap;line-height:1.3;'
+    + 'font-weight:600;';
+  /* 2026-12-03, the owner: *"Make the button 'You Said You Are
+     Available' and the actual button 'I'm Available' bright green like
+     other pages, so it's obvious. then, Make 'You Said You Can't Play'
+     and 'Can't Play', more red."*
+
+     `#10b981` IS "like other pages": it is `.gig.open`'s green on all
+     three calendars and the "✓ CONNECTED" pill on this one, so the
+     numbers are copied rather than picked. `#ef4444` is the matching red,
+     `.gig.booked`'s own.
+
+     SOLID for an answer, TINTED for a fact about the night. That is the
+     one distinction the two reds carry: `no` is what the act pressed and
+     `booked` is who holds the date, and a venue's booking must not shout
+     as loudly as the act's own decision. Kept as a pair of opposites
+     deliberately -- on an unanswered row both buttons show, and they are
+     two equal answers rather than a primary and a secondary. */
+  const GREEN = '#10b981';
+  const RED = '#ef4444';
+  const TONES = {
+    yes:     'background:' + GREEN + ';border:1px solid ' + GREEN + ';color:#ffffff;',
+    no:      'background:' + RED + ';border:1px solid ' + RED + ';color:#ffffff;',
+    booked:  'background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.45);color:#fca5a5;',
+    mine:    'background:rgba(59,130,246,0.18);border:1px solid rgba(59,130,246,0.5);color:#bfdbfe;',
+    quiet:   'background:rgba(148,163,184,0.12);border:1px solid rgba(148,163,184,0.30);color:#cbd5e1;',
+  };
+  function badge(text, tone) {
+    return '<span style="' + BADGE + (TONES[tone] || TONES.quiet) + '">'
+      + esc(text) + '</span>';
+  }
+
   function rowHtml(r) {
     const g = r.g;
     const gid = parseInt(g.id, 10) || 0;
@@ -410,63 +468,71 @@
       + (g.end_time ? ' – ' + fmtTime(g.end_time) : '');
 
     const said = isUnavailable(gid);
-    let action, tint = '', note = '';
+    /* `badges` is what the night IS and what the act has SAID; `action`
+       is only ever real buttons. They were mixed before -- the filled row
+       carried a dead "Booked" chip in the action slot directly above its
+       "I'm Available" button, which is what the owner was looking at:
+       *"you have Booked button above 'I'm Available' button. let's lose
+       that, since you put Booked - Test artist New after Price."* */
+    const badges = [];
+    let action = '';
+    let tint = '';
+    let why = '';
+
     if (marked) {
       tint = 'background:rgba(13,148,136,0.09);box-shadow:inset 3px 0 0 #0d9488;';
       action = stateBtns(gid, { isAvailable: true, full: false });
-      note = '<span style="color:#5eead4;">✓ You said you can play</span>';
+      badges.push(badge('\u2713 You Said You Are Available', 'yes'));
     } else if (said && (r.cls === 'open' || r.cls === 'blast-open')) {
-      /* They answered NO. Its own tint and its own line, because this is
+      /* They answered NO. Its own tint and its own badge, because this is
          the state the whole feature exists to make visible: an act
          scanning this list has to see at a glance which nights it has
          dealt with, in either direction, and which it has not looked at. */
       tint = 'background:rgba(239,68,68,0.07);box-shadow:inset 3px 0 0 #ef4444;';
       action = stateBtns(gid, { isUnavailable: true, full: false });
-      note = '<span style="color:#fca5a5;">✓ You said you cannot play</span>';
+      badges.push(badge("\u2713 You Said You Can't Play", 'no'));
     } else if (r.cls === 'open' || r.cls === 'blast-open') {
+      /* Nothing said, so no badge: the blank slate IS the state, and a
+         badge reading "no answer yet" would be a label on every untouched
+         night in a year of them. */
       action = stateBtns(gid, { full: false });
     } else if (r.cls === 'booked-mine' || r.cls === 'pending-contract-mine') {
-      action = '<span style="padding:3px 9px;font-size:0.7rem;background:rgba(59,130,246,0.16);'
-        + 'border:1px solid rgba(59,130,246,0.4);border-radius:5px;color:#93c5fd;'
-        + 'white-space:nowrap;">You’re booked</span>';
+      badges.push(badge('You\u2019re Booked', 'mine'));
     } else if (r.cls === 'blocked') {
       // The calendar's own sentence, so the two screens give one reason.
-      action = '<span style="padding:3px 9px;font-size:0.7rem;background:rgba(148,163,184,0.12);'
-        + 'border:1px solid rgba(148,163,184,0.25);border-radius:5px;color:#94a3b8;'
-        + 'white-space:nowrap;">Not open to you</span>';
-      note = r.why ? '<span style="color:#94a3b8;">' + esc(r.why) + '</span>' : '';
+      badges.push(badge('Not Open To You', 'quiet'));
+      why = r.why ? '<span style="color:#94a3b8;">' + esc(r.why) + '</span>' : '';
     } else {
       // booked-other / pending-contract / started / waitlist-*: the night
       // is taken or gone. Shown rather than dropped, because a venue's
       // year of dates with silent holes in it reads as a loading bug.
-      /* NAMED, and red (2026-12-02, the owner: *"the popup list should
-         still show this gig as red, 'Booked - Test Artist New'"*). The
-         chip said "Filled" and the row looked like every other -- so a
-         night the act had marked itself available for gave no hint that
-         somebody else already had it, which is the same fact the calendar
-         bubble was hiding by painting itself teal.
+      /* NAMED (2026-12-02, the owner: *"the popup list should still show
+         this gig as red, 'Booked - Test Artist New'"*). It said "Filled"
+         and the row looked like every other -- so a night the act had
+         marked itself available for gave no hint that somebody else
+         already had it, which is the same fact the calendar bubble was
+         hiding by painting itself teal.
 
          The name comes off the gig's own slots, which `/gigs` already
          returns; absent (a legacy single-slot gig whose act is on
          `gigs.artist_id` with no slot rows) it stays the bare word rather
-         than inventing one. */
+         than inventing one. ONE badge, not a chip beside it: the chip in
+         the action slot was the duplicate the owner asked to lose. */
       const who = _bookedName(g);
+      const alsoYes = isAvailable(gid);
       tint = 'background:rgba(239,68,68,0.08);box-shadow:inset 3px 0 0 #ef4444;';
-      action = '<span style="padding:3px 9px;font-size:0.7rem;background:rgba(239,68,68,0.14);'
-        + 'border:1px solid rgba(239,68,68,0.40);border-radius:5px;color:#fca5a5;'
-        + 'white-space:nowrap;">' + (who ? 'Booked' : 'Filled') + '</span>';
-      if (who) {
-        note = '<span style="color:#fca5a5;">Booked \u2014 ' + esc(who) + '</span>';
-      }
-      /* AND the answer, AFTER the chip (2026-12-02, the owner: *"put this
-         after the 'Filled' icon, so user can see this gig is filled, but
-         can still mark it as Available for them too"*). At a hand-booking
-         venue a filled night still takes availability --
+      badges.push(badge(who ? 'Booked \u2014 ' + who : 'Filled', 'booked'));
+      /* AND the act's own answer, if it gave one -- a filled night still
+         takes availability at a hand-booking venue, so both facts are
+         true at once and the row has to carry both. `isAvailable`, not
+         `marked`: on this row the class is the BOOKING, so the act's own
+         yes is only in the set. */
+      if (alsoYes) badges.push(badge('\u2713 You Said You Are Available', 'yes'));
+      else if (said) badges.push(badge("\u2713 You Said You Can't Play", 'no'));
+      /* The buttons (2026-12-02: *"so user can see this gig is filled,
+         but can still mark it as Available for them too"*).
          `join_waitlist`'s own `venue_books` branch: *"availability is the
-         point here, so the booked/open distinction does not apply"* -- so
-         the chip says what the night IS and the button is what the act
-         may do about it. The same change the gig modal's footer got the
-         same day, one surface along.
+         point here, so the booked/open distinction does not apply"*.
 
          NOT every state in this arm. `started` is a night underway or
          over -- there is nothing to be available for, and a gig whose
@@ -476,10 +542,15 @@
          it is the one the owner is looking at: somebody else holds the
          night, and a cancellation would reopen it. */
       if (FILLED_BUT_ASKABLE.indexOf(r.cls) >= 0) {
-        action += stateBtns(gid, { isAvailable: marked, isUnavailable: said,
-                                   full: true });
+        action = stateBtns(gid, { isAvailable: alsoYes, isUnavailable: said,
+                                  full: true });
       }
     }
+
+    const statusRow = badges.length
+      ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">'
+        + badges.join('') + '</div>'
+      : '';
 
     return '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;'
       + 'padding:10px 12px;margin-bottom:7px;border:1px solid rgba(255,255,255,0.07);'
@@ -492,7 +563,8 @@
       + '<div style="font-size:0.74rem;color:#94a3b8;margin-top:2px;">'
       + esc(time) + ' · <span style="color:#22c55e;font-weight:600;">'
       + esc(fmtPay(g)) + '</span>'
-      + (note ? ' · ' + note : '') + '</div></div>'
+      + (why ? ' · ' + why : '') + '</div>'
+      + statusRow + '</div>'
       + '<div>' + action + '</div></div>';
   }
 

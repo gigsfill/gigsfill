@@ -713,6 +713,37 @@ them exclusive by withdrawing any availability row FIRST, through
 states refuse with the control that would work instead: booked on the
 night, holding a live offer, cancelled, or past on the VENUE's clock.
 Clearing is ungated beyond access — un-saying it is always safe.
+**The two answers an artist gives are `#10b981` and `#ef4444`, solid, on
+both surfaces.** That green IS "like other pages" — `.gig.open` on all
+three calendars and the artist page's CONNECTED pill — and the red is
+`.gig.booked`'s; copied, never picked again, with a test asserting the
+page still holds the value. **Solid for an ANSWER, tinted for a fact
+about the night**: a "Booked — <act>" badge stays tinted so a venue's
+booking does not shout as loudly as the act's own decision. The badge and
+the button it becomes share one declaration (`TONES.yes` / `TONES.no`),
+because two shades that nearly match read as a rendering fault. The gig
+modal's footer uses `_gig-btn-green` / `_gig-btn-red` from
+`gig-modal.css`, NOT inline (its own test forbids a footer button that
+paints itself) and NOT `_gig-btn-danger`, which is the tinted red of a
+destructive action — saying you cannot play is the other half of an
+answer, not a cancellation. Bump `gig-modal.css?v=` on both pages.
+
+**On the bulk list, `r.cls` is not "what this act answered".** Every
+status there is a button-shaped badge (2026-12-03, the owner: *"put these
+in a button looking button, colored, so the user can easily see what the
+status is of each"*) and `badges` is kept separate from `action`, which
+holds only real buttons — a dead "Booked" chip used to sit in the action
+slot above the live one, duplicating the named badge below. Each badge
+spells its state in words: the owner is colour-blind, so colour is the
+second cue. "Nothing said" gets no badge, because a label on every
+untouched night in a year of them is noise. **And ask the SETS, not the
+class**: `marked = r.cls === 'available-mine'` stopped meaning "this act
+said yes" the moment a booked night came to outrank the act's own answer,
+so on a filled row the class is `booked-other` and the yes was invisible
+— the badge the act pressed for vanished. `isUnavailable` always read its
+set directly, and that asymmetry is what hid it; there is an
+`isAvailable(gid)` now and both halves ask the sets.
+
 **Only the answer NOT given is on screen** (2026-12-02, revised the same
 day): both buttons on a blank slate, one after either answer. The owner
 collapsed the two labels — *"Un-Available and 'Can't Play' are the same

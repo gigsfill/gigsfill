@@ -155,6 +155,48 @@
   transform: translateY(-1px);
 }
 
+/* THE TWO ANSWERS an artist gives about a date, at a venue that books its
+   own line-up: "I'm Available" and "Can't Play".
+
+   2026-12-03, the owner: *"Make the button 'You Said You Are Available'
+   and the actual button 'I'm Available' bright green like other pages, so
+   it's obvious. then, Make 'You Said You Can't Play' and 'Can't Play',
+   more red."* He was looking at the bulk list; these are here so the gig
+   modal's footer shows the same pair rather than leaving one surface on
+   the purple primary and the grey ghost.
+
+   #10b981 IS "like other pages" -- `.gig.open`'s green on all three
+   calendars and the "CONNECTED" pill on the artist page. #ef4444 is
+   `.gig.booked`'s red. Copied, not picked again.
+
+   SOLID both, and equally weighted: these are two answers to one
+   question, not a primary and a secondary, and on an unanswered night
+   both are on screen. Distinct from `_gig-btn-danger`, which is the
+   tinted red of a DESTRUCTIVE action (Cancel My Slot) -- saying you
+   cannot play a night is not destructive, it is the other half of an
+   answer, so it must not borrow that button's look. */
+._gig-btn-green {
+  background: #10b981;
+  color: #ffffff;
+  border: 1px solid #10b981;
+  font-weight: 700;
+}
+._gig-btn-green:hover {
+  background: #059669;
+  transform: translateY(-1px);
+}
+
+._gig-btn-red {
+  background: #ef4444;
+  color: #ffffff;
+  border: 1px solid #ef4444;
+  font-weight: 700;
+}
+._gig-btn-red:hover {
+  background: #dc2626;
+  transform: translateY(-1px);
+}
+
 ._gig-btn-danger {
   background: rgba(239,68,68,0.12);
   color: #ef4444;

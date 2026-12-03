@@ -2141,7 +2141,7 @@ function _availabilityBtn(data) {
      an afternoon, and on an answered night -- where this is the only
      control the footer has -- that gate was a dead end. */
   window._gmCantPlayViewer = viewerId;
-  const _cantPlay = `<button class="_gig-btn _gig-btn-ghost"
+  const _cantPlay = `<button class="_gig-btn _gig-btn-red"
       id="gmCantPlayDateBtn"
       title="${_esc(window.gfCantPlayTitle())}"
       onclick="window._gmCantPlay(${gigId},1)">
@@ -2159,7 +2159,7 @@ function _availabilityBtn(data) {
      is going spare: a hand-booking venue picks from this list, so an
      answer on a booked night is the fallback it reads when somebody
      cancels. From `gfAvailabilityTitle`, which the bulk list reads too. */
-  const _offer = `<button class="_gig-btn _gig-btn-primary"
+  const _offer = `<button class="_gig-btn _gig-btn-green"
     title="${_esc(window.gfAvailabilityTitle(!openBookable.length, multi))}"
     onclick="window._gmMarkAvailable(${gigId},${viewerId},${jsAttr(data.date || '')})">
     I'm Available${multi ? ' This Date' : ''}
