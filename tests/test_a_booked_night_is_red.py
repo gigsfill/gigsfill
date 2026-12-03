@@ -149,19 +149,34 @@ def test_the_board_says_who_is_booked(db, aztec):
 
 
 def test_a_settled_night_is_otherwise_silent(db, aztec):
-    """The three feeds whose silence was the bug, pinned as silent.
+    """The feeds whose silence was the bug, pinned.
 
-    Not a defect in any of them -- `available` filtering
-    `source='availability'` and `offers_for_gig` calling an accepted offer
-    `accepted` are both correct. They are the reason a FOURTH feed was
-    needed, and this notices if one of them changes under it.
+    `offers_for_gig` calling an accepted offer `accepted` and
+    `open_slots` reaching 0 are both correct, and both go quiet on a
+    settled night -- which is why `booked` was added.
+
+    2026-12-03 moved ONE of the three: `available` now carries the acts
+    committed on the night as well (the owner: *"show booked acts at the
+    top, then list all other artists in order from earliest first"*),
+    unioned in by `venue_lineup._add_committed_acts`. So the assertion
+    is no longer that the list is empty but that nothing in it is an
+    availability -- which is the fact the old `== []` was really
+    standing for, and the one that would regress if the union ever
+    started inventing rows.
     """
     g = _gig(_board(db, aztec["venue"], aztec["user"]), 602)
-    assert g["available"] == []
+    assert [a["artist_name"] for a in g["available"]] == ["Headline Act"]
+    assert all(a["already_on_this_gig"] for a in g["available"]), (
+        "nobody declared availability for this night -- the only row here "
+        "is the act that is booked on it")
+    assert all(a["declared_at"] is None and a["marked_at"] is None
+               for a in g["available"]), (
+        "a booked act that never answered must carry no answer time, or "
+        "it takes first place in the response order from whoever did")
     assert g["open_slots"] == 0
     assert g["booked"], (
-        "with all three of the old feeds empty, `booked` is the only thing "
-        "standing between this card and the undecided grey one")
+        "with the other feeds empty, `booked` is what stands between this "
+        "card and the undecided grey one")
 
 
 def test_a_part_booked_night_reports_both_halves(db, aztec):
@@ -292,7 +307,7 @@ def test_the_board_draws_it_red_and_names_the_act():
     what the card does with it -- the red on a full night, the bubble, the
     counts line that stopped giving advice about a date nothing can be
     added to, and the `_STATUS_NOTE` map on both sides of the language
-    boundary. It runs the real `_gigCard` and `_bookedBlock`, not a copy.
+    boundary. It runs the real `_gigCard` and `_actRow`, not a copy.
     """
     import pathlib
     import subprocess
@@ -302,3 +317,63 @@ def test_the_board_draws_it_red_and_names_the_act():
         cwd=root, capture_output=True, text=True, timeout=120)
     assert "ALL PASS" in res.stdout, res.stdout + res.stderr
     assert res.returncode == 0, res.stdout + res.stderr
+
+
+# ── every slot, so the board says what still needs to happen ────────────
+#
+# 2026-12-03, the owner: *"maybe on this page, we can show all the slots
+# as well, so it's easy for user to see gig to gig what still needs to
+# happen"*. `open_slots` is a COUNT -- it could say how many were free
+# and never which ones -- and `booked` covers only the taken half, so
+# neither answered the question this tab exists for.
+
+def test_the_board_lists_every_slot(db, aztec):
+    g = _gig(_board(db, aztec["venue"], aztec["user"]), 601)
+    assert [s["slot_number"] for s in g["slots"]] == [1, 2], g["slots"]
+
+
+def test_each_slot_says_whether_it_is_taken(db, aztec):
+    slots = {s["slot_number"]: s
+             for s in _gig(_board(db, aztec["venue"], aztec["user"]),
+                           601)["slots"]}
+    assert slots[1]["status"] == "booked"
+    assert slots[1]["artist_name"] == "Opening Act"
+    assert slots[2]["status"] == "open"
+    assert slots[2]["artist_id"] is None, (
+        "an OPEN slot naming an act is how a stale artist_id becomes a "
+        "booking on screen")
+
+
+def test_each_slot_carries_its_own_hours(db, aztec):
+    """The gig's `start_time` is the first set's, which is the whole
+    reason the header on a multi-slot night read wrong."""
+    slots = {s["slot_number"]: s
+             for s in _gig(_board(db, aztec["venue"], aztec["user"]),
+                           601)["slots"]}
+    assert (slots[1]["start_time"], slots[1]["end_time"]) == ("19:00", "21:00")
+    assert (slots[2]["start_time"], slots[2]["end_time"]) == ("21:00", "23:00")
+
+
+def test_an_in_flight_slot_keeps_its_own_status(db, aztec):
+    """`pending_venue_approval` is waiting on this very venue, so the
+    strip names it rather than calling all four statuses 'booked'."""
+    g = _gig(_board(db, aztec["venue"], aztec["user"]), 603)
+    assert [s["status"] for s in g["slots"]] == ["pending_venue_approval"]
+
+
+def test_a_cancelled_slot_is_not_listed(db, aztec):
+    """Neither done nor outstanding, so a line for it is one the venue
+    cannot act on."""
+    db.execute(text("UPDATE gig_slots SET status = 'cancelled', "
+                    "artist_id = NULL WHERE id = 653"))
+    db.commit()
+    g = _gig(_board(db, aztec["venue"], aztec["user"]), 601)
+    assert [s["slot_number"] for s in g["slots"]] == [1]
+
+
+def test_a_legacy_gig_with_no_slot_rows_sends_an_empty_list(db, aztec):
+    """Its single slot lives on `gigs`. The card must still render --
+    the colour and the counts come from `booked` and `open_slots`."""
+    g = _gig(_board(db, aztec["venue"], aztec["user"]), 604)
+    assert g["slots"] == []
+    assert [b["artist_name"] for b in g["booked"]] == ["Headline Act"]

@@ -112,9 +112,13 @@ const ttl = el => (el && el.getAttribute('title') || '');
 
 (async () => {
   // ---------------------------------------------------------------
-  console.log('\n--- a hand-booking venue (gig 780: Aztec, venue_books) ---');
+  console.log('\n--- a hand-booking venue, night still empty ---');
   {
-    const { w, dom, confirms, posts } = await build(status({ venue_books: true }));
+    /* The hand-booked night the panel still renders on. A hand-booked
+       night with somebody ON it renders nothing at all -- see the
+       section below -- so this is where the owner's own label lives. */
+    const { w, dom, confirms, posts } = await build(status({
+      venue_books: true, booked_slot_count: 0, booked_slots: [] }));
     const open = w.document.getElementById('holdResolveOpenBtn');
     const del = w.document.getElementById('holdResolveCancelBtn');
     check('the panel rendered its two actions', !!open && !!del);
@@ -203,72 +207,84 @@ const ttl = el => (el && el.getAttribute('title') || '');
   }
 
   // ---------------------------------------------------------------
-  console.log('\n--- a booked night is not nagged about its open slot ---');
+  console.log('\n--- a booked, hand-booked night has no panel at all ---');
   {
-    /* 2026-12-03, the owner: *"the Dec 5 single slot gig ... doesn't force
-       user to decide to delete gig or anything ... multi-slots should
-       behave the same way. we shouldn't force the user to do anything with
-       the open slots if they don't want to ... maybe having open slot 1 is
-       fine for them and they'll never fill them."* Gig 780's shape: one
-       slot booked, one open. */
+    /* 2026-12-03, the owner, of this exact night: *"why do we need the
+       top section ... why can't we make this behave the same way single
+       slot gigs do"*. All three conditions matter, and the three blocks
+       below take one away each. */
     const { w, dom } = await build(status({
       venue_books: true, booked_slot_count: 1 }));
+    check('the panel is not rendered at all',
+          !w.document.getElementById('holdMgmtPanel'),
+          (w.document.getElementById('holdMgmtPanel') || {}).textContent);
+    dom.window.close();
+  }
+  {
+    // Take away `venue_books`: there the hold really is shutting slot 1.
+    const { w, dom } = await build(status({
+      venue_books: false, booked_slot_count: 1 }));
     const panel = w.document.getElementById('holdMgmtPanel');
-    const head = panel.querySelector('span:nth-of-type(2)');
-    const body = panel.textContent;
-    check('the heading no longer demands action',
-          !/action needed/i.test(body), body.slice(0, 120));
-    check('and says nothing is required',
-          /nothing required/i.test((head && head.textContent) || ''),
-          JSON.stringify((head && head.textContent || '').trim()));
-    check('the copy says the slot can stay open as long as they like',
-          /can stay open as long as you like/i.test(body), body.slice(0, 300));
-    check('and that nothing here needs doing',
-          /nothing here needs doing/i.test(body), body.slice(0, 300));
-    check('it does not say the slot still needs someone',
-          !/still need/i.test(body), body.slice(0, 300));
+    check('a NORMAL venue keeps it on the same night', !!panel);
+    check('and is told the date is shut while it is held',
+          /no artist can book/i.test((panel && panel.textContent) || ''),
+          (panel && panel.textContent || '').slice(0, 300));
+    /* The branch this replaced said "nothing here needs doing" here,
+       which was false: slot 2 being booked does nothing for slot 1,
+       which `book_gig` / `book_slot` are still 403ing. */
+    check('and NOT that nothing needs doing',
+          !/nothing here needs doing/i.test((panel && panel.textContent) || ''),
+          (panel && panel.textContent || '').slice(0, 300));
+    dom.window.close();
+  }
+  {
+    // Take away the booking: the hand-booked night keeps its quiet panel.
+    const { w, dom } = await build(status({
+      venue_books: true, booked_slot_count: 0, booked_slots: [] }));
+    const panel = w.document.getElementById('holdMgmtPanel');
+    const body = (panel && panel.textContent) || '';
+    check('an empty hand-booked night keeps its panel', !!panel);
+    check('and says nothing is waiting on them',
+          /nothing is waiting on you/i.test(body), body.slice(0, 300));
+    check('and never demands action', !/action needed/i.test(body),
+          body.slice(0, 160));
     /* jsdom re-serializes an inline style, so the colour comes back as
        `rgba(245, 158, 11, 0.06)` WITH spaces. A comma-packed regex never
        matches it, and `!/245,158,11/` therefore passed on an amber panel
        as happily as on a quiet one -- a check that could not fail. Both
-       halves are asserted now: the alert colour is gone AND the quiet one
-       is there, so neither can pass by accident. */
+       halves are asserted, so neither can pass by accident. */
     const AMBER = /245,\s*158,\s*11/;
     const SLATE = /148,\s*163,\s*184/;
-    check('the panel drops the amber alert styling',
-          !AMBER.test(panel.getAttribute('style') || ''),
-          panel.getAttribute('style'));
+    check('it drops the amber alert styling',
+          !AMBER.test((panel && panel.getAttribute('style')) || ''),
+          panel && panel.getAttribute('style'));
     check('and takes the quiet one instead',
-          SLATE.test(panel.getAttribute('style') || ''),
-          panel.getAttribute('style'));
-    check('and both actions are still offered, just not demanded',
+          SLATE.test((panel && panel.getAttribute('style')) || ''),
+          panel && panel.getAttribute('style'));
+    check('both actions are still offered, just not demanded',
           !!w.document.getElementById('holdResolveOpenBtn')
           && !!w.document.getElementById('holdResolveCancelBtn'));
     dom.window.close();
   }
   {
-    // Nothing booked at a hand-booking venue still costs nothing.
+    // Take away `exhausted`: an ACTIVE hold has offers out to show.
     const { w, dom } = await build(status({
-      venue_books: true, booked_slot_count: 0, booked_slots: [] }));
-    const body = w.document.getElementById('holdMgmtPanel').textContent;
-    check('an unbooked hand-booked night says nothing is waiting on them',
-          /nothing is waiting on you/i.test(body), body.slice(0, 300));
-    check('and never demands action',
-          !/action needed/i.test(body), body.slice(0, 160));
+      venue_books: true, booked_slot_count: 1, hold_status: 'active' }));
+    check('an ACTIVE hold still renders on a booked hand-booked night',
+          !!w.document.getElementById('holdMgmtPanel'));
     dom.window.close();
   }
   {
-    // But an unbooked night KEEPS the amber, because nobody is on it.
+    // And an empty night at a NORMAL venue keeps the notice styling.
     const { w, dom } = await build(status({
       venue_books: false, booked_slot_count: 0, booked_slots: [] }));
     const panel = w.document.getElementById('holdMgmtPanel');
-    check('an empty night keeps the notice styling',
+    check('an empty normal night keeps the notice styling',
           /245,\s*158,\s*11/.test(panel.getAttribute('style') || ''),
           panel.getAttribute('style'));
     dom.window.close();
   }
 
-  // ---------------------------------------------------------------
   console.log('\n--- the destructive button tells the truth ---');
   {
     // A booked slot survives, so only the empty row goes.
@@ -405,7 +421,8 @@ const ttl = el => (el && el.getAttribute('title') || '');
   // ---------------------------------------------------------------
   console.log('\n--- every button in the panel has hover text ---');
   {
-    const { w, dom } = await build(status({ venue_books: true }));
+    const { w, dom } = await build(status({
+      venue_books: true, booked_slot_count: 0, booked_slots: [] }));
     const btns = Array.from(
       w.document.querySelectorAll('#holdMgmtPanel button'));
     check('there are buttons to check', btns.length >= 2, String(btns.length));
@@ -463,7 +480,7 @@ const ttl = el => (el && el.getAttribute('title') || '');
   /* A crashing suite exits 0 and reads as green to a grep-based sweep,
      and a `const` reached before its declaration has killed one of these
      mid-run before. The count is what makes that visible. */
-  const EXPECTED = 54;
+  const EXPECTED = 55;
   if (checks < EXPECTED) {
     console.log('\nFAIL only ' + checks + ' checks ran, expected at least '
                 + EXPECTED + ' -- the suite died part way through');

@@ -79,6 +79,38 @@
        carrying a real staged hold list keeps this panel. */
     if (data.from_lineup) return;
 
+    /* A finished hold on a night that already has somebody on it, at a
+       venue that books its own line-up, is a record of something over --
+       not a section (2026-12-03, the owner, of exactly that night:
+       *"why do we need the top section ... why can't we make this behave
+       the same way single slot gigs do"*).
+ 
+       He read it as a single-vs-multi difference and it is not: the Dec 5
+       night is quiet because its `hold_status` is NULL, while gig 780's
+       is `exhausted` from a rotation whose rows have since been swept --
+       which is also why `from_lineup` above cannot catch it, being
+       `_n === _fin` with `_n` at 0.
+ 
+       All three conditions are load-bearing, and dropping any one of them
+       takes a panel that is still doing work:
+ 
+         `venue_books` -- there `hold_status` gates NOTHING, because
+           `block_direct_booking` 409s all three booking doors on the MODE
+           whatever the hold says. At an `artist_books` venue the same
+           state is what keeps `book_gig` / `book_slot` 403ing, so the
+           panel is the only thing telling the venue its date is shut.
+         `exhausted` -- an ACTIVE hold has offers out, and who holds them
+           and how long they have is worth a panel at any venue.
+         something BOOKED -- with the night still empty the panel is the
+           venue's only door to "leave it un-filled" or clear the slots,
+           which is the pair it asked for the day before.
+ 
+       `/api/me/venue-hold-offers` drops the same night for the same
+       reason, so the Pending Offers banner cannot send a venue to a modal
+       that no longer has the panel it promised. */
+    if (data.venue_books && data.hold_status === 'exhausted'
+        && (data.booked_slot_count || 0) > 0) return;
+
     // Prefer .modal-section (venue-create-gigs.html's edit form
     // container — the modal there has no #modalBody element, only
     // <section class="modal-section">). Fallback to #modalBody on
@@ -110,22 +142,39 @@
        sits shut to every artist until the venue clears it. That is the one
        case where doing nothing really does cost something, and the copy
        below says which case the venue is in rather than nagging in both. */
-    const bookedCount = data.booked_slot_count || 0;
-    const settled = isExhausted && bookedCount > 0;
+    /* What decides whether this panel is a notice or a note is the MODE,
+       not whether a slot happens to be booked.
+ 
+       It was written the other way round on 2026-12-03 and that was
+       wrong at an `artist_books` venue: there a booked slot 2 does
+       nothing for slot 1, which `hold_status` is still 403ing on both
+       booking doors -- so the panel said *"nothing here needs doing"*
+       over a slot no artist on the platform could take. At a
+       `venue_books` venue the reverse holds and holds whether or not
+       anybody is booked, because `block_direct_booking` 409s the doors
+       on the mode: clearing the hold opens nothing and leaving it shuts
+       nothing, so there is never anything at stake.
+ 
+       Quiet is therefore `venue_books`, and since a hand-booked night
+       with somebody on it does not render at all (above), this is the
+       empty hand-booked night: an open slot the venue may leave open
+       for ever. */
+    const vBooks = !!data.venue_books;
+    const quiet = isExhausted && vBooks;
 
     const panel = document.createElement('div');
     panel.id = PANEL_ID;
-    panel.style.cssText = settled
+    panel.style.cssText = quiet
       ? 'background:rgba(148,163,184,0.07);border:1px solid rgba(148,163,184,0.28);border-radius:8px;padding:14px 16px;margin:0 0 18px 0;'
       : 'background:rgba(245,158,11,0.06);border:1px solid rgba(245,158,11,0.35);border-radius:8px;padding:14px 16px;margin:0 0 18px 0;';
 
     const headLabel = isExhausted
-      ? (settled ? 'Open Slot — Nothing Required' : 'Hold Finished')
+      ? (quiet ? 'Open Slot — Nothing Required' : 'Hold Finished')
       : 'Hold Active';
     let html = `
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
-        <span style="font-size:1.05rem;">${settled ? '🎵' : '🔒'}</span>
-        <span style="font-size:0.85rem;font-weight:700;color:${settled ? '#cbd5e1' : '#fcd34d'};text-transform:uppercase;letter-spacing:0.06em;">
+        <span style="font-size:1.05rem;">${quiet ? '🎵' : '🔒'}</span>
+        <span style="font-size:0.85rem;font-weight:700;color:${quiet ? '#cbd5e1' : '#fcd34d'};text-transform:uppercase;letter-spacing:0.06em;">
           ${headLabel}
         </span>
       </div>`;
@@ -141,14 +190,20 @@
          speaking the rotation's vocabulary about a list that was never
          there). Branch on the mode first, then on whether a list
          actually exists to describe. */
-      const vBooks = !!data.venue_books;
       const hadList = Array.isArray(data.waitlist) && data.waitlist.length > 0;
       const nOpen = data.open_slot_count;
       const slotWord = nOpen === 1 ? 'slot' : 'slots';
-      const lead = vBooks
-        ? `You book your own line-up here, so nothing goes out to any artist unless you send an offer from the Gig Line-Up tab.`
-        : (hadList
-            ? `Every artist on your hold list either declined or didn't respond in time.`
+      /* `hadList` governs BOTH arms. A `venue_books` venue can still
+         have created a hold gig at the start -- the rotation is offered
+         on the create form whatever the booking mode -- and on such a
+         night *"nothing goes out to any artist"* is flatly false about
+         offers the platform has already emailed. The mode only decides
+         what happens NEXT on an empty slot, not whether anything was
+         ever sent. */
+      const lead = hadList
+        ? `Every artist on your hold list either declined or didn't respond in time.`
+        : (vBooks
+            ? `You book your own line-up here, so nothing goes out to any artist unless you send an offer from the Gig Line-Up tab.`
             : `The hold rotation on this date has finished.`);
       /* The closing sentence used to be "N slots still need someone --
          your call:", which frames an empty slot as an outstanding task on
@@ -156,23 +211,20 @@
          cases below, and the owner's point is that a venue may be
          perfectly happy leaving a slot empty for ever.
 
-         `settled` (something IS booked) means nothing is at stake either
-         way. Unbooked at a `venue_books` venue also costs nothing, since
-         no artist could book the date regardless. Unbooked at an
-         `artist_books` venue is the one case worth saying something about,
-         because `hold_status` is what keeps `book_gig` / `book_slot`
-         403ing -- so the night stays shut to every artist until the venue
-         clears it. That is information, not pressure, and it is the only
-         arm that still asks for a decision. */
+         At a `venue_books` venue nothing is at stake: no artist could
+         book the date whatever the hold says. At an `artist_books`
+         venue the hold is exactly what keeps `book_gig` / `book_slot`
+         403ing, so an untouched night stays shut to every artist --
+         and that is true of an empty night and of a part-booked one
+         alike, which is why a booked slot does not enter into it. That
+         is information, not pressure, and it is the only arm that still
+         asks for a decision. */
       const slotsPhrase = nOpen === 1 ? 'empty slot' : nOpen + ' empty slots';
-      const tail = settled
-        ? 'The night is booked. The ' + slotsPhrase + ' can stay open as long as'
-          + ' you like \u2014 nothing here needs doing. If you want to, you can:'
-        : (vBooks
-            ? 'Nothing is waiting on you \u2014 the ' + slotWord + ' can stay empty'
-              + ' as long as you like. If you want to, you can:'
-            : 'While this date is held no artist can book the ' + slotsPhrase
-              + ', so it stays unfilled until you pick one of these:');
+      const tail = vBooks
+        ? 'Nothing is waiting on you \u2014 the ' + slotWord + ' can stay empty'
+          + ' as long as you like. If you want to, you can:'
+        : 'While this date is held no artist can book the ' + slotsPhrase
+          + ', so it stays unfilled until you pick one of these:';
       html += `<p style="font-size:0.84rem;color:var(--text-gray);margin:0 0 12px 0;">
         ${lead} ${tail}
       </p>`;

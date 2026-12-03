@@ -176,6 +176,19 @@
     banner.querySelectorAll('.vhob-open').forEach(btn => {
       btn.addEventListener('click', () => _openToAll(parseInt(btn.dataset.gig, 10), btn));
     });
+    /* The hand-booking venue's replacement for Open to All. Pure
+       navigation -- it sends nothing and changes nothing, so there is no
+       confirmation and no POST. Guarded by `typeof` because this banner
+       also loads on pages that do not carry the calendar's search panel;
+       there the button simply does nothing rather than throwing, and the
+       row's own click still opens the gig. */
+    banner.querySelectorAll('.vhob-find').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (typeof window.gfFindArtistsForGig === 'function') {
+          window.gfFindArtistsForGig({ id: parseInt(btn.dataset.gig, 10) });
+        }
+      });
+    });
     banner.querySelectorAll('.vhob-cancel').forEach(btn => {
       btn.addEventListener('click', () => _cancelGig(parseInt(btn.dataset.gig, 10),
         btn.dataset.date, btn.dataset.title, btn));
@@ -196,8 +209,9 @@
 
     /* The row itself opens the gig. Bound AFTER the buttons above, and
        filtered on what was actually pressed: an exhausted row carries
-       Open to All and Cancel Gig/Slots, and a click on either of those
-       must do that and nothing else. `closest` rather than a target
+       Open to All (or, at a hand-booking venue, Find New Artists) and
+       Cancel Gig/Slots, and a click on any of those must do that and
+       nothing else. `closest` rather than a target
        check because the press usually lands on the text INSIDE the
        button. */
     banner.querySelectorAll('.vb-row[data-gig]').forEach(row => {
@@ -374,12 +388,39 @@
       statusLine = `<span style="color:var(--text-muted);font-size:0.82rem;">${queuedTxt}</span>`;
     }
 
+    /* "Open to All" is a promise the server refuses at a venue that
+       books its own line-up: `block_direct_booking` 409s all three
+       booking doors on the MODE, whatever `hold_status` says, so the
+       night opens to nobody and the button does nothing an artist can
+       use (2026-12-03, the owner: *"'Open to All' button is meaningless,
+       gigs are always open to preferred artists to show they are
+       available, artists never book own gigs ... Instead maybe we have
+       'Find New Artists' button and it takes them to the search artist
+       page at the top of calendar?"*).
+
+       So the hand-booking venue gets the gesture that DOES help -- the
+       same `gfFindArtistsForGig` door the gig modal's own "Search For
+       New Artists" button uses, which opens the panel at the top of the
+       calendar with this night's requirements already set as filters.
+       It is navigation, not a send, so it needs no confirmation.
+
+       The mode comes off the payload (`venue_books`), never from a
+       lookup here: this handler sees only this row, and a branch guessed
+       locally would take the artist_books arm every time -- which is the
+       exact wording being removed. */
+    const vBooks = !!o.venue_books;
+    const primary = vBooks
+      ? `<button type="button" class="vhob-find" data-gig="${parseInt(o.gig_id, 10)}"
+          data-tooltip="Open the artist search at the top of your calendar, filtered to what this night needs. Nothing is sent."
+          style="padding:6px 14px;background:#10b981;border:none;border-radius:5px;color:#fff;cursor:pointer;font-size:0.78rem;font-weight:600;">Find New Artists</button>`
+      : `<button type="button" class="vhob-open" data-gig="${parseInt(o.gig_id, 10)}"
+          data-tooltip="Open the remaining slots to all artists."
+          style="padding:6px 14px;background:#10b981;border:none;border-radius:5px;color:#fff;cursor:pointer;font-size:0.78rem;font-weight:600;">Open to All</button>`;
+
     // Action buttons row — only shown when exhausted.
     const actions = isExhausted ? `
       <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
-        <button type="button" class="vhob-open" data-gig="${parseInt(o.gig_id, 10)}"
-          data-tooltip="Open the remaining slots to all artists."
-          style="padding:6px 14px;background:#10b981;border:none;border-radius:5px;color:#fff;cursor:pointer;font-size:0.78rem;font-weight:600;">Open to All</button>
+        ${primary}
         <button type="button" class="vhob-cancel" data-gig="${parseInt(o.gig_id, 10)}"
           data-date="${_esc(o.gig_date)}" data-title="${_esc(o.gig_title || '')}"
           data-tooltip="Either cancel this entire gig, or just the remaining unbooked slots."

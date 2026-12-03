@@ -190,8 +190,8 @@ async function panel(w, payload) {
     ok('no Pick button on a slot that is already out',
        !/data-action="pick"/.test(h) && !/_gmPick\(/.test(h));
     ok('and the reason given is the offer, not the act',
-       /Slot offered out/.test(h));
-    ok('NOT the false one', !/No matching slot/.test(h));
+       /Slot Offered Out/.test(h));
+    ok('NOT the false one', !/No Matching Slot/.test(h));
   }
 
   // ── 5. a genuine misfit keeps the true sentence ────────────────────────
@@ -200,8 +200,8 @@ async function panel(w, payload) {
     const h = await panel(w, {
       roster: [responder({ matching_slots: [], blocked_by_offer: false })],
     });
-    ok('an act that fits nothing is told so', /No matching slot/.test(h));
-    ok('and is not blamed on an offer', !/Slot offered out/.test(h));
+    ok('an act that fits nothing is told so', /No Matching Slot/.test(h));
+    ok('and is not blamed on an offer', !/Slot Offered Out/.test(h));
   }
 
   // ── 6. the Line-up tab says the same, from the same constants ─────────
@@ -217,11 +217,11 @@ async function panel(w, payload) {
        /st\.blockedByOffer \? T\.promisedTitle/.test(code));
     ok('and on its chase row', /else if \(st\.blockedByOffer\)/.test(code));
     ok('it spells neither sentence itself',
-       !/Slot offered out/.test(code) && !/Ask still works/.test(code));
+       !/Slot Offered Out/.test(code) && !/Ask still works/.test(code));
     const mcode = SRC.replace(/\/\*[\s\S]*?\*\//g,
                               (m) => m.replace(/[^\n]/g, ' '))
                      .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
     ok('nor does the modal',
-       !/Slot offered out/.test(mcode) && !/Ask still works/.test(mcode));
+       !/Slot Offered Out/.test(mcode) && !/Ask still works/.test(mcode));
   }
 })();

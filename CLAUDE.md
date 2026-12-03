@@ -259,6 +259,104 @@ labels, hover text and the words `showConfirm` is really called with; a
 colour assertion there must tolerate jsdom re-serializing
 `rgba(245,158,11,…)` **with spaces**, which made one check unfailable.
 
+**A refusal that explains nothing reads as a broken screen.** *"No
+Matching Slot"* on a night with an OPEN slot is usually true, not a bug:
+on gig 780 slot 1 asks `Solo,Duo` and the act is a `Full Band`. Do not
+"fix" it by widening the dropdown -- `offered_slots` narrows the
+ACCEPTANCE picker by type too, so an offer on an overridden slot returns
+`"retyped"` and the act cannot accept it at all. The owner was offered
+the override and **chose to keep the rule** (2026-12-03), so the tooltip
+carries the reason instead: `gfLineupRow.noMatchWhy(act, openSlots)`
+prints what each open slot asks for and what the act is, in the same
+`axes` order so the differing line reads straight down, plus the two ways
+out. It is DESCRIPTIVE on purpose -- `gig_hold._artist_matches_slot` is
+the authority and the frontend already mirrors it once; a third copy
+written to explain rather than decide drifts from both. The four status
+labels in that column are Title Case together (`No Matching Slot`,
+`Night Is Full`, `Slot Offered Out`, `Already Booked`); one lower-case
+label among them reads as a fault.
+
+**On the Gig Line-Up board a night has THREE fill states, and the colour
+is the second cue.** `bookedFull` (`booked.length && !open_slots`) is
+red; **`bookedPartial`** (`booked.length && open_slots`) is yellow, added
+2026-12-03 because a part-booked night previously fell through to the
+picked/offered edge and so looked like a night nobody was on. Yellow
+rather than red deliberately: reddening it says *"finished"* about a
+date that still needs filling, and a venue that believes a night is done
+stops working on it. Both outrank picked and offered -- a booking is a
+fact, a pick is a plan. The yellow SHARES the DRAFT amber; that is
+tolerable only because `is_draft` is tested first in every chain, a
+draft can barely be part-booked (artists cannot see it, `finalize`
+refuses it), and DRAFT is printed as a word. **The owner is
+colour-blind**, so every state must be legible without the hue: the
+card's slot strip is that half. `get_venue_availability` sends `slots`
+(every non-cancelled slot; a cancelled one is neither done nor
+outstanding) and the card draws one chip per slot -- number, time, and
+the act's name or **Open** -- because `open_slots` is a COUNT that never
+said WHICH, and `booked` covers only the taken half. Drawn only when
+there is more than one slot, and a feed that fails to send it must leave
+the card intact, since colour and counts come from `booked` /
+`open_slots`. The header time is the SPAN on a multi-slot night (the
+owner: *"7:00 PM is weird, since there are two slots"* -- it was
+`gigs.start_time`, the first set's start, reading as the only set time),
+through the same `_fmtTime` the strip uses so the two cannot disagree.
+
+**The gig modal's upper list is EVERY act on the night, and three
+things were answering a narrower question.** (1) `roster_for_gig` reads
+`gig_waitlist` with `source='availability'`, so an act booked by any
+other door -- a rotation, a direct hold, an invite whose rows were later
+swept -- was in no list at all; gig 780 showed one available act above a
+slot somebody else was booked on. `_add_committed_acts` UNIONs the
+committed slot artists into the SAME list (never a second panel, which
+is what it was first built as): an act that declared AND was booked
+keeps its one row and gains the slot number, a booked act that never
+answered carries `declared_at = None` so `responseOrder` gives it no
+ordinal -- an empty timestamp sorts FIRST and steals #1 from whoever
+really answered first -- and committed acts sort to the top. Only
+`COMMITTED_SLOT_STATUSES` count: the gig-level restore flips `cancelled`
+back to `open` WITHOUT nulling `artist_id`, so an open slot can carry a
+stale one, and reading that as booked announces an act nobody holds
+while offering that same slot in the pulldown below. The legacy fallback
+is load-bearing -- a single-slot gig keeps its act on `gigs.artist_id`
+and may have NO `gig_slots` rows. Because the list now names every
+booking, BOTH `_offersBlock`s drop their `accepted` rows (guard the
+all-accepted night, or the card renders as a heading with nothing under
+it); a decline and a no-answer stay, since the act is NOT on the night
+and the venue needs to know it already asked. (2) `pickState` takes
+`opts.multiSlot` and `opts.nightFull`, fed by BOTH surfaces (the modal
+from `data.slots`, the Line-up tab from `open_slots + booked.length`).
+A bare Pick never says WHICH slot, so on a multi-slot night even ONE
+open slot draws a one-option dropdown that names it; a genuinely
+single-slot night keeps the plain button. `nightFull` is the THIRD
+reason an empty matched list means something, beside `noSlotLabel` and
+`promisedLabel` -- *"No matching slot"* on a full night is a sentence
+about the ACT, which may fit perfectly. It outranks `blocked_by_offer`,
+asks whether any slot is **open** (a cancelled slot is not pickable
+either), and is FALSE for a gig with no slot rows, or every legacy open
+night reads *"Night is full"*. The booked row's words are
+`bookedLabelFor`, one speller for both surfaces; `bookedLabel` must NOT
+be shortened to a bare `'Booked'`, because the slot rows further down
+the same modal already render that word as their own status chip and
+`the_two_surfaces_function_the_same.js` rightly catches the collision.
+(3) A finished hold at a `venue_books` venue on a night somebody is
+already on renders NOTHING -- not the panel, not a row in
+`/api/me/venue-hold-offers`, since a banner counting it as *"needs your
+call"* that opens a modal with no panel is the dead end that
+suppressing one alone creates. All three conditions carry weight: at
+`artist_books` the hold is what 403s `book_gig`/`book_slot`, an ACTIVE
+hold has live offers, an EMPTY night still needs the Leave-Un-Filled /
+Delete pair. The tone of the panel that DOES render follows the MODE,
+never the booking (`quiet = isExhausted && venue_books`) -- a booked
+slot 2 does nothing for slot 1, and the `settled` rule told an
+`artist_books` venue *"nothing here needs doing"* over a slot no artist
+could take. **`hold_status` is not availability**: it is the rotation
+queue, so *"no artists left"* was true of an empty queue while an
+available act sat on the same night. And at a `venue_books` venue the
+banner's *"Open to All"* is a promise `block_direct_booking` refuses, so
+it is **"Find New Artists"** there, calling the same
+`gfFindArtistsForGig` door the modal's own button uses; the mode rides
+on the payload, because that handler sees only the row.
+
 **A venue suspension is enforced in `services/venue_suspension.py`, not by the frontend.** `venues.payment_status = 'suspended'` used to be almost cosmetic: it hid the venue and dropped its gigs from the artist calendar, but no endpoint read it and the lockout was a modal on one page. 13 obligation-creating endpoints in `routes/gigs.py` now call `block_if_suspended` / `block_gig_if_suspended`; cancelling, denying, `booked_edit_gig`, contract signing and everything on Payments stay open **on purpose**, and `tests/test_a_suspension_that_actually_suspends.py` asserts both lists. Exemption is `billing_mode.card_required` — never a bespoke `is_test` check. The gate falls OPEN on a lookup error, deliberately. When adding an endpoint that commits a venue to paying, add the gate and add it to `GATED` in that test.
 
 **A row the gig OUTLIVES is a row that stops it being deleted.**

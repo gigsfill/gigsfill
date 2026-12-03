@@ -437,7 +437,17 @@
 
   function _actRow(gig, a, picked, ord) {
     var T = R().TEXT;
-    var st = R().pickState(a, picked);
+    /* The one fact about the NIGHT the gig modal's roster also feeds in
+       (2026-12-03), so an act on a full night gets the sentence about
+       the night rather than the one about itself. Derived from what
+       this card already has: `open_slots` counts only `status='open'`
+       and `booked` is the committed list, so a sum of zero is a legacy
+       gig with no slot rows -- not a full one. */
+    var _open = parseInt(gig.open_slots, 10) || 0;
+    var _bk = ((gig.booked || []).length);
+    var st = R().pickState(a, picked, {
+      nightFull: (_open + _bk) > 0 && _open === 0
+    });
     var slots = st.slots;
 
     /* 2026-11-21, the owner: *"clicking pick button, user needs which slot
@@ -452,10 +462,13 @@
        detail, so the slot list never arrived. */
     var action;
     if (st.kind === 'booked') {
-      action = '<button type="button" class="btn ghost-outline" disabled '
-        + 'title="' + _esc(T.bookedTitle) + '" '
-        + 'style="flex-shrink:0;' + BTN + '">'
-        + _esc(T.bookedLabel) + '</button>';
+      /* Named for its slot, through the shared speller -- "Already
+         booked" never said WHICH slot on a multi-slot night, the same
+         thing that was wrong with the bare Pick button beside it. */
+      action = '<span style="flex-shrink:0;font-size:0.72rem;'
+        + 'font-weight:700;color:#fca5a5;" '
+        + 'title="' + _esc(T.bookedTitle) + '">'
+        + _esc(R().bookedLabelFor(st)) + '</span>';
     } else if (st.kind === 'picked') {
       action = '<button type="button" class="btn ghost-outline lineup-pick-btn" '
         + 'data-gig="' + gig.gig_id + '" data-artist="' + a.artist_id + '" '
@@ -472,21 +485,16 @@
          fits is already offered to somebody else and `pick` refuses it.
          Reading the second as the first tells a venue its act does not
          suit a night it suits perfectly. */
+      var _nsT = st.nightFull ? T.nightFullTitle
+        : st.blockedByOffer ? T.promisedTitle : T.noSlotTitle;
+      var _nsL = st.nightFull ? T.nightFullLabel
+        : st.blockedByOffer ? T.promisedLabel : T.noSlotLabel;
       action = '<span style="flex-shrink:0;font-size:0.72rem;'
         + 'color:var(--text-gray,#94a3b8);" '
-        + 'title="' + _esc(st.blockedByOffer ? T.promisedTitle
-                                             : T.noSlotTitle) + '">'
-        + _esc(st.blockedByOffer ? T.promisedLabel : T.noSlotLabel)
-        + '</span>';
-    } else if (st.kind === 'one') {
-      action = '<button type="button" class="btn primary lineup-pick-btn" '
-        + 'data-gig="' + gig.gig_id + '" data-artist="' + a.artist_id + '" '
-        + 'data-action="pick" data-slot="' + st.slotId + '" '
-        + 'title="' + _esc(T.pickTitle) + '" '
-        + 'style="flex-shrink:0;' + BTN + '">'
-        + _esc(T.pickLabel) + '</button>';
+        + 'title="' + _esc(_nsT) + '">' + _esc(_nsL) + '</span>';
     } else {
-      /* Several slots match, so which one is the venue's choice. */
+      /* The dropdown -- drawn for a single matching slot too on a
+         multi-slot night, so the control names the slot it is about. */
       var opts = slots.map(function (sl) {
         return '<option value="' + (parseInt(sl.slot_id, 10) || 0) + '">'
           + _esc(R().slotLabel(sl)) + '</option>';
@@ -540,7 +548,16 @@
     }
 
     var where = R().where(a);
-    var tint = (st.kind === 'picked')
+    /* 2026-12-03, the owner: *"maybe outline the artist that is booked
+       in Red so it stands out more too"*. `.calendar .gig.booked`'s own
+       pair, the same red the card's left bar and the slot chips use, so
+       one night reads the same way wherever it is drawn -- and the same
+       declaration the gig modal's roster row carries, since these two
+       rows are the one list seen on two screens. Booked outranks picked
+       here as it does everywhere: a booking is a fact, a pick a plan. */
+    var tint = (st.kind === 'booked')
+      ? 'border:1px solid rgba(239,68,68,0.40);background:rgba(239,68,68,0.06);'
+      : (st.kind === 'picked')
       ? 'border:1px solid rgba(34,197,94,0.38);background:rgba(34,197,94,0.07);'
       : 'border:1px solid var(--border,#1f2937);background:rgba(255,255,255,0.02);';
     return '<div class="lineup-act" data-gig="' + gig.gig_id + '" '
@@ -728,64 +745,6 @@
       + '</div>';
   }
 
-  /* WHO IS ON THE NIGHT, inside the disclosure (2026-12-02).
-   *
-   * The bubble in the header says the act is booked; this says which
-   * slot and when, which is the question the venue asks next. It is
-   * FIRST in the body for the same reason the bubbles are first in the
-   * header: what is settled, then what is in flight, then what is only
-   * pencilled in.
-   *
-   * It is not merely a nicety. `_offersBlock` showed the accepted offer
-   * and so happened to name the act on a night booked through the
-   * line-up -- but an artist who booked the date DIRECTLY leaves no
-   * offer row at all, so on that night the body held nothing but the
-   * chase list's empty state and a Find Artists door, under a header
-   * reading "Show Act(s)". A disclosure that opens onto the wrong
-   * sentence is the failure this block closes.
-   *
-   * NOTHING HERE SENDS OR CHANGES ANYTHING. A booking is undone by
-   * cancelling the gig, which lives on the gig itself and has its own
-   * emails and its own refunds; a Cancel button on this tab would be a
-   * second door into that, and `revoke_offer` -- the only other way out
-   * of a commitment on this board -- explicitly cannot touch an offer
-   * that has been accepted.
-   */
-  function _bookedBlock(gig) {
-    var acts = gig.booked || [];
-    if (!acts.length) return '';
-    var T = R().TEXT;
-    var h = '<div style="margin-top:9px;padding:8px 10px;'
-      + 'border:1px solid rgba(239,68,68,0.4);'
-      + 'background:rgba(239,68,68,0.06);border-radius:7px;">'
-      + '<div style="font-size:0.74rem;font-weight:700;color:#fca5a5;" '
-      + 'title="' + _esc(T.boardBookedTitle) + '">'
-      + _esc(T.boardBookedLabel) + '</div>';
-    acts.forEach(function (b) {
-      var slot = b.slot_number
-        ? R().slotSentence({ slot_number: b.slot_number,
-                             start_time: b.start_time })
-        : '';
-      var note = R().bookedNote(b.slot_status);
-      h += '<div style="display:flex;gap:10px;align-items:center;'
-        + 'flex-wrap:wrap;padding:5px 0;border-top:1px solid '
-        + 'rgba(255,255,255,0.06);">'
-        + '<div style="flex:1;min-width:140px;">'
-        + '<div style="font-size:0.78rem;font-weight:700;">'
-        + _esc(b.artist_name) + '</div>'
-        + '<div style="font-size:0.7rem;color:var(--text-gray,#94a3b8);">'
-        + (slot ? _esc(slot) : '')
-        /* The three in-flight statuses name themselves here as well as
-           in the bubble, because this is the line with room for it --
-           and `pending_venue_approval` is waiting on this very venue. */
-        + (note ? (slot ? ' \u00b7 ' : '')
-                  + '<span style="color:#fca5a5;font-weight:700;">'
-                  + _esc(note) + '</span>'
-                : '')
-        + '</div></div></div>';
-    });
-    return h + '</div>';
-  }
 
   /* The offers this night already has out, and the way back out of one.
    *
@@ -802,7 +761,18 @@
    * place showing one does not render for a line-up offer any more.
    */
   function _offersBlock(gig) {
-    var offers = gig.offers || [];
+    /* ACCEPTED offers are dropped (2026-12-03). The act list below
+       already names every act that is ON this night, by whatever door
+       it arrived, and with the slot -- so an "Accepted" line here is
+       the same booking said twice, in two colours, which reads as two
+       bookings. The gig modal's copy of this block made the same cut on
+       the same day; a filter applied to one surface and not its twin is
+       how these two came to disagree before. A decline and a no-answer
+       stay, because the act list cannot carry them: the act is NOT on
+       the night and the venue needs to know it asked. */
+    var offers = (gig.offers || []).filter(function (o) {
+      return o.state !== 'accepted';
+    });
     if (!offers.length) return '';
     var T = R().TEXT;
     var h = '<div style="margin-top:9px;padding:8px 10px;'
@@ -955,6 +925,21 @@
 
   function _gigCard(gig, ix) {
     var all = gig.available || [];
+    /* `available` now carries the acts that are BOOKED on the night as
+       well (2026-12-03, the owner: *"show booked acts at the top, then
+       list all other artists in order from earliest first"*), unioned in
+       server side by `venue_lineup._add_committed_acts` and already
+       ordered -- committed first, then picked, then by answer time.
+       So the LIST is `all`, and anything counting how many acts said
+       they were free has to exclude them, or a night with one
+       availability and one booking reads "2 available". */
+    /* Through `pickState`, never a local `already_on_this_gig` test:
+       that is the restated-rule drift
+       `tests/js/the_two_surfaces_function_the_same.js` exists to catch,
+       and it was right to catch the first draft of this line. */
+    var availableActs = all.filter(function (a) {
+      return R().pickState(a).kind !== 'booked';
+    });
     var pickedActs = all.filter(function (a) {
       return ix[gig.gig_id + ':' + a.artist_id];
     });
@@ -1040,7 +1025,102 @@
        alone is 0 on a legacy single-slot gig that is wide open. Taken
        together neither mistake is possible -- this cannot redden a night
        nobody is on, and cannot redden a night with a slot still free. */
+    /* WHAT STILL NEEDS TO HAPPEN, slot by slot (2026-12-03, the owner:
+       *"maybe on this page, we can show all the slots as well, so it's
+       easy for user to see gig to gig what still needs to happen"*).
+
+       The card could say how MANY slots were free (`open_slots` is a
+       count) and never which ones, and `booked` covers only the taken
+       half -- so neither answered the question this tab exists for. The
+       feed now sends every non-cancelled slot.
+
+       One line per slot, each naming the act or saying Open, so the
+       state is in WORDS and not only in the card's colour; the owner is
+       colour-blind and colour is the second cue here (CLAUDE.md). An
+       in-flight slot names what it is waiting on, through the same
+       `bookedNote` map the bubbles and the gig modal use.
+
+       Drawn on EVERY night that has slot rows, single included
+       (2026-12-03, the owner: *"on Dec 5, only 1 slot gig, display the
+       bubble on the line in Gig Line-Up tab same as multi slot"*). It
+       was gated on `length > 1` for a day on the grounds that a
+       single-slot night says the same thing three times; the owner's
+       point is the better one -- two nights side by side should read
+       the same way, and a venue scanning the month should not have to
+       work out which shape it is looking at before it can read the
+       line. A night with NO slot rows (the legacy single-slot gig,
+       whose slot lives on `gigs`) still draws nothing, there being
+       nothing to list. */
+    var slotRows = gig.slots || [];
+    /* The span across every slot, or the gig's own start when there is
+       nothing to span. `_fmtTime` is the one formatter both use, so the
+       headline and the strip cannot print a time two ways. */
+    var headTime = gig.start_time ? _fmtTime(gig.start_time) : '';
+    if (slotRows.length > 1) {
+      var _first = slotRows[0].start_time;
+      var _last = slotRows[slotRows.length - 1].end_time;
+      if (_first && _last) {
+        headTime = _fmtTime(_first) + ' \u2013 ' + _fmtTime(_last);
+      }
+    }
+    var slotStrip = '';
+    if (slotRows.length) {
+      slotStrip = '<div style="margin-top:4px;display:flex;gap:6px;'
+        + 'flex-wrap:wrap;">'
+        + slotRows.map(function (sl) {
+            var taken = !!sl.artist_id && sl.status !== 'open';
+            var note = taken ? R().bookedNote(sl.status) : '';
+            var who = taken
+              ? (sl.artist_name || 'Booked')
+              : 'Open';
+            /* Red for a slot that is spoken for, amber for one that is
+               not: the same two meanings the card's own edge carries,
+               so a glance down the strip reads the same way as a glance
+               down the left bar. */
+            var tint = taken
+              ? 'border:1px solid rgba(239,68,68,0.40);'
+                + 'background:rgba(239,68,68,0.07);color:#fca5a5;'
+              : 'border:1px solid rgba(251,191,36,0.40);'
+                + 'background:rgba(251,191,36,0.07);color:#fcd34d;';
+            return '<span style="font-size:0.68rem;border-radius:5px;'
+              + 'padding:1px 7px;white-space:nowrap;' + tint + '">'
+              /* "Slot 1: 7:00 PM &middot; Test Artist New" -- the colon
+                 is the owner's (*"Add : after Slot 1 or Slot 2"*), and
+                 the interpunct is the one this page already separates
+                 date, time and title with. */
+              + _esc('Slot ' + sl.slot_number + ':'
+                     + (sl.start_time ? ' ' + _fmtTime(sl.start_time) : '')
+                     + ' \u00b7 ' + who + (note ? ' (' + note + ')' : ''))
+              + '</span>';
+          }).join('')
+        + '</div>';
+    }
+
     var bookedFull = bookedActs.length > 0 && !(gig.open_slots > 0);
+
+    /* PARTIALLY FILLED is its own state (2026-12-03, the owner: *"Dec 3
+       gig is booked but isn't showing as red like Dec 5 gig. probably
+       because Slot 1 is still unbooked? ... maybe dec 3, a partially
+       booked night can show color yellow, meaning it's partial filled.
+       Red means fully booked."*).
+
+       That keeps the reasoning above intact rather than overturning it:
+       reddening a part-booked night would still say "finished" about a
+       date that needs filling, and the expensive direction of this error
+       is the venue that believes a night is done and stops working on
+       it. Yellow says somebody is on it AND something remains, which is
+       exactly the state, and it outranks picked and offered for the same
+       reason `bookedFull` does -- a booking is a fact, a pick is a plan.
+
+       It shares the DRAFT amber, which is a real collision and an
+       acceptable one: `is_draft` is tested FIRST in every chain below,
+       so a draft keeps the amber it already had, and a draft night can
+       barely be part-booked anyway (artists cannot see an unpublished
+       date and `finalize` refuses one). Where both are true the word
+       DRAFT is printed beside the title and the slot list below says
+       which slots are filled -- which is the cue that matters, the
+       owner being colour-blind (CLAUDE.md: colour is the SECOND cue). */
+    var bookedPartial = bookedActs.length > 0 && gig.open_slots > 0;
 
     /* The night's own accent. Green once something is picked, so a venue
        scanning a month sees which nights it has decided WITHOUT opening
@@ -1057,9 +1137,10 @@
        a booking is a fact. */
     var edge = gig.is_draft ? 'var(--warning,#fbbf24)'
              : (bookedFull ? 'rgba(239,68,68,0.8)'
-                : (pickedActs.length ? 'rgba(34,197,94,0.8)'
-                   : (offersOut.length ? 'rgba(6,182,212,0.8)'
-                                       : 'var(--border,#334155)')));
+                : (bookedPartial ? 'rgba(251,191,36,0.85)'
+                   : (pickedActs.length ? 'rgba(34,197,94,0.8)'
+                      : (offersOut.length ? 'rgba(6,182,212,0.8)'
+                                          : 'var(--border,#334155)'))));
     /* The same decision at a quarter of the weight, for the border that
        now runs all the way round the card.
 
@@ -1078,9 +1159,10 @@
        only when there is something to mean. */
     var edgeSoft = gig.is_draft ? 'rgba(251,191,36,0.35)'
                  : (bookedFull ? 'rgba(239,68,68,0.3)'
-                    : (pickedActs.length ? 'rgba(34,197,94,0.3)'
-                       : (offersOut.length ? 'rgba(6,182,212,0.3)'
-                                           : 'var(--border,#334155)')));
+                    : (bookedPartial ? 'rgba(251,191,36,0.32)'
+                       : (pickedActs.length ? 'rgba(34,197,94,0.3)'
+                          : (offersOut.length ? 'rgba(6,182,212,0.3)'
+                                              : 'var(--border,#334155)'))));
 
     /* Picked names in the HEADER, not only inside the body. Hiding the
        list must not hide the decision: without this a venue would have to
@@ -1130,7 +1212,7 @@
       ? (R().TEXT.boardBookedLabel
          + (bookedActs.length > 1
              ? ' &middot; ' + bookedActs.length + ' acts' : ''))
-      : ((hasActs ? all.length + ' available'
+      : ((availableActs.length ? availableActs.length + ' available'
                   : (hasChase
                       ? 'Nobody available yet \u00b7 '
                         + (gig.awaiting || []).length
@@ -1176,8 +1258,19 @@
       + '<div style="min-width:0;">'
       + '<div style="font-size:0.9rem;font-weight:700;">'
       + _esc(_fmtDate(gig.date))
-      + (gig.start_time ? ' <span style="font-weight:500;'
-          + 'color:var(--text-gray);">' + _esc(_fmtTime(gig.start_time))
+      /* 2026-12-03, the owner, of a two-slot night headed "7:00 PM":
+         *"7:00 PM is weird, since there are two slots"*. It is the
+         night's start and reads as the only set time. With several
+         slots the SPAN is the honest headline -- the strip below gives
+         each slot its own time -- and a single-slot night keeps the
+         plain start it always had. */
+      /* Date &middot; time &middot; title. The interpunct before the
+         time was a bare space until 2026-12-03 (the owner: *"just add
+         a . like we have after the time and before the gig name, keep
+         it consistent"*), so the date ran into the time while the
+         title was properly separated. */
+      + (headTime ? ' <span style="font-weight:500;'
+          + 'color:var(--text-gray);">&middot; ' + _esc(headTime)
           + '</span>' : '')
       + (gig.title ? ' <span style="font-weight:500;'
           + 'color:var(--text-gray);">&middot; ' + _esc(gig.title)
@@ -1188,6 +1281,7 @@
       + '</div>'
       + '<div style="font-size:0.75rem;color:var(--text-gray);">'
       + counts + '</div>'
+      + slotStrip
       /* Booked first, then offers out, then picks: settled, then in
          flight, then pencilled in. */
       + (chips || offerChips || bookedChips
@@ -1208,8 +1302,9 @@
       /* A BOOKED ACT IS AN ACT TO SHOW. Without `bookedActs` in this
          condition a full night read *"Add artists"* -- advice on a date
          nothing can be added to, and the same misstatement the counts
-         line above was making two lines away from it. `_bookedBlock`
-         is what makes the label true. */
+         line above was making two lines away from it. What makes the
+         label true is that `available` now carries the booked acts, so
+         the disclosure really does open onto them. */
       + (open ? 'Hide'
               : ((hasActs || bookedActs.length) ? 'Show Act(s)'
                  : (hasChase ? 'Ask an artist'
@@ -1244,7 +1339,22 @@
          both are about ONE night, and the modal has had both since
          2026-11-22. A status line of its own per card, because a message
          about Friday must not appear under Saturday. */
-      body += _bookedBlock(gig);
+      /* `_bookedBlock` is GONE from the body (2026-12-03, the owner:
+         *"when we expand date and show acts, don't show the 'Booked'
+         line, it's redundant. since you now show the artist row and it
+         shows Booked for slot 1 at the top of the list"*).
+ 
+         It was added on 12-02 because a night booked outside the
+         line-up left the body with nothing in it but a chase list --
+         `available` could not see such an act. That hole is closed at
+         the source now: `_add_committed_acts` unions those acts into
+         the list itself, sorted first and labelled with their slot. Two
+         renderings of one fact, the second of which cannot send or
+         change anything, is one too many -- and the one that is only a
+         statement is the one to drop.
+ 
+         The HEADER bubbles stay: they are what a venue reads with the
+         night collapsed, which is the state it scans a month in. */
       body += _offersBlock(gig);
       body += _chaseBlock(gig);
       body += _sendNightBar(gig, pickedActs);
@@ -2156,7 +2266,6 @@
     _gigCard: _gigCard,
     _chaseRow: _chaseRow,
     _chaseBlock: _chaseBlock,
-    _bookedBlock: _bookedBlock,
     _sendNightBar: _sendNightBar,
     toggleGig: toggleGig,
     toggleChase: toggleChase,

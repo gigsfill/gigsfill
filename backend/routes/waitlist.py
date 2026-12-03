@@ -2679,6 +2679,24 @@ def get_venue_availability(venue_id: int, days: int = 400,
             } for _s in (_ms or [])],
         })
 
+    # EVERYONE ON THE NIGHT, here too (2026-12-03, the owner, of an
+    # opened date on this tab: *"show booked acts at the top, then list
+    # all other artists in order from earliest first"*).
+    #
+    # `available` is built from `source='availability'` rows, so an act
+    # booked by any other door is absent -- the same hole the gig modal's
+    # roster had, and closed with the same helper rather than a second
+    # union that would drift from it. `_add_committed_acts` also does the
+    # ordering: committed first, then picked, then by answer time.
+    for _g in out:
+        try:
+            _vl._add_committed_acts(db, _g["gig_id"], _g["available"])
+        except Exception as _ce:
+            # Never fatal: without it the board is what it was yesterday,
+            # while an exception here blanks a board the venue plans on.
+            logger.warning("[AVAIL] committed union failed venue=%s gig=%s: "
+                           "%s", venue_id, _g["gig_id"], _ce)
+
     # One pass per gig for the not-answered list. Outside the row loop on
     # purpose: that loop runs once per (gig, act) and this is per gig.
     # Never fatal -- an empty list is the behavior the board had before it,
@@ -2747,6 +2765,46 @@ def get_venue_availability(venue_id: int, days: int = 400,
             logger.warning("[AVAIL] booked lookup failed venue=%s gig=%s: %s",
                            venue_id, _g["gig_id"], _be)
             _g["booked"] = []
+
+        # EVERY SLOT, not just the taken ones (2026-12-03, the owner:
+        # *"maybe on this page, we can show all the slots as well, so
+        # it's easy for user to see gig to gig what still needs to
+        # happen"* -- and, of the header reading "7:00 PM" on a
+        # two-slot night, *"7:00 PM is weird, since there are two
+        # slots"*).
+        #
+        # `open_slots` is a COUNT, so the board could say how many were
+        # free and never which ones, and `booked` covers only the taken
+        # half. Neither answers "what still needs to happen on this
+        # night", which is the question this tab exists for.
+        #
+        # Cancelled rows are left out: a cancelled slot is not something
+        # that still needs doing and not something that is done, so
+        # listing it would add a line the venue cannot act on.
+        try:
+            _g["slots"] = [{
+                "slot_number": _s["slot_number"],
+                "start_time": _s["start_time"],
+                "end_time": _s["end_time"],
+                "status": _s["status"],
+                "artist_id": _s["artist_id"],
+                "artist_name": _s["artist_name"],
+            } for _s in db.execute(
+                text("""SELECT gs.slot_number, gs.start_time, gs.end_time,
+                               gs.status, gs.artist_id, a.name AS artist_name
+                          FROM gig_slots gs
+                          LEFT JOIN artists a ON a.id = gs.artist_id
+                         WHERE gs.gig_id = :gid
+                           AND gs.status != 'cancelled'
+                         ORDER BY gs.slot_number ASC"""),
+                {"gid": _g["gig_id"]}).mappings().all()]
+        except Exception as _se:
+            # A slot list that cannot be read must not empty the card:
+            # the counts line and the colour are computed from `booked`
+            # and `open_slots`, which are already here.
+            logger.warning("[AVAIL] slot list failed venue=%s gig=%s: %s",
+                           venue_id, _g["gig_id"], _se)
+            _g["slots"] = []
 
     return {
         "venue_id": venue_id,

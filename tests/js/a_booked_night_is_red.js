@@ -50,7 +50,7 @@ const VL_SRC = path.join(ROOT, 'app/static/js/venue-lineup.js');
 const PY_SRC = path.join(ROOT, 'backend/services/gig_artists.py');
 const PAGE = path.join(ROOT, 'app/venue-create-gigs.html');
 
-const EXPECTED_CHECKS = 37;
+const EXPECTED_CHECKS = 50;
 let failed = 0;
 let checks = 0;
 const ok = (name, cond, extra) => {
@@ -123,6 +123,7 @@ const chips = (el) => Array.from(
 const RED = '239,68,68';
 const GREEN = '34,197,94';
 const CYAN = '6,182,212';
+const AMBER = '251,191,36';
 
 // ── a FULL night is red ─────────────────────────────────────────────────
 {
@@ -166,8 +167,22 @@ const CYAN = '6,182,212';
      txt.indexOf('Add artists') < 0, txt);
 }
 
-// ── a part-booked night keeps the edge that means "work remains" ─────────
+// ── a part-booked night is YELLOW: somebody is on it, work remains ──────
 {
+  /* 2026-12-03, the owner, of Aztec's Dec 3 -- slot 2 booked, slot 1
+     open: *"Dec 3 gig is booked but isn't showing as red like Dec 5
+     gig. probably because Slot 1 is still unbooked? ... maybe dec 3, a
+     partially booked night can show color yellow, meaning it's partial
+     filled. Red means fully booked."*
+
+     This REPOINTS the 2026-12-02 decision above it, which gave this
+     night the actionable edge (green for a pick, cyan for an offer out)
+     on the grounds that reddening it would say "finished" about a date
+     that needs filling. That reasoning stands and yellow honours it --
+     somebody is on the night AND something remains, which neither red
+     nor cyan could say. An owner decision reversing an owner decision,
+     repointed rather than worked around (CLAUDE.md, the
+     `Mark as Un-Available` precedent). */
   const el = card(night({
     gig_id: 790, open_slots: 1,
     booked: [act({ slot_number: 1 })],
@@ -178,8 +193,10 @@ const CYAN = '6,182,212';
   const st = styleOf(el);
   ok('a night with a slot still open is NOT reddened',
      st.indexOf(RED) < 0, st);
-  ok('its edge is still the cyan of the offer that is out',
-     st.indexOf(CYAN) >= 0, st);
+  ok('it is yellow -- partly filled, not finished',
+     st.indexOf(AMBER) >= 0, st);
+  ok('and the yellow outranks the offer-out cyan, as booked outranks it',
+     st.indexOf(CYAN) < 0, st);
   const c = chips(el);
   ok('the booked act still gets its red bubble',
      c.length === 2 && styleOf(c[0]).indexOf(RED) >= 0,
@@ -191,6 +208,95 @@ const CYAN = '6,182,212';
   const txt = flat(el);
   ok('and the counts line still reports the work that remains',
      txt.indexOf('1 booked') >= 0 && txt.indexOf('1 open slot') >= 0, txt);
+}
+
+// ── the slot strip: what still needs to happen, in words ────────────────
+{
+  /* 2026-12-03, the owner: *"maybe on this page, we can show all the
+     slots as well, so it's easy for user to see gig to gig what still
+     needs to happen"* -- and, of a two-slot night headed "7:00 PM",
+     *"7:00 PM is weird, since there are two slots"*.
+
+     `open_slots` is a COUNT, so the card could say how many slots were
+     free and never which ones; `booked` covers only the taken half.
+     The strip is also the half that survives colour-blindness: the
+     owner reads words first and the card's edge second (CLAUDE.md). */
+  const el = card(night({
+    gig_id: 780, date: '2026-12-03', start_time: '19:00', open_slots: 1,
+    booked: [act({ slot_number: 2 })],
+    slots: [
+      { slot_number: 1, start_time: '19:00', end_time: '21:00',
+        status: 'open', artist_id: null, artist_name: null },
+      { slot_number: 2, start_time: '21:00', end_time: '23:00',
+        status: 'booked', artist_id: 38, artist_name: 'Test Artist New' }],
+  }));
+  const txt = flat(el);
+  ok('the open slot is named, not just counted',
+     /Slot 1: 7:00 PM \u00b7 Open/.test(txt), txt);
+  ok('and the taken one names the act',
+     /Slot 2: 9:00 PM \u00b7 Test Artist New/.test(txt), txt);
+  ok('the header shows the SPAN, not one slot\'s start',
+     txt.indexOf('7:00 PM \u2013 11:00 PM') >= 0, txt);
+  ok('so it no longer reads as a single set time',
+     !/2026 7:00 PM \u00b7/.test(txt), txt);
+}
+{
+  /* An in-flight slot says what it is waiting on, through the same map
+     the bubbles use -- `pending_venue_approval` waits on this venue. */
+  const el = card(night({
+    gig_id: 781, open_slots: 0,
+    booked: [act({ slot_number: 1 })],
+    slots: [
+      { slot_number: 1, start_time: '19:00', end_time: '21:00',
+        status: 'pending_venue_approval', artist_id: 38,
+        artist_name: 'Test Artist New' },
+      { slot_number: 2, start_time: '21:00', end_time: '23:00',
+        status: 'booked', artist_id: 39, artist_name: 'Second Act' }],
+  }));
+  ok('an in-flight slot names what it waits on',
+     /awaiting your approval/.test(flat(el)), flat(el));
+}
+{
+  /* 2026-12-03, the owner: *"on Dec 5, only 1 slot gig, display the
+     bubble on the line in Gig Line-Up tab same as multi slot"*. It was
+     gated on `length > 1` for a day, on the grounds that a single-slot
+     night says the same thing three times; two nights side by side
+     reading the same way is the better rule.
+
+     NOTE for anyone repointing this: the check that used to live here
+     searched for `Slot 1 7:00 PM`, and the colon added the same day
+     made that string unfindable -- so it kept PASSING against a strip
+     that was now being drawn. A negative check whose needle you have
+     just changed is a check that cannot fail. */
+  const el = card(night({
+    gig_id: 782, open_slots: 0,
+    booked: [act({ slot_number: 1 })],
+    slots: [{ slot_number: 1, start_time: '19:00', end_time: '22:00',
+              status: 'booked', artist_id: 38,
+              artist_name: 'Test Artist New' }],
+  }));
+  const txt = flat(el);
+  ok('a single-slot night draws the strip too',
+     /Slot 1: 7:00 PM \u00b7 Test Artist New/.test(txt), txt);
+  ok('and keeps its plain start time, having nothing to span',
+     txt.indexOf('7:00 PM') >= 0 && txt.indexOf('\u2013') < 0, txt);
+}
+{
+  /* A legacy gig whose single slot lives on `gigs` has no slot rows at
+     all, so there is nothing to list and the strip stays away. */
+  const el = card(night({ gig_id: 785, open_slots: 0,
+                          booked: [act({ slot_number: null })] }));
+  ok('a gig with no slot rows draws no strip',
+     flat(el).indexOf('Slot') < 0 || !/Slot \d+:/.test(flat(el)), flat(el));
+}
+{
+  /* A feed that could not read the slots must not empty the card: the
+     colour and the counts line come from `booked` and `open_slots`. */
+  const el = card(night({ gig_id: 784, open_slots: 0,
+                          booked: [act({ slot_number: 1 })] }));
+  ok('a card with no slot list still renders', !!el);
+  ok('and is still red when the night is full',
+     styleOf(el).indexOf(RED) >= 0, styleOf(el));
 }
 
 // ── booked outranks picked, the way the calendar resolves its classes ───
@@ -237,33 +343,44 @@ const CYAN = '6,182,212';
      flat(legacy).indexOf(R.TEXT.boardBookedLabel) < 0, flat(legacy));
 }
 
-// ── the body names the slot, even with no offer row behind it ───────────
+// ── the act ROW is what names the booking now ───────────────────────────
 {
-  /* The case `_offersBlock` cannot cover: an artist who booked the date
-     DIRECTLY leaves no offer row, so without `_bookedBlock` the body held
-     nothing but the chase list's empty state under a header reading
-     "Show Act(s)". */
-  const html = VL._bookedBlock(night({ booked: [act()] }));
-  const d = w.document.createElement('div');
-  d.innerHTML = html;
-  const txt = flat(d);
-  ok('the opened night names the booked act',
-     txt.indexOf('Test Artist New') >= 0, txt);
-  ok('and which slot, at what time',
-     /Slot 1/.test(txt) && /7:00/.test(txt), txt);
-  ok('a night with nobody booked renders no block at all',
-     VL._bookedBlock(night()) === '');
-  ok('the block is drawn before the offers it explains',
-     VL_ORDER() === 'booked-first', VL_ORDER());
-}
+  /* `_bookedBlock` is GONE (2026-12-03, the owner: *"when we expand
+     date and show acts, don't show the 'Booked' line, it's redundant.
+     since you now show the artist row and it shows Booked for slot 1 at
+     the top of the list ... maybe outline the artist that is booked in
+     Red so it stands out more too"*).
 
-function VL_ORDER() {
+     It existed because `available` could not see an act booked outside
+     the line-up, so the opened body held nothing but a chase list. That
+     hole is closed at the SOURCE -- `_add_committed_acts` unions those
+     acts into the list itself -- and two renderings of one fact, the
+     second of which can neither send nor change anything, is one too
+     many. The function and its export were deleted with the call, since
+     unexercised code reads as the thing keeping the screen working. */
   const src = fs.readFileSync(VL_SRC, 'utf8');
-  const b = src.indexOf('body += _bookedBlock(gig);');
-  const o = src.indexOf('body += _offersBlock(gig);');
-  if (b < 0) return 'no _bookedBlock call';
-  if (o < 0) return 'no _offersBlock call';
-  return b < o ? 'booked-first' : 'offers-first';
+  ok('the separate booked block is gone from the body',
+     src.indexOf('body += _bookedBlock(gig);') < 0);
+  ok('and the dead function went with it',
+     src.indexOf('function _bookedBlock') < 0);
+
+  /* What replaces it: the act's own row, red, naming its slot. */
+  const booked = { waitlist_id: null, artist_id: 38,
+    artist_name: 'Test Artist New', artist_type: 'Live Band',
+    band_formats: 'Full Band', styles: 'Rock', is_preferred: true,
+    already_on_this_gig: true, declared_at: null, matching_slots: [],
+    booked_slot_number: 1, booked_slot_status: 'booked' };
+  const d = w.document.createElement('div');
+  d.innerHTML = VL._actRow(night({ booked: [act()] }), booked, null, 0);
+  const row = d.firstElementChild;
+  ok('the row names the act', flat(row).indexOf('Test Artist New') >= 0,
+     flat(row));
+  ok('and says which slot it holds',
+     /Booked for Slot 1/.test(flat(row)), flat(row));
+  ok('the row is outlined in the calendar\'s booked red',
+     styleOf(row).indexOf(RED) >= 0, styleOf(row));
+  ok('and offers no pulldown for an act already on the night',
+     !row.querySelector('select'), styleOf(row));
 }
 
 // ── an in-flight taken slot names itself ────────────────────────────────
@@ -274,9 +391,12 @@ function VL_ORDER() {
   ok('a slot awaiting the VENUE says so in the bubble',
      txt.indexOf('awaiting your approval') >= 0, txt);
   const body = w.document.createElement('div');
-  body.innerHTML = VL._bookedBlock(night({
-    booked: [act({ slot_status: 'awaiting_venue_contract' })] }));
-  ok('and the opened block spells the other statuses too',
+  body.innerHTML = VL._actRow(night(), {
+    artist_id: 38, artist_name: 'Test Artist New', artist_type: 'Live Band',
+    already_on_this_gig: true, matching_slots: [],
+    booked_slot_number: 1,
+    booked_slot_status: 'awaiting_venue_contract' }, null, 0);
+  ok('and the act row spells the other statuses too',
      flat(body).indexOf('awaiting your signature') >= 0, flat(body));
   ok('a plain booking adds no note',
      R.bookedNote('booked') === '' && R.bookedNote(null) === '',

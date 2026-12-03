@@ -300,10 +300,28 @@ def test_the_action_buttons_are_the_sites_own_two_modifiers():
             "primary-or-secondary answer per button" % (len(mods), classes))
         assert mods[0] in ("primary", "ghost-outline"), (
             "`%s` is not one of the two modifiers this tab uses" % mods[0])
-    assert seen >= 11, (
+    # NINE, not eleven (2026-12-03). Two `.btn`s left the tab that day
+    # and neither is a regression:
+    #
+    #   * the second Pick. `pickState` had a `'one'` branch rendering a
+    #     bare Pick when exactly one slot matched; the owner asked twice
+    #     for single- and multi-slot nights to offer the same control
+    #     (*"let's be consistent, even though there is only one slot
+    #     open, show the pulldown"*), so there is now one Pick, beside a
+    #     dropdown, in every case.
+    #   * "Booked". It was a DISABLED `btn ghost-outline`, and a
+    #     disabled button still reads as a control -- the owner's own
+    #     rule from the day before: filled means pressable, hollow means
+    #     "this is what is true", and a badge shaped like a button is a
+    #     button to the eye. It is a `<span>` now, so it is no longer a
+    #     button and correctly not counted here.
+    #
+    # A floor that still said eleven would be pinning the leftovers --
+    # the shape `test_review_gate.py` had when it pinned `date('now')`.
+    assert seen >= 9, (
         "only %d buttons are on the site's `.btn`; the owner asked for the "
         "row actions -- Pick, Unpick, Send Offer, Ask, Send, Revoke, "
-        "Reopen, Booked and the two Finalize/Ask-dates sends" % seen)
+        "Reopen and the two Finalize/Ask-dates sends" % seen)
 
 
 def test_the_back_out_actions_stay_secondary():

@@ -289,7 +289,132 @@ def roster_for_gig(db, gig_id):
                 "end_time": sl["end_time"] if "end_time" in sl.keys() else sl.get("end_time"),
             } for sl in (offerable or [])],
         })
+    _add_committed_acts(db, gig_id, out)
     return out
+
+
+def _add_committed_acts(db, gig_id, out):
+    """Fold the acts already ON this night into the same list.
+
+    2026-12-03, the owner, of gig 780 -- slot 2 booked by Test Artist New,
+    slot 1 open, and only Fifty Proof on screen above: *"it should always
+    show ALL the artists that have responded as Available, in the order
+    they responded ... Test Artist New should show -Booked for Slot 2 or
+    something, instead of pulldown. Simple!"*
+
+    The query above cannot see that act. It reads `gig_waitlist` with
+    `source='availability'`, and an act booked by any other door -- a
+    cancellation rotation, a direct hold, an invite whose rows were later
+    swept -- has no row there at all. Gig 780 is exactly that: its only
+    waitlist row belongs to somebody else.
+
+    So this is a UNION and not a second panel. An act that declared AND
+    was then booked already had a row (`already_on_this_gig`); it gains
+    the slot NUMBER here, because *"Already booked"* on a multi-slot
+    night never said which slot, which is the same thing that was wrong
+    with the bare Pick button beside it.
+
+    `declared_at` stays None for an act that never answered: it did not
+    respond, so it takes no place in the response order and the row
+    prints no ordinal rather than inventing a first one.
+
+    Committed acts sort FIRST -- what is settled, then what is pencilled
+    in, then who is merely available, the order both boards already use.
+    """
+    rows = db.execute(
+        text(f"""
+            SELECT gs.artist_id, gs.slot_number, gs.status AS slot_status,
+                   a.name AS artist_name, a.artist_type, a.band_formats,
+                   a.repertoire, a.styles, a.tribute_to, a.city, a.state,
+                   EXISTS (SELECT 1 FROM preferred_artists pa
+                            WHERE pa.venue_id = g.venue_id
+                              AND pa.artist_id = gs.artist_id
+                              AND pa.status = 'approved') AS is_preferred
+              FROM gig_slots gs
+              JOIN artists a ON a.id = gs.artist_id
+              JOIN gigs g ON g.id = gs.gig_id
+             WHERE gs.gig_id = :gid
+               AND gs.artist_id IS NOT NULL
+               AND gs.status IN {COMMITTED_SLOT_STATUSES}
+               AND a.deleted_at IS NULL
+             ORDER BY gs.slot_number ASC
+        """),
+        {"gid": gig_id}
+    ).mappings().all()
+
+    # A legacy single-slot gig keeps its act on `gigs.artist_id` and may
+    # have NO `gig_slots` rows at all, so without this the night with the
+    # least else on screen is the one that names nobody.
+    if not rows:
+        rows = db.execute(
+            text(f"""
+                SELECT g.artist_id, NULL AS slot_number,
+                       g.status AS slot_status,
+                       a.name AS artist_name, a.artist_type, a.band_formats,
+                       a.repertoire, a.styles, a.tribute_to, a.city, a.state,
+                       EXISTS (SELECT 1 FROM preferred_artists pa
+                                WHERE pa.venue_id = g.venue_id
+                                  AND pa.artist_id = g.artist_id
+                                  AND pa.status = 'approved') AS is_preferred
+                  FROM gigs g JOIN artists a ON a.id = g.artist_id
+                 WHERE g.id = :gid
+                   AND g.artist_id IS NOT NULL
+                   AND g.status IN {COMMITTED_SLOT_STATUSES}
+                   AND a.deleted_at IS NULL
+            """),
+            {"gid": gig_id}
+        ).mappings().all()
+
+    by_artist = {int(r["artist_id"]): r for r in out}
+    for r in rows:
+        aid = int(r["artist_id"])
+        existing = by_artist.get(aid)
+        if existing is not None:
+            existing["already_on_this_gig"] = True
+            existing["booked_slot_number"] = r["slot_number"]
+            existing["booked_slot_status"] = r["slot_status"]
+            continue
+        row = {
+            "waitlist_id": None,
+            "artist_id": aid,
+            "artist_name": r["artist_name"] or "Artist",
+            "artist_type": r["artist_type"] or "",
+            "band_formats": r["band_formats"] or "",
+            "repertoire": r["repertoire"] or "",
+            "styles": r["styles"] or "",
+            "tribute_to": r["tribute_to"] or "",
+            "city": r["city"] or "", "state": r["state"] or "",
+            "is_preferred": bool(r["is_preferred"]),
+            "already_on_this_gig": True,
+            # Both spellings, so whichever feed this row joins reads it
+            # the same way. None either way: the act never answered, so
+            # it takes no place in the response order.
+            "declared_at": None,
+            "marked_at": None,
+            "picked": False,
+            "needs_reaffirm": False,
+            "reaffirmed_at": None,
+            "picked_slot_id": None,
+            "picked_slot_number": None,
+            "picked_slot_start": None,
+            "picked_slot_end": None,
+            "blocked_by_offer": False,
+            "matching_slots": [],
+            "booked_slot_number": r["slot_number"],
+            "booked_slot_status": r["slot_status"],
+        }
+        out.append(row)
+        by_artist[aid] = row
+
+    # `roster_for_gig` spells the answer time `declared_at` and
+    # `get_venue_availability` spells it `marked_at` -- both feeds call
+    # this, and `gf-lineup-row.declaredAt` already normalizes the pair on
+    # the way out. Reading only one of them here would leave the board
+    # sorted by whatever the SQL happened to return.
+    out.sort(key=lambda r: (0 if r.get("already_on_this_gig") else 1,
+                            0 if r.get("picked") else 1,
+                            str(r.get("declared_at")
+                                or r.get("marked_at") or "")))
 
 
 # How long an offer stays open, when the venue says.

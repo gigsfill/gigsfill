@@ -61,6 +61,33 @@
       .filter(Boolean).join(' · ');
   }
 
+  /* WHY nothing matched, in the venue's own terms.
+   *
+   * Descriptive only -- it prints what each open slot asks for and what
+   * the act is, and makes no judgement about which axis failed. That is
+   * deliberate: `gig_hold._artist_matches_slot` is the authority and the
+   * frontend already mirrors it once; a THIRD copy here, written to
+   * explain rather than to decide, would drift from both and explain the
+   * wrong thing (CLAUDE.md, on local copies of a gate).
+   *
+   * `axes` is reused for the slot as well as the act because a slot
+   * carries the same four fields, so the two lines read in the same
+   * order and a venue can compare them straight down.
+   */
+  function noMatchWhy(act, openSlots) {
+    var slots = (openSlots || []).filter(Boolean);
+    if (!slots.length) return '';
+    var lines = slots.map(function (sl) {
+      var want = axes(sl);
+      return 'Slot ' + (sl.slot_number == null ? '?' : sl.slot_number)
+        + ' ' + TEXT.noSlotWhySlot + ': ' + (want || 'anything');
+    });
+    var mine = axes(act);
+    return TEXT.noSlotWhyLead + '\n' + lines.join('\n')
+      + '\n' + TEXT.noSlotWhyAct + ': ' + (mine || 'not described')
+      + '\n' + TEXT.noSlotWhyFix;
+  }
+
   /* "Nashville, TN", or "" -- plain, same contract as `axes`. */
   function where(a) {
     a = a || {};
@@ -230,32 +257,64 @@
    *           opposite sentences -- one says the act does not fit the
    *           night, the other says the night is spoken for and this act
    *           is the fallback.
-   * 'one'     exactly one slot matches, so there is no choice to make.
-   * 'choose'  several match, and `pick` refuses to choose FOR the venue --
-   *           deliberately, since that is the auto-booking it asked not to
-   *           have. Render the dropdown.
+   * 'choose'  the venue picks the slot. Render the dropdown -- ALWAYS,
+   *           down to a single matching slot on a single-slot night.
+   *
+   * There is no bare-Pick case any more (2026-12-03). It went in the
+   * morning as "one matching slot, nothing to choose", was narrowed the
+   * same afternoon to "...on a night that has only one slot", and the
+   * owner then asked for it twice in the other direction: *"let's be
+   * consistent, even though there is only one slot open, show the
+   * pulldown and default to that slot, as it's the only one
+   * available"*, and *"on Dec 5, only 1 slot gig, display the bubble on
+   * the line in Gig Line-Up tab same as multi slot"*. The reasoning
+   * behind the old split was that a one-option dropdown controls
+   * nothing; the reasoning against it is better -- a bare Pick never
+   * NAMES the slot, so a venue reading two nights side by side got two
+   * different controls for one gesture, and the one with less
+   * information was on the night with less context.
+   *
+   * `opts.nightFull` picks the sentence for an empty list when the
+   * reason is the NIGHT and not the act. Default false: a caller that
+   * cannot tell gets the old wording, which is the wording for the
+   * reason it can still see.
    */
-  function pickState(a, picked) {
+  function pickState(a, picked, opts) {
     a = a || {};
+    opts = opts || {};
     var slots = a.matching_slots || [];
     var isPicked = !!picked || !!a.picked;
     var num = (picked && picked.slot_number)
       || a.picked_slot_number || null;
     if (a.already_on_this_gig && !isPicked) {
-      return { kind: 'booked', slots: [], slotNumber: null, slotId: 0 };
+      /* The slot NUMBER rides along (2026-12-03): *"Test Artist New
+         should show -Booked for Slot 2 or something"*. On a multi-slot
+         night a bare "Already booked" never said which slot, the same
+         thing that was wrong with the bare Pick button beside it. It is
+         null on a legacy single-slot gig, where there is nothing to
+         name, and `bookedLabelFor` falls back accordingly. */
+      return { kind: 'booked', slots: [],
+               slotNumber: a.booked_slot_number != null
+                 ? a.booked_slot_number : null,
+               slotStatus: a.booked_slot_status || '',
+               slotId: 0 };
     }
     if (isPicked) {
       return { kind: 'picked', slots: slots, slotNumber: num, slotId: 0 };
     }
     if (!slots.length) {
+      /* Order matters: a full night is full whatever this act plays, and
+         `blocked_by_offer` cannot be true when nothing is open anyway. */
       return { kind: 'noslot', slots: slots, slotNumber: null, slotId: 0,
-               blockedByOffer: !!a.blocked_by_offer };
+               nightFull: !!opts.nightFull,
+               blockedByOffer: !opts.nightFull && !!a.blocked_by_offer };
     }
-    if (slots.length === 1) {
-      return { kind: 'one', slots: slots, slotNumber: null,
-               slotId: parseInt(slots[0].slot_id, 10) || 0 };
-    }
-    return { kind: 'choose', slots: slots, slotNumber: null, slotId: 0 };
+    /* One slot or five, the control is the same. `slotId` rides along so
+       a caller that wants the resolved id without reading the select
+       (the one-option case) has it. */
+    return { kind: 'choose', slots: slots, slotNumber: null,
+             slotId: slots.length === 1
+               ? (parseInt(slots[0].slot_id, 10) || 0) : 0 };
   }
 
   /* Which controls the venue gets for one act it has NOT heard from.
@@ -338,7 +397,13 @@
    */
   function responseOrder(list) {
     var ix = new Map();
+    /* An act that is simply BOOKED on the night has no answer to be Nth
+       of (2026-12-03): it was folded into this list so the venue sees
+       everyone on the date in one place, and it carries no
+       `declared_at`. Left in, it sorts to the front on an empty string
+       and takes #1 from the act that really did answer first. */
     (list || []).slice()
+      .filter(function (a) { return !!declaredAt(a); })
       .sort(function (a, b) {
         return declaredAt(a).localeCompare(declaredAt(b));
       })
@@ -384,28 +449,64 @@
      a tooltip that reads differently on two screens is the same bug as a
      button that behaves differently. */
   var TEXT = {
-    bookedLabel: 'Already booked',
-    bookedTitle: 'This act already holds a slot on this date.',
+    /* NOT shortened to a bare "Booked" (tried 2026-12-03): the slot rows
+       further down the same modal already render that word as their own
+       status chip, so one word would mean two things on one screen --
+       and `the_two_surfaces_function_the_same.js` catches it, which is
+       what that check is for. The slot-naming form is composed by
+       `bookedLabelFor` instead, from `bookedSlotLabel`. */
+    bookedLabel: 'Already Booked',
+    bookedSlotLabel: 'Booked for Slot',
+    bookedTitle: 'This act already holds a slot on this date. Nothing on '
+      + 'this panel changes a booking \u2014 cancel the slot below to free '
+      + 'it up.',
     pickedLabel: 'Picked',
     unpickLabel: 'Unpick',
     pickLabel: 'Pick',
-    noSlotLabel: 'No matching slot',
+    noSlotLabel: 'No Matching Slot',
+    /* 2026-12-03, the owner, of Fifty Proof on gig 780 while slot 1 sat
+       open: *"slot 1 is unbooked and Fifty Proof says same thing ... it
+       should have dropdown so user can choose slot 1 for them"*. The
+       label was TRUE -- slot 1 asks for Solo/Duo and that act is a Full
+       Band -- and said nothing about which requirement it failed, so a
+       correct refusal read as a broken screen. `noSlotWhy` spells out
+       what the open slots ask and what this act is, purely
+       descriptively: no second copy of the matcher, which is the drift
+       `_artistMatchesSlot` already exists to avoid. */
     noSlotTitle: "No open slot on this date matches this act's type.",
+    noSlotWhyLead: 'This act does not match what the open '
+      + 'slot asks for.',
+    noSlotWhySlot: 'asks for',
+    noSlotWhyAct: 'This act is',
+    noSlotWhyFix: 'Edit the gig to change what the slot asks for, or '
+      + 'pick an act that matches it.',
+    /* The THIRD reason the matched list comes back empty, and the one
+       that is not about this act at all (2026-12-03): every slot on the
+       night is taken, so there is nothing to pick anybody for. Read as
+       `noSlotLabel` it says the act does not suit a night it may suit
+       perfectly -- the same inversion `promisedLabel` was added for --
+       and it is the state the owner's own flow ends in: *"after slot 1
+       is booked, the top artist section remains, but the pulldowns are
+       gone since the slots are all booked"*. The second sentence is
+       there because the way back is on this very modal, in the slot
+       rows below. */
+    nightFullLabel: 'Night Is Full',
+    nightFullTitle: 'Every slot on this date is taken, so there is '
+      + 'nothing left to pick an act for. Cancel a slot below and it '
+      + 'opens again here.',
     /* The night is spoken for, not a bad fit (2026-12-02). A slot with an
        offer out is still `status='open'` -- accepting is what books it --
        so every "which slots are free" query read it as offerable, and
        both this label and `pick` itself had to learn to narrow. The
        sentence points at the act holding it rather than naming them,
        because the Offer Out block sits directly above and does. */
-    promisedLabel: 'Slot offered out',
+    promisedLabel: 'Slot Offered Out',
     promisedTitle: 'Every slot this act could play is already offered to '
       + 'somebody else, and they can still accept. Revoke that offer and '
       + 'this act becomes pickable again.',
     promisedNote: 'Nothing to offer them while this night\u2019s offer is '
       + 'open \u2014 Ask still works, and tells them it is availability '
       + 'you are collecting.',
-    pickTitle: 'Pencil this act in. Nothing is sent and nobody is told '
-      + 'until you finalize.',
     pickChooseTitle: 'Pencil this act into the slot you choose. Nothing is '
       + 'sent until you finalize.',
     preferredLabel: 'your artist',
@@ -541,7 +642,7 @@
       + 'the old offer is already over.',
     offerDeclinedLabel: 'Declined',
     offerExpiredLabel: 'No answer in time',
-    offerAcceptedLabel: 'Accepted \u2014 booked',
+    offerAcceptedLabel: 'Accepted \u2014 Booked',
     offerReminderNote: 'reminder sent',
     /* 2026-11-27. An offer the server will refuse, while the panel's own
        clock says there is time left. The three reasons are the ones
@@ -877,6 +978,20 @@
     pending_venue_approval:  'awaiting your approval'
   };
 
+  /* "Booked \u2014 Slot 2", with the in-flight status named when the
+     night is not settled yet. ONE speller for both surfaces: the gig
+     modal's roster row and the Line-up tab's draw this from here rather
+     than each concatenating a label and a number, which is how these two
+     came to disagree about an act before. */
+  function bookedLabelFor(st) {
+    st = st || {};
+    var base = st.slotNumber != null
+      ? TEXT.bookedSlotLabel + ' ' + st.slotNumber
+      : TEXT.bookedLabel;
+    var note = bookedNote(st.slotStatus);
+    return note ? base + ' \u00b7 ' + note : base;
+  }
+
   function bookedNote(slotStatus) {
     return BOOKED_SLOT_NOTES[String(slotStatus || '')] || '';
   }
@@ -900,6 +1015,8 @@
     where: where,
     fmtTime: fmtTime,
     slotLabel: slotLabel,
+    bookedLabelFor: bookedLabelFor,
+    noMatchWhy: noMatchWhy,
     slotSentence: slotSentence,
     declaredAt: declaredAt,
     pickState: pickState,

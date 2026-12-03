@@ -1416,7 +1416,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
           const _vbName = _esc(slot.artist_name || 'Booked');
           const _jsa = window.jsAttr || JSON.stringify;
           const _msgCb  = `typeof openMessageModal==='function'&&openMessageModal(${parseInt(data.id,10)||0},${_jsa(data.venue_name)},${parseInt(slot.artist_id,10)||0})`;
-          const _rateCb = `typeof openReviewModal==='function'&&openReviewModal({artistId:${parseInt(slot.artist_id,10)||0},artistName:${_jsa(slot.artist_name||'Artist')},gigId:${parseInt(data.id,10)||0},gigDate:${_jsa(data.date||'')},gigTitle:${_jsa(data.title||'')}})`;
+          const _rateCb = `typeof openReviewModal==='function'&&openReviewModal({artistId:${parseInt(slot.artist_id,10)||0},artistName:${_jsa(slot.artist_name||'Booked')},gigId:${parseInt(data.id,10)||0},gigDate:${_jsa(data.date||'')},gigTitle:${_jsa(data.title||'')}})`;
           const _cancelCb = `window.cancelSlotBooking&&cancelSlotBooking(${data.id}, ${slot.id}, ${slot.slot_number}, ${slot.artist_id || 'null'})`;
           // Rate Artist only once the night has happened (2026-11-17). This
           // rendered on any booked slot, so a venue could rate an artist for
@@ -1463,7 +1463,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
           ? `<div style="display:flex;align-items:center;gap:8px;">
               <a href="/app/artist-profile.html?artist_id=${slot.artist_id}" target="_blank"
                 style="color:#a78bfa;font-size:0.8rem;text-decoration:none;font-weight:500;">
-                ${_esc(slot.artist_name||'Artist')}</a>
+                ${_esc(slot.artist_name||'Booked')}</a>
               ${_vpcCancelBtn}
             </div>`
           : `<span style="color:#a78bfa;font-size:0.8rem;">Pending Contract</span>`;
@@ -1486,7 +1486,7 @@ function _slotRow(slot, data, vType, isPast, isInProgress, callbacks, gigBaselin
         rightHtml = slot.artist_id
           ? `<a href="/app/artist-profile.html?artist_id=${slot.artist_id}" target="_blank"
               style="color:#67e8f9;font-size:0.8rem;text-decoration:none;">
-              ${_esc(slot.artist_name||'Artist')} ⏳</a>`
+              ${_esc(slot.artist_name||'Booked')} ⏳</a>`
           : `<span style="color:#67e8f9;font-size:0.8rem;">⏳ Upload Needed</span>`;
         extraHtml += `<div style="margin-top:8px;padding:10px 12px;background:rgba(6,182,212,0.07);border:1px solid rgba(6,182,212,0.2);border-radius:6px;">
           <p style="margin:0 0 8px;font-size:0.82rem;color:#67e8f9;line-height:1.5;">
@@ -1768,7 +1768,7 @@ function _countersignBlock(slot, onCountersign, gigId) {
             class="_gig-btn _gig-btn-sm _gig-btn-blue">
             Countersign & Confirm Booking
           </button>
-          ${slot.artist_id ? `<button onclick="typeof openMessageModal==='function'&&openMessageModal(${parseInt(gigId,10)||0},${(window.jsAttr||JSON.stringify)(slot.artist_name||'Artist')},${parseInt(slot.artist_id,10)||0})"
+          ${slot.artist_id ? `<button onclick="typeof openMessageModal==='function'&&openMessageModal(${parseInt(gigId,10)||0},${(window.jsAttr||JSON.stringify)(slot.artist_name||'Booked')},${parseInt(slot.artist_id,10)||0})"
             class="_gig-btn _gig-btn-sm _gig-btn-cyan">
             💬 Message Artist
           </button>` : ''}
@@ -2324,6 +2324,7 @@ function _R() {
  * what it needs if the answer is no. And it renders in the EMPTY-roster
  * branch too, which is the case that produced the report.
  */
+
 function _offersBlock(data) {
   const offers = data.availability_offers || [];
   if (!offers.length) return '';
@@ -2333,7 +2334,18 @@ function _offersBlock(data) {
   const venueId = parseInt(data.venue_id, 10) || 0;
 
   const out = offers.filter(o => o.state === 'out');
-  const done = offers.filter(o => o.state !== 'out');
+  /* ACCEPTED is deliberately not here any more (2026-12-03). The roster
+     below now lists every act that is ON this night, booked by whatever
+     door, and names the slot -- so an "Accepted" line up here is the
+     same booking said twice, in two colours, which reads as two
+     bookings. A decline and a no-answer stay, because those are facts
+     the roster cannot carry: the act is not on the night and the venue
+     needs to know it already asked. */
+  const done = offers.filter(o => o.state !== 'out' && o.state !== 'accepted');
+  /* A night whose every offer was accepted leaves both lists empty, and
+     an empty amber card with a heading and nothing under it reads as a
+     rendering fault. */
+  if (!out.length && !done.length) return '';
 
   const _slotBit = (o) => o.slot_number
     ? R.slotSentence({ slot_number: o.slot_number, start_time: o.slot_start })
@@ -2543,6 +2555,27 @@ async function _gmRevokeNow(venueId, gigId, artistId, act) {
   }
 }
 
+/* What the row rules need to know about the NIGHT rather than the act.
+ *
+ * `nightFull` is the difference between "nothing here fits this act"
+ * and "there is nothing here" (2026-12-03). Read off `data.slots`,
+ * which the modal already has -- no feed change, and so no second
+ * definition of the fact on the server.
+ *
+ * `nightFull` deliberately asks whether any slot is OPEN, not whether
+ * every slot is booked: a cancelled slot is not somewhere an act can be
+ * picked either, and the sentence is about what the venue can do next.
+ * A legacy gig with no slot rows at all is NOT full -- its single slot
+ * lives on `gigs` -- so the empty case answers false.
+ */
+function _pickOpts(data) {
+  const slots = (data && data.slots) || [];
+  return {
+    nightFull: slots.length > 0
+      && !slots.some(sl => String(sl.status || '') === 'open')
+  };
+}
+
 function _availabilityRoster(data, vType) {
   if (vType !== 'venue' || !data.venue_books) return '';
   const roster = data.availability_roster || [];
@@ -2585,7 +2618,7 @@ function _availabilityRoster(data, vType) {
     return `<div id="gmRosterPanel" style="border-top:1px solid rgba(255,255,255,0.1);margin-top:12px;padding-top:12px;">
       ${_offersBlock(data)}
       <div style="font-size:0.78rem;font-weight:700;color:var(--text-primary);margin-bottom:6px;">
-        Available for this date
+        Available For This Date
       </div>
       <div style="font-size:0.78rem;color:var(--text-muted,#64748b);line-height:1.5;">${why}</div>
       <div id="gigRosterStatus" style="font-size:0.75rem;margin:6px 0 0 0;min-height:1em;"></div>
@@ -2606,7 +2639,7 @@ function _availabilityRoster(data, vType) {
     ${_offersBlock(data)}
     <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
       <div style="font-size:0.78rem;font-weight:700;color:var(--text-primary);">
-        Available for this date
+        Available For This Date
       </div>
       <div style="font-size:0.72rem;color:var(--text-muted,#64748b);">
         ${roster.length} responded${pickedCount ? ` \u00b7 ${pickedCount} picked` : ''}${rest > 0 ? ` \u00b7 showing ${shown}` : ''}
@@ -2664,12 +2697,17 @@ function _availabilityRoster(data, vType) {
        how the two screens came to disagree: this one had no 'booked'
        case at all, so an act already holding a slot on the night was
        offered a Pick the server refuses. */
-    const st = _R().pickState(r);
+    const st = _R().pickState(r, null, _pickOpts(data));
     const slots = st.slots;
     let action;
     if (st.kind === 'booked') {
-      action = `<span style="font-size:0.72rem;color:var(--text-muted,#64748b);"
-        title="${_esc(T.bookedTitle)}">${_esc(T.bookedLabel)}</span>`;
+      /* Red, and named for its slot (2026-12-03): this act is ON the
+         night, and the roster is now the one list that says so -- the
+         offers block above no longer repeats an accepted offer. The
+         colour is `.calendar .gig.booked`'s own, the same red the
+         Line-up board reddens a filled night with. */
+      action = `<span style="font-size:0.72rem;font-weight:700;color:#fca5a5;"
+        title="${_esc(T.bookedTitle)}">${_esc(_R().bookedLabelFor(st))}</span>`;
     } else if (st.kind === 'picked') {
       const slotTxt = st.slotNumber ? ` (slot ${st.slotNumber})` : '';
       action = `<div style="display:flex;align-items:center;gap:8px;">
@@ -2684,17 +2722,27 @@ function _availabilityRoster(data, vType) {
          now refuses, so the button must not be here either. Reading the
          second as the first tells the venue its act does not suit a
          night it suits perfectly. */
-      const _nsT = st.blockedByOffer ? T.promisedTitle : T.noSlotTitle;
-      const _nsL = st.blockedByOffer ? T.promisedLabel : T.noSlotLabel;
+      /* A true sentence that explains nothing reads as a broken screen
+         (2026-12-03): slot 1 asking for Solo/Duo while the act is a Full
+         Band is exactly why "No Matching Slot" appeared on a night with
+         an open slot, and the old tooltip said only that the type did
+         not match. It names what each open slot asks for and what this
+         act is, straight down, so the venue can see the line that
+         differs. */
+      const _openSlots = ((data && data.slots) || [])
+        .filter(sl => String(sl.status || '') === 'open');
+      const _nsT = st.nightFull ? T.nightFullTitle
+        : st.blockedByOffer ? T.promisedTitle
+        : (_R().noMatchWhy(r, _openSlots) || T.noSlotTitle);
+      const _nsL = st.nightFull ? T.nightFullLabel
+        : st.blockedByOffer ? T.promisedLabel : T.noSlotLabel;
       action = `<span style="font-size:0.72rem;color:var(--text-muted,#64748b);"
         title="${_esc(_nsT)}">${_esc(_nsL)}</span>`;
-    } else if (st.kind === 'one') {
-      action = `<button class="_gig-btn _gig-btn-sm _gig-btn-primary"
-        title="${_esc(T.pickTitle)}"
-        onclick="window._gmPick(${venueId},${gigId},${aid},${st.slotId})">${_esc(T.pickLabel)}</button>`;
     } else {
-      /* Several slots match, so the slot is a choice the venue makes --
-       * `pick` refuses to make it for them, deliberately. */
+      /* The dropdown. On a multi-slot night it is drawn even for ONE
+       * matching slot, because the control has to say which slot it is
+       * about -- see `pickState`. `pick` still refuses to choose for the
+       * venue when several match, deliberately. */
       const opts = slots.map(sl =>
         `<option value="${parseInt(sl.slot_id,10)||0}">${_esc(_R().slotLabel(sl))}</option>`).join('');
       action = `<div style="display:flex;align-items:center;gap:6px;">
@@ -2711,7 +2759,9 @@ function _availabilityRoster(data, vType) {
        ran into the next act's -- and on a multi-slot night the slot select
        sits in that row too. A picked act gets a green card, matching the
        green it is already labelled with. */
-    const _cardTint = r.picked
+    const _cardTint = st.kind === 'booked'
+      ? 'border:1px solid rgba(239,68,68,0.40);background:rgba(239,68,68,0.06);'
+      : r.picked
       ? 'border:1px solid rgba(34,197,94,0.38);background:rgba(34,197,94,0.07);'
       : 'border:1px solid rgba(255,255,255,0.10);background:rgba(255,255,255,0.025);';
     /* The two badges the Line-up tab's rows have always carried and this

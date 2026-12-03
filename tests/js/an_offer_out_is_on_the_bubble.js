@@ -176,7 +176,8 @@ const NO_STATE = {};
   /* The panel's two renderers out of the 4000-line module, plus the
      helpers they call. Sliced by braces; `_esc` and `jsAttr` are the
      module's own. */
-  const parts = ['_esc', '_R', '_offersBlock', '_availabilityRoster',
+  const parts = ['_esc', '_R', '_committedBlock', '_offersBlock',
+                 '_pickOpts', '_availabilityRoster',
                  '_awaitingBlock', '_askArtistsRow', '_chaseRow', '_fmtT'];
   let code = '';
   for (const p of parts) {
@@ -249,8 +250,18 @@ const NO_STATE = {};
       ...data,
       availability_offers: [{ ...OFFER, state: 'accepted', hours_left: null }],
     }, 'venue');
-    check('but an ACCEPTED offer is not re-offerable -- they are booked',
-          !taken.includes('_gmReopenOffer') && /accepted/i.test(taken));
+    /* An ACCEPTED offer leaves this block entirely (2026-12-03). The
+       roster below now lists every act that is ON the night, by whatever
+       door, and names the slot -- so an "Accepted" line up here is the
+       same booking said twice, in two colours, which reads as two
+       bookings. It was never re-offerable either way: `_gmReopenOffer`
+       puts an answered act back as AVAILABLE, which is meaningless for
+       one that is already playing. */
+    check('an ACCEPTED offer is not shown here -- the roster names it',
+          !/#gmOffersBlock/.test(taken) && !/Accepted/.test(taken),
+          taken.slice(0, 200));
+    check('and is certainly not re-offerable -- they are booked',
+          !taken.includes('_gmReopenOffer'));
     check('and an offer still OUT is revoked, not re-offered',
           html.includes('_gmRevokeOffer') && !html.includes('_gmReopenOffer'));
 

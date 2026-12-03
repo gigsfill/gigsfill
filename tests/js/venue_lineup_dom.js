@@ -128,8 +128,17 @@ console.log('— the board renders what is available —');
   const collapsed = doc.getElementById('lineupBody').innerHTML;
   check('the night arrives collapsed', !collapsed.includes('Headline Act'),
         'an act name is on screen before the night was opened');
-  check('and says how many acts are behind it',
-        /3 available/.test(collapsed));
+  /* TWO, not three: 'Booked Already' is on the night, not available for
+     it (2026-12-03). `available` now carries the acts booked on the
+     date as well -- the owner: *"show booked acts at the top, then list
+     all other artists in order from earliest first"* -- so the count
+     beside the date has to exclude them, or one availability plus one
+     booking reads as two acts free that evening. The act is still
+     LISTED when the night is opened; it is the COUNT that changed. */
+  check('and says how many acts are actually available',
+        /2 available/.test(collapsed), collapsed.slice(0, 200));
+  check('and does not count the one already booked on it',
+        !/3 available/.test(collapsed), collapsed.slice(0, 200));
   check('with a control that says what it does',
         /Show Act\(s\)/.test(collapsed),
         'the header control no longer names its action');
@@ -141,7 +150,7 @@ console.log('— the board renders what is available —');
   check('it shows the act\'s axes', html.includes('Full Band')
         && html.includes('Rock'));
   check('an act already booked cannot be picked',
-        /Already booked/.test(html));
+        /Already Booked/.test(html));
   check('...and gets no pick control at all',
         ![...doc.querySelectorAll('.lineup-pick-btn')]
           .some(b => b.dataset.artist === '312'),
@@ -394,12 +403,26 @@ console.log('\n— the slot is chosen on the row, never from an error —');
   await sleep();
   openNight(w, doc, 900);
 
-  // One matching slot -> a plain Pick that already knows the slot.
+  /* One matching slot on a night that HAS several. 2026-12-03, the
+     owner: *"each artist though should have the pulldown and 'Pick'
+     button ... but only slot 1 should show up in pulldown"*. A bare
+     button here never said WHICH slot it was about, which is the whole
+     reason it reads as no control at all, so the one-option dropdown
+     names it. The slot still reaches the POST -- that is the contract
+     this check has always been about. */
+  const oneSel = doc.getElementById('lineupSlot_900_310');
+  check('one matching slot on a multi-slot night still gets a pulldown',
+        !!oneSel);
+  check('with exactly the open slot in it',
+        oneSel && oneSel.options.length === 1
+        && oneSel.options[0].value === '951',
+        oneSel ? [...oneSel.options].map(o => o.value).join(',') : 'none');
+  check('named, which the bare button never was',
+        oneSel && /Slot 2/.test(oneSel.options[0].textContent),
+        oneSel && oneSel.options[0].textContent);
   const one = [...doc.querySelectorAll('.lineup-pick-btn')]
     .find(b => b.dataset.artist === '310');
-  check('a single-slot act gets a plain Pick', one && one.textContent === 'Pick');
-  check('and it carries the slot id', one.dataset.slot === '951',
-        one.dataset.slot);
+  check('a single-slot act still gets a Pick', one && one.textContent === 'Pick');
   one.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   await sleep(); await sleep();
   check('the POST carries that slot, so the 409 never fires',
@@ -446,7 +469,7 @@ console.log('\n— the slot is chosen on the row, never from an error —');
   const row = [...doc.querySelectorAll('.lineup-act')]
     .find(r => r.dataset.artist === '312');
   check('an act with no matching slot is told so, not offered a Pick',
-        /Already booked/.test(row.textContent), row.textContent.trim());
+        /Already Booked/.test(row.textContent), row.textContent.trim());
 }
 
 console.log('\n— twenty at a time, same as the modal —');

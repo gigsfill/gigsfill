@@ -13081,6 +13081,40 @@ def my_venue_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
     rows = [r for r in rows
             if str(r["gig_date"])[:10] >= _venue_today_cached(r["venue_id"])]
 
+    # The same three-condition rule `hold-mgmt.js` drops its panel on
+    # (2026-12-03), so the banner cannot send a venue to a modal whose
+    # panel is no longer there. A finished hold, at a venue that books
+    # its own line-up, on a night that already has somebody on it is a
+    # record of something over -- it arrived here as `needs_action` with
+    # an empty artist list, rendering as "No artists left ... needs your
+    # call" about a night where neither clearing the hold nor leaving it
+    # changes one thing, since `block_direct_booking` 409s every booking
+    # door on the MODE whatever `hold_status` says.
+    #
+    # Each condition is carrying weight: ACTIVE holds are live offers and
+    # this banner is where a venue reads them; at an `artist_books` venue
+    # the hold is what shuts the date; and with nothing booked the panel
+    # is still the venue's only door to leaving the slots alone.
+    #
+    # Resolved once per venue, like `_venue_today_cached` above, because
+    # these rows span every venue the user manages.
+    _vb_by_venue = {}
+
+    def _venue_books_cached(vid):
+        if vid not in _vb_by_venue:
+            try:
+                from backend.services import booking_mode as _bm_banner
+                _vb_by_venue[vid] = bool(_bm_banner.venue_books(db, vid))
+            except Exception as _e:
+                # Fall OPEN, like every other read-side gate here: a
+                # lookup failure should leave the banner as it was, not
+                # silently empty a venue's pending offers.
+                logger.warning(
+                    "venue-hold-offers: booking-mode lookup failed for "
+                    f"venue {vid}: {_e}")
+                _vb_by_venue[vid] = False
+        return _vb_by_venue[vid]
+
     now = _dt.utcnow()
     offers = []
     # For series-aware "booked elsewhere" detection — group by rgid once.
@@ -13224,6 +13258,11 @@ def my_venue_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
         # 'X open / Y booked' next to the date at a glance.
         open_slot_count = sum(1 for s in slot_rows if s["status"] == "open")
         booked_slot_count = sum(1 for s in slot_rows if s["status"] == "booked")
+        # Settled, hand-booked and finished: nothing to decide. See the
+        # note above `_venue_books_cached`.
+        if (r["hold_status"] == "exhausted" and booked_slot_count > 0
+                and _venue_books_cached(venue_id_local)):
+            continue
         total_slots = len(slot_rows)
 
         offers.append({
@@ -13233,6 +13272,11 @@ def my_venue_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
             "venue_id": r["venue_id"],
             "venue_name": r["venue_name"],
             "hold_status": r["hold_status"],
+            # The banner's own buttons need the MODE, for the same reason
+            # `GET /hold-status` carries it: "Open to All" is a promise
+            # `block_direct_booking` refuses at a `venue_books` venue, and
+            # the handler that draws the button sees only this payload.
+            "venue_books": _venue_books_cached(venue_id_local),
             "recurring_group_id": r["recurring_group_id"],
             "current_offer": current_offer,
             "queued_count": queued_count,
