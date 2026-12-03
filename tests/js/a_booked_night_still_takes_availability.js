@@ -172,8 +172,13 @@ async function render(data) {
     const h = await render(night({
       availability_status: { declared: true },
     }));
-    ok('an act that already answered is offered the way out',
-       /Mark as Un-Available/.test(h));
+    /* RELABELLED 2026-12-02: *"Un-Available and 'Can't Play' are the
+       same thing."* The footer shows only the answer NOT given, so an act
+       that said yes is offered the decline rather than a withdraw button.
+       The invariant -- an answered night is never a dead end -- is the
+       same one this check has always made. */
+    ok('an act that already answered is offered the other answer',
+       /Can’t Play/.test(h) && !/Mark as Un-Available/.test(h));
     ok('and is not offered the answer twice',
        !/I&#039;m Available|I'm Available/.test(h));
   }

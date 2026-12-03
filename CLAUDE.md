@@ -691,6 +691,96 @@ which is worse than silence. The three reasons and their sentences are
 `_PICKED_SLOT_MESSAGES` and `gf-lineup-row.js`'s `gfOfferedSlot`, pinned
 against each other.
 
+**"Has not answered" and "answered no" are two states, and
+`gig_artist_declines` is where the second one lives.** The table has
+existed since the venue-fired reminder shipped — written by that email's
+*"Can't play this one"* link through `gig_reminders.record_decline` /
+`clear_decline` / `has_declined`, which are the ONLY writers — and the
+three automatic blasts, the digest, the batch blast and the reminder
+cooldown have all respected it for months. What it lacked until 2026-12-02
+was an artist-facing door (`POST|DELETE /api/gigs/{id}/unavailable`) and
+any venue-facing READER: `awaiting_reply` showed a declined act as "no
+reply yet" with a live Ask beside it, so the venue's own screen was the
+last place treating a no as a silence. It now carries `said_no`, sets
+`can_nudge` false, and LISTS the act rather than dropping it — a chase
+list that silently shrinks makes a venue wonder where somebody went.
+THREE states, and the middle one is the point: pressing the lit button
+returns to silence, never to the opposite answer. The two id sets are read
+independently, never one derived from the other, so a half-applied write
+shows as neither lit rather than as the opposite answer; the server keeps
+them exclusive by withdrawing any availability row FIRST, through
+`withdraw_availability` so a venue that had picked the act is told. Four
+states refuse with the control that would work instead: booked on the
+night, holding a live offer, cancelled, or past on the VENUE's clock.
+Clearing is ungated beyond access — un-saying it is always safe.
+**Only the answer NOT given is on screen** (2026-12-02, revised the same
+day): both buttons on a blank slate, one after either answer. The owner
+collapsed the two labels — *"Un-Available and 'Can't Play' are the same
+thing"* — which RETIRED `Mark as Un-Available`, his own 2026-11-21 label
+with `tests/test_gig_modal_buttons.py` written to pin it; an owner
+decision reversing an owner decision, repointed rather than worked around.
+Three availability controls were what pushed the footer past its width.
+That makes declaring availability the ONLY way to turn a no into a yes, so
+`join_waitlist` calls `clear_decline` unconditionally — wrapped, since the
+availability row commits first and a raise would lose the answer just
+given. Two traps the harness caught and reading did not: the decline
+button was gated on `typeof window._abgSetUnavailable`, a global from
+another file, and on an ANSWERED night that is the footer's only control,
+so a stale script was a dead end (the write lives in `gig-modal.js` as
+`gfSetUnavailable` now); and its id `gmCantPlayBtn` was already the
+REAFFIRM arm's *"No, Can't play now"* (it is `gmCantPlayDateBtn`). One
+speller, `window.gfCantPlayTitle`, read by both surfaces with no local
+fallback, and no `lit` variant — unreachable once the chosen answer is
+never drawn. There is no longer a way back to "said nothing" from the UI;
+both DELETE doors still do it.
+
+**An export at the bottom of an async IIFE runs after every `await` above
+it.** `artist.book-gigs.js` is one such module, and `Object.defineProperty
+(window, '_abgAllGigs', …)` sat ~300 lines below `await loadGigs()` with
+the rest of the exports — so the first paint's
+`_abgSyncAvailBulkBtn()` read it as `undefined`, found no venue behind the
+"Mark Available Dates" button and hid it, and the property was defined a
+moment later, so the 60-second poll or any interaction revealed it. That
+is the whole of *"sometimes shows up and sometimes doesn't; when I refresh
+it goes away"* (2026-12-02). `window._abgGigClass` was one line further
+down and is worse than a missing button: `artist-availability-bulk.js`
+falls back to `cls = 'open'` when it cannot reach that function, so a bulk
+list opened in that window offers "I'm Available" on every row, booked and
+blocked alike. The three exports the other modules read are published
+BEFORE the first `await` now; they are `get:` accessors over `let`
+bindings, so hoisting cannot capture an empty array. A test for this has
+to measure a POSITION — both orderings contain the same lines, so every
+"is it exported?" check passes against the bug — and must anchor on a
+string that occurs ONCE: `await loadGigs();` appears eleven times in that
+file, ten of them inside functions.
+
+**A night somebody else filled outranks this act's own answer about it.**
+`getGigClass`'s `available-mine` branch claimed to run *"after the
+booked/pending states"*; that was true of `pending_contract` and
+`pending_venue_approval`, which branch higher up, and false of a plain
+booked night, whose branch is BELOW it — so answering a night turned it
+teal and hid that it was gone (2026-12-02). Worst direction for this
+screen: the act reads its own answer as the state of the night and stops
+looking for work that evening. `_nightTakenByOthers` asks `gig.slots` and
+`gigs.artist_id`, never `gigs.status` (which stays `open` while every slot
+sits in `pending_venue_approval`) and **never `total_slots_count` /
+`booked_slots_count`, which `GET /gigs` does not select** — they are on
+`/api/artists/{id}/booked-gigs`. The first version read those two, so
+`total > 0` was false for every real gig and nothing was ever taken; the
+test passed because its fixture invented them. `getGigClass`'s
+`status === 'booked'` branch reads them too and is harmless when absent
+(it returns `'booked'` either way), which is how they looked legitimate.
+A fixture richer than the feed tests a different program. The legacy
+fallback is still needed: `gigs.artist_id` holds the act on a single-slot
+gig that may have no `gig_slots` rows, and is NULL on every slot-booked
+one. The viewer's own slot must be excluded explicitly — `isMyGig` above
+reads `myGigs`, a SEPARATE fetch, and a paint between the two feeds
+landing would otherwise call the act's own booked night somebody
+else's. FULLY taken, not partly
+— a two-slot night with one act on it still needs filling. The answer is
+outranked, not lost: the bulk list's row keeps it, and keeps the way to
+withdraw it.
+
 **A slot with an offer out is `status='open'`, and that made it offerable
 to everybody.** Accepting is what books a slot, so the row stays open
 while the offer is live — which is why `_list_open_hold_slots` reads it

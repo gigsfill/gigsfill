@@ -433,3 +433,81 @@ def test_no_inverted_section_crept_in():
     """There is no `{{^var}}` pass in any of the four renderers, so an
     inverted section mails as literal text (CLAUDE.md)."""
     assert "{{^" not in _nudge_body()
+
+
+# ── and the feed the "Mark Available Dates" button reads ────────────────
+#
+# 2026-12-02: *"if artist is a preferred artist of any venue that curates
+# their own dates, this button should always be shown."* The old rule
+# needed an upcoming gig in the calendar's loaded set, which made the
+# button's presence depend on a fetch -- and on an init-order bug that
+# left `window._abgAllGigs` undefined for the first paint. This column is
+# what makes the button decidable from the preferred list alone, with no
+# gig in hand.
+
+class _Req:
+    """The endpoint reads `artist_id` off the QUERY STRING, not a kwarg --
+    its own comment says *"CRITICAL FIX: Get artist_id from query
+    params"*. Passing it as a keyword silently resolves the account's
+    LOWEST artist instead (the `_artist_for_user` trap), which for a
+    single-artist fixture passes either way and would make this test
+    useless the moment somebody added a second act."""
+
+    def __init__(self, artist_id):
+        self.query_params = {"artist_id": str(artist_id)}
+
+
+def test_the_preferred_venues_feed_answers_venue_books(db):
+    from backend.routes import preferred_artists as pa
+    db.execute(text("""
+        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        VALUES (500, 'A', 'B', 'pv@t.test', 'h'),
+               (501, 'V', 'W', 'pv2@t.test', 'h'),
+               (502, 'V', 'X', 'pv3@t.test', 'h')"""))
+    db.execute(text("""
+        INSERT INTO artists (id, user_id, name) VALUES (510, 500, 'Act')"""))
+    db.execute(text("""
+        INSERT INTO venues (id, user_id, venue_name, booking_mode) VALUES
+            (520, 501, 'Hand Booked', 'venue_books'),
+            (521, 502, 'Ordinary', 'artist_books')"""))
+    db.execute(text("""
+        INSERT INTO preferred_artists (venue_id, artist_id, status) VALUES
+            (520, 510, 'approved'), (521, 510, 'approved')"""))
+    db.commit()
+
+    class _U:
+        id = 500
+        is_admin = "false"
+
+    rows = pa.artist_preferred_venues(request=_Req(510), user=_U(), db=db)
+    by_id = {int(r["venue_id"]): r for r in rows}
+    assert int(by_id[520]["venue_books"]) == 1, dict(by_id[520])
+    assert int(by_id[521]["venue_books"]) == 0, dict(by_id[521])
+
+
+def test_a_mixed_case_booking_mode_still_counts(db):
+    """Through `booking_mode.venue_books_sql`, never a bare
+    `= 'venue_books'` -- which would disagree with `normalize` on any
+    stored value that is not already lower-case. The blasts read the same
+    rule, so a drift here is a drift in who gets mailed."""
+    from backend.routes import preferred_artists as pa
+    db.execute(text("""
+        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        VALUES (530, 'A', 'B', 'mc@t.test', 'h'),
+               (531, 'V', 'W', 'mc2@t.test', 'h')"""))
+    db.execute(text("""
+        INSERT INTO artists (id, user_id, name) VALUES (540, 530, 'Act')"""))
+    db.execute(text("""
+        INSERT INTO venues (id, user_id, venue_name, booking_mode)
+        VALUES (550, 531, 'Shouty', ' Venue_Books ')"""))
+    db.execute(text("""
+        INSERT INTO preferred_artists (venue_id, artist_id, status)
+        VALUES (550, 540, 'approved')"""))
+    db.commit()
+
+    class _U:
+        id = 530
+        is_admin = "false"
+
+    rows = pa.artist_preferred_venues(request=_Req(540), user=_U(), db=db)
+    assert int(rows[0]["venue_books"]) == 1, dict(rows[0])

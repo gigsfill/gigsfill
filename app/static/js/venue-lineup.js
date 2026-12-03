@@ -581,7 +581,15 @@
       locallyAsked: R().wasAsked(gig.gig_id, aid),
     });
     var ctrl;
-    if (st.kind === 'nofit') {
+    if (st.kind === 'saidno') {
+      /* Answered, and the answer was no. Listed rather than dropped: a
+         chase list that silently shrinks makes a venue wonder where
+         somebody went, and "they said no" is what it needs while
+         deciding who to ask next. */
+      ctrl = '<span style="flex-shrink:0;font-size:0.7rem;'
+        + 'color:#fca5a5;" title="'
+        + _esc(T.saidNoTitle) + '">' + _esc(T.saidNoLabel) + '</span>';
+    } else if (st.kind === 'nofit') {
       ctrl = '<span style="flex-shrink:0;font-size:0.7rem;'
         + 'color:var(--text-gray,#94a3b8);" title="'
         + _esc(T.nofitTitle) + '">' + _esc(T.nofitLabel) + '</span>';

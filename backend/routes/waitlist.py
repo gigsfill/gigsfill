@@ -447,6 +447,34 @@ def join_waitlist(gig_id: int, artist_id: int, user=Depends(get_current_user), d
         )
         db.commit()
 
+    # THE OTHER DIRECTION OF THE SAME EXCLUSIVITY (2026-12-02).
+    #
+    # `mark_unavailable` withdraws any availability row before recording a
+    # decline, so a no cannot coexist with a yes. This is the mirror, and
+    # it was the hole: an act that said "can't play" and then changed its
+    # mind to "I'm Available" would hold BOTH -- on the venue's roster and
+    # on its declined list at once, with `awaiting_reply` reading `said_no`
+    # true about an act sitting in the roster above it.
+    #
+    # It matters more since the owner collapsed the two controls (*"Un-
+    # Available and 'Can't Play' are the same thing"*): the only way to
+    # change a no into a yes is now this door, so it is the ONE path that
+    # has to clear the other answer.
+    #
+    # Unconditional, and through `gig_reminders.clear_decline` rather than
+    # a local DELETE -- that module owns the table. Nothing to clear is a
+    # no-op, so there is no need to ask first.
+    try:
+        from backend.services import gig_reminders as _gr_j
+        _gr_j.clear_decline(db, gig_id, artist_id)
+    except Exception as _ce:
+        # Never let this cost the artist their answer: the row above is
+        # already committed. A stale decline shows as "can't play" on a
+        # night the act has just said yes to, which the next press fixes;
+        # a raise here would lose the yes entirely.
+        logger.warning("[AVAIL] clear_decline failed gig=%s artist=%s: %s",
+                       gig_id, artist_id, _ce)
+
     row_id = db.execute(
         text("SELECT id FROM gig_waitlist WHERE gig_id = :gid AND artist_id = :aid"),
         {"gid": gig_id, "aid": artist_id}
@@ -706,6 +734,169 @@ def withdraw_availability(gig_id: int, artist_id: int,
             "venue_name": row["venue_name"] or "the venue"}
 
 
+# ─── "I CAN'T PLAY THIS ONE" ──────────────────────────────────────────────────
+#
+# 2026-12-02, the owner: *"artists don't have a way to say 'I'm Not
+# Available', so nobody knows if the artist hasn't seen this date yet so
+# hasn't responded or they have but can't play. It would make sense that we
+# track this so we don't bug them later, hey you didn't respond to this and
+# that date, when in fact they did look at it, but didn't mark anything
+# because they can't play. We should know this."*
+#
+# **The store already existed.** `gig_artist_declines` has been in the
+# schema since the venue-fired reminder shipped, written by that email's
+# *"Can't play this one"* button, and it is already respected by the three
+# automatic open-gig blasts, the 6am digest, the multi-date batch blast and
+# the manual reminder's own cooldown. What was missing was a door the
+# artist could reach from a screen -- the only one was a link in one
+# email -- and anything on the VENUE's side reading it, which is the half
+# the owner's complaint is actually about.
+#
+# Through `gig_reminders.record_decline` / `clear_decline`, never a local
+# INSERT: that module owns the table, the email door already goes through
+# those helpers, and a second writer is how `source` and the ON CONFLICT
+# would drift.
+#
+# THREE STATES, NOT TWO. Available / nothing said / can't play are
+# different facts, and the middle one is the whole point of the feature --
+# "has not answered" and "answered no" were indistinguishable before. So
+# the two doors are symmetrical: POST sets, DELETE clears back to silence.
+
+
+def _decline_blockers(db, gig_id: int, artist_id: int):
+    """Why this act may not simply say "can't play", or None.
+
+    Each of these is a state where the honest answer is a different
+    control, and offering this one would either lie or half-undo
+    something with a contract behind it.
+    """
+    gig = db.execute(
+        text("""SELECT g.id, g.status, g.date, g.venue_id
+                  FROM gigs g WHERE g.id = :gid"""),
+        {"gid": gig_id}).mappings().first()
+    if not gig:
+        return 404, "That gig no longer exists."
+    if (gig["status"] or "") == "cancelled":
+        return 409, "That gig has been cancelled, so there is nothing to answer."
+
+    # The VENUE's clock, bound. `date('now')` is UTC and would call
+    # tonight's date yesterday for part of every evening (CLAUDE.md).
+    from backend.services.venue_lineup import venue_today as _v_today
+    try:
+        _today = _v_today(db, int(gig["venue_id"])).isoformat()
+    except Exception as _ce:
+        logger.warning("[AVAIL] venue_today failed gig=%s: %s", gig_id, _ce)
+        _today = None
+    if _today and str(gig["date"] or "") < _today:
+        return 409, "That date has already passed."
+
+    # Already on the night. "I can't play" about a gig you are booked for
+    # is a cancellation, which has a contract and possibly a charge behind
+    # it and its own endpoint.
+    # The one definition of what "booked" means, shared with the calendar
+    # and the four `_check_artist_time_conflict` sites -- never a local
+    # list, which is how two surfaces come to disagree about whether a
+    # pending contract counts.
+    from backend.services.member_availability import \
+        COMMITTED_SLOT_STATUSES as _COMMITTED
+    _on = db.execute(
+        text(f"""SELECT 1 FROM gig_slots
+                  WHERE gig_id = :gid AND artist_id = :aid
+                    AND status IN {_COMMITTED}
+                 UNION ALL
+                 SELECT 1 FROM gigs
+                  WHERE id = :gid AND artist_id = :aid"""),
+        {"gid": gig_id, "aid": artist_id}).first()
+    if _on:
+        return 409, ("You are booked on this date. Cancel your slot from the "
+                     "gig itself if you cannot play it.")
+
+    # A live offer is a yes/no with a deadline on it, and declining it
+    # advances the rotation and tells the venue. Saying "can't play" here
+    # instead would leave the offer open and the venue waiting.
+    _offer = db.execute(
+        text("""SELECT 1 FROM gig_waitlist
+                 WHERE gig_id = :gid AND artist_id = :aid
+                   AND source = 'hold' AND offer_sent = 1
+                   AND (offer_declined = 0 OR offer_declined IS NULL)
+                   AND (offer_expires_at IS NULL
+                        OR offer_expires_at > datetime('now'))"""),
+        {"gid": gig_id, "aid": artist_id}).first()
+    if _offer:
+        return 409, ("You have an offer out for this date. Decline that "
+                     "offer instead \u2014 it tells the venue and frees the "
+                     "slot.")
+    return None
+
+
+@router.post("/api/gigs/{gig_id}/unavailable")
+def mark_unavailable(gig_id: int, artist_id: int,
+                     user=Depends(get_current_user), db=Depends(get_db)):
+    """Record that this act cannot play this date.
+
+    **Mutually exclusive with availability**, because they are two answers
+    to one question and holding both would put the act on the venue's
+    roster and on its declined list at once. So any availability row is
+    withdrawn FIRST, through `withdraw_availability` rather than a local
+    DELETE -- that door already refuses a finalized row, is idempotent,
+    and notifies the venue when the act had been PICKED, which is exactly
+    the case where this change costs the venue its working line-up.
+
+    Idempotent, like its sibling: `record_decline` is ON CONFLICT DO
+    NOTHING, and the button that calls this is drawn from a payload that
+    may be seconds stale.
+    """
+    from backend.utils import check_artist_access
+    check_artist_access(db, artist_id, user.id)
+
+    blocked = _decline_blockers(db, gig_id, artist_id)
+    if blocked:
+        raise HTTPException(blocked[0], blocked[1])
+
+    # Order matters: withdraw, then record. The reverse would leave the
+    # act declined AND available for the moment between, and the venue's
+    # board reads both.
+    withdrew = None
+    try:
+        withdrew = withdraw_availability(gig_id=gig_id, artist_id=artist_id,
+                                         user=user, db=db)
+    except HTTPException as _he:
+        # The only refusal that door gives is "already finalized", which
+        # `_decline_blockers` should have caught as a live offer or a
+        # booked slot. Pass it through rather than recording a decline
+        # against a night the act is committed to.
+        raise
+
+    from backend.services import gig_reminders as _gr
+    _gr.record_decline(db, gig_id, artist_id, user_id=user.id,
+                       source="calendar")
+    logger.info("[AVAIL] unavailable: artist=%s gig=%s (withdrew=%s)",
+                artist_id, gig_id,
+                (withdrew or {}).get("status") if withdrew else None)
+    return {"status": "unavailable",
+            "withdrew": bool(withdrew
+                             and withdrew.get("status") == "withdrawn")}
+
+
+@router.delete("/api/gigs/{gig_id}/unavailable")
+def clear_unavailable(gig_id: int, artist_id: int,
+                      user=Depends(get_current_user), db=Depends(get_db)):
+    """Back to having said nothing.
+
+    NOT back to available: the three states are distinct and pressing the
+    lit button returns to the middle one. Deliberately ungated beyond
+    access -- un-saying "I can't play" is always safe, and a past or
+    cancelled gig is one where it changes nothing, so a refusal there
+    would be a dead button for no gain.
+    """
+    from backend.utils import check_artist_access
+    check_artist_access(db, artist_id, user.id)
+    from backend.services import gig_reminders as _gr
+    _gr.clear_decline(db, gig_id, artist_id)
+    logger.info("[AVAIL] un-decline: artist=%s gig=%s", artist_id, gig_id)
+    return {"status": "cleared"}
+
+
 # ─── STATUS ───────────────────────────────────────────────────────────────────
 
 @router.get("/api/gigs/{gig_id}/waitlist/status")
@@ -857,8 +1048,37 @@ def get_artist_availability(artist_id: int, user=Depends(get_current_user),
         {"aid": artist_id, "src": _bm.SOURCE_AVAILABILITY, "today": today}
     ).mappings().all()
 
+    # The THIRD state, on the same feed and the same lifecycle (2026-12-02).
+    #
+    # "Available", "said nothing" and "can't play" are three facts, and the
+    # middle one is what this feature is for -- before `gig_artist_declines`
+    # reached a screen, a venue could not tell an act that had not looked at
+    # a date from one that had and could not play it.
+    #
+    # Here rather than on `/gigs` because it is the same question this
+    # endpoint already answers, from the same act's point of view, and one
+    # fetch cannot leave the two sets disagreeing about the same night. Same
+    # date floor and the same cancelled filter, so a row cannot outlive the
+    # night it is about.
+    try:
+        _unavail = [int(r[0]) for r in db.execute(
+            text("""SELECT d.gig_id
+                      FROM gig_artist_declines d
+                      JOIN gigs g ON g.id = d.gig_id
+                     WHERE d.artist_id = :aid
+                       AND g.status != 'cancelled'
+                       AND g.date >= :today"""),
+            {"aid": artist_id, "today": today}).fetchall()]
+    except Exception as _ue:
+        # An empty list loses a button state; guessing would tell the act it
+        # had said no to a night it had not. Same direction as the set above.
+        logger.warning("[AVAIL] decline list failed artist=%s: %s",
+                       artist_id, _ue)
+        _unavail = []
+
     return {
         "gig_ids": [int(r["gig_id"]) for r in rows],
+        "unavailable_gig_ids": _unavail,
         "items": [{
             "gig_id": int(r["gig_id"]),
             "venue_id": r["venue_id"],

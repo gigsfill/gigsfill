@@ -421,6 +421,25 @@ def awaiting_reply(db, venue_id, gig_id):
                    (SELECT MIN(l2.sent_at) FROM gig_email_log l2
                      WHERE l2.gig_id = :gid
                        AND l2.notification_key LIKE :nkey_like) AS first_ask_at,
+                   -- THEY ANSWERED, AND THE ANSWER WAS NO (2026-12-02).
+                   --
+                   -- The owner: *"artists don't have a way to say 'I'm Not
+                   -- Available', so nobody knows if the artist hasn't seen
+                   -- this date yet so hasn't responded or they have but
+                   -- can't play. It would make sense that we track this so
+                   -- we don't bug them later."*
+                   --
+                   -- `gig_artist_declines` has carried that fact since the
+                   -- venue-fired reminder shipped and is already respected
+                   -- by the three automatic blasts, the digest and the
+                   -- batch blast -- but nothing in THIS file read it, so a
+                   -- declined act sat in the venue's "you have not heard
+                   -- from" list with a live Ask button beside it. The
+                   -- venue's own screen was the last place still treating
+                   -- a no as a silence.
+                   EXISTS (SELECT 1 FROM gig_artist_declines d
+                            WHERE d.gig_id = :gid
+                              AND d.artist_id = a.id) AS said_no,
                    pa.created_at AS approved_at
               FROM preferred_artists pa
               JOIN artists a ON a.id = pa.artist_id
@@ -517,6 +536,12 @@ def awaiting_reply(db, venue_id, gig_id):
             # claims a question was put. On a night nobody has been asked
             # about, the list is who the venue COULD ask, which is a
             # different sentence and a different thing to do about it.
+            # LISTED, not dropped. A venue whose chase list silently
+            # shrinks wonders where somebody went, and "they said no" is
+            # information the venue wants when it is deciding who to ask
+            # next -- it is the difference between a roster that is quiet
+            # and one that is busy.
+            "said_no": bool(r["said_no"]),
             "anyone_asked": bool(r["first_ask_at"]),
             "never_asked": bool(r["first_ask_at"]) and not r["nudged_at"],
             "joined_after_ask": bool(
@@ -526,7 +551,13 @@ def awaiting_reply(db, venue_id, gig_id):
             # button can be offered only where it would work. The server
             # decides again at click time -- this is the screen agreeing
             # with the gate, not replacing it.
-            "can_nudge": bool(slots) and (
+            # An act that has said it cannot play must not be offered an
+            # Ask -- which is the whole complaint: *"hey you didn't respond
+            # to this and that date, when in fact they did look at it, but
+            # didn't mark anything because they can't play."* The three
+            # automatic senders have skipped them for months; this is the
+            # manual one catching up.
+            "can_nudge": bool(slots) and not r["said_no"] and (
                 not r["nudged_at"]
                 or str(r["nudged_at"])[:19] <= nudge_cutoff),
             "blocked_by_offer": bool(slots) and not offerable,

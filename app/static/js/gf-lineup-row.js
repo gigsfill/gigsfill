@@ -265,6 +265,14 @@
    * reasons. The 48-hour cooldown silences Ask and says nothing about
    * offering a slot.
    *
+   * 'saidno' the act has answered, and the answer was no. Checked
+   *          FIRST, because it outranks every other reason: a cooldown
+   *          and a bad fit are both about whether a question would work,
+   *          and this one is about a question already answered
+   *          (2026-12-02). Before `gig_artist_declines` reached this
+   *          file the venue's chase list showed such an act as "no reply
+   *          yet" with a live Ask beside it, which is the complaint the
+   *          whole feature exists for.
    * 'nofit'  nothing open tonight fits this act. Both gestures would be
    *          refused, so neither is offered.
    * 'draft'  an artist cannot SEE an unpublished date: Ask would mail a
@@ -281,6 +289,14 @@
     opts = opts || {};
     var slots = a.matching_slots || [];
     var fits = a.matches_a_slot !== false;
+    /* Before the fit test, deliberately. An act that said no may also be
+       a bad fit, and "does not fit this night" would be a true sentence
+       answering the wrong question -- the venue's next move is to ask
+       somebody else either way, and only one of the two sentences tells
+       it that this act has already replied. */
+    if (a.said_no) {
+      return { kind: 'saidno', slots: [], canOffer: false };
+    }
     if (!fits) {
       return { kind: 'nofit', slots: [], canOffer: false };
     }
@@ -404,6 +420,15 @@
     draftLabel: 'Publish to ask',
     draftTitle: 'Publish this date first. An act cannot see an unpublished '
       + 'gig, so there is nowhere to send them yet.',
+    /* They answered, and the answer was no (2026-12-02). Its own
+       sentence because the venue does something different about it: a
+       silence is worth chasing and a no is not, and the Ask button is
+       gone for the same reason the three automatic senders have skipped
+       such an act for months. */
+    saidNoLabel: 'Not available',
+    saidNoTitle: 'This act has told you it cannot play this date. Nothing '
+      + 'more will be emailed to it about this night \u2014 the automatic '
+      + 'reminders skip it too.',
     nofitLabel: 'Does not fit this night',
     nofitTitle: "Nothing open on this date matches this act's type or "
       + 'line-up, so it could not be picked even if it answered.',

@@ -182,8 +182,16 @@ def test_the_footer_buttons_match_close_exactly():
         after = src[m.end():m.end() + 160]
         labelled.append((src[:m.start()].count("\n") + 1, tag, after))
 
+    # "Mark as Un-Available" was here and is RETIRED, not forgotten.
+    # 2026-12-02, the owner, counting the footer on a booked night: *"the
+    # Gig Details modal has 5 butons across bottom and the 'Mark as
+    # Un-Available' button doesn't fit... Un-Available and 'Can't Play'
+    # are the same thing."* So the footer shows only the answer not yet
+    # given, and the withdraw button is gone. "Can't Play" takes its place
+    # in this list -- the contract it enforces (shares Close's sizing, no
+    # inline font-size or padding) is unchanged.
     wanted = ["Show All Dates", "Ask Venue for Preferred Status",
-              "Mark as Un-Available", "I'm Available"]
+              "Can\u2019t Play", "I'm Available"]
     problems = []
     for label in wanted:
         hits = [(ln, tag) for ln, tag, after in labelled if label in after]
@@ -212,20 +220,26 @@ def test_this_check_does_not_read_its_own_comments():
         "the tag finder is picking up comment text")
 
 
-def test_the_withdraw_button_label_carries_no_qualifier():
-    """2026-11-21, the owner: *"change button label to Mark as Un-Available"*.
+def test_the_decline_button_label_carries_no_qualifier():
+    """THE SUCCESSOR to the withdraw button's label check.
 
-    The OFFER keeps its `multi` suffix -- "I'm Available This Date" says the
-    answer covers every set on a multi-slot night, which is the one thing a
-    reader could otherwise get wrong. Withdrawing has nothing to qualify:
-    there is one availability per (gig, artist) and it is all that goes.
+    2026-11-21 the owner asked for *"Mark as Un-Available"*; on 2026-12-02
+    he collapsed the two controls -- *"Un-Available and 'Can't Play' are
+    the same thing"* -- so the withdraw button is retired and this is the
+    one control for "no". An owner decision reversing an owner decision,
+    repointed rather than worked around.
+
+    The OFFER keeps its `multi` suffix -- "I'm Available This Date" says
+    the answer covers every set on a multi-slot night, which is the one
+    thing a reader could otherwise get wrong. A decline has nothing to
+    qualify: there is one answer per (gig, artist) and it covers the night.
     """
     src = (JS / "gig-modal.js").read_text()
-    at = src.find('id="gmUnavailBtn"')
-    assert at != -1, "the withdraw button is gone"
+    at = src.find('id="gmCantPlayDateBtn"')
+    assert at != -1, "the decline button is gone"
     label = src[src.index(">", src.index("onclick", at)) + 1:]
     label = label[:label.index("</button>")].strip()
-    assert label == "Mark as Un-Available", repr(label)
+    assert label == "Can\u2019t Play", repr(label)
 
     # And the offer still says it, so this is not a blanket removal.
     assert "I'm Available${multi ? ' This Date' : ''}" in src, (
@@ -233,16 +247,44 @@ def test_the_withdraw_button_label_carries_no_qualifier():
         "asked for and is the label that needs it")
 
 
-def test_the_withdraw_button_uses_the_danger_class():
-    """It had hand-rolled its own red inline, two shades off the
-    `_gig-btn-danger` that already existed."""
+def test_the_decline_button_paints_no_colour_of_its_own():
+    """Same contract the withdraw button carried before it was retired: a
+    `_gig-btn` modifier, never a hand-rolled inline colour two shades off
+    the class that already exists.
+
+    Ghost rather than danger, deliberately: it is not a destructive
+    action, it is the other half of an answer, and on an unanswered night
+    it sits beside the primary "I'm Available" as the quieter of two
+    equals."""
     src = (JS / "gig-modal.js").read_text()
-    at = src.find('id="gmUnavailBtn"')
-    assert at != -1, "the withdraw button is gone"
+    at = src.find('id="gmCantPlayDateBtn"')
+    assert at != -1, "the decline button is gone"
     tag = src[src.rfind("<button", 0, at):src.index(">", at) + 1]
-    assert "_gig-btn-danger" in tag, tag
-    assert "rgba(239,68,68" not in tag, (
-        "still painting its own red instead of using the class: %s" % tag)
+    assert "_gig-btn" in tag, tag
+    assert "rgba(239,68,68" not in tag and "#ef4444" not in tag, (
+        "painting its own red instead of using a class: %s" % tag)
+
+
+def test_the_footer_never_offers_three_availability_controls():
+    """2026-12-02: *"keeps the gigs modal less cluttered"*. The footer
+    already carries Show All Dates, Ask for Preferred Status and Close, so
+    a third availability button was the one that pushed it past the width.
+
+    Read off `_availabilityBtn`'s RETURNS rather than counted in a
+    rendered footer: the two answered states return one button each and
+    the blank slate returns two, which is a property of the function and
+    not of any one payload."""
+    src = (JS / "gig-modal.js").read_text()
+    at = src.index("function _availabilityBtn")
+    body = src[at:src.index("\n}", at)]
+    assert "id=\"gmUnavailBtn\"" not in body, (
+        "the retired withdraw button is back, making three")
+    # The decline is appended to the unanswered arm and returned alone by
+    # the `already` arm; the declined arm returns the offer alone.
+    assert "return _cantPlay;" in body, (
+        "an act that said yes is no longer offered the way to change it")
+    assert body.count("_cantPlay") <= 3, (
+        "more than one place builds or appends the decline button")
 
 
 def test_the_stylesheet_moved_its_cache_buster():

@@ -77,8 +77,19 @@ if (!bareBroken) {
 }
 
 // 3. The three availability handlers use it, as the whole token.
+/* `window._gmUnmarkAvailable(` is NOT on this list any more, and that is
+   a removal rather than a gap. It was the gig modal footer's "Mark as
+   Un-Available" button, retired on 2026-12-02 when the owner collapsed
+   the two controls -- *"Un-Available and 'Can't Play' are the same
+   thing"* -- so the footer now shows only the answer not yet given and no
+   longer builds an inline handler carrying a venue name.
+
+   The FUNCTION still exists and still has live callers
+   (`artist-booked-gigs-modal.js`, `artist-availability-bulk.js`), but
+   neither interpolates a venue name into an attribute, which is the only
+   thing this file is about. Listing a call that no inline handler makes
+   fails here forever and says nothing about escaping. */
 const SITES = [
-  ['app/static/js/gig-modal.js', 'window._gmUnmarkAvailable('],
   ['app/static/js/gig-modal.js', 'window._abgAvailBulkOpen('],
   ['app/static/js/artist-booked-gigs-modal.js', 'window._artistBookedGigsUnavail('],
   ['app/static/js/artist-availability-bulk.js', 'window._abgAvailBulkOpen('],

@@ -1927,6 +1927,133 @@ function _banner(color, title, body) {
  * `full` is the fact, not the venue mode: at an `artist_books` venue
  * nothing calls this at all.
  */
+/* "I can't play this one", for the two artist-facing surfaces that offer
+ * it: this modal's footer and `artist-availability-bulk.js`'s rows.
+ *
+ * 2026-12-02, the owner: *"artists don't have a way to say 'I'm Not
+ * Available', so nobody knows if the artist hasn't seen this date yet so
+ * hasn't responded or they have but can't play. It would make sense that
+ * we track this so we don't bug them later."*
+ *
+ * "CAN'T PLAY" IS THE ONLY NAME for this now. It was briefly called that
+ * to avoid colliding with the footer's "Mark as Un-Available" (the
+ * owner's 2026-11-21 label for taking back a yes), and the next day he
+ * collapsed the two: *"Un-Available and 'Can't Play' are the same
+ * thing."* So the withdraw button is retired, this is the one control for
+ * "no", and the wording is the one the reminder email's own decline link
+ * already used.
+ */
+/* "I can't play this one" / take that back, over the wire.
+ *
+ * HERE, not in `artist.book-gigs.js`. It lived there for an afternoon and
+ * the footer's button was gated on `typeof window._abgSetUnavailable ===
+ * 'function'` -- which meant that on an ANSWERED night, where the decline
+ * is the only control the footer has, a stale or missing calendar script
+ * left the act with no availability control at all. A dead end, which is
+ * the exact failure `test_an_answered_night_is_never_a_dead_end` exists
+ * to catch, reintroduced through a cross-file dependency rather than
+ * through a disabled button. Caught by the jsdom harness, which loads
+ * this module WITHOUT the calendar -- the configuration the bug needs.
+ *
+ * The calendar refresh stays optional and guarded: it is a nicety on the
+ * artist page and absent everywhere else.
+ */
+function _viewerForCantPlay() {
+  /* The act this modal is about. `_gmCantPlayViewer` is stamped by
+     `_availabilityBtn` as it renders the button, which is the only place
+     that knows it -- falling back to the URL for the artist calendar.
+     NOT resolved server-side from the session: `/api/showcases` has
+     already taught this repo what happens when an endpoint guesses which
+     of a user's acts is meant (CLAUDE.md). */
+  const v = parseInt(window._gmCantPlayViewer, 10) || 0;
+  if (v) return v;
+  try {
+    return parseInt(new URLSearchParams(window.location.search)
+      .get('artist_id'), 10) || 0;
+  } catch (_) { return 0; }
+}
+
+window.gfSetUnavailable = async function (gigId, artistId, on) {
+  const gid = parseInt(gigId, 10) || 0;
+  const aid = parseInt(artistId, 10) || 0;
+  if (!gid || !aid) return { ok: false, message: 'No artist selected.' };
+  try {
+    const r = await fetch('/api/gigs/' + gid + '/unavailable?artist_id=' + aid,
+                          { method: on ? 'POST' : 'DELETE',
+                            credentials: 'include' });
+    let body = null;
+    try { body = await r.json(); } catch (_) { body = null; }
+    if (!r.ok) {
+      /* The SERVER's own sentence. Each refusal names the control that
+         would work instead ("cancel your slot from the gig itself",
+         "decline that offer"), and a generic "could not save" would send
+         the act looking for a button already on screen. */
+      return { ok: false,
+               message: (body && body.detail) || 'Could not save that.' };
+    }
+    if (typeof window.loadArtistAvailability === 'function') {
+      try { await window.loadArtistAvailability(); } catch (_) {}
+    }
+    if (typeof window.renderCalendar === 'function') {
+      try { window.renderCalendar(); } catch (_) {}
+    }
+    return { ok: true, body: body };
+  } catch (e) {
+    return { ok: false, message: (e && e.message) || 'Could not save that.' };
+  }
+};
+
+/* Declared at module scope: an inline `onclick` fires against `window`,
+ * and a `window.x =` nested in a render function exists only after that
+ * function has run (2026-11-23, the two dead invite buttons). */
+window._gmCantPlay = async function (gigId, on) {
+  const say = (msg, color) => {
+    const s = document.getElementById('gigRosterStatus')
+              || document.getElementById('gmCantPlayDateBtn');
+    if (s && s.id === 'gigRosterStatus') {
+      s.textContent = msg; s.style.color = color || '';
+    } else if (typeof window.showAlert === 'function') {
+      window.showAlert(msg);
+    }
+  };
+  /* `gmCantPlayDateBtn`, NOT `gmCantPlayBtn` -- that id belongs to the
+     REAFFIRM arm's "No, Can't play now" button (2026-11-23). The two
+     arms are mutually exclusive so the document never holds both, and
+     this would still have found the wrong one the moment that changed.
+     An element id belongs to one control (CLAUDE.md). */
+  const btn = document.getElementById('gmCantPlayDateBtn');
+  if (btn) btn.disabled = true;
+  let res = null;
+  try {
+    res = await window.gfSetUnavailable(gigId, _viewerForCantPlay(),
+                                        !!Number(on));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+  if (res && !res.ok) {
+    /* The SERVER's own sentence: each refusal names the control that
+       would work instead ("cancel your slot from the gig itself",
+       "decline that offer"), and a generic failure would send the act
+       hunting for a button already on screen. */
+    say(res.message || 'Could not save that.', '#ef4444');
+    return;
+  }
+  /* Re-open so every arm of the footer reflects the new state -- the
+     availability button's own label changes with it. */
+  if (typeof window._gmReopen === 'function') window._gmReopen();
+};
+
+window.gfCantPlayTitle = function () {
+  /* ONE SENTENCE. It took a `lit` argument for a day, for a "press again
+     to clear" state that no surface draws any more -- both of them show
+     only the answer you have NOT given (2026-12-02). An unexercised
+     branch reads as the thing holding the feature up, which is why it is
+     gone rather than kept against a future caller. */
+  return 'Tell this venue you cannot play this date. It stops asking you '
+    + 'about this night, and your silence stops being mistaken for not '
+    + 'having looked at it.';
+};
+
 window.gfAvailabilityTitle = function (full, multi) {
   if (full) {
     return 'This date is currently filled \u2014 but if you could play it '
@@ -1956,6 +2083,15 @@ function _availabilityBtn(data) {
    * a cached older modal-data payload. */
   const _av = data.availability_status || {};
   const already = !!(_av.declared || (data.waitlist_status || {}).on_waitlist);
+  /* The THIRD state, read from the calendar's own set rather than from
+     this payload: `modal-data` does not carry it, and one source means the
+     footer and the bulk list cannot disagree about the same night. Absent
+     (the venue page, or a modal opened before the feed landed) it reads
+     false, which shows the button unlit -- the honest degradation, since
+     pressing it is idempotent. */
+  const _declined = !!(window._myUnavailableGigIds
+                       && window._myUnavailableGigIds.has(
+                            parseInt(data.id, 10)));
   /* The venue changed this night after the act answered, so the answer
    * on file is about a different night (2026-11-23). Until they answer
    * again `finalize` refuses the pick, so the modal has to ASK -- a
@@ -1999,40 +2135,74 @@ function _availabilityBtn(data) {
       No, Can't play now
     </button>`;
   }
-  if (already) {
-    /* 2026-11-21, the owner: *"the artist needs to be able to mark this as
-     * UnAvailable also. So, maybe instead of blackening out the I'm
-     * Available button, turn it into a RED 'Mark as Un-Available Now'."*
-     *
-     * Right -- the greyed button said the state and then dead-ended. An
-     * act whose Friday fills up has to be able to take the night back, and
-     * the only other way out was asking the venue. The banner in the body
-     * carries the "you responded" message now, so this slot is free to be
-     * the action rather than the status. */
-    /* `_gig-btn-danger` already existed and this had hand-rolled its own
-       red inline, two shades off it. The owner: *"make them the same as
-       Close button, the height and spacing around edge of text"* -- so no
-       font-size and no padding here either; `_gig-btn` is the one place
-       both are set. */
-    return `<button class="_gig-btn _gig-btn-danger" id="gmUnavailBtn"
-      title="Take back &quot;I can play this date&quot;. The venue stops seeing you on its list for this night."
-      onclick="window._gmUnmarkAvailable(${gigId},${viewerId},${jsAttr(data.date || '')},${jsAttr(data.venue_name || '')})">
-      Mark as Un-Available
+  /* The decline, beside whichever availability control this state shows.
+     Unconditional: `gfSetUnavailable` lives in THIS file, so there is no
+     other script to be missing. It was gated on the calendar's global for
+     an afternoon, and on an answered night -- where this is the only
+     control the footer has -- that gate was a dead end. */
+  window._gmCantPlayViewer = viewerId;
+  const _cantPlay = `<button class="_gig-btn _gig-btn-ghost"
+      id="gmCantPlayDateBtn"
+      title="${_esc(window.gfCantPlayTitle())}"
+      onclick="window._gmCantPlay(${gigId},1)">
+      Can’t Play
     </button>`;
-  }
-  /* The night is already full, and the button is still right -- but its
-     tooltip must not imply a set is going spare. A hand-booking venue
-     picks from this list, so an answer on a booked night is the fallback
-     it reads when somebody cancels. From `gfAvailabilityTitle` rather
-     than spelled here, because the bulk list offers the same two states
-     and a second copy is how two screens come to describe one button
-     differently. */
-  const _full = !openBookable.length;
-  return `<button class="_gig-btn _gig-btn-primary"
-    title="${_esc(window.gfAvailabilityTitle(_full, multi))}"
+  /* BUILT ONCE and returned by two arms -- the blank slate and the
+     declined state both offer it, and writing the tag twice gave two
+     `_gmMarkAvailable(` call sites for one gesture.
+     `test_the_artist_modal_is_told_which_mode_it_is_in` counts them, on
+     the rule that there is one answer per (gig, artist) and one button
+     should give it, and caught the duplicate the same afternoon it
+     appeared.
+
+     The night may already be full, and the tooltip must not imply a set
+     is going spare: a hand-booking venue picks from this list, so an
+     answer on a booked night is the fallback it reads when somebody
+     cancels. From `gfAvailabilityTitle`, which the bulk list reads too. */
+  const _offer = `<button class="_gig-btn _gig-btn-primary"
+    title="${_esc(window.gfAvailabilityTitle(!openBookable.length, multi))}"
     onclick="window._gmMarkAvailable(${gigId},${viewerId},${jsAttr(data.date || '')})">
     I'm Available${multi ? ' This Date' : ''}
   </button>`;
+
+  /* ONLY THE OTHER ANSWER (2026-12-02). The owner, counting the footer
+     on a booked night: *"the Gig Details modal has 5 butons across bottom
+     and the 'Mark as Un-Available' button doesn't fit. Let's simplify
+     this and if new gig, artist hasn't responded have 'I'm Available' and
+     'Can't Play' buttons. If artist clicks 'I'm Available', just show the
+     'Can't Play' button, no need for 'Un-Available'. If they click
+     'Can't Play', only show the 'I'm Available' button... since we start
+     with a blank slate, no response from artist says they haven't seen
+     this gig yet. Un-Available and 'Can't Play' are the same thing."*
+
+     That last sentence RETIRES `Mark as Un-Available`, which was his own
+     label from 2026-11-21 (*"turn it into a RED 'Mark as Un-Available
+     Now'"*) and had `tests/test_gig_modal_buttons.py` written to pin it.
+     An owner decision reversing an owner decision, so those checks are
+     repointed rather than worked around.
+
+     Two states after the first answer, never three on screen: the button
+     shown is the answer you have NOT given, and the state you are in is
+     said in words by the banner in the body and by the row note in the
+     bulk list. One consequence worth knowing -- there is no longer a way
+     back to "said nothing" from the UI. `DELETE /api/gigs/{id}/unavailable`
+     and `DELETE /api/gigs/{id}/availability` both still do it, so the
+     middle state is reachable by the API and by the email links; it is
+     only the third button that is gone. */
+  if (already) {
+    return _cantPlay;
+  }
+  if (_declined) {
+    /* Pressing this clears the decline as well as declaring the
+       availability -- `join_waitlist` calls `clear_decline`
+       unconditionally, which is what keeps the two answers exclusive in
+       this direction. Without it the act would hold both. */
+    return _offer;
+  }
+  /* NEITHER ANSWER GIVEN: both buttons, which is the blank slate the
+     owner's model starts from -- *"no response from artist says they
+     haven't seen this gig yet"*. */
+  return _offer + _cantPlay;
 }
 
 /* The act's answer to a changed night, from inside the modal.
@@ -3593,6 +3763,11 @@ function _awaitingBlock(data) {
     const _as = _R().askState(a, { draft: draft,
                                    locallyAsked: _R().wasAsked(gigId, aid) });
     const can = _as.kind !== 'nofit';
+    /* Answered, and the answer was no -- outranks every other arm here,
+       including `draft`: an act that cannot play the night does not need
+       telling that the night is unpublished. Same sentence as the Line-up
+       tab's, from the same constant (2026-12-02). */
+    const saidNo = _as.kind === 'saidno';
     const askable = _as.kind === 'ask';
     const asked = _as.kind === 'asked';
     return '<div style="display:flex;justify-content:space-between;'
@@ -3623,7 +3798,11 @@ function _awaitingBlock(data) {
             + (where ? (bits ? ' \u00b7 ' : '') + _esc(where) : '') + '</div>'
           : '')
       + '</div>'
-      + (can
+      + (saidNo
+          ? '<span style="flex-shrink:0;font-size:0.68rem;color:#fca5a5;" '
+            + 'title="' + _esc(T2.saidNoTitle) + '">'
+            + _esc(T2.saidNoLabel) + '</span>'
+          : can
           ? (draft
               ? '<span style="flex-shrink:0;font-size:0.68rem;color:#94a3b8;" '
                 + 'title="' + _esc(T2.draftTitle) + '">'

@@ -570,18 +570,34 @@ def test_the_availability_list_carries_the_city(two_venues):
 
 # ── 5. the surfaces ───────────────────────────────────────────────────
 
-def test_the_greyed_button_became_a_red_one():
-    """The owner: *"instead of blackening out the I'm Available button,
-    turn it into a RED 'Mark as Un-Available Now'."*
+def test_an_answered_night_is_never_a_dead_end():
+    """What this test has always been for, through two relabellings.
 
-    A disabled button stated the state and dead-ended: an act whose
-    Friday fills up had no way back except asking the venue.
+    2026-11-21, the owner: *"instead of blackening out the I'm Available
+    button, turn it into a RED 'Mark as Un-Available Now'."* A disabled
+    button stated the state and dead-ended -- an act whose Friday fills up
+    had no way back except asking the venue.
+
+    2026-12-02 he collapsed the two controls: *"Un-Available and 'Can't
+    Play' are the same thing."* So the footer now shows only the answer
+    NOT given, and the way back out of a yes is the "Can't Play" button
+    rather than a withdraw button. The invariant is unchanged and is what
+    is asserted: an act that has answered is always offered the other
+    answer. The LABEL is pinned in `test_gig_modal_buttons.py`, which is
+    where the owner's wording decisions live.
     """
     js = _js_code_lines((ROOT / "app/static/js/gig-modal.js").read_text())
-    assert "Mark as Un-Available" in js, "no way back out of an availability"
-    assert "window._gmUnmarkAvailable" in js
-    assert js.count("_gmUnmarkAvailable = async function") == 1, (
+    assert "_cantPlay" in js, "no way back out of an availability"
+    assert "return _cantPlay;" in js, (
+        "an act that said yes is not offered the other answer")
+    assert "window._gmCantPlay = async function" in js
+    assert js.count("window._gmCantPlay = async function") == 1, (
         "one handler, or the two screens that call it will drift")
+    # The withdraw door still EXISTS -- the booked-gigs table and the bulk
+    # list both call it -- it is only the footer button that is retired.
+    assert js.count("_gmUnmarkAvailable = async function") == 1, (
+        "the withdrawal handler went with the button; its other callers "
+        "would break silently")
     # The old dead end, gone.
     assert "You said you're available" not in js, (
         "the disabled button is still there -- which of the two renders is "
