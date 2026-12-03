@@ -1586,7 +1586,7 @@
   })();
 </script>
     <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-    <script src="/app/static/js/artist.book-gigs.js?v=214" type="module"></script>
+    <script src="/app/static/js/artist.book-gigs.js?v=216" type="module"></script>
 <script src="/app/static/js/profile-analytics.js?v=1"></script>
 <script src="/app/static/js/preferred-note.js?v=2"></script>
     <style>
@@ -1751,13 +1751,12 @@
     "></div>
   </div>
   <div style="display: flex; align-items: center; gap: 8px;">
-    <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 75px;">Mile Radius</label>
+    <label style="font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; min-width: 110px;">Mile Radius (1&ndash;100)</label>
     <!-- 2026-11-19: *"we should tell user 0-100 is acceptable everywhere
          we use this field."* Was `min="0"` with no upper bound and no
          stated range, so 500 looked allowed and quietly behaved like a
          national search. -->
-    <input type="number" id="mileRadius" placeholder="20" value="20" min="0" max="100" step="1" title="Miles from that city: 0-100" style="flex: 1;"/>
-    <span style="font-size:0.7rem;color:var(--text-muted);white-space:nowrap;">0&ndash;100</span>
+    <input type="number" id="mileRadius" placeholder="20" value="20" min="1" max="100" step="1" title="Miles from that city: 1-100" style="flex: 1;"/>
   </div>
 </div>
 
@@ -1980,11 +1979,31 @@
      now space-between rather than flex-end. The three existing buttons
      stay together on the right in their original order. -->
 <div style="padding: 0 0 8px 0; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+  <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
   <!-- "Show All Venues", on by default, with an arrow that opens the
        per-venue list below. This is navigation, not a search filter --
        which is why it lives here and not in the Search Gigs panel, and
        why the filter it drives has to work whether that panel is open or
        shut. -->
+  <!-- HOW FAR THIS ARTIST WILL TRAVEL (2026-12-03). The owner, told the
+       calendar had no distance rule at all: *"yes start with distance
+       filter, i thought this was already built in! 20 miles is fine ...
+       have 'Mile Radius' with text box, exactly like under 'Search
+       gigs' section. Default at 20. limit number 0-100."*
+
+       Same shape and the same bounds as `#mileRadius` in the Search
+       Gigs panel, deliberately: two number boxes that mean miles and
+       behave differently is worse than either. It is NOT that control
+       -- this one filters the calendar whether or not the search panel
+       is open, which is the same reasoning that put Show All Venues
+       here rather than in the panel. 0 means no limit, and the server
+       says so too. -->
+  <div style="display:flex; align-items:center; gap:6px;">
+    <label for="calRadius" style="font-size:0.75rem; color:var(--text-muted); white-space:nowrap;">Mile Radius (1&ndash;100)</label>
+    <input type="number" id="calRadius" value="20" min="1" max="100" step="1"
+      title="Only show gigs within this many miles of you: 1-100. Venues you are a preferred artist of always show, however far away."
+      style="width:62px; font-size:0.75rem; padding:3px 6px;"/>
+  </div>
   <div style="display:flex; align-items:center; gap:0;">
     <button id="venueScopeAllBtn" type="button" data-active="true"
       style="font-size:0.75rem; padding:4px 10px; border-radius:6px 0 0 6px; cursor:pointer; transition:all 0.2s; background:rgba(34,197,94,0.2); border:1px solid rgba(34,197,94,0.5); border-right:none; color:#22c55e;"
@@ -1992,6 +2011,7 @@
     <button id="venueScopeArrow" type="button" aria-expanded="false"
       style="font-size:0.7rem; padding:4px 8px; border-radius:0 6px 6px 0; cursor:pointer; transition:all 0.2s; background:rgba(34,197,94,0.2); border:1px solid rgba(34,197,94,0.5); color:#22c55e;"
       title="Choose which venues to show">▶</button>
+  </div>
   </div>
   <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
   <!-- Violet and dashed, matching the showcase bubbles on the calendar
@@ -3397,8 +3417,8 @@
 <script src="/app/static/js/messages.js?v=17"></script>
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
-<script src="/app/static/js/gf-lineup-row.js?v=21"></script>
-<script src="/app/static/js/gig-modal.js?v=105"></script>
+<script src="/app/static/js/gf-lineup-row.js?v=22"></script>
+<script src="/app/static/js/gig-modal.js?v=106"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
 <script src="/app/static/js/artist-booked-gigs-modal.js?v=6"></script>

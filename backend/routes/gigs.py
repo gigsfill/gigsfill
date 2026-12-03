@@ -1668,9 +1668,11 @@ def create_gig(venue_id: int, data: dict, user=Depends(get_current_user), db=Dep
 @router.get("/gigs")
 @limiter.limit("100/minute")
 def list_gigs(request: Request, artist_id: int = None,
+              radius_miles: int = None,
               user=Depends(get_current_user), db=Depends(get_db)):
     from backend.services.gig_visibility import published_or_owned_sql as _gv_pub_owned
     from backend.services.gig_visibility import roster_only_sql as _gv_roster
+    from backend.services.gig_visibility import within_radius_sql as _gv_near
     # 2026-11-23: a venue that has not switched itself live is nobody
     # else's to see, its gigs included. Beside the draft and roster
     # clauses rather than instead of them -- the three hide different
@@ -1693,6 +1695,47 @@ def list_gigs(request: Request, artist_id: int = None,
         from backend.utils import check_artist_access
         check_artist_access(db, int(artist_id), user.id)
         _aid = int(artist_id)
+
+    # HOW FAR IS TOO FAR (2026-12-03). Only ever applied to an artist's
+    # own calendar: `?artist_id=` is what makes this a question about a
+    # place, and the venue's countersign modal looks its own gig up
+    # through this same endpoint with no artist and must not lose it to
+    # a distance test it never asked for.
+    #
+    # Clamped to the range the field offers rather than rejected: a
+    # calendar is not the place to 400 somebody over a query string, and
+    # the field is `min=1 max=100`. Below 1 clamps UP to 1, never out to
+    # unfiltered -- the owner: *"make sure 0 doesn't make the limit
+    # unlimited so every venue across country shows up"*. The only thing
+    # that disables the filter is having nothing to measure with, which
+    # `within_radius_sql` documents.
+    _vlat = _vlon = None
+    _radius = None
+    if _aid:
+        # The ACT's own saved radius is the default, not a constant
+        # (2026-12-03): *"make it stick to that artist, if i'm logged in
+        # and set it to 100, always default that setting to 100."* An
+        # act that has never chosen gets 20. Resolved server-side so the
+        # first paint is already right -- reading it in the browser and
+        # re-fetching would render the calendar at 20 and then jump.
+        from backend.routes.artists import (
+            stored_calendar_radius as _stored_radius,
+            clamp_calendar_radius as _clamp_radius)
+        _radius = (_stored_radius(db, _aid) if radius_miles is None
+                   else _clamp_radius(radius_miles))
+        _loc = db.execute(
+            text("SELECT latitude, longitude FROM artists WHERE id = :aid"),
+            {"aid": _aid}
+        ).mappings().first()
+        if _loc:
+            _vlat, _vlon = _loc["latitude"], _loc["longitude"]
+        if _vlat is None or _vlon is None:
+            # An act with no coordinates cannot be measured from, so it
+            # sees everything rather than nothing.
+            logger.info(
+                "list_gigs: artist %s has no coordinates; radius "
+                "filter not applied", _aid)
+            _radius = None
     try:
         rows = db.execute(
             text("""
@@ -1880,6 +1923,7 @@ def list_gigs(request: Request, artist_id: int = None,
                 """ + _gv_roster(aid_param=("aid" if _aid else None)) + """
                 """ + _gv_live("v", alias="g",
                                aid_param=("aid" if _aid else None)) + """
+                """ + (_gv_near(aid_param="aid") if _aid else "") + """
                 ORDER BY g.date ASC
             """),
             # `aid` only when the fragment actually references it.
@@ -1889,7 +1933,9 @@ def list_gigs(request: Request, artist_id: int = None,
             # neither the parameter nor the query.
             dict({"show_test": 1 if to_admin_bool(getattr(user, "is_admin", None)) else 0,
                   "uid": getattr(user, "id", None)},
-                 **({"aid": _aid} if _aid else {}))
+                 **({"aid": _aid} if _aid else {}),
+                 **({"vlat": _vlat, "vlon": _vlon, "vradius": _radius}
+                    if _aid else {}))
         ).mappings().all()
 
         # The asking artist's lineups, resolved ONCE rather than per row, so
@@ -13676,11 +13722,49 @@ def unpublish_gig(gig_id: int, user=Depends(get_current_user), db=Depends(get_db
         raise HTTPException(404, "Gig not found")
     check_venue_access(db, row["venue_id"], user.id)
 
+    blocked = unpublish_block_reason(db, gig_id)
+    if blocked:
+        raise HTTPException(409, blocked)
+
+    db.execute(
+        text("UPDATE gigs SET is_draft = 1 WHERE id = :gid AND venue_id = :vid"),
+        {"gid": gig_id, "vid": row["venue_id"]}
+    )
+    db.commit()
+    return {"ok": True}
+
+
+def unpublish_block_reason(db, gig_id: int):
+    """Why this gig may NOT be pulled back to draft, or None.
+
+    Extracted 2026-12-03 so the SCREEN and the door give one answer.
+    The owner, of the Edit Gig modal: *"the button 'Save as Draft' has
+    hover text saying this gig is already published ... the user should
+    be able to un-publish it if they want to."* He was right that the
+    control was a dead end -- this endpoint has existed since drafts
+    shipped and **nothing in the frontend ever called it** -- and the
+    fix is to wire it up, not to loosen it.
+
+    So the reason has to reach the UI, and a second copy of these three
+    tests written in JavaScript is the drift this codebase keeps paying
+    for (CLAUDE.md, on local copies of a gate). The modal asks
+    `GET /api/gigs/{id}/unpublish-impact`, which calls this; the POST
+    calls it again at the moment of the write, because a screen opened
+    two minutes ago is not an authority on what is true now.
+
+    Returns the sentence shown to the venue, so it is written for them
+    and not for a log.
+    """
+    row = db.execute(
+        text("SELECT artist_id FROM gigs WHERE id = :gid"),
+        {"gid": gig_id}
+    ).mappings().first()
+    if not row:
+        return "Gig not found"
     if row["artist_id"]:
-        raise HTTPException(
-            409, "This gig has a booked artist. Cancel it instead, so the "
-                 "artist is told -- un-publishing would just make it "
-                 "disappear from their calendar.")
+        return ("This gig has a booked artist. Cancel it instead, so the "
+                "artist is told -- un-publishing would just make it "
+                "disappear from their calendar.")
     taken = db.execute(
         text("""SELECT 1 FROM gig_slots
                  WHERE gig_id = :gid AND artist_id IS NOT NULL
@@ -13691,22 +13775,46 @@ def unpublish_gig(gig_id: int, user=Depends(get_current_user), db=Depends(get_db
         {"gid": gig_id}
     ).first()
     if taken:
-        raise HTTPException(
-            409, "An artist is already on this gig. Cancel it instead, so "
-                 "they are told.")
+        return ("An artist is already on this gig. Cancel it instead, so "
+                "they are told.")
     waiting = db.execute(
         text("SELECT COUNT(*) FROM gig_waitlist WHERE gig_id = :gid"),
         {"gid": gig_id}
     ).scalar() or 0
     if waiting:
-        raise HTTPException(
-            409, f"{waiting} artist(s) have already responded to this gig. "
-                 f"Un-publishing would remove it from their calendar with "
-                 f"no explanation — cancel it instead.")
+        return (f"{waiting} artist(s) have already responded to this gig. "
+                f"Un-publishing would remove it from their calendar with "
+                f"no explanation \u2014 cancel it instead.")
+    return None
 
-    db.execute(
-        text("UPDATE gigs SET is_draft = 1 WHERE id = :gid AND venue_id = :vid"),
-        {"gid": gig_id, "vid": row["venue_id"]}
-    )
-    db.commit()
-    return {"ok": True}
+
+@router.get("/api/gigs/{gig_id}/unpublish-impact")
+def unpublish_impact(gig_id: int, user=Depends(get_current_user),
+                     db=Depends(get_db)):
+    """May this gig be pulled back to draft, and if not, why not.
+
+    A read, so the Edit Gig modal can show the control as live or as
+    refused-with-a-reason rather than offering a press that 409s. Same
+    helper as the POST, so the sentence on the screen is the sentence
+    the door would have said.
+
+    It does NOT fail open. A lookup that breaks leaves the control
+    disabled with the honest "could not check" wording: un-publishing
+    is reversible, so an unnecessary refusal costs a click, while a
+    wrongly-offered one that then 409s is the dead button the owner
+    reported in the first place.
+    """
+    from backend.utils import check_venue_access
+    row = db.execute(
+        text("SELECT venue_id, COALESCE(is_draft, 0) AS is_draft "
+             "FROM gigs WHERE id = :gid"),
+        {"gid": gig_id}
+    ).mappings().first()
+    if not row:
+        raise HTTPException(404, "Gig not found")
+    check_venue_access(db, row["venue_id"], user.id)
+    if int(row["is_draft"] or 0) == 1:
+        return {"can_unpublish": False, "already_draft": True, "reason": None}
+    reason = unpublish_block_reason(db, gig_id)
+    return {"can_unpublish": reason is None, "already_draft": False,
+            "reason": reason}

@@ -45,6 +45,8 @@ class Artist(Base):
     name = Column(String)
     city = Column(String)
     state = Column(String)
+    # NULL = never chosen, which the calendar reads as 20 miles.
+    calendar_radius_miles = Column(Integer)
     latitude = Column(Float)
     longitude = Column(Float)
     bio = Column(Text)

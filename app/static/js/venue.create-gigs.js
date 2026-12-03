@@ -2735,6 +2735,50 @@ document.addEventListener("DOMContentLoaded", async () => {
   // differently -- one on Save, one immediately -- is the bug this avoids;
   // and un-ticking it would have to mean un-publishing, which the server
   // refuses once anyone has engaged.
+  /* Ask the server whether this night may be pulled back to draft, and
+     say so on the control.
+   *
+   * The three reasons it can be refused -- a booked artist, a committed
+   * slot, any availability row -- live in `routes/gigs.unpublish_block_
+   * reason` and are NOT restated here. A copy of a gate in JavaScript is
+   * correct exactly until the real one is tightened (CLAUDE.md), and
+   * this one guards a date disappearing from an artist's calendar.
+   *
+   * Failure disables the control with the honest wording. Un-publishing
+   * is reversible, so a refusal that turns out to be unnecessary costs a
+   * click; offering it wrongly produces the 409 dead button that started
+   * this. The POST checks again anyway -- a modal opened two minutes ago
+   * is not an authority on what is true now.
+   */
+  async function _refreshUnpublishState(gigId, chk) {
+    const pill = chk.closest('.recurring-master-pill');
+    const _refuse = (why) => {
+      chk.checked = false;
+      chk.disabled = true;
+      if (pill) {
+        pill.style.opacity = '0.75';
+        pill.style.cursor = 'default';
+        pill.setAttribute('data-tooltip', why);
+      }
+    };
+    try {
+      const r = await fetch('/api/gigs/' + (parseInt(gigId, 10) || 0)
+                            + '/unpublish-impact', { credentials: 'include' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      /* The modal may already have moved on to another night. */
+      if (!selectedGig || parseInt(selectedGig.id, 10) !== parseInt(gigId, 10)) {
+        return;
+      }
+      if (d && d.can_unpublish) return;        // stays live
+      _refuse((d && d.reason)
+        || 'This gig cannot be taken off the calendar.');
+    } catch (e) {
+      _refuse('Could not check whether this gig can be taken off the '
+              + 'calendar. Reopen the gig to try again.');
+    }
+  }
+
   function _applyDraftModalState(gig) {
     gig = gig || {};
     const chk = document.getElementById('gigSaveAsDraft');
@@ -2745,21 +2789,44 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     if (chk) {
       chk.checked = isExisting ? isDraftGig : false;
-      chk.disabled = isExisting;
+      /* On a PUBLISHED gig this is now a live control (2026-12-03, the
+         owner: *"the button 'Save as Draft' has hover text saying this
+         gig is already published ... the user should be able to
+         un-publish it if they want to, so clicking this button and
+         saving changes should make it un-published, right?"*).
+
+         He was right that it was a dead end, and the backend was
+         already there: `POST /api/gigs/{id}/unpublish` has existed
+         since drafts shipped and nothing had ever called it. It
+         deletes nothing -- availability rows survive -- which is the
+         other half of what he asked for.
+
+         Enabled OPTIMISTICALLY here and corrected a moment later by
+         `_refreshUnpublishState`, which asks the server. Starting
+         enabled rather than disabled is deliberate: the common night
+         can be un-published, and a control that begins dead and comes
+         alive reads as a glitch, where one that begins live and
+         explains its refusal reads as an answer. An unpublished gig
+         keeps the old read-only treatment -- Publish This Gig below is
+         the way back. */
+      chk.disabled = isExisting && isDraftGig;
       const pill = chk.closest('.recurring-master-pill');
       if (pill) {
-        pill.style.opacity = isExisting ? '0.75' : '';
-        pill.style.cursor = isExisting ? 'default' : 'pointer';
+        pill.style.opacity = (isExisting && isDraftGig) ? '0.75' : '';
+        pill.style.cursor = (isExisting && isDraftGig) ? 'default' : 'pointer';
         pill.setAttribute('data-tooltip', isExisting
           ? (isDraftGig
              ? 'This gig is unpublished. Use "Publish This Gig" below to '
                + 'make it visible to artists.'
-             : 'This gig is already published and visible to artists.')
+             : 'Tick this and save to take the gig off the calendar. '
+               + 'Artists stop seeing it; nothing is deleted and any '
+               + 'availability already collected is kept.')
           : 'Save these dates without showing them to artists. Nothing is '
             + 'published, nobody is emailed, and no artist can see or book '
             + 'them until you press Publish. Use this to build a calendar '
             + 'and curate it first.');
       }
+      if (isExisting && !isDraftGig) _refreshUnpublishState(gig.id, chk);
     }
     if (note) note.hidden = !isDraftGig;
     if (btn) btn.style.display = isDraftGig ? '' : 'none';
@@ -7362,12 +7429,55 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
       }
     }
 
+    /* TAKE IT OFF THE CALENDAR, if that is what was ticked (2026-12-03).
+       After the edits land, never before: the venue asked for both, and
+       a gig that was un-published but kept its old times would be the
+       half-done version of this.
+
+       `_wasPublished` is read from the gig as the modal opened, so this
+       cannot fire on a night that was already a draft -- there the
+       control is read-only and Publish This Gig is the way back.
+
+       A failure here does NOT fail the save. The edits are committed by
+       this point, and the server's own sentence is the useful thing to
+       show: the three refusals it can give (a booked artist, a
+       committed slot, somebody who answered) are all states where
+       un-publishing is the wrong gesture and cancelling is the right
+       one, and the venue needs to read that rather than "save
+       failed". */
+    const _draftChk = document.getElementById('gigSaveAsDraft');
+    const _wantsUnpublish = !!(_draftChk && !_draftChk.disabled
+                               && _draftChk.checked);
+    const _wasPublished = !!(selectedGig && Number(selectedGig.is_draft) !== 1);
+    let _unpublished = false;
+    let _unpublishErr = '';
+    if (_wantsUnpublish && _wasPublished) {
+      try {
+        const r = await fetch('/api/gigs/' + (parseInt(gigId, 10) || 0)
+                              + '/unpublish',
+                              { method: 'POST', credentials: 'include' });
+        const b = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(b.detail || ('HTTP ' + r.status));
+        _unpublished = true;
+      } catch (e) {
+        _unpublishErr = (e && e.message)
+          || 'Could not take this gig off the calendar.';
+      }
+    }
+
     // Clear stale slots cache so next modal open re-fetches from DB
     if (selectedGig) delete selectedGig.slots;
     _recurringSnapshot = null; // discard snapshot — changes were saved
     if (!silent) {
-      showGigSuccess("Gig updated!");
+      showGigSuccess(_unpublished
+        ? "Gig updated and taken off the calendar. Artists can no longer "
+          + "see it; nothing was deleted and any availability already "
+          + "collected is kept."
+        : "Gig updated!");
       invalidateGigs(); await renderCalendar();
+      if (_unpublishErr && typeof showAlert === 'function') {
+        showAlert(_unpublishErr, 'Still published');
+      }
     }
   }
 

@@ -1411,3 +1411,89 @@ def delete_artist(artist_id: int, user=Depends(get_current_user), db=Depends(get
         _log.getLogger("gigsfill.artists").exception(f"delete_artist failed for artist={artist_id} user={user.id}: {e}")
         db.rollback()
         raise HTTPException(500, "Failed to delete artist. Please try again.")
+
+# ── how far this act will travel ──────────────────────────────────────
+#
+# 2026-12-03, the owner, of the Mile Radius box on the artist calendar:
+# *"make it stick to that artist, if i'm logged in and set it to 100,
+# always default that setting to 100."*
+#
+# On the ARTIST row, not in `localStorage`: one account can own several
+# acts (CLAUDE.md, `_artist_for_user`), and browser storage would hand a
+# three-band account one radius for all three and lose it on the next
+# device. NULL means never chosen, which reads as the 20-mile default --
+# so an act that has never touched the box is not pinned to whatever it
+# happened to be the first time the page rendered.
+#
+# Deliberately NOT on `GET /api/artists/{id}`, which is the PUBLIC
+# profile endpoint: how far a band will travel is the band's own setting
+# and has no business in a public payload.
+
+CALENDAR_RADIUS_DEFAULT = 20
+CALENDAR_RADIUS_MIN = 1
+CALENDAR_RADIUS_MAX = 100
+
+
+def clamp_calendar_radius(value):
+    """1-100, with anything unusable falling to the default.
+
+    Clamps UP to 1, never out to "no limit" -- the owner: *"make sure 0
+    doesn't make the limit unlimited so every venue across country shows
+    up."* `within_radius_sql` documents why nothing here can mean
+    unfiltered.
+    """
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return CALENDAR_RADIUS_DEFAULT
+    return max(CALENDAR_RADIUS_MIN, min(CALENDAR_RADIUS_MAX, n))
+
+
+def stored_calendar_radius(db, artist_id):
+    """This act's saved radius, or the default. Never raises.
+
+    Used by `routes/gigs.list_gigs` to pick the default when the request
+    names no radius, so the server and the box agree on the first paint
+    rather than the calendar rendering at 20 and then jumping.
+    """
+    try:
+        raw = db.execute(
+            text("SELECT calendar_radius_miles FROM artists WHERE id = :a"),
+            {"a": int(artist_id)}
+        ).scalar()
+    except Exception as e:                      # pragma: no cover
+        logger.warning("calendar radius lookup failed for artist %s: %s",
+                       artist_id, e)
+        return CALENDAR_RADIUS_DEFAULT
+    if raw is None:
+        return CALENDAR_RADIUS_DEFAULT
+    return clamp_calendar_radius(raw)
+
+
+@router.get("/api/artists/{artist_id}/calendar-radius")
+def get_calendar_radius(artist_id: int, user=Depends(get_current_user),
+                        db=Depends(get_db)):
+    from backend.utils import check_artist_access
+    check_artist_access(db, artist_id, user.id)
+    return {"radius_miles": stored_calendar_radius(db, artist_id),
+            "min": CALENDAR_RADIUS_MIN, "max": CALENDAR_RADIUS_MAX}
+
+
+@router.put("/api/artists/{artist_id}/calendar-radius")
+def set_calendar_radius(artist_id: int, data: dict,
+                        user=Depends(get_current_user), db=Depends(get_db)):
+    """Remember this act's radius. Clamped, never refused.
+
+    A number box is not worth a 400: the field offers 1-100 and anything
+    outside it is a typo or a stale page, both of which are better
+    answered with the nearest legal value than with an error over a
+    preference.
+    """
+    from backend.utils import check_artist_access
+    check_artist_access(db, artist_id, user.id)
+    n = clamp_calendar_radius((data or {}).get("radius_miles"))
+    db.execute(
+        text("UPDATE artists SET calendar_radius_miles = :n WHERE id = :a"),
+        {"n": n, "a": artist_id})
+    db.commit()
+    return {"ok": True, "radius_miles": n}

@@ -316,22 +316,26 @@
        far there is to go. */
     var allGigs = (state.avail && state.avail.gigs) || [];
     var openNights = allGigs.length;
-    /* Since 2026-11-21 the board carries nights nobody has answered, so
-       "10 nights" and "10 nights with acts available" are different facts
-       and the venue acts on the gap between them. */
-    var withActs = allGigs.filter(function (g) {
-      return (g.available || []).length > 0;
-    }).length;
-    if (!n) {
-      return '<div id="lineupFinalizeBar" style="margin:0 0 16px;'
-        + 'padding:10px 12px;border:1px dashed var(--border,#334155);'
-        + 'border-radius:8px;font-size:0.82rem;color:var(--text-gray);">'
-        + 'Nothing picked yet &mdash; ' + _num(openNights) + ' upcoming '
-        + (openNights === 1 ? 'night' : 'nights') + ', '
-        + _num(withActs) + ' with acts available. '
-        + '<strong>Nothing is sent until you press Finalize.</strong>'
-        + '</div>';
-    }
+    /* NOTHING AT ALL when there is nothing to finalize (2026-12-03, the
+       owner: *"this is wrong, nothing to finalize! And 'nothing picked
+       yet' is wrong, there are picks! So, maybe we don't need this line
+       at all, no real reason to clutter the page, so I say lose it!"*).
+
+       Both halves of his reading were fair. There really was nothing to
+       finalize -- Aztec's one pick was finalized and booked days
+       earlier, so `pick_count` was 0 and the Finalize button was
+       correctly absent -- and the sentence then said *"Nothing picked
+       yet"* over a board showing an act on stage. `pick_count` means
+       picks still WAITING to be sent, and no wording of that survives
+       contact with a screen full of bookings: the same count is "none
+       outstanding" to the code and "none at all" to the reader.
+
+       So the bar now says nothing rather than saying it carefully. The
+       counts it carried (`openNights`, `withActs`) are on each night's
+       own card, where they describe something the venue can act on, and
+       the Finalize-is-what-sends warning belongs with the button --
+       which is still rendered below whenever there IS a pick. */
+    if (!n) return '';
     var warn = '';
     if (drafts) {
       /* Said BEFORE the button rather than reported after it: a draft
@@ -467,7 +471,7 @@
          thing that was wrong with the bare Pick button beside it. */
       action = '<span style="flex-shrink:0;font-size:0.72rem;'
         + 'font-weight:700;color:#fca5a5;" '
-        + 'title="' + _esc(T.bookedTitle) + '">'
+        + 'title="' + _esc(T.bookedTitle + T.bookedFixRow) + '">'
         + _esc(R().bookedLabelFor(st)) + '</span>';
     } else if (st.kind === 'picked') {
       action = '<button type="button" class="btn ghost-outline lineup-pick-btn" '
@@ -562,7 +566,11 @@
       : 'border:1px solid var(--border,#1f2937);background:rgba(255,255,255,0.02);';
     return '<div class="lineup-act" data-gig="' + gig.gig_id + '" '
       + 'data-artist="' + a.artist_id + '" '
-      + 'style="display:flex;gap:10px;align-items:center;'
+      /* The whole row opens the night, so it has to say so: a surface
+         that acts on click and does not look like it will is the same
+         complaint as a badge shaped like a button, inverted. */
+      + 'title="' + _esc(T.openNightTitle) + '" '
+      + 'style="display:flex;gap:10px;align-items:center;cursor:pointer;'
       + 'justify-content:space-between;padding:8px 10px;margin-bottom:6px;'
       + 'border-radius:8px;' + tint + '">'
       + '<div style="min-width:0;">'
@@ -1410,20 +1418,24 @@
       return;
     }
     var ix = _pickedIndex();
-    /* One line naming the gesture. A screen of closed rows is only
-       readable if it is obvious they open, and the arrow alone is 10px. */
-    /* The count moved into the Finalize bar above, so this is the gesture
-       only -- saying "10 nights" twice, two lines apart, reads as a bug. */
+    /* Only the EMPTY state says anything now (2026-12-03, the owner:
+       *"lose this text line 'Click a night to see who is available, and
+       pick one.', no need"*). A board with nights on it demonstrates
+       the gesture: the rows are obviously rows, and every one of them
+       now opens its gig on click. An instruction for something the
+       screen already shows is the clutter he asked to be rid of.
+
+       The other arm stays, because it is not an instruction -- it is
+       the answer to "why is this board empty", and it says the thing a
+       venue cannot see from here (that published dates DO reach
+       artists). */
     var _withActs = gigs.filter(function (g) {
       return (g.available || []).length > 0;
     }).length;
-    var hint = '<p style="margin:0 0 8px;font-size:0.75rem;'
-      + 'color:var(--text-gray,#94a3b8);">'
-      + (_withActs
-          ? 'Click a night to see who is available, and pick one.'
-          : 'Nobody has marked themselves available yet. Published dates '
-            + 'appear to artists on their calendar.')
-      + '</p>';
+    var hint = _withActs ? '' : '<p style="margin:0 0 8px;'
+      + 'font-size:0.75rem;color:var(--text-gray,#94a3b8);">'
+      + 'Nobody has marked themselves available yet. Published dates '
+      + 'appear to artists on their calendar.</p>';
     host.innerHTML = _finalizeBar() + _askPanel() + hint
       + gigs.map(function (g) { return _gigCard(g, ix); }).join('');
   }
@@ -2236,6 +2248,44 @@
     if (t.closest('#lineupFinalizeBtn')) {
       ev.preventDefault();
       onFinalize(t.closest('#lineupFinalizeBtn'));
+      return;
+    }
+
+    /* AN ACT ROW OPENS ITS NIGHT (2026-12-03, the owner, of the hover
+       text on a booked row saying *"cancel the slot below"*: *"this
+       isn't correct, can't do anything on this page. but, probably
+       should have an easy link for user to open this gig bubble to
+       cancel the slot ... when that row is clicked, open up the modal
+       as a popup, stay on the gig lineup page ... and, make all the
+       lines that show bands clickable and they open that gig modal
+       popup right there, don't open calendar page"*).
+
+       `window.openGigById` is the door, not a second copy of the modal:
+       it is what the Pending Offers banner on this same page already
+       uses, so the night opens the same way from both and neither can
+       drift into a half-built payload. It does not navigate -- the
+       Line-Up tab stays where it is.
+
+       LAST in this handler, deliberately. Every control above returns
+       before reaching it, and the `closest` guard catches the rest: a
+       press usually lands on the text INSIDE a button, and a row that
+       swallowed the Pick click would be the worst possible version of
+       this. Buttons, links (the act's profile link), selects and inputs
+       are all excluded.
+
+       Guarded by `typeof` because this module is loaded on a page that
+       owns the modal; without it the row simply does nothing rather
+       than throwing, which is what the banner's copy of this does. */
+    if (t.closest('button, a, select, input, textarea, label')) return;
+    var actRow = t.closest('.lineup-act');
+    if (actRow && actRow.dataset.gig) {
+      ev.preventDefault();
+      if (typeof window.openGigById !== 'function') {
+        console.warn('openGigById missing; lineup act row cannot open');
+        return;
+      }
+      try { window.openGigById(parseInt(actRow.dataset.gig, 10)); }
+      catch (e) { console.error('openGigById failed from act row:', e); }
     }
   }
 

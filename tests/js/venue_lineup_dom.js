@@ -157,12 +157,26 @@ console.log('— the board renders what is available —');
         'a clickable Pick was rendered for an act already on the gig');
   check('a preferred act is marked', html.includes('your artist'));
   check('nothing was POSTed by rendering', calls.post.length === 0);
-  check('it says nothing has gone out',
-        /nothing is sent until you press Finalize/i.test(html));
-  check('and the empty bar names the nights and how many have acts',
-        /1 upcoming night, 1 with acts available/
-          .test(html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')),
-        html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 160));
+  /* 2026-12-03, the owner, reading this bar on a board whose one pick
+     had been finalized and booked days earlier: *"this is wrong,
+     nothing to finalize! And 'nothing picked yet' is wrong, there are
+     picks! So, maybe we don't need this line at all ... I say lose
+     it!"*
+
+     Both halves of that were fair. `pick_count` counts picks still
+     WAITING to be sent, so it really was 0 and the Finalize button was
+     correctly absent -- but no wording of that count survives a screen
+     full of bookings: "none outstanding" to the code reads as "none at
+     all". The bar says nothing now when there is nothing to send, and
+     the Finalize-is-what-sends sentence stays attached to the button,
+     which is still rendered whenever there IS a pick (pinned below). */
+  check('the bar is silent when there is nothing to finalize',
+        !/nothing is sent until you press Finalize/i.test(html)
+        && !/Nothing picked yet/i.test(html),
+        html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 200));
+  check('and no empty bar element is left behind',
+        !doc.getElementById('lineupFinalizeBar'),
+        'an empty bordered box is the clutter, not just its words');
 }
 
 console.log('\n— picking sends nothing to an artist —');
@@ -280,9 +294,16 @@ console.log('\n— the bar separates nights picked from nights available —');
   await sleep();
   const txt = doc.getElementById('lineupBody').innerHTML
     .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
-  check('an untouched board names the three nights waiting',
-        /3 upcoming nights, 3 with acts available/.test(txt),
+  /* The counts this used to assert lived in the summary bar, removed
+     2026-12-03. They are on each night's own card, where they describe
+     something the venue can act on; what matters here is that all
+     three nights reached the board at all, which is the regression
+     this block was really guarding (the INNER JOIN of 2026-11-21). */
+  check('an untouched board still shows all three nights waiting',
+        (txt.match(/Saturday Night/g) || []).length === 3,
         txt.slice(0, 200));
+  check('and says nothing about picks that do not exist',
+        !/Nothing picked yet/i.test(txt), txt.slice(0, 200));
 }
 
 console.log('\n— a night nobody has answered is still on the board —');
@@ -351,10 +372,19 @@ console.log('\n— a night nobody has answered is still on the board —');
   check('the answered night still has its control',
         !!busy.querySelector('.lineup-gig-toggle'));
 
-  const bar = doc.getElementById('lineupFinalizeBar').textContent
-    .replace(/\s+/g, ' ');
-  check('the bar separates the board from the part with acts on it',
-        /3 upcoming nights, 1 with acts available/.test(bar), bar);
+  /* The bar used to say "3 upcoming nights, 1 with acts available" --
+     the gap between a board and the part of it with acts on it. It was
+     removed on 2026-12-03 (see the note above), so what is pinned here
+     is the DISTINCTION itself, which is now carried per night: the
+     silent card says nobody is available on it, the busy one counts
+     who is. That is the fact the bar was summarising, and it is still
+     on screen. */
+  check('the empty summary bar is gone',
+        !doc.getElementById('lineupFinalizeBar'));
+  check('and each night still says which kind of empty it is',
+        /Nobody available yet/.test(qOpen.textContent)
+        && /available/.test(busy.textContent),
+        qOpen.textContent.replace(/\s+/g, ' ').slice(0, 160));
 }
 
 {
@@ -539,9 +569,17 @@ console.log('\n— the nights are separated and scannable —');
   check('which flips when it opens',
         doc.querySelector('.lineup-gig-toggle')
           .getAttribute('aria-expanded') === 'true');
-  check('the screen says how to use it',
-        /Click a night to see who is available/.test(
+  /* The instruction line is gone (2026-12-03, the owner: *"lose this
+     text line 'Click a night to see who is available, and pick one.',
+     no need"*). What it was really guarding is that a closed row is
+     discoverable AS a control, and the two assertions above -- a real
+     `<button>` with `aria-expanded` that flips -- say that better than
+     a sentence did. */
+  check('the instruction line is gone',
+        !/Click a night to see who is available/.test(
           doc.getElementById('lineupBody').textContent));
+  check('and the row is still discoverable as a control',
+        doc.querySelector('.lineup-gig-toggle').tagName === 'BUTTON');
 }
 
 {

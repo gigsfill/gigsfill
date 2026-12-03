@@ -1324,13 +1324,123 @@ document.addEventListener("DOMContentLoaded", async () => {
   
   /* ---------------- LOAD DATA ---------------- */
 
+  /* HOW FAR THIS ACT WILL TRAVEL, read off the box beside the month.
+   *
+   * Saved on the ARTIST, not in `localStorage` (2026-12-03, the owner:
+   * *"make it stick to that artist, if i'm logged in and set it to 100,
+   * always default that setting to 100."*). One account can own several
+   * acts, so browser storage would hand a three-band account one radius
+   * for all three and lose it on the next device -- the
+   * `_artist_for_user` trap in another costume. The server resolves the
+   * default from the same column, so the FIRST paint is already at the
+   * saved number instead of rendering at 20 and then jumping.
+   *
+   * Clamped here as well as on the server. Not belt-and-braces for its
+   * own sake: a `number` input lets a person type 500, and sending it
+   * would read as a national search that silently became 100. It clamps
+   * UP to 1 -- 0 never means "no limit".
+   */
+  function _abgRadius() {
+    const el = document.getElementById('calRadius');
+    const v = el && el.value !== '' ? parseInt(el.value, 10) : NaN;
+    if (!Number.isFinite(v)) return 20;
+    return Math.max(1, Math.min(100, v));
+  }
+
+  /* Put the act's saved number IN the box. The server has already
+     filtered this load by it, so this only makes the control agree with
+     the calendar it produced -- without it the box would read 20 over a
+     calendar filtered at 100. Failure leaves the markup's 20, which is
+     what the server falls back to as well. */
+  async function _abgShowSavedRadius() {
+    const el = document.getElementById('calRadius');
+    if (!el || !artistId || el.dataset.synced) return;
+    try {
+      const r = await fetch('/api/artists/' + encodeURIComponent(artistId)
+                            + '/calendar-radius', { credentials: 'include' });
+      if (!r.ok) return;
+      const d = await r.json();
+      const v = parseInt(d && d.radius_miles, 10);
+      if (Number.isFinite(v)) {
+        el.value = String(Math.max(1, Math.min(100, v)));
+        el.dataset.synced = '1';
+      }
+    } catch (e) { /* the markup's 20 stands, as it does on the server */ }
+  }
+
+  async function _abgSaveRadius(v) {
+    if (!artistId) return;
+    try {
+      await fetch('/api/artists/' + encodeURIComponent(artistId)
+                  + '/calendar-radius', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ radius_miles: v })
+      });
+    } catch (e) {
+      /* The filter still applies to THIS visit -- `loadGigs` sends the
+         number regardless. Only the remembering failed, and an alert
+         over a calendar preference would be noise. */
+      console.warn('could not save calendar radius:', e);
+    }
+  }
+
+  /* Wired once.
+   *
+   * `change` rather than `input`, so typing "100" does not fire three
+   * fetches on the way (1, 10, 100) -- the middle of which would
+   * briefly empty the calendar. ENTER commits explicitly (the owner:
+   * *"make the Mile Radius text box lock in with ENTER key pressed"*):
+   * most browsers fire `change` on Enter in a number input, but not all
+   * do it reliably, and somebody who presses Enter and sees nothing
+   * happen has been told the control is broken. Both paths run the one
+   * `commit`, guarded by `_busy`, so Enter followed by the blur's own
+   * `change` cannot fetch the calendar twice.
+   */
+  function _abgWireRadius() {
+    const el = document.getElementById('calRadius');
+    if (!el || el.dataset.wired) return;
+    el.dataset.wired = '1';
+
+    let _busy = false;
+    const commit = async () => {
+      if (_busy) return;
+      _busy = true;
+      try {
+        const v = _abgRadius();
+        el.value = String(v);
+        await _abgSaveRadius(v);
+        await loadGigs();
+        if (typeof renderCalendar === 'function') renderCalendar();
+      } finally { _busy = false; }
+    };
+
+    el.addEventListener('change', commit);
+    el.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter') return;
+      /* A number input inside a form would submit the page. */
+      ev.preventDefault();
+      el.blur();
+      commit();
+    });
+  }
+
   async function loadGigs() {
     /* `?artist_id=` so the server can answer per ARTIST, not per account
        (2026-11-22). A hand-booking venue's dates belong to its preferred
        roster, and the owner's own account holds three artists AND one such
        venue -- so an account-level answer said "you own the place" and
        left the venue's calendar sitting on an unrelated artist's. */
-    allGigs = await apiGet(`/gigs?artist_id=${artistId}`);
+    /* ...and `radius_miles`, so the calendar is about a PLACE
+       (2026-12-03). It had no distance rule at all until this date --
+       the owner assumed one existed, and `roster_only_sql` hiding
+       hand-booking venues had been reading as one. The server clamps
+       to 0-100 and treats 0 as no limit, so a tampered or stale value
+       cannot empty the calendar; this only has to send what the box
+       says. */
+    allGigs = await apiGet(
+      `/gigs?artist_id=${artistId}&radius_miles=${_abgRadius()}`);
     // 2026-11-20: belt to the server's braces. `GET /api/gigs` filters
     // unpublished gigs now, but it did not when drafts shipped -- it
     // SELECTs `hold_status` and leaves the held-gig decision to
@@ -1339,6 +1449,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     // gig, which is rendered as locked, a draft must not appear at all:
     // nobody outside the venue is supposed to know the date exists.
     allGigs = (allGigs || []).filter(g => Number(g.is_draft) !== 1);
+    _abgWireRadius();
+    _abgShowSavedRadius();
     gigs = [...allGigs]; // Copy for filtering
     // Fetch blast/blink settings for any new venues not yet cached
     await loadVenueBlastSettings();

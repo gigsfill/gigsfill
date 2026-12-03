@@ -502,6 +502,13 @@ def setup_database():
         )
     """)
     _add_columns(cursor, "artists", [
+        # How far this act will travel, as set on its own calendar
+        # (2026-12-03). NULL means "never chosen" and reads as the
+        # 20-mile default; the column exists so the choice follows the
+        # ACT rather than the browser -- the owner: *"make it stick to
+        # that artist, if i'm logged in and set it to 100, always
+        # default that setting to 100."*
+        "calendar_radius_miles INTEGER",
         "latitude FLOAT",
         "longitude FLOAT",
         "spotify_url TEXT",

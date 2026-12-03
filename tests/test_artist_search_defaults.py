@@ -1240,9 +1240,19 @@ def test_the_radius_is_a_bounded_number_input_in_both_places():
         block = html[max(0, i - 200):i + 260]
         assert 'type="number"' in block, f"{el} is not a number input"
         assert 'value="20"' in block, f"{el} does not default to 20"
-        assert 'min="0"' in block and 'max="100"' in block, f"{el} is unbounded"
-        assert "0" in block and ("0&ndash;100" in html or "0-100" in html), \
-            f"{el}'s range is not stated to the user"
+        # 1, not 0 (2026-12-03). The owner, after an earlier draft read
+        # 0 as "no limit": *"make sure 0 doesn't make the limit unlimited
+        # so every venue across country shows up. let's change this range
+        # 1-100, so 0 can't be entered at all."* Anything below 1 clamps
+        # UP to 1 on the server too -- `within_radius_sql` documents why
+        # nothing may come to mean unfiltered by the back door.
+        assert 'min="1"' in block and 'max="100"' in block, f"{el} is unbounded"
+        # ...and the range is stated IN THE LABEL now, not in a chip
+        # beside the box: *"ove the 1-100 after Mile RAdius like 'Mile
+        # Radius (1-100) TEXT BOX', do the same under 'Search Gigs'
+        # section and anywhere else we use the Mile Radius option."*
+        assert "Mile Radius (1&ndash;100)" in html, \
+            f"{el}'s range is not stated to the user, in its label"
     assert "<select id=\"radiusSelect\"" not in DISCOVERY.read_text()
 
 
@@ -1298,12 +1308,14 @@ def test_each_input_has_a_label_in_front_of_it():
     """Three bare placeholders before this, and a number box with "20" in
     it says nothing about what 20 means."""
     html = DISCOVERY.read_text()
-    for label, el in (("Search by Venue", "searchInput"),
-                      ("City", "cityInput"),
-                      ("Mile Radius", "radiusSelect")):
+    # The Mile Radius label carries its range (2026-12-03), so the match
+    # is on the label's OPENING text rather than the whole element.
+    for label, el in (("Search by Venue</label>", "searchInput"),
+                      ("City</label>", "cityInput"),
+                      ("Mile Radius (1&ndash;100)</label>", "radiusSelect")):
         i = html.index(f'id="{el}"')
         before = html[max(0, i - 400):i]
-        assert f">{label}</label>" in before, f"{el} has no label before it"
+        assert f">{label}" in before, f"{el} has no label before it"
 
 
 def test_the_labels_match_the_search_gigs_panel_exactly():
@@ -1313,10 +1325,13 @@ def test_the_labels_match_the_search_gigs_panel_exactly():
     disc = DISCOVERY.read_text()
     wide = ("font-size: 0.8rem; color: var(--text-muted); "
             "white-space: nowrap; min-width: 110px;")
-    narrow = ("font-size: 0.8rem; color: var(--text-muted); "
-              "white-space: nowrap; min-width: 75px;")
-    for style in (wide, narrow):
-        assert style in gigs, "the Search Gigs panel changed"
+    # There is no NARROW any more (2026-12-03). Mile Radius was the only
+    # label at 75px, and it went to 110 when its range moved into it --
+    # so every label in both panels is now one width, which is what
+    # "exactly the same" was reaching for in the first place.
+    assert wide in gigs, "the Search Gigs panel changed"
+    assert "min-width: 75px" not in gigs and "min-width: 75px" not in disc, \
+        "the odd-width label is back; all of them share one width now"
 
     # Checked PER LABEL, not just "the string appears somewhere in the
     # file": an earlier version passed a mutant that narrowed one label,
@@ -1328,9 +1343,9 @@ def test_the_labels_match_the_search_gigs_panel_exactly():
 
     assert _style_of(disc, "Search by Venue") == wide
     assert _style_of(disc, "City") == wide
-    assert _style_of(disc, "Mile Radius") == narrow
+    assert _style_of(disc, "Mile Radius (1&ndash;100)") == wide
     # And the same wording as Search Gigs, not a variant.
-    assert _style_of(gigs, "Mile Radius") == narrow
+    assert _style_of(gigs, "Mile Radius (1&ndash;100)") == wide
     assert _style_of(gigs, "Search by Venue") == wide
 
 
@@ -1415,8 +1430,21 @@ def test_the_page_is_as_wide_as_the_calendar():
 
 
 def test_the_standalone_range_hint_is_gone():
-    """It moved onto the radius row itself, where the field is."""
+    """It moved onto the radius row, and then INTO the label.
+
+    2026-12-03, the owner: *"ove the 1-100 after Mile RAdius like 'Mile
+    Radius (1-100) TEXT BOX', do the same under 'Search Gigs' section
+    and anywhere else we use the Mile Radius option."* So the chip that
+    sat after the box is gone as well, and the range is read as part of
+    the field's name -- which is where somebody looks before typing
+    rather than after.
+    """
     html = DISCOVERY.read_text()
-    assert "Mile radius: 0&ndash;100." not in html
+    assert "Mile radius: 0&ndash;100." not in html, "the old standalone hint"
     i = html.index('id="radiusSelect"')
-    assert "0&ndash;100" in html[i:i + 400], "the range still shows, on the row"
+    before = html[max(0, i - 400):i]
+    assert "Mile Radius (1&ndash;100)</label>" in before, \
+        "the range is not in the label, where it is read before typing"
+    # And no leftover chip after the box saying it a second time.
+    assert "&ndash;100</span>" not in html[i:i + 400], \
+        "the standalone range chip is back beside the field"

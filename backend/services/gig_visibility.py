@@ -604,6 +604,103 @@ def block_if_venue_hidden(db, venue_id, user_id=None,
     raise HTTPException(404, "Venue not found")
 
 
+def within_radius_sql(alias: str = "g", venue_alias: str = "v",
+                      lat_param: str = "vlat", lon_param: str = "vlon",
+                      radius_param: str = "vradius",
+                      aid_param: str = None, suffix: str = "nr") -> str:
+    """Keep only the nights close enough to the artist to play.
+
+    2026-12-03, the owner: *"Aztec shouldn't show up on Fridays Past
+    calendar because it's 1300 miles away. it should only appear when
+    they search for gigs in that area, like we have it for everyone on
+    the site now."* -- and, told it was not: *"yes start with distance
+    filter, i thought this was already built in!"*
+
+    It was not. `GET /api/gigs` filtered on four things, none of them
+    distance, so an artist's calendar carried every live venue in the
+    country. Radius existed only for the blasts and the digest -- which
+    artists get EMAILED -- and nothing had ever applied it to what the
+    calendar SHOWS. The hand-booking rule above was hiding Aztec from
+    Fridays Past, which happened to work because that pair differs on
+    both axes, and read as a distance rule working.
+
+    Great-circle in SQL rather than in Python, because the alternative
+    is fetching the country and discarding it per request. The
+    `min/max` clamp is on the ACOS argument: floating point can put it a
+    hair outside [-1, 1] for a venue at the artist's own coordinates,
+    and SQLite returns NULL rather than raising -- which drops the
+    CLOSEST gigs, the ones that matter most.
+
+    **It fails OPEN, in three places**, and that direction is the whole
+    design. An artist with no coordinates, a venue with no coordinates,
+    or no radius asked for at all, all mean "do not filter": the cost of
+    being wrong that way is a distant gig on a calendar, and the cost of
+    being wrong the other way is an artist staring at an empty calendar
+    believing there is no work -- the same shape as the suspension
+    warning this module's docstring is about, and the reason
+    `roster_only_sql` is written the same way.
+
+    **Zero is not a way to ask for everything.** The field is 1-100 and
+    refuses 0 (2026-12-03, the owner: *"make sure 0 doesn't make the
+    limit unlimited so every venue across country shows up. let's change
+    this range 1-100, so 0 can't be entered at all"*). An earlier draft
+    read 0 as unfiltered, which put a national calendar one keystroke
+    away from a filter that exists to prevent exactly that. A value
+    below 1 clamps UP to 1, never out to everything.
+
+    **A relationship beats the distance.** `aid_param` exempts a venue
+    this artist is on the approved preferred roster of, or is already
+    engaged with. Without it the filter breaks the hand-booking flow it
+    was built alongside: a venue that deliberately approves a touring
+    act 1300 miles away would have its dates hidden from that very act,
+    so the act could never see the night to mark itself available and
+    the venue would sit waiting for an answer nobody was offered the
+    chance to give. The venue chose them; how far they travel is not
+    this filter's call. `roster_only_sql` carries the same carve-out for
+    the same reason.
+    """
+    for a in (alias, venue_alias, lat_param, lon_param, radius_param):
+        if not a or not str(a).replace("_", "").isalnum():
+            raise ValueError(f"bad SQL identifier: {a!r}")
+    if aid_param is not None and (
+            not aid_param or not str(aid_param).replace("_", "").isalnum()):
+        raise ValueError(f"bad SQL identifier: {aid_param!r}")
+    known = ""
+    if aid_param is not None:
+        known = f"""
+                    OR EXISTS (SELECT 1 FROM preferred_artists pr_{suffix}
+                                WHERE pr_{suffix}.venue_id = {venue_alias}.id
+                                  AND pr_{suffix}.artist_id = :{aid_param}
+                                  AND pr_{suffix}.status = 'approved')
+                    OR {alias}.artist_id = :{aid_param}
+                    OR EXISTS (SELECT 1 FROM gig_slots gs_{suffix}
+                                WHERE gs_{suffix}.gig_id = {alias}.id
+                                  AND gs_{suffix}.artist_id = :{aid_param})
+                    OR EXISTS (SELECT 1 FROM gig_waitlist gw_{suffix}
+                                WHERE gw_{suffix}.gig_id = {alias}.id
+                                  AND gw_{suffix}.artist_id = :{aid_param})"""
+    return f"""
+                AND (
+                    :{radius_param} IS NULL
+                    OR :{lat_param} IS NULL
+                    OR :{lon_param} IS NULL
+                    OR {venue_alias}.latitude IS NULL
+                    OR {venue_alias}.longitude IS NULL
+                    OR (
+                        3959 * acos(
+                            min(1.0, max(-1.0,
+                                cos(radians(:{lat_param}))
+                                  * cos(radians({venue_alias}.latitude))
+                                  * cos(radians({venue_alias}.longitude)
+                                        - radians(:{lon_param}))
+                                + sin(radians(:{lat_param}))
+                                  * sin(radians({venue_alias}.latitude))
+                            ))
+                        ) <= :{radius_param}
+                    ){known}
+                )"""
+
+
 def roster_only_sql(alias: str = "g", venue_alias: str = "v",
                     uid_param: str = "uid", suffix: str = "ro",
                     aid_param: str = None) -> str:

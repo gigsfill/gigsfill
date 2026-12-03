@@ -29,8 +29,14 @@ function check(name, cond, extra) {
 
 // ── slice the function by brace matching ───────────────────────────────
 function slice(fnName) {
-  const start = SRC.indexOf('function ' + fnName + '(');
+  let start = SRC.indexOf('function ' + fnName + '(');
   if (start < 0) throw new Error('not found: ' + fnName);
+  /* Keep an `async` prefix. Slicing it off leaves a body with `await`
+     in it and no `async` on the function, which is a SyntaxError at
+     eval time rather than a failed check -- the whole suite dies and
+     reports nothing, which is how `_refreshUnpublishState` first
+     showed up here (2026-12-03). */
+  if (SRC.slice(Math.max(0, start - 6), start) === 'async ') start -= 6;
   let i = SRC.indexOf('{', start), depth = 0;
   for (; i < SRC.length; i++) {
     if (SRC[i] === '{') depth++;
@@ -244,7 +250,13 @@ setTimeout(() => {
 // must not carry the ticked, disabled checkbox into the create form.
 // ══════════════════════════════════════════════════════════════════════
 (function modalDraftState() {
-  const FN2 = slice('_applyDraftModalState');
+  /* `_refreshUnpublishState` too (2026-12-03): the published arm now
+     asks the server whether the night may come off the calendar, and a
+     slice without it throws on every published gig while shipping
+     fine. `selectedGig` is the module-scope variable that helper reads
+     to check the modal has not moved on; both are passed in. */
+  const FN2 = slice('_refreshUnpublishState') + '\n'
+    + slice('_applyDraftModalState');
   check('sliced _applyDraftModalState', FN2.includes('publishGigBtn'));
 
   // The three elements, lifted from the real page by id so the test
@@ -263,7 +275,14 @@ setTimeout(() => {
   </body>`);
   const doc2 = d2.window.document;
   // eslint-disable-next-line no-new-func
-  const apply = new Function('document', FN2 + '; return _applyDraftModalState;')(doc2);
+  /* `fetch` is stubbed to never resolve: this block is about the
+     SYNCHRONOUS state `_applyDraftModalState` leaves behind, and the
+     server's verdict arriving mid-assertion would make it flaky. The
+     refusal path has its own coverage in
+     `tests/test_a_published_gig_can_come_back.py`. */
+  const apply = new Function('document', 'selectedGig', 'fetch',
+    FN2 + '; return _applyDraftModalState;')(
+      doc2, null, () => new Promise(() => {}));
 
   const chk = doc2.getElementById('gigSaveAsDraft');
   const note = doc2.getElementById('gigDraftNotice');
@@ -285,8 +304,21 @@ setTimeout(() => {
   check('published: checkbox unticked', chk.checked === false);
   check('published: no banner', note.hidden === true);
   check('published: no Publish button', btn.style.display === 'none');
-  check('published: says it is already published',
-        /already published/.test(pill.getAttribute('data-tooltip')),
+  /* 2026-12-03, the owner: *"the button 'Save as Draft' has hover text
+     saying this gig is already published ... the user should be able to
+     un-publish it if they want to"*. It was a dead end -- the control
+     was disabled and only described the state, while
+     `POST /api/gigs/{id}/unpublish` had existed since drafts shipped
+     with nothing calling it. The published arm is now a live control
+     that says what ticking it will DO. */
+  check('published: the control is live, not a read-only label',
+        chk.disabled === false);
+  check('published: the tooltip says what ticking it does',
+        /take the gig off the calendar/.test(pill.getAttribute('data-tooltip')),
+        pill.getAttribute('data-tooltip'));
+  check('published: and that nothing is deleted by it',
+        /availability already collected is kept/
+          .test(pill.getAttribute('data-tooltip')),
         pill.getAttribute('data-tooltip'));
 
   // ── a NEW gig, straight after viewing a draft ────────────────────

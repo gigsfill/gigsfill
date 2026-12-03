@@ -2635,6 +2635,24 @@ function _availabilityRoster(data, vType) {
      the top of page one and never fall behind a Show More. */
   const shown = Math.min(_rosterShown, roster.length);
   const rest = roster.length - shown;
+  /* 2026-12-03, the owner: *"This text line 'Picking is private and
+     reversible...', let's move this above the artist list, below
+     'Available For This Date', and change the color, make it a little
+     brighter color so it stands out, maybe green even"*.
+
+     It sat under the Send button, which is the one place it is read too
+     late: the venue hesitating over its FIRST pick is the reader it was
+     written for, and that hesitation happens at the top of the list.
+     Green is `pickedBadge`'s own #4ade80, so the reassurance and the
+     PICKED - NOT SENT chip it is about are the same colour. It is drawn
+     ONCE now; it used to be repeated in all three arms of the send bar
+     below, which is why removing it from one of them would have looked
+     like a fix and left it on screen.
+
+     The "oldest answer first" line went at the same time -- *"remove
+     the text line 'oldest answer first', no reason, de-clutter"*. Every
+     row already states its own position ("#1 - responded Dec 3"), so
+     the ordering was described twice, once abstractly. */
   let h = `<div id="gmRosterPanel" style="border-top:1px solid rgba(255,255,255,0.1);margin-top:12px;padding-top:12px;">
     ${_offersBlock(data)}
     <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
@@ -2644,9 +2662,9 @@ function _availabilityRoster(data, vType) {
       <div style="font-size:0.72rem;color:var(--text-muted,#64748b);">
         ${roster.length} responded${pickedCount ? ` \u00b7 ${pickedCount} picked` : ''}${rest > 0 ? ` \u00b7 showing ${shown}` : ''}
       </div>
-      <div style="font-size:0.68rem;color:var(--text-muted,#64748b);">
-        oldest answer first${pickedCount ? ', your picks at the top' : ''}
-      </div>
+    </div>
+    <div style="font-size:0.72rem;color:#4ade80;line-height:1.5;margin:0 0 8px;">
+      ${_esc(T.privacyNote)}
     </div>
     <div id="gigRosterStatus" style="font-size:0.75rem;margin-bottom:6px;min-height:1em;"></div>`;
 
@@ -2707,7 +2725,7 @@ function _availabilityRoster(data, vType) {
          colour is `.calendar .gig.booked`'s own, the same red the
          Line-up board reddens a filled night with. */
       action = `<span style="font-size:0.72rem;font-weight:700;color:#fca5a5;"
-        title="${_esc(T.bookedTitle)}">${_esc(_R().bookedLabelFor(st))}</span>`;
+        title="${_esc(T.bookedTitle + T.bookedFixBelow)}">${_esc(_R().bookedLabelFor(st))}</span>`;
     } else if (st.kind === 'picked') {
       const slotTxt = st.slotNumber ? ` (slot ${st.slotNumber})` : '';
       action = `<div style="display:flex;align-items:center;gap:8px;">
@@ -2813,19 +2831,19 @@ function _availabilityRoster(data, vType) {
   let _send = '';
   if (_pickedNames.length && data.is_draft) {
     _send = `<div style="font-size:0.7rem;color:#fbbf24;margin-top:8px;line-height:1.5;">
-      Publish this date and you can send its offers. ${_esc(T.privacyNote)}
+      Publish this date and you can send its offers.
     </div>`;
   } else if (_pickedNames.length) {
-    _send = `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:9px;">
-      <span style="font-size:0.7rem;color:var(--text-muted,#64748b);line-height:1.5;min-width:0;">${_esc(T.privacyNote)}</span>
+    _send = `<div style="display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:9px;">
       <button class="_gig-btn _gig-btn-sm _gig-btn-primary" style="flex-shrink:0;"
         title="${_esc(T.sendNightTitle)}"
         onclick="window._gmSendNight(${venueId},${gigId},'${_jsStr(_pickedNames.join(', '))}','${_jsStr(_fmtDate(data.date))}',this)">${_esc(T.sendNightLabel)}</button>
     </div>`;
   } else {
-    _send = `<div style="font-size:0.7rem;color:var(--text-muted,#64748b);margin-top:8px;line-height:1.5;">
-      ${_esc(T.privacyNote)}
-    </div>`;
+    /* Nothing picked and nothing to send. The privacy note now sits at
+       the top of the list, where the decision is made, so there is
+       nothing left to say down here. */
+    _send = '';
   }
   h += _send + `</div>`;
   return h;

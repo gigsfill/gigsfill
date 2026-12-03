@@ -457,9 +457,21 @@
        `bookedLabelFor` instead, from `bookedSlotLabel`. */
     bookedLabel: 'Already Booked',
     bookedSlotLabel: 'Booked for Slot',
+    /* The statement is shared; the WAY OUT is not, and that is not a
+       drift (2026-12-03). The gig modal has the slot rows directly
+       below this one, so "the slot below" points at something real
+       there; the Line-Up tab has no slot controls at all, and the owner
+       read the same sentence on it as an instruction he could not
+       follow -- *"this isn't correct, can't do anything on this page"*.
+       Both tails live here, so the choice is a property of the surface
+       rather than a sentence either file writes for itself. */
     bookedTitle: 'This act already holds a slot on this date. Nothing on '
-      + 'this panel changes a booking \u2014 cancel the slot below to free '
-      + 'it up.',
+      + 'this panel changes a booking \u2014 ',
+    bookedFixBelow: 'cancel the slot below to free it up.',
+    bookedFixRow: 'cancel the slot to free it up by clicking anywhere on '
+      + 'this row.',
+    openNightTitle: 'Open this night to see its slots, its line-up and '
+      + 'the ways to change them. Nothing is sent by opening it.',
     pickedLabel: 'Picked',
     unpickLabel: 'Unpick',
     pickLabel: 'Pick',

@@ -259,6 +259,33 @@ labels, hover text and the words `showConfirm` is really called with; a
 colour assertion there must tolerate jsdom re-serializing
 `rgba(245,158,11,…)` **with spaces**, which made one check unfailable.
 
+**An artist's calendar is about a PLACE, and it was not until
+2026-12-03.** `GET /api/gigs` filtered on four things -- test venues,
+published-or-owned, the hand-booking roster rule, venue-is-live -- and
+none was distance, so every live venue in the country was on every
+act's calendar. Radius existed ONLY for the blasts and the digest (who
+gets EMAILED). `roster_only_sql` hiding `venue_books` venues read as a
+distance rule because the reported pair differed on both axes; reversing
+that rule, as first proposed, would have put the 1300-mile venue ON the
+calendar. `gig_visibility.within_radius_sql` is the real one. It **fails
+OPEN** on a missing artist location, a missing venue location, or no
+radius -- a distant gig costs a glance, an empty calendar tells an act
+there is no work. **0 never means unlimited**: the field is `1-100` and
+anything lower clamps UP to 1 (the range lives in the LABEL, *"Mile
+Radius (1-100)"*, on all five such fields). **A relationship beats the
+distance**: an approved preferred roster, a booking, or an availability
+row exempts a venue, because a hand-booking venue that deliberately
+approves a touring act 1300 miles away would otherwise have its dates
+hidden from that very act, which could then never mark itself available.
+`pending`/`invited` grant nothing. The radius lives on
+`artists.calendar_radius_miles` (NULL = 20), never `localStorage` -- one
+account owns several acts -- and `routes/artists.stored_calendar_radius`
+is the default `list_gigs` applies, so the first paint is already right.
+**Before reporting what a visibility change will cost, check `is_test`
+and `is_live`**: a first pass here claimed 18 of 22 artists would lose
+their calendar by counting Venue Demo, which is `is_test = 1` and
+visible only to the admin and its own team.
+
 **A refusal that explains nothing reads as a broken screen.** *"No
 Matching Slot"* on a night with an OPEN slot is usually true, not a bug:
 on gig 780 slot 1 asks `Solo,Duo` and the act is a `Full Band`. Do not

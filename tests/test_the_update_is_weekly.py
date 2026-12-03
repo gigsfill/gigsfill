@@ -1599,19 +1599,36 @@ def test_the_copy_never_names_a_setting_that_does_not_exist(world):
             f"the email says {item!r} but `artists` has no "
             f"{PROMISES[item]!r} column, so there is nothing to change")
 
-    # And the specific claim that was wrong stays gone. There is no column
-    # whose name suggests a travel limit, so no wording can be right.
+    # And the specific claim that was wrong stays gone.
+    #
+    # 2026-12-03 added `artists.calendar_radius_miles`, which tripped this
+    # check -- correctly, since it rested on "no such column exists". The
+    # answer is NOT to delete the guard but to say why that column does
+    # not redeem the sentence: it is a VIEW filter, how far an act wants
+    # its own calendar to reach, and it changes nothing about who can
+    # reach the ACT. The blasts measure from the venue's own
+    # `radius_miles`, and this digest's nearby search is still a fixed
+    # `_NEARBY_RADIUS_MI = 20` from the act's town. So an artist told to
+    # "set how far you will travel" would change this box and get the
+    # same email -- which is the original failure, one layer further in.
+    #
+    # Any OTHER travel-ish column is still a reason to revisit the copy.
+    VIEW_ONLY = {"calendar_radius_miles"}
     travelish = [c for c in cols
                  if any(k in c.lower()
-                        for k in ("radius", "travel", "distance", "miles"))]
+                        for k in ("radius", "travel", "distance", "miles"))
+                 and c.lower() not in VIEW_ONLY]
     assert not travelish, (
         f"`artists` has gained {travelish}; the email may now honestly "
         f"mention how far an act will travel")
     for banned in ("how far you will travel", "how far you travel",
-                   "travel radius", "distance you will travel"):
+                   "travel radius", "distance you will travel",
+                   "how far you are willing to travel"):
         assert banned not in body.lower(), (
-            f"the email promises a travel setting again ({banned!r}) and "
-            f"there is still no column for one")
+            f"the email promises a travel setting again ({banned!r}). "
+            f"`calendar_radius_miles` is not one: it filters the act's "
+            f"OWN calendar and changes nothing about who can reach them, "
+            f"so pointing them at it would not make the sentence true")
 
 
 # ── the venue's quiet week, which is NOT silent either now ──────────────

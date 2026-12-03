@@ -326,10 +326,21 @@ function moreBtn(w) {
 
   const txt = w.document.getElementById('gmRosterPanel').textContent
     .replace(/\s+/g, ' ');
-  check('the panel says what the order is',
-        /oldest answer first/.test(txt), txt.slice(0, 160));
-  check('and that picks are hoisted, when any are',
-        /your picks at the top/.test(txt), txt.slice(0, 160));
+  /* The "oldest answer first, your picks at the top" line is gone
+     (2026-12-03, the owner: *"remove the text line 'oldest answer
+     first', no reason, de-clutter"*). It described abstractly what the
+     two checks below demonstrate concretely -- every row states its own
+     position, so the ordering was on screen twice. Those checks are
+     what this block was really for, and they are unchanged. */
+  check('the abstract ordering line is gone',
+        !/oldest answer first/.test(txt) && !/your picks at the top/.test(txt),
+        txt.slice(0, 160));
+  /* Moved here from under the Send button, and recoloured, so the venue
+     reads it while deciding rather than after. */
+  check('the privacy note sits above the list instead',
+        txt.indexOf('Picking is private and reversible')
+          < txt.indexOf('Act 5'),
+        txt.slice(0, 200));
 
   const cardsNow = Array.from(
     w.document.querySelectorAll('#gmRosterPanel a[href*="artist-profile"]'))
