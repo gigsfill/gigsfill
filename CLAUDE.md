@@ -1258,7 +1258,21 @@ through a `||`: a stale copy of one file beside a fresh copy of another
 otherwise prints the literal word "undefined" next to a count of real
 nights.
 
-**A template body carries its own branded shell; a fallback does not.** Every template in `email_templates.py` opens with the full `<table role="presentation">` (logo, white card, footer), and `EmailService` attaches it with no wrapper. `payout_scheduler._send_html_email` adds a dark-header shell, so until 2026-11-19 the five templates it rendered went out with **two** headers and two cards. `_carries_its_own_shell()` is the branch; the fragments it must keep wrapping are the `<p>`-shaped fallbacks. A detail row's label has to be in `tools/normalize_template_rows.py` `ORDER` or in `UNRANKED` in `tests/test_email_template_editor.py`, and any template mentioning `{{date}}`/`{{pay}}` must carry the `{{artist_type}}` / `{{band_formats}}` rows — supply them with `gig_pay.email_lineup_vars(conn, gig_id, artist_id=...)`, per artist when the lineup is per booking.
+**A template body carries its own branded shell; a fallback does not.** Every template in `email_templates.py` opens with the full `<table role="presentation">` (logo, white card, footer), and `EmailService` attaches it with no wrapper. `payout_scheduler._send_html_email` adds a dark-header shell, so until 2026-11-19 the five templates it rendered went out with **two** headers and two cards. `_carries_its_own_shell()` is the branch; the fragments it must keep wrapping are the `<p>`-shaped fallbacks. A detail row's label has to be in `tools/normalize_template_rows.py` `ORDER` or in `UNRANKED` in `tests/test_email_template_editor.py`, and any template mentioning `{{date}}`/`{{pay}}` must carry the `{{artist_type}}` / `{{band_formats}}` rows — supply them with `gig_pay.email_lineup_vars(conn, gig_id, artist_id=...)`, per artist when the lineup is per booking. A row also has to be in the right TABLE, and that is not
+visible in the row: `venue_contract_sign_needed`'s `{{#title}}` row sat in the
+**outer card table** between the logo and the body copy, whose other rows are
+single full-width `<td>`s, so a two-cell row among them made that table
+two-column and rendered the label above the headline with its value pushed
+right (2026-12-03). The row's own HTML was well-formed and identical in shape
+to the fourteen correct copies elsewhere in the file. The rule
+`tests/test_a_detail_row_sits_in_a_detail_table.py` pins is the plain HTML
+one — **within one `<table>`, every `<tr>` spans the same number of
+columns** — plus the specific decision that the Title/Event row shares a
+table with Date. Note the rendered order is not the source order when the
+sender omits a var: the three `{{#artist_type}}` / `{{#band_formats}}` /
+`{{#repertoire}}` rows are deleted by the section pass and `slots_html`
+emits Time / Pay / Type / Lineup / Styles instead, so a report quoting the
+reading order does not tell you where in the body to look.
 
 **Four axes describe an act, and each list is defined exactly once.** `artist_type` (Live Band / DJ / Comedian / Trivia Host / Open Mic MC / Karaoke MC, single-select, `gig_pay.ARTIST_TYPES`), `band_formats` = Lineup (Solo/Duo/Trio/Full Band), **`repertoire`** (Covers / Originals / Tribute, 2026-11-19) and `styles` = genre. All four are comma-separated multi-select except `artist_type`, all four exist on `artists`, `gigs` AND `gig_slots`, and the last three are Live-Band-only. Display order everywhere is Lineup → **Repertoire** → Styles; the editors put Repertoire above Styles.
 

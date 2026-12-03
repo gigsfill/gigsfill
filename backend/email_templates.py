@@ -3919,7 +3919,6 @@ TEMPLATES = {
 <tr>
 <td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
 </tr>
-{{#title}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Event</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{title}}</td></tr>{{/title}}
 <tr>
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">{{artist_name}} has booked a gig!</h1>
@@ -3930,6 +3929,7 @@ TEMPLATES = {
 <td style="padding: 20px;">
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
 <tbody>
+{{#title}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Event</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{title}}</td></tr>{{/title}}
 <tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Date</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td></tr>
 {{#artist_type}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Type</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_type}}</td></tr>{{/artist_type}}
 {{#band_formats}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Lineup</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td></tr>{{/band_formats}}{{#repertoire}}<tr><td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 130px;">Repertoire</td><td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td></tr>{{/repertoire}}
