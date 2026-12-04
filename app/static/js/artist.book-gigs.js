@@ -1025,6 +1025,32 @@ document.addEventListener("DOMContentLoaded", async () => {
       return "available-mine";
     }
 
+    /* AND THE OTHER ANSWER (2026-12-04). The owner: *"Fifty Proof, for
+     * aztec gigs marked 4th as available and the 5th as unavailable. gig
+     * bubble on 5th still shows green, so artist has no indication they
+     * responded. how can we make this obvious?"*
+     *
+     * `window._myUnavailableGigIds` has been populated since 12-02 --
+     * the bulk list reads it, the gig modal reads it for its button
+     * state -- and `getGigClass` never did. So a night the act had
+     * explicitly said it could not play fell through to plain `open` and
+     * painted green, indistinguishable from a night nobody had looked
+     * at. That is the exact conflation of silence and a no that the
+     * three-state control was built to end, surviving on the one surface
+     * the act actually scans.
+     *
+     * Same guards as `available-mine` directly above, for the same
+     * reasons: `isMyGig` and `_nightTakenByOthers` both outrank the
+     * act's own answer, because what the night IS matters more than what
+     * the act said about it. The answer is not lost when outranked --
+     * the bulk list's row still carries it and still lets them change
+     * it. */
+    if (window._myUnavailableGigIds
+        && window._myUnavailableGigIds.has(gig.id) && !isMyGig
+        && !_nightTakenByOthers(gig)) {
+      return "unavailable-mine";
+    }
+
     // For open gigs with active waitlist — check BEFORE isMyGig so a cancelled artist
     // sees the waitlist bubble, not their old booked-mine bubble
     if (gig.status === "open" && gig.has_active_waitlist && !isMyGig) {
@@ -1770,7 +1796,17 @@ document.addEventListener("DOMContentLoaded", async () => {
             const myGigEntry = myGigs.find(mg => mg.id === g.id);
             if (myGigEntry && myGigEntry.start_time) bubbleTime = myGigEntry.start_time;
           }
-          div.textContent = `${icon} ${formatTime12Hour(bubbleTime)} · ${g.venue_name}`;
+          /* A LEADING MARKER FOR THE ACT'S OWN ANSWER (2026-12-04).
+           * The bubble is an icon, a time and a venue -- it never says
+           * what the act did, so colour was the only cue and the owner
+           * is colour-blind. These two glyphs are the same pair the bulk
+           * list uses in words ("You Said You Are Available" / "You Said
+           * You Can't Play"), so the two surfaces agree. */
+          const _answered = gigClass === 'available-mine' ? '\u2713 '
+                          : gigClass === 'unavailable-mine' ? '\u2715 '
+                          : '';
+          div.textContent =
+            `${_answered}${icon} ${formatTime12Hour(bubbleTime)} · ${g.venue_name}`;
           // Set hover title for all bubble types (blast-open handled separately below)
           if (gigClass !== 'blast-open') {
             const ht = getGigHoverTitle(g, gigClass);
@@ -1794,6 +1830,53 @@ document.addEventListener("DOMContentLoaded", async () => {
           if (gigClass === 'available-mine') {
             div.style.cssText = 'background: linear-gradient(135deg, #0d9488, #0f766e) !important; color: #fff !important; cursor: pointer;';
             div.title = "You told this venue you can play this date. They choose the line-up.";
+          }
+          /* SAID NO: THE SAME TEAL, CROSSED OUT IN WHITE.
+           *
+           * 2026-12-04, the owner's own design: *"what about coloring at
+           * the same as if the artist marked it as they are available
+           * but put white stripes through it so it's like crossed out?"*
+           *
+           * Better than the slate this replaced, for a reason worth
+           * keeping: both bubbles are the act's OWN ANSWER, so they
+           * belong to the same colour, and the difference between yes
+           * and no is carried by a PATTERN rather than a hue. The owner
+           * is colour-blind -- stripes are the one cue that survives any
+           * colour vision, where slate-versus-teal is exactly the
+           * comparison that does not.
+           *
+           * It also keeps the calendar's reds honest. The act's no is
+           * `#ef4444` everywhere else on the site, but on THIS calendar
+           * that red is `booked-other` -- a night somebody else has --
+           * and reusing it would make "I said no" and "taken" the same
+           * bubble: two different facts needing two different actions.
+           *
+           * `repeating-linear-gradient` at -45deg is the technique
+           * `.calendar .gig.cancelled` already uses on both calendars,
+           * so this is that page's own vocabulary rather than a new one.
+           *
+           * The teal keeps the MAJORITY of each band (3px of white per
+           * 13px) and the words carry a shadow, because this bubble is
+           * 0.7rem text over its own background: a 50/50 hatch lightens
+           * the ground until the venue name stops being readable, which
+           * would trade one invisible answer for another. The stripes
+           * only have to be unmistakable, not dominant.
+           *
+           * NB the comment sits ABOVE the statement rather than inside
+           * the concatenation. A `/* *\/` in the middle of a built-up
+           * string is valid JS and breaks every source matcher that
+           * reads this file -- that has cost three suites here already. */
+          if (gigClass === 'unavailable-mine') {
+            div.style.cssText =
+              'background: repeating-linear-gradient(-45deg,'
+              + ' rgba(255,255,255,0.72) 0, rgba(255,255,255,0.72) 3px,'
+              + ' #0d9488 3px, #0d9488 13px) !important;'
+              + ' color: #ffffff !important; cursor: pointer;'
+              + ' text-shadow: 0 1px 2px rgba(0,0,0,0.95),'
+              + ' 0 0 4px rgba(0,0,0,0.85) !important;'
+              + ' font-weight: 700;';
+            div.title = "You told this venue you cannot play this date. "
+              + "Open it to change your answer.";
           }
           // Waitlist active — red blinking bubble
           if (gigClass === 'waitlisted-mine') {
@@ -1890,6 +1973,7 @@ document.addEventListener("DOMContentLoaded", async () => {
              * that kills the whole render loop. `available-mine` IS that
              * function's answer to this question, already computed. */
             const _declaredHere = (gigClass === 'available-mine');
+            const _refusedHere = (gigClass === 'unavailable-mine');
             window.attachGigHoverCard(div, _declaredHere
               ? Object.assign({}, g, { bannerHtml:
                   '<div style="display:flex;align-items:center;gap:6px;'
@@ -1995,6 +2079,9 @@ document.addEventListener("DOMContentLoaded", async () => {
         gigClass === 'booked-mine'            ? '#00d9ff' :
         gigClass === 'pending-contract-mine'  ? '#3b82f6' :
         gigClass === 'pending-venue-approval' ? '#06b6d4' :
+        /* Teal, like `available-mine`: same answer, same family. The
+           day-list row carries the words, so it needs no stripe. */
+        gigClass === 'unavailable-mine'       ? '#0d9488' :
         gigClass === 'booked-other'           ? '#ef4444' :
         gigClass === 'pending-contract'       ? '#ef4444' :
         gigClass === 'blocked'                ? '#6b7280' :
@@ -2137,7 +2224,12 @@ document.addEventListener("DOMContentLoaded", async () => {
       // `available-mine` is an OPEN gig the artist has answered about --
       // the slots are still open and the list must say so, or the one act
       // who raised their hand is the one told the night is taken.
-      const isOpenState = gigClass === 'open' || gigClass === 'blast-open' || gigClass === 'waitlist-pending' || gigClass === 'waitlisted-mine' || gigClass === 'available-mine';
+      /* `unavailable-mine` is in this list for the same reason
+         `available-mine` is: it is an OPEN gig the act has answered
+         about, not a closed one. Leaving it out would take the modal's
+         own controls away from the one night the act most likely opened
+         to change its mind. */
+      const isOpenState = gigClass === 'open' || gigClass === 'blast-open' || gigClass === 'waitlist-pending' || gigClass === 'waitlisted-mine' || gigClass === 'available-mine' || gigClass === 'unavailable-mine';
 
       const _slots = g.slots || [];
       const _isMulti = _slots.length > 1;

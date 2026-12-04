@@ -912,6 +912,15 @@
        teal bubble painted inline in artist.book-gigs.js -- its own colour
        because it is its own state: not booked, not waitlisted, answered. */
     .calendar .gig.available-mine        { --gig-edge:#5eead4 }
+    /* 2026-12-04. CLAUDE.md's warning about this map is exactly why it
+       is edited in the same change as the paint: *"Three sites, far
+       apart, and a colour change forgets the last two: the stylesheet,
+       the `--gig-edge` map a hundred lines below it, and the day-list
+       accent chain in `artist.book-gigs.js`."* All three are done. */
+    /* The SAME edge as `available-mine`: both are the act's own answer,
+       and the stripes are what tell them apart. A different edge colour
+       would be a second signal saying the same thing less clearly. */
+    .calendar .gig.unavailable-mine      { --gig-edge:#5eead4 }
     .calendar .gig.waitlist-pending      { --gig-edge:#fca5a5 }
     .calendar .gig.blast-open            { --gig-edge:#fcd34d }
     /* Near-white, so the dashes read against the violet underneath --
@@ -1586,7 +1595,7 @@
   })();
 </script>
     <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-    <script src="/app/static/js/artist.book-gigs.js?v=217" type="module"></script>
+    <script src="/app/static/js/artist.book-gigs.js?v=218" type="module"></script>
 <script src="/app/static/js/profile-analytics.js?v=1"></script>
 <script src="/app/static/js/preferred-note.js?v=2"></script>
     <style>
@@ -3425,7 +3434,7 @@
 <!-- Bulk availability: one hand-booking venue's dates, line by line
      (2026-11-21). Reads the calendar's own gig rows and reuses its
      eligibility rule -- no new endpoint. See the file header. -->
-<script src="/app/static/js/artist-availability-bulk.js?v=10"></script>
+<script src="/app/static/js/artist-availability-bulk.js?v=11"></script>
 <script src="/app/static/js/band-calendar.js?v=43"></script>
 <script src="/app/static/js/artist-availability-marks.js?v=8"></script>
 <!-- The two showcase dialogs, shared with artist-showcases.html. Must load
