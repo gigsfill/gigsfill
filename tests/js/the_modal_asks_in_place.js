@@ -219,16 +219,21 @@ const panel = (w) =>
     check('the panel offers no ask on a draft',
           !panel(w).includes(T.publishAndAskLabel)
           && !panel(w).includes(T.askTheseLabel), panel(w).slice(-320));
-    check('it still offers the artist search',
-          panel(w).includes(T.findArtistsLabel));
-    /* By HANDLER as well as by label, because a button carrying a
-       third spelling of the same gesture would pass the two label
-       checks above and still be the redundant button. The search is
-       the only thing this panel wires on a draft. */
-    check('and wires nothing but the search',
+    /* THE SEARCH WENT TOO, on 2026-12-04: *"On Draft Gig modal also
+       remove the button 'Search For New Artists', and remove the
+       'Available For This Date' section at the top, again, nobody sees
+       this gig so there won't be any artists listed anyway."* It led to
+       inviting somebody, which a draft cannot do. So the panel is not
+       merely button-less, it is absent. */
+    check('the draft panel offers no artist search',
+          !panel(w).includes(T.findArtistsLabel), panel(w).slice(-320));
+    /* By HANDLER as well as by label, because a button carrying a third
+       spelling of the same gesture would pass a label check and still be
+       there. A draft's modal wires NOTHING in this panel now. */
+    check('and wires nothing at all in that panel',
           [...new Set([...panel(w).matchAll(
             /onclick="window\.([A-Za-z_]\w*)\(/g)].map((m) => m[1]))]
-            .filter((n) => n !== '_gmFindArtists').length === 0,
+            .length === 0,
           panel(w).slice(-320));
 
     /* The handler's publish-first branch is kept as a belt and is
@@ -269,8 +274,15 @@ const panel = (w) =>
     const urls = w.__posts.map((p) => p.url);
     check('the ask is not attempted',
           !urls.some((u) => u.includes('/ask-dates')), JSON.stringify(urls));
-    check('and the venue is told why',
-          /Could not publish/.test(status(w)), status(w));
+    /* The venue is NOT told here, and cannot be: `#gigRosterStatus`
+       lives inside the availability panel, which a draft no longer
+       renders. `say()` looks that element up on every call and no-ops
+       when it is absent, so this is a silent no-op rather than a crash
+       -- and it is unreachable in the product, because the only button
+       that calls `_gmAskArtists` was in that panel. What matters is the
+       half that still holds: a failed publish does not go on to ask. */
+    check('and nothing is written into a panel that is not there',
+          status(w) === '', status(w));
   }
 
   console.log('\n── the venue chooses who ──');

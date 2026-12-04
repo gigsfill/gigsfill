@@ -248,12 +248,35 @@
     var rows = _askablePicks();
     if (!rows.length) return '';
     var open = state.askOpen === true;
+    /* A REAL SITE BUTTON (2026-12-04, the owner: *"make this a bitton and
+       capitlaize all words."*). It was a full-width transparent strip
+       with a hand-written border, which reads as a header rather than a
+       control -- the same complaint he made on 11-23 about Find Artists
+       To Add: *"make it a real button, is it blacked out for a reason?
+       it still works though, so it is misleading."*
+
+       `btn ghost-outline` is the site's standalone bordered secondary,
+       which is what the 12-02 pass mapped every `btn-secondary` on this
+       board to. `BTN` stays for the tighter padding the row buttons use
+       (11-21: *"make it have same spacing as Pick button"*), and the
+       width is no longer 100%: a pill spanning the panel is the strip
+       again in button clothing.
+
+       The TOOLTIP is the disclosure's, not the send's: this button opens
+       the picker and mails nobody. It carried `askDatesTitle` -- which
+       says each act gets an email -- until 2026-12-04.
+
+       BOTH NOTES SIT ABOVE THE STATEMENT, not between the attributes.
+       A comment inside the concatenation pushed `class=` past the
+       700-character window `test_each_night_is_its_own_card.py` reads an
+       open tag with, and the button was reported as carrying no class at
+       all. Third time in one day that a comment inside a construct broke
+       a matcher -- twice in CSS selector lists, once here. */
     var head = '<button type="button" id="lineupAskToggle" '
       + 'aria-expanded="' + (open ? 'true' : 'false') + '" '
-      + 'title="' + _esc(T.askDatesTitle) + '" '
-      + 'style="width:100%;' + BTN + 'font-weight:600;text-align:left;'
-      + 'background:transparent;border:1px solid var(--border,#334155);'
-      + 'border-radius:7px;color:var(--text-gray,#94a3b8);cursor:pointer;">'
+      + 'class="btn ghost-outline" '
+      + 'title="' + _esc(T.askDatesOpenTitle || T.askDatesTitle) + '" '
+      + 'style="' + BTN + 'font-weight:600;cursor:pointer;">'
       + (open ? '\u25be ' : '\u25b8 ') + _esc(T.askDatesOpenLabel)
       + '</button>';
     if (!open) {
@@ -296,9 +319,15 @@
     return '<div class="content-card" style="margin:0 0 10px;padding:12px 14px;">'
       + head
       + '<p style="margin:10px 0 6px;font-size:0.76rem;line-height:1.5;'
-      + 'color:var(--text-gray,#94a3b8);">Each act gets <strong>one</strong> '
-      + 'email listing the dates it could play \u2014 not one per date. '
-      + 'Nothing is held and nothing is booked.</p>'
+      /* The owner's own wording, 2026-12-04. The version before it
+         explained the mechanism twice -- "not one per date" and
+         "nothing is held and nothing is booked" are both true and both
+         already said by the button's tooltip, which is where somebody
+         who wants the detail looks. "below" matters: the tick-boxes are
+         directly under this line. */
+      + 'color:var(--text-gray,#94a3b8);">Each of your '
+      + '<strong>preferred artists</strong> gets one email listing the '
+      + 'dates you tick below so they can mark their availability.</p>'
       + '<div style="margin-bottom:8px;">' + body + '</div>'
       + '<div id="lineupAskStatus" style="font-size:0.75rem;margin:0 0 6px;'
       + 'min-height:1em;"></div>'
@@ -333,9 +362,24 @@
        So the bar now says nothing rather than saying it carefully. The
        counts it carried (`openNights`, `withActs`) are on each night's
        own card, where they describe something the venue can act on, and
-       the Finalize-is-what-sends warning belongs with the button --
-       which is still rendered below whenever there IS a pick. */
-    if (!n) return '';
+       the Finalize-is-what-sends warning belongs with the button.
+
+       THE BUTTON CAME BACK ON 2026-12-04, and that is a correction to
+       this change rather than a reversal of it. The owner: *"Gig Lineup
+       tab, we lost the Finalize Calendar button we had before at the very
+       top upper right corner of the page."* Re-reading what he asked for
+       on 12-03 -- *"maybe we don't need this LINE at all, no real reason
+       to clutter the page"* -- the objection was to the SENTENCE, and
+       returning `''` took the button with it. A whole control vanishing
+       is not what "lose this line" asked for, and it reads as the screen
+       having broken: there is no way to tell a board with nothing to send
+       from a board whose send button failed to render.
+
+       So with no picks the button is DRAWN AND DISABLED, with the reason
+       in its tooltip -- the same choice as `noMatchWhy` and
+       `availability_block`, where the rule is that a refusal which
+       explains itself beats a control that disappears. The counts line
+       stays gone in both states. */
     var warn = '';
     if (drafts) {
       /* Said BEFORE the button rather than reported after it: a draft
@@ -346,6 +390,27 @@
         + drafts + ' of these ' + (drafts === 1 ? 'nights is' : 'nights are')
         + ' still a draft and will be skipped &mdash; publish '
         + (drafts === 1 ? 'it' : 'them') + ' first.</p>';
+    }
+    if (!n) {
+      /* Nothing picked: the button alone, right-justified, no panel
+         chrome and no sentence. Right-justified because that is where he
+         asked for it -- *"at the very top upper right corner"* -- and
+         `justify-content:flex-end` is what puts it there with nothing
+         beside it to take the slack.
+
+         `disabled` rather than hidden, and rather than live-and-409ing:
+         `finalize` iterates `picks_for_venue`, so pressing it with no
+         picks would send nothing and report nothing, which is the dead
+         button this whole file keeps correcting. A disabled button also
+         dispatches no click, so the delegated handler needs no guard of
+         its own. */
+      return '<div id="lineupFinalizeBar" style="margin:0 0 14px;'
+        + 'display:flex;justify-content:flex-end;">'
+        + '<button type="button" id="lineupFinalizeBtn" class="btn primary" '
+        + 'disabled title="' + _esc(R().TEXT.finalizeNothingTitle) + '" '
+        + 'style="flex-shrink:0;' + BTN + 'opacity:0.45;'
+        + 'cursor:not-allowed;">Finalize Calendar</button>'
+        + '</div>';
     }
     return '<div id="lineupFinalizeBar" style="margin:0 0 16px;'
       + 'padding:12px 14px;border:1px solid var(--accent,#8b5cf6);'
@@ -1216,7 +1281,25 @@
        slots"* about a night with an act on stage. Each clause was true
        and the sentence was the opposite of the truth. The bubbles name
        the acts, so the count only has to say how many. */
-    var counts = bookedFull
+    /* A DRAFT SAYS WHAT IT IS, NOT WHAT IT HAS NOT GOT (2026-12-03).
+       The owner: *"on the Draft dates we have Amber now, we still show
+       'Nobody available yet...' line of data, nobody has seen this so
+       this info is worthless."*
+
+       Right, and the reason is worth keeping: every count on that line
+       is zero BECAUSE the night is unpublished, so the line reported
+       the CONSEQUENCE of the state instead of the state. Branched FIRST,
+       ahead of `bookedFull`, because a draft can barely be booked
+       (artists cannot see it) and a draft that somehow is, is still
+       unpublished -- the thing the venue has to act on.
+
+       It is also now the only place this card says DRAFT in words: the
+       chip beside the title went in the same change, at his request.
+       The amber edge is the second cue and the owner is colour-blind, so
+       this sentence is load-bearing, not decoration. */
+    var counts = gig.is_draft
+      ? R().TEXT.draftCardLine
+      : bookedFull
       ? (R().TEXT.boardBookedLabel
          + (bookedActs.length > 1
              ? ' &middot; ' + bookedActs.length + ' acts' : ''))
@@ -1241,6 +1324,30 @@
              : '')
          + ' &middot; ' + (gig.open_slots || 0) + ' open '
          + ((gig.open_slots === 1) ? 'slot' : 'slots'));
+
+    /* The draft sentence and its action, as one flex row OUTSIDE the
+       header button: sentence left taking the slack, button
+       right-justified (2026-12-03, the owner: *"the DRAFT lines, the
+       button 'Publish This Gig' let's right justify it, now it is under
+       the DRAFT GIG text line"*).
+    
+       Indented to clear the header's own disclosure arrow, so the
+       sentence lines up with the date above it rather than with the
+       arrow. */
+    var draftRow = gig.is_draft
+      ? '<div style="display:flex;gap:10px;align-items:center;'
+        + 'margin:4px 0 0 25px;">'
+        + '<div style="flex:1;min-width:0;font-size:0.75rem;'
+        + 'color:#fbbf24;font-weight:600;">' + counts + '</div>'
+        + '<button type="button" class="vl-draft-pub" data-gig="'
+        + gig.gig_id + '" title="'
+        + _esc(R().TEXT.publishOneTitle || '') + '" style="' + BTN
+        + 'flex-shrink:0;font-weight:700;color:'
+        + R().TEXT.publishOnFill + ';background:'
+        + R().TEXT.publishFill + ';border:none;'
+        + 'border-radius:7px;cursor:pointer;white-space:nowrap;">'
+        + _esc(R().TEXT.publishOne) + '</button></div>'
+      : '';
 
     /* The whole header is the control, not a 10px arrow. Nothing in it is
        a link, so there is no click to fight -- unlike the Show All Gigs
@@ -1283,12 +1390,42 @@
       + (gig.title ? ' <span style="font-weight:500;'
           + 'color:var(--text-gray);">&middot; ' + _esc(gig.title)
           + '</span>' : '')
-      + (gig.is_draft ? ' <span style="font-weight:700;font-size:0.68rem;'
-          + 'letter-spacing:0.05em;color:var(--warning,#fbbf24);">DRAFT</span>'
-          : '')
+      /* No DRAFT chip here any more (2026-12-03, the owner: *"remove the
+         DRAFT you have to the right of the gig title"*). It was one of
+         two places the card said it, and the counts line below now says
+         it in a full sentence that also says what to do about it -- so
+         the chip was the redundant half, not the load-bearing one. */
       + '</div>'
-      + '<div style="font-size:0.75rem;color:var(--text-gray);">'
-      + counts + '</div>'
+      /* THE DRAFT LINE AND ITS BUTTON SHARE A ROW, button right
+         (2026-12-03, the owner: *"the DRAFT lines, the button 'Publish
+         This Gig' let's right justify it, now it is under the DRAFT GIG
+         text line"*).
+      
+         One flex row rather than `justify-content:flex-end` on a second
+         line: the sentence left, the action right is the shape of the
+         strip header above and the calendar banner he asked these to
+         match, and it stops a draft card being a line taller than every
+         other card on the board.
+      
+         The button lives in the header's LEFT column, not the right-hand
+         chevron cell -- that cell is `flex-shrink:0` and sized for an
+         arrow. */
+      /* A DRAFT'S LINE IS NOT IN HERE. It and its Publish button form
+         their own row BELOW the header (`draftRow`), because the header
+         is a `<button>` on any card with rows and **a button cannot
+         nest inside a button** -- the parser closes the outer one, so
+         the publish button was hoisted out to the card and everything
+         after it (the slot strip, the chips) came with it. Caught by
+         asserting the button's parent rather than its mere presence;
+         "is it in the markup" passed the whole time.
+      
+         The same constraint already put Publish All outside the calendar
+         banner's headline toggle and made the strip's date lines two
+         siblings in a wrapper. Third time, so it is now stated at each
+         site. */
+      + (gig.is_draft ? ''
+          : '<div style="font-size:0.75rem;color:var(--text-gray);">'
+            + counts + '</div>')
       + slotStrip
       /* Booked first, then offers out, then picks: settled, then in
          flight, then pencilled in. */
@@ -1364,7 +1501,40 @@
          The HEADER bubbles stay: they are what a venue reads with the
          night collapsed, which is the state it scans a month in. */
       body += _offersBlock(gig);
-      body += _chaseBlock(gig);
+      /* NO CHASE LIST ON A DRAFT (2026-12-04, the owner: *"what's
+         confusing is the DRAFT gigs have the 'Show the 2 you could ask'
+         ... But, they can't ask anyone since it's a draft gig, so this
+         option should go away, that will help."*)
+      
+         He is right, and the list was offering the one thing it cannot
+         do: `ask_dates` and `nudge_for_availability` both refuse a draft
+         -- *"an artist cannot SEE an unpublished date, so the email would
+         link them to a gig that does not exist for anybody"* -- so every
+         row in it rendered a dead `Publish To Ask` chip where the Ask
+         button goes. A disclosure whose entire contents are refusals is
+         a control that teaches the venue nothing except that the screen
+         is broken.
+      
+         What replaces it is on the draft row above: the DRAFT GIG
+         sentence, its Publish This Gig button, and the Hold Gig
+         alternative for inviting one act in particular. */
+      /* A DRAFT'S BODY IS EMPTY, and that is the point (2026-12-04).
+      
+         It briefly carried the two-ways-forward paragraph. The owner
+         liked the content and not the placement: *"i like this but it's
+         also confusing. can you write this text in the appropriate hover
+         text area over Draft and Hold Gig buttons"* -- so the
+         explanation moved to the tooltips on the controls it is about,
+         where it is read at the moment the choice is made rather than as
+         a wall of text on a card.
+      
+         What is left on a draft card is the DRAFT GIG line and its
+         Publish This Gig button, which is his *"the Draft gig is
+         basically worthless ... the user can see their gig bubbles on
+         the calendar and get an idea of what's coming up."* No chase
+         list (nobody can be asked) and no Search For New Artists (the
+         search leads to inviting somebody, which a draft cannot do). */
+      if (!gig.is_draft) body += _chaseBlock(gig);
       body += _sendNightBar(gig, pickedActs);
       body += '<div class="lineup-gig-status" data-gig="' + gig.gig_id + '" '
         + 'style="font-size:0.74rem;margin-top:6px;min-height:1em;"></div>';
@@ -1385,7 +1555,7 @@
       + 'border:1px solid ' + edgeSoft + ';'
       + 'border-left:3px solid ' + edge + ';'
       + 'border-radius:8px;">'
-      + head + body + '</section>';
+      + head + draftRow + body + '</section>';
   }
 
   function toggleGig(gigId) {
@@ -1409,6 +1579,144 @@
     render();
   }
 
+  /* The unpublished dates on this board, said once at the top.
+   *
+   * 2026-12-03, the owner, after creating four recurring nights and one
+   * draft: *"i think we need to make the un-published gigs stand out
+   * more on Gig Line-Up tab so user can see which gigs are not published
+   * yet, so nothing falls in the cracks. now, on calendar page we have a
+   * banner at the top which i like."*
+   *
+   * WHY THE CARD MARKER WAS NOT ENOUGH. A draft card already carries the
+   * word DRAFT and an amber edge, but it sits in date order among the
+   * published ones -- so on a board with a year of nights on it, finding
+   * the unpublished ones means reading every card. The calendar's banner
+   * works because it is a COUNT at the top with the dates behind it, and
+   * that is what this copies.
+   *
+   * WHY IT IS NOT THE SAME COMPONENT. `_renderDraftBanner` in
+   * `venue.create-gigs.js` owns `#venueDraftBanner`, `#venueDraftList`,
+   * `#venueDraftPublishBtn` and the rest -- element ids belong to ONE
+   * place on a page (CLAUDE.md, the `#modalOverlay` report), and
+   * rendering that markup twice would give this page two nodes for each
+   * of those ids, with the wired Publish All handler attached to whichever
+   * `getElementById` happened to return. So this is a strip of its own,
+   * reading the board's OWN rows, and it deliberately carries no Publish
+   * button: publishing is the calendar tab's job and the link below goes
+   * there rather than duplicating the action.
+   *
+   * It reads `state.avail.gigs`, which is the same array the cards are
+   * drawn from, so the count and the cards cannot disagree.
+   */
+  function _draftStrip(gigs) {
+    var drafts = (gigs || []).filter(function (g) { return !!g.is_draft; });
+    if (!drafts.length) return '';
+    var n = drafts.length;
+    /* Soonest first, the order the venue will act in. */
+    var rows = drafts.slice().sort(function (a, b) {
+      return String(a.date || '').localeCompare(String(b.date || ''));
+    });
+    /* Dashed amber, matching the DRAFT word and the draft card's own
+       edge on this very board -- NOT the calendar banner's green, which
+       outlines a box that also holds the Publish button. The dash is the
+       channel that survives for a colour-blind reader, and the heading
+       says "Unpublished" in words. */
+    var list = rows.map(function (g) {
+      /* The SPAN, through `_fmtTime` -- the one formatter on this board,
+         so a strip row and the card below it cannot print the same night
+         two ways. */
+      var when = g.start_time ? _fmtTime(g.start_time) : '';
+      if (when && g.end_time) when += ' \u2013 ' + _fmtTime(g.end_time);
+      var gid = parseInt(g.gig_id || g.id, 10) || 0;
+      /* TWO SIBLING BUTTONS IN A ROW, not a button inside a button: the
+         browser does not nest them and drops one, which is the same
+         reason the calendar banner's Publish All sits OUTSIDE its
+         headline toggle. The left one opens the gig and takes the
+         space; Publish This Gig is right-justified after it. */
+      return '<div style="display:flex;gap:10px;align-items:center;'
+        + 'border-bottom:1px solid rgba(251,191,36,0.18);">'
+        + '<button type="button" class="vl-draft-row" data-gig="' + gid + '"'
+        + ' title="Open this gig"'
+        + ' style="display:flex;gap:10px;align-items:baseline;flex:1;'
+        + 'min-width:0;padding:5px 0;background:none;border:0;'
+        + 'text-align:left;font:inherit;cursor:pointer;color:inherit;">'
+        + '<span style="min-width:132px;color:var(--text,#e2e8f0);'
+        + 'font-size:0.78rem;font-weight:600;">'
+        + _esc(_fmtDate(g.date)) + '</span>'
+        + (when ? '<span style="color:#22d3ee;font-weight:600;'
+            + 'font-size:0.7rem;">' + _esc(when) + '</span>' : '')
+        + (g.title ? '<span style="color:var(--text-gray,#94a3b8);'
+            + 'font-size:0.7rem;overflow:hidden;text-overflow:ellipsis;'
+            + 'white-space:nowrap;">' + _esc(g.title) + '</span>' : '')
+        + '</button>'
+        + '<button type="button" class="vl-draft-pub" data-gig="' + gid + '"'
+        + ' title="' + _esc(R().TEXT.publishOneTitle || '') + '"'
+        + ' style="' + BTN + 'flex-shrink:0;font-weight:700;color:' + R().TEXT.publishOnFill
+        + ';background:' + R().TEXT.publishFill
+        + ';border:none;border-radius:7px;'
+        + 'cursor:pointer;white-space:nowrap;">'
+        + _esc(R().TEXT.publishOne) + '</button>'
+        + '</div>';
+    }).join('');
+    return '<div style="margin:0 0 12px;border-radius:10px;'
+      + 'background:rgba(251,191,36,0.07);'
+      + 'border:1px dashed rgba(251,191,36,0.55);padding:10px 12px;">'
+      /* The heading and Publish All Gigs on one row, the button
+         right-justified -- the owner: *"let's add the 'Publish All'
+         button right justified, just like we have it on the Calendar
+         banner."* Same flex shape that banner uses. */
+      + '<div style="display:flex;gap:12px;align-items:center;'
+      + 'flex-wrap:wrap;">'
+      + '<div style="flex:1;min-width:220px;font-size:0.85rem;'
+      + 'font-weight:700;line-height:1.5;color:var(--text,#e2e8f0);">'
+      /* `margin-right` rather than another space character (2026-12-04,
+         the owner: *"add more space after the number, it's too
+         crowded"*). The number is a size and a weight above the words
+         beside it, so a single word-space reads as none at all -- and a
+         second literal space collapses in HTML.
+
+         THE SPACE CHARACTER STAYS TOO. Dropping it and letting the
+         margin do the whole job made `textContent` read
+         "1Unpublished Date", which is what a screen reader speaks and
+         what every test here matches on. The margin is extra width, not
+         a replacement for the word break. */
+      + '<span style="color:#fbbf24;font-size:1.02rem;font-weight:800;'
+      + 'margin-right:4px;">'
+      + n + '</span> Unpublished '
+      + (n === 1 ? 'Date' : 'Dates') + ' On This Board &mdash; '
+      + (n === 1 ? 'Artists Cannot Answer It' : 'Artists Cannot Answer Them')
+      + '</div>'
+      + '<button type="button" id="lineupPublishAllBtn"'
+      + ' title="' + _esc(R().TEXT.publishAllTitle || '') + '"'
+      + ' style="' + BTN + 'flex-shrink:0;font-weight:700;color:' + R().TEXT.publishOnFill
+      + ';background:' + R().TEXT.publishFill
+      + ';border:none;border-radius:7px;'
+      + 'cursor:pointer;white-space:nowrap;">'
+      + _esc(R().TEXT.publishAll) + '</button>'
+      + '</div>'
+      /* What a pick on an unpublished night actually does, because that
+         is the thing that falls through the cracks: the board lets the
+         venue pick one, and `finalize` then skips it. Saying so here is
+         cheaper than the venue discovering it at send time. */
+      /* The trap, then the way out -- and the way out is now ON this
+         screen, so the sentence no longer sends the venue to the
+         Calendar tab (2026-12-03, the owner: *"the user can do
+         everything in all places so they don't have to click around
+         everywhere."*). */
+      + '<div style="font-size:0.76rem;color:var(--text-gray,#94a3b8);'
+      + 'margin-top:3px;line-height:1.5;">You can pick for '
+      + (n === 1 ? 'it' : 'them') + ', but '
+      + '<strong style="color:#fbbf24;">Finalize Calendar skips '
+      + (n === 1 ? 'a draft' : 'drafts') + '</strong> &mdash; publish '
+      + (n === 1 ? 'it' : 'them')
+      + ' <span style="color:#86efac;">right here</span> and your '
+      + 'artists can start answering. Click a date to open the gig.</div>'
+      + '<div style="margin-top:8px;max-height:220px;overflow-y:auto;'
+      + 'border-top:1px dashed rgba(251,191,36,0.3);padding-top:4px;">'
+      + list + '</div>'
+      + '</div>';
+  }
+
   function render() {
     var host = _el('lineupBody');
     if (!host) return;
@@ -1417,6 +1725,11 @@
       host.innerHTML = _emptyState();
       return;
     }
+    /* Above the Finalize bar, deliberately: what cannot be sent comes
+       before the button that sends. Same ordering argument as
+       `venue-picked-banner.js` sitting above the Pending Offers banner --
+       what is waiting on the VENUE, then what is in flight. */
+    var draftStrip = _draftStrip(gigs);
     var ix = _pickedIndex();
     /* Only the EMPTY state says anything now (2026-12-03, the owner:
        *"lose this text line 'Click a night to see who is available, and
@@ -1436,7 +1749,13 @@
       + 'font-size:0.75rem;color:var(--text-gray,#94a3b8);">'
       + 'Nobody has marked themselves available yet. Published dates '
       + 'appear to artists on their calendar.</p>';
-    host.innerHTML = _finalizeBar() + _askPanel() + hint
+    /* Finalize FIRST, which is where the owner asked for it on
+       2026-12-04 -- *"at the very top upper right corner of the page"*.
+       The drafts strip was put above it the day before on the reasoning
+       that what cannot be sent should precede the button that sends;
+       his instruction outranks that, and the strip still sits directly
+       underneath where it is read before any date is pressed. */
+    host.innerHTML = _finalizeBar() + draftStrip + _askPanel() + hint
       + gigs.map(function (g) { return _gigCard(g, ix); }).join('');
   }
 
@@ -1867,7 +2186,8 @@
 
     var msg = 'Email ' + n + (n === 1 ? ' act' : ' acts') + ' about '
       + ids.length + (ids.length === 1 ? ' date' : ' dates')
-      + '? Each one gets a single email listing the dates it could play. '
+      + '? Each preferred artist gets a single email listing the dates '
+      + 'you ticked, and marks which they are available for. '
       + 'Nothing is held and nothing is booked, but this cannot be '
       + 'un-sent.';
     if (typeof window.showConfirm === 'function') {
@@ -2156,6 +2476,39 @@
 
   // ── wiring ────────────────────────────────────────────────────────
 
+  /* One disabled-state wrapper for both publish buttons.
+   *
+   * The shared sequence handles its own error modals and returns rather
+   * than throwing, so this only owns the button: disable it, say what is
+   * happening, and put the label back whatever the answer was. Without
+   * the label restore a cancelled dialog leaves the button reading
+   * "Publishing..." for ever, which reads as a hung request.
+   *
+   * `fn` is called, not awaited inline, so a missing global is reported
+   * once here instead of at three call sites.
+   */
+  function _runPublish(btn, fn) {
+    if (typeof window.gfPublishOneGig !== 'function'
+        || typeof window.gfPublishAllDrafts !== 'function') {
+      if (typeof window.showErrorModal === 'function') {
+        window.showErrorModal('Publishing is not available on this page '
+          + 'yet \u2014 reload and try again.');
+      }
+      return;
+    }
+    var was = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Publishing\u2026';
+    Promise.resolve()
+      .then(fn)
+      .catch(function (e) { console.error('publish failed', e); })
+      .then(function () {
+        /* The node may be gone: a successful publish reloads the board
+           and re-renders the strip out from under it. */
+        try { btn.disabled = false; btn.textContent = was; } catch (e) {}
+      });
+  }
+
   function _onClick(ev) {
     var t = ev.target;
     if (!t || !t.closest) return;
@@ -2251,6 +2604,66 @@
       return;
     }
 
+    /* THE PUBLISH BUTTONS, on the strip rows, the strip header and the
+       draft cards (2026-12-03).
+    
+       All three call into `venue.create-gigs.js`, which owns the publish
+       sequence -- confirm through `gfAskArtistsDialog`, POST, ask the
+       roster, refresh the calendar AND this board. Four surfaces, one
+       sequence: a copy here would be a second place for the roster ask
+       to drift, and the confirmation dialog is the one the owner
+       specifically asked to be shared (2026-11-23, *"Make sure the
+       'Publish This Gig' button ... brings up the same confirmation
+       modal"*).
+    
+       `typeof` guarded, and it SAYS so rather than failing silently: a
+       stale cached copy of one file beside a fresh copy of another is
+       what the cache-buster convention exists for, and a Publish button
+       that does nothing is the dead button this repo keeps reporting.
+    
+       ABOVE the `closest('button, ...')` bail for the same reason the
+       strip rows are -- these are buttons. */
+    var pubOne = t.closest('.vl-draft-pub');
+    if (pubOne && pubOne.dataset.gig) {
+      ev.preventDefault();
+      _runPublish(pubOne, function () {
+        return window.gfPublishOneGig(parseInt(pubOne.dataset.gig, 10));
+      });
+      return;
+    }
+    if (t.closest('#lineupPublishAllBtn')) {
+      ev.preventDefault();
+      var allBtn = t.closest('#lineupPublishAllBtn');
+      _runPublish(allBtn, function () {
+        return window.gfPublishAllDrafts(allBtn);
+      });
+      return;
+    }
+
+    /* A DRAFT STRIP ROW OPENS ITS NIGHT TOO.
+    
+       ABOVE the `closest('button, ...')` guard below, and that placement
+       is the whole of it: these rows ARE buttons -- keyboard-reachable
+       and announced, the same choice `_renderDraftBanner` made for its
+       own list -- so the guard would swallow every click and the row
+       would silently do nothing. The act rows below are divs, which is
+       why they can sit after it.
+    
+       Same `window.openGigById` door as the act rows and the Pending
+       Offers banner, so a night opens one way from every surface on this
+       page. */
+    var draftRow = t.closest('.vl-draft-row');
+    if (draftRow && draftRow.dataset.gig) {
+      ev.preventDefault();
+      if (typeof window.openGigById !== 'function') {
+        console.warn('openGigById missing; draft strip row cannot open');
+        return;
+      }
+      try { window.openGigById(parseInt(draftRow.dataset.gig, 10)); }
+      catch (e) { console.error('openGigById failed from draft row:', e); }
+      return;
+    }
+
     /* AN ACT ROW OPENS ITS NIGHT (2026-12-03, the owner, of the hover
        text on a booked row saying *"cancel the slot below"*: *"this
        isn't correct, can't do anything on this page. but, probably
@@ -2289,13 +2702,48 @@
     }
   }
 
+  /* WHERE THE BOARD'S ONE CLICK HANDLER HANGS.
+   *
+   * 2026-12-04, the owner: *"gig lineup section, showing button '▸ Ask my
+   * artists about several dates'...but clicking doesn't do anything, so
+   * not sure what this button does or if necessary?"*
+   *
+   * It was necessary and it was not the button. Every control on this
+   * board -- Pick, Un-pick, Ask, Offer Slot, Send Night, Finalize, Show
+   * More, the act rows, the draft strip's rows and both Publish buttons
+   * -- runs through ONE delegated listener, and that listener was
+   * attached to `#lineup-tab`. The Gig Line-Up tab became a section at
+   * the top of the Calendar page earlier the same day, so that element
+   * stopped existing, `host` was null, and the `if (host)` guard quietly
+   * attached nothing. The whole board went inert and the only symptom
+   * was a button that "doesn't do anything".
+   *
+   * Which is the lesson worth keeping: `getElementById(...).x` throws
+   * and gets found in minutes, while a guarded lookup of a renamed
+   * container fails SILENTLY and reads as a dead button (CLAUDE.md's
+   * `#modalOverlay` note is the same shape, the loud half). So this
+   * resolves the container by trying each one it has ever lived in, and
+   * SAYS SO when it finds none rather than returning quietly.
+   */
+  function _clickHost() {
+    return _el('lineupSection')      // the section, 2026-12-04 onwards
+        || _el('lineup-tab')         // the tab, 2026-11-20 .. 2026-12-04
+        || null;
+  }
+
   function init(venueId) {
     state.venueId = venueId
       || window.venueId
       || new URLSearchParams(window.location.search).get('venue_id');
     if (!state.venueId) return;
-    var host = _el('lineup-tab');
-    if (host && !host._gfLineupWired) {
+    var host = _clickHost();
+    if (!host) {
+      console.error('[lineup] no container to delegate clicks from '
+                    + '(looked for #lineupSection, #lineup-tab) — every '
+                    + 'control on the board will do nothing');
+      return;
+    }
+    if (!host._gfLineupWired) {
       host.addEventListener('click', _onClick);
       host._gfLineupWired = true;
     }
@@ -2312,6 +2760,7 @@
     _confirmText: _confirmText,
     _emptyState: _emptyState,
     _finalizeBar: _finalizeBar,
+    _draftStrip: _draftStrip,
     _actRow: _actRow,
     _gigCard: _gigCard,
     _chaseRow: _chaseRow,

@@ -1554,7 +1554,7 @@
      first paint. Previously the links were below the scripts inside <head>,
      causing a brief FOUC on slow connections — especially noticeable on
      gf-modals dialogs that build their DOM before modals.css arrived. -->
-<link href="/app/static/css/gigsfill.css?v=24" rel="stylesheet"/>
+<link href="/app/static/css/gigsfill.css?v=26" rel="stylesheet"/>
 
 <link href="/app/static/css/gig-hover-card.css?v=13" rel="stylesheet"/>
 <link href="/app/static/css/mobile.css?v=7" rel="stylesheet"/>
@@ -1586,7 +1586,7 @@
   })();
 </script>
     <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-    <script src="/app/static/js/artist.book-gigs.js?v=216" type="module"></script>
+    <script src="/app/static/js/artist.book-gigs.js?v=217" type="module"></script>
 <script src="/app/static/js/profile-analytics.js?v=1"></script>
 <script src="/app/static/js/preferred-note.js?v=2"></script>
     <style>
@@ -3417,20 +3417,20 @@
 <script src="/app/static/js/messages.js?v=17"></script>
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
-<script src="/app/static/js/gf-lineup-row.js?v=22"></script>
-<script src="/app/static/js/gig-modal.js?v=106"></script>
+<script src="/app/static/js/gf-lineup-row.js?v=29"></script>
+<script src="/app/static/js/gig-modal.js?v=109"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
 <script src="/app/static/js/artist-booked-gigs-modal.js?v=6"></script>
 <!-- Bulk availability: one hand-booking venue's dates, line by line
      (2026-11-21). Reads the calendar's own gig rows and reuses its
      eligibility rule -- no new endpoint. See the file header. -->
-<script src="/app/static/js/artist-availability-bulk.js?v=9"></script>
+<script src="/app/static/js/artist-availability-bulk.js?v=10"></script>
 <script src="/app/static/js/band-calendar.js?v=43"></script>
 <script src="/app/static/js/artist-availability-marks.js?v=8"></script>
 <!-- The two showcase dialogs, shared with artist-showcases.html. Must load
      before artist-external-gigs.js, which calls into window.GfShowcase. -->
-<script src="/app/static/js/showcase-actions.js?v=16"></script>
+<script src="/app/static/js/showcase-actions.js?v=17"></script>
 <!-- The Showcases TAB's logic. After `showcase-actions.js`, which it
      calls for the tally, the replies modal, the pitch dialog and the
      delete warning. Nothing in it fetches until `switchTab('showcases')`

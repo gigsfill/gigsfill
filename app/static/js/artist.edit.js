@@ -3,13 +3,78 @@
 // -----------------------------
 
 /**
+ * Does this file's format carry an alpha channel?
+ *
+ * 2026-12-04. THE BLACK RECTANGLE BUG. The owner, of a transparent PNG
+ * logo: *"the logo is a transparent PNG file, but it is showing with a
+ * black rectangle behind it, is that the site doing something?"* -- and
+ * then, after a CSS plate was removed and it persisted: *"something
+ * still wrong with the logo upload, i reuploaded it and it's still
+ * showing the black rectangle around it."*
+ *
+ * It was never CSS and never the server. `resizeImageForProfile` drew
+ * the image onto a canvas and exported `image/jpeg`; JPEG has no alpha
+ * channel, so every transparent pixel came out BLACK -- and the caller
+ * then forced the filename to `.jpg`, so what reached the server was a
+ * genuine JPEG with the box baked in. `resize_if_needed` stored it
+ * faithfully, which is why the file on disk reads as a real JPEG and why
+ * re-uploading reproduced it every time.
+ *
+ * Checked on BOTH the MIME type and the extension: a file picked on some
+ * platforms arrives with an empty `type`, and one renamed by hand
+ * arrives with a `type` that disagrees with its name. Either saying
+ * "might have alpha" is enough to keep it.
+ */
+function gfFileKeepsAlpha(file) {
+  const t = String((file && file.type) || '').toLowerCase();
+  const n = String((file && file.name) || '').toLowerCase();
+  return /^image\/(png|webp|gif|avif)$/.test(t)
+      || /\.(png|webp|gif|avif)$/.test(n);
+}
+
+/**
  * Resize an image File to fit within maxW×maxH while preserving aspect ratio.
- * Returns a Blob (image/jpeg, quality 0.92). Never upscales.
+ * Never upscales.
+ *
+ * Returns a Blob whose `.type` says which format it chose -- PNG for
+ * anything that can carry transparency, JPEG otherwise. Callers derive
+ * the upload filename's extension from that `.type` rather than assuming,
+ * which is what keeps the name and the bytes in agreement.
+ *
+ * A photo still becomes JPEG at quality 0.92: PNG-ing a 1200x900
+ * photograph would multiply its size for no visible gain, and the
+ * uploads are served on every profile view.
  */
 function resizeImageForProfile(file, maxW, maxH) {
+  /* AN IMAGE THAT CAN CARRY TRANSPARENCY IS NOT TOUCHED AT ALL
+     (2026-12-04, second pass).
+  
+     The first fix made the canvas export PNG instead of JPEG, which was
+     correct and still left a canvas in the path. The owner re-uploaded
+     and got the black box again -- and the file that landed was
+     byte-for-byte the same size as the previous one, which says the page
+     was still running the cached old script. A `?v=` bump only helps the
+     browsers that fetch the HTML again.
+  
+     So the canvas is now skipped entirely for PNG/WebP/GIF/AVIF: the
+     original File is uploaded as-is. That is both more robust -- there
+     is no longer any code that COULD flatten an alpha channel, cached or
+     not -- and what the owner actually asked for: *"just show the images
+     as they are uploaded, don't do other stuff to them, the users want
+     their images as is."*
+  
+     The server is already safe for this: `resize_if_needed` saves PNG as
+     PNG and passes anything under 2400px through untouched, so a logo
+     arrives exactly as it left.
+  
+     Photographs still go through the canvas. A 4000px JPEG from a phone
+     has no transparency to lose and every profile view pays for its
+     size. */
+  if (gfFileKeepsAlpha(file)) return Promise.resolve(file);
   return new Promise((resolve) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
+    const mime = gfFileKeepsAlpha(file) ? 'image/png' : 'image/jpeg';
     img.onload = () => {
       URL.revokeObjectURL(url);
       let { width: w, height: h } = img;
@@ -19,12 +84,29 @@ function resizeImageForProfile(file, maxW, maxH) {
       const canvas = document.createElement('canvas');
       canvas.width = w;
       canvas.height = h;
+      /* The canvas starts fully transparent and nothing fills it, so the
+         PNG export keeps whatever the source had. Do NOT add a
+         `fillRect` here "to be safe" -- that is the same black box by
+         another route. */
       canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-      canvas.toBlob(blob => resolve(blob), 'image/jpeg', 0.92);
+      canvas.toBlob(blob => resolve(blob || file), mime, 0.92);
     };
     img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
     img.src = url;
   });
+}
+
+/** The extension that matches what `resizeImageForProfile` produced.
+ *  One place, because four call sites upload through it and a name that
+ *  disagrees with the bytes is how this bug reached the server. */
+function gfUploadExt(blob, originalName) {
+  const t = String((blob && blob.type) || '').toLowerCase();
+  if (t === 'image/png') return '.png';
+  if (t === 'image/webp') return '.webp';
+  if (t === 'image/gif') return '.gif';
+  if (t === 'image/jpeg') return '.jpg';
+  const m = /\.([a-z0-9]+)$/i.exec(String(originalName || ''));
+  return m ? '.' + m[1].toLowerCase() : '.jpg';
 }
 
 /** Wire up drag-and-drop reorder on the Social Media #socialGrid. Each child
@@ -1089,7 +1171,7 @@ async function loadArtist() {
   
       const resized = await resizeImageForProfile(file, 1400, 280); // 2× retina
       const fd = new FormData();
-      fd.append("file", resized, file.name.replace(/\.[^.]+$/, '.jpg'));
+      fd.append("file", resized, file.name.replace(/\.[^.]+$/, gfUploadExt(resized, file.name)));
   
       const res = await fetch(
         `/api/artists/${artistId}/media/profile`,
@@ -1111,7 +1193,7 @@ async function loadArtist() {
   
       const resized = await resizeImageForProfile(file, 1200, 900);
       const fd = new FormData();
-      fd.append("file", resized, file.name.replace(/\.[^.]+$/, '.jpg'));
+      fd.append("file", resized, file.name.replace(/\.[^.]+$/, gfUploadExt(resized, file.name)));
   
       await fetch(`/api/artists/${artistId}/media/picture`, {
         method: "POST",

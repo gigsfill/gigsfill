@@ -172,6 +172,37 @@ document.addEventListener('DOMContentLoaded', () => {
    name must leave the page alone, not empty it), find the button from the
    tab name when the caller has none, and only then move `active`. */
 function switchTab(tabName, button) {
+  /* `lineup` IS STILL AN ADDRESS, and no longer a tab (2026-12-04).
+  
+     The board moved to a collapsible section at the top of the Calendar
+     page, so `#lineup-tab` does not exist and the guard below would bail
+     silently -- leaving an old `?tab=lineup` link on whatever tab
+     happened to be active, which is the blank-ish dead end the guard was
+     added to prevent in the first place.
+  
+     Those links are real: they are in mail already sent, and the
+     Picked-nights banner has been pointing at this name since 12-01. So
+     the name resolves to "open the Calendar and expand the section",
+     which is where the board now is. Translated here rather than at each
+     caller, because there is no list of who holds such a link. */
+  if (tabName === 'lineup') {
+    switchTab('calendar');
+    try {
+      if (typeof gfOpenLineupSection === 'function') {
+        gfOpenLineupSection(true);
+        /* To the TOP, not `scrollIntoView` on the section: the section
+           IS the top of the Calendar tab, and the Picked-nights banner's
+           own handler already scrolls to 0 right after calling this --
+           two scrolls, one smooth and one instant, fight visibly. */
+        window.scrollTo(0, 0);
+      }
+    } catch (e) {
+      /* The Calendar tab is open either way, which is the half that
+         matters -- the board is a scroll away rather than missing. */
+      console.error('lineup section open failed', e);
+    }
+    return;
+  }
   const _content = document.getElementById(tabName + '-tab');
   if (!_content) return;
   const _btn = button ||
@@ -192,18 +223,24 @@ function switchTab(tabName, button) {
     if (_vid) loadInvitedArtists(_vid);
   }
 
-  // If switching to Calendar tab, always collapse Search Artists
-  if (tabName === 'calendar') {
-    const section = document.getElementById('searchArtistsSection');
-    const icon = document.getElementById('searchToggleIcon');
-    if (section && icon) {
-      section.style.display = 'none';
-      icon.textContent = '▶';
-    }
-  }
+  /* The Calendar tab used to collapse Search Artists on entry. That
+     section is on the My Artists tab now and its sub-tab owns whether it
+     shows, so there is nothing here to collapse (2026-12-04). */
   
-  // Phase 3: the Line-up board is loaded on entry rather than at page
-  // load -- it is two requests and most venues never open this tab.
+  /* Phase 3: the Line-up board is loaded on demand rather than at page
+     load -- it is two requests and most venues never open it.
+  
+     `tabName === 'lineup'` is now UNREACHABLE: the Gig Line-Up tab was
+     removed on 2026-12-04 and the board is a collapsible section at the
+     top of the Calendar page (the owner: *"the tab 'Gig Line-Up' can
+     move to the top of the Calendar page, where 'Search Artists' section
+     is currently"*). `gfOpenLineupSection` does the loading now.
+  
+     Kept because `?tab=lineup` links exist -- in emails already sent and
+     in the Picked-nights banner's history -- and `switchTab` resolves
+     those by redirecting to the calendar and expanding the section. If
+     that redirect ever stops happening, this arm is what keeps an old
+     link from landing on a blank page. */
   if (tabName === 'lineup' && window.gfLineup) {
     try {
       window.gfLineup.init();
@@ -296,6 +333,94 @@ function switchEmailSubTab(subTab, button) {
   }
   
 }
+
+/* MY ARTISTS SUB-TABS (2026-12-04) ------------------------------------
+ *
+ * The owner: *"My Artists Tab, i'm thinking i want to expand this into 3
+ * sub tabs, exactly like we have Legal/Taxes tab. Tab 1 would be 'My
+ * Preferred Artists', default to showing ... Tab 2 would be 'Search
+ * Artists' ... Tab 3 is 'Invite Artists'."*
+ *
+ * Shaped on `switchEmailSubTab` above, with one difference that is not
+ * cosmetic: it RESOLVES THE PANEL FIRST and bails on an unknown name.
+ * `switchTab`'s own blank-page bug was exactly this -- it moved `active`
+ * and then dereferenced a panel that did not exist, leaving every panel
+ * hidden and the page blank (fixed on both calendar pages, 11-17 and
+ * 11-18). A sub-tab switcher is reachable from a `?tab=` deep link the
+ * same way, so it gets the same order.
+ *
+ * `button` is OPTIONAL for the same reason: a deep link has no button to
+ * pass, and the bar's own button is found from the name instead.
+ */
+function switchMyArtistsSubTab(subTab, button) {
+  const panel = document.getElementById('ma-' + subTab);
+  if (!panel) {
+    console.warn('unknown My Artists sub-tab:', subTab);
+    return;
+  }
+  document.querySelectorAll('.ma-subtab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.ma-subtab-content').forEach(c => c.classList.remove('active'));
+  const btn = button || document.getElementById(
+    'maSubtab' + subTab.charAt(0).toUpperCase() + subTab.slice(1));
+  if (btn) btn.classList.add('active');
+  panel.classList.add('active');
+}
+window.switchMyArtistsSubTab = switchMyArtistsSubTab;
+
+/* THE GIG LINE-UP SECTION, where the tab used to be -------------------
+ *
+ * The owner: *"Have an arrow next to it just like Search Artists have
+ * now, clicking the arrow or Gig Line-Up, opens the contents in this
+ * section."*
+ *
+ * The board's two requests are still made ON OPEN rather than at page
+ * load -- that was the tab's behaviour and the reason for it has not
+ * changed (most venues never open it). `_lineupLoaded` is keyed to
+ * nothing but "has it loaded once", because the board refreshes itself
+ * after every action; re-opening the section should not re-fetch, and
+ * `gfLineup.load()` is called again by the publish sequence when the
+ * data really has changed.
+ */
+let _lineupLoaded = false;
+function gfOpenLineupSection(open) {
+  const body = document.getElementById('lineupSectionBody');
+  const icon = document.getElementById('lineupToggleIcon');
+  const btn = document.getElementById('toggleLineupSection');
+  if (!body) return false;
+  const want = (open === undefined)
+    ? body.style.display === 'none'
+    : !!open;
+  body.style.display = want ? 'block' : 'none';
+  if (icon) icon.innerHTML = want ? '&#9660;' : '&#9654;';
+  if (btn) btn.setAttribute('aria-expanded', want ? 'true' : 'false');
+  if (want && window.gfLineup && !_lineupLoaded) {
+    _lineupLoaded = true;
+    try {
+      window.gfLineup.init();
+      window.gfLineup.load();
+    } catch (e) {
+      /* Not fatal, and it must not leave the section stuck shut: the
+         venue can still read the empty state and press Finalize. */
+      console.error('lineup load failed', e);
+    }
+  }
+  return want;
+}
+window.gfOpenLineupSection = gfOpenLineupSection;
+
+/* Wired here rather than inline, so the markup carries no handler and
+   the whole line is the control -- the arrow alone was 10px of target
+   on the section this replaces. Guarded: a stale cached page may not
+   have the button. */
+(function _wireLineupSectionToggle() {
+  const btn = document.getElementById('toggleLineupSection');
+  if (!btn || btn.dataset.wired) return;
+  btn.dataset.wired = '1';
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    gfOpenLineupSection();
+  });
+})();
 
 // Email Notification Settings
 let _emailNotifSaveTimeout;
@@ -411,7 +536,11 @@ function _flashSaved() {
    it is driven from), and the toggle's own save (so turning the preference
    on reveals the tab immediately instead of after a reload). */
 function _revealLineupTab(show) {
-  const el = _el('lineupTabBtn');
+  /* The TAB became a section on 2026-12-04 and this function kept its
+     name, because all three call sites and the reason for them are
+     unchanged -- page load, the Settings load, and the toggle's own
+     save. Renaming it would have been three edits for no behaviour. */
+  const el = _el('lineupSection');
   if (el) el.style.display = show ? '' : 'none';
   // Driven off the SAME value, in the same function, for the same reason
   // the tab is: the Settings pane and the tab must never disagree about
@@ -1141,20 +1270,21 @@ setTimeout(() => {
   }
 }, 500);
 
-// Toggle Search Artists Section
-document.getElementById('toggleSearchArtists').addEventListener('click', function(e) {
-  e.preventDefault();
-  const section = document.getElementById('searchArtistsSection');
-  const icon = document.getElementById('searchToggleIcon');
-  
-  if (section.style.display === 'none') {
-    section.style.display = 'block';
-    icon.textContent = '▼';
-  } else {
-    section.style.display = 'none';
-    icon.textContent = '▶';
-  }
-});
+/* THE SEARCH ARTISTS TOGGLE IS GONE (2026-12-04). The section moved to
+   the My Artists tab as its "Search Artists" sub-tab, and the sub-tab is
+   the disclosure now -- the owner: *"It would move here and open below
+   the tab. we would remove this section from the top of the Calendar
+   page altogether."*
+
+   This handler was an UNGUARDED
+   `document.getElementById(...).addEventListener(...)` at module top
+   level, so with `#toggleSearchArtists` removed it threw a TypeError on
+   every page load and took the rest of this file with it -- the venue
+   payment settings below, among much else. Exactly the immediate-deref
+   failure CLAUDE.md names: `getElementById(...).x` throws, where a
+   `querySelector` result assigned and then guarded merely goes quiet.
+   Deleted rather than guarded, because there is nothing left for it to
+   toggle. */
 
 // ==========================================
 // VENUE PAYMENT SETTINGS (Stripe Connect)

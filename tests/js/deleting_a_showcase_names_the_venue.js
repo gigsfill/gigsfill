@@ -63,7 +63,7 @@ const ok = (name, cond, extra) => {
  * suite that can stop early and still say pass is the
  * verify-the-harness-before-its-verdict failure, from inside the harness.
  * Bump this number when a case is added -- that is the point of it. */
-const EXPECTED_CHECKS = 33;
+const EXPECTED_CHECKS = 41;
 
 process.on('exit', () => {
   if (checks !== EXPECTED_CHECKS) {
@@ -112,6 +112,16 @@ const BOTH = { asked: ['The Aztec', 'Bar None'], agreed: ['The Aztec'],
                waiting: ['Bar None'], passed: [], needs_warning: true };
 const NOBODY = { asked: [], agreed: [], waiting: [], passed: [],
                  needs_warning: false };
+/* `silent` -- asked, never answered, no GigsFill account. The one group
+   `notify_asked_venues_of_cancellation` deliberately does NOT mail, so
+   the dialog's "we will email them" must not be said over it
+   (2026-12-03: the owner deleted a showcase, the dialog promised the
+   venue would be told, and nothing was sent). */
+const SILENT = { asked: ['Quiet Room'], agreed: [], waiting: [],
+                 silent: ['Quiet Room'], passed: [], needs_warning: true };
+const MIXED = { asked: ['The Aztec', 'Quiet Room'], agreed: ['The Aztec'],
+                waiting: [], silent: ['Quiet Room'], passed: [],
+                needs_warning: true };
 
 /* ── 1. the sentence itself ───────────────────────────────────────────── */
 
@@ -141,6 +151,40 @@ const NOBODY = { asked: [], agreed: [], waiting: [], passed: [],
   ok('every warning says the venue will be emailed',
      /will email/.test(agreed) && /will email/.test(waiting),
      agreed.slice(-120));
+
+  /* ---- the promise is only made about the rooms it is true of ---- */
+
+  const silent = G.deleteWarningHtml(SILENT);
+  ok('[silent] the room is still named -- the question IS withdrawn',
+     /Quiet Room/.test(silent));
+  ok('[silent] and it is NOT promised an email',
+     /will not email/.test(silent) && !/We will email/.test(silent),
+     silent.slice(-240));
+  ok('[silent] the artist is told to say so themselves',
+     /know yourself/.test(silent), silent.slice(-200));
+
+  const mixed = G.deleteWarningHtml(MIXED);
+  ok('[mixed] the promise NAMES the rooms it covers',
+     /We will email The Aztec/.test(mixed), mixed.slice(-400));
+  ok('[mixed] and the silent room is excluded from it',
+     !/We will email[^<]*Quiet Room/.test(mixed), mixed.slice(-400));
+  ok('[mixed] both paragraphs are present',
+     /agreed to this night/.test(mixed) && /will not email/.test(mixed));
+
+  /* A server that predates the field answers `undefined`, and the
+     sentence has to degrade to the way it has always read rather than
+     printing "undefined" or dropping the promise entirely. */
+  ok('[old server] no `silent` key -> the promise still appears',
+     /will email/.test(agreed) && !/undefined/.test(agreed)
+     && !/will not email/.test(agreed));
+
+  /* The name in the new paragraph is artist-typed free text too. */
+  const nastySilent = G.deleteWarningHtml({
+    asked: ['<img src=x onerror=alert(1)>'], agreed: [], waiting: [],
+    silent: ['<img src=x onerror=alert(1)>'], needs_warning: true });
+  ok('[silent] a venue name is escaped there as well',
+     !/<img/.test(nastySilent) && /&lt;img/.test(nastySilent),
+     nastySilent.slice(0, 80));
 
   /* A venue name is artist-typed free text and lands in the dialog as
      HTML. `onclick_venue_name_escaping.js` is the sibling for this on the

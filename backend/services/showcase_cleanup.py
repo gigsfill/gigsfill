@@ -61,8 +61,17 @@ def _asked_venues(db, artist_id, showcase_id):
 
     AN ALREADY-CANCELLED SHOWCASE IS NOT CANCELLED TWICE. The artist may
     cancel and then delete, and the cancel branch has already mailed
-    every claimed venue. A second notice is a second email about one
-    withdrawal.
+    every venue this one would. A second notice is a second email about
+    one withdrawal.
+
+    AND THE 12-01 FIX DID NOT ACTUALLY CLOSE THE CASE IT WAS WRITTEN
+    FOR. The owner's report above was a venue that said YES to a cold
+    pitch -- which is answered through `reply_token` and needs no account
+    -- so the row had no `claimed_venue_id`, and the notice this function
+    carefully calls filtered it straight back out. Reported again on
+    12-03, same symptom, after the fix. The arm that mails an unclaimed
+    YES lives in `notify_asked_venues_of_cancellation`, not here, so
+    nothing on this path changed.
 
     IT NEVER RAISES. The artist pressed Delete; a notification problem
     must not leave the showcase half-removed.
@@ -80,10 +89,11 @@ def _asked_venues(db, artist_id, showcase_id):
         except Exception as err:
             logger.warning("[ShowcaseCleanup] %s deleted but the asked "
                            "venues were not told: %s", showcase_id, err)
-    # Belt and braces, and not redundant: the notice only reaches a
-    # CLAIMED pitch, and it returns 0 without clearing anything if its
-    # own read fails. An Approve pair left on a deleted night is a dead
-    # button on the venue's Activity Center.
+    # Belt and braces, and not redundant: the notice skips an UNANSWERED
+    # cold ask (deliberately -- see
+    # `notify_asked_venues_of_cancellation`), and it returns 0 without
+    # clearing anything if its own read fails. An Approve pair left on a
+    # deleted night is a dead button on the venue's Activity Center.
     try:
         for r in db.execute(
             text("SELECT reply_token FROM showcase_venue_pitches "

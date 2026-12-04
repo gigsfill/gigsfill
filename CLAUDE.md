@@ -279,12 +279,81 @@ approves a touring act 1300 miles away would otherwise have its dates
 hidden from that very act, which could then never mark itself available.
 `pending`/`invited` grant nothing. The radius lives on
 `artists.calendar_radius_miles` (NULL = 20), never `localStorage` -- one
-account owns several acts -- and `routes/artists.stored_calendar_radius`
-is the default `list_gigs` applies, so the first paint is already right.
-**Before reporting what a visibility change will cost, check `is_test`
-and `is_live`**: a first pass here claimed 18 of 22 artists would lose
-their calendar by counting Venue Demo, which is `is_test = 1` and
-visible only to the admin and its own team.
+account owns several acts -- and
+`gig_visibility.stored_calendar_radius` is the default `list_gigs`
+applies, so the first paint is already right. **Both resolvers, because
+there are two handles**: that one for a SQLAlchemy session and
+`stored_calendar_radius_raw` for a DB-API cursor, which is how the
+weekly digest reads it -- it computed its nearby block at a fixed 20
+until the same day, so an act that set 100 saw a hundred miles of
+calendar and was then emailed about twenty. The digest resolves it PER
+ACT and quotes the **widest** contributing radius in *"these gigs are
+within N miles of you"*, because that list is merged across every act on
+the account and the minimum would describe a 40-mile gig as being within
+5. The box still is not *"how far you will travel"*: every blast
+measures outwards from the VENUE's own `radius_miles`, so who can reach
+the act is still the venue's decision, and
+`test_the_update_is_weekly.py` holds a tripwire against the copy
+promising otherwise. **Before reporting what a visibility change will
+cost, check `is_test` and `is_live`**: a first pass here claimed 18 of 22
+artists would lose their calendar by counting Venue Demo, which is
+`is_test = 1` and visible only to the admin and its own team.
+
+**With distance real, the roster rule is DELETED -- and a filter had to
+become a SENTENCE.** `roster_only_sql` no longer exists (2026-12-03,
+both feeds, one day). It still hid a NEARBY hand-booking venue's
+calendar from a nearby act, which is the opposite of the owner's intent:
+*"do all published gigs show up, but when clicked they get the 'need to
+be preferred artist to add availability banner on each gig modal'? ...
+this way Aztec doesn't ever show a blank calendar."* Then the anonymous
+city feed, which had kept it half a day because nobody there can ask for
+preferred status: *"yes public city feed, display PUblished gigs for
+hand-booking venues, same as all other venues."* **Removed rather than
+left unused** -- a dead SQL visibility helper with a confident docstring
+and a green suite is what the next reader calls again -- with a
+tombstone where it was and
+`tests/test_a_hand_booked_calendar_is_its_rosters.py` repointed to fail
+if any live code names it (comments and docstrings stripped via `ast`
+first: several modules discuss it on purpose). **The two deliberate
+tools for "nobody should see this" are `venues.is_live = 0` and
+`gigs.is_draft = 1`**; this was a third, implicit one. The owner drew
+the draft line in the same breath -- *"Draft gigs are always hidden from
+everyone except that venue user until published"* -- and on the PUBLIC
+feed `published_sql` carries **no owner escape** (unlike `list_gigs`,
+which uses `published_or_owned_sql`): a venue reads its drafts on its
+own calendar, and the `only_venue` escape bypasses the is_live clause
+and not the draft one, which is the right way round. `_gv_roster_pub()`
+there BUNDLED the roster clause with `venue_live_sql`, so a careless
+delete takes both. Two rules NOT swept with it: the 6am digest and the
+three blasts still skip a `venue_books` venue (`not_venue_books_sql`),
+because who gets EMAILED is a different question from what a calendar
+shows.
+**`booking_mode.roster_block_reason` is the replacement**, split out of
+`block_if_not_roster` so the gate raises and the screen prints ONE
+string: `gig_modal`'s `availability_block` and, per row for the bulk
+list, `/gigs`'s `can_declare_availability` (resolved once per VENUE --
+a calendar is dozens of dates at a handful of rooms, and a per-gig cache
+would look identical in every test). Both fall OPEN, like the gate.
+What the removal exposed is the lesson: the modal's three `venue_books`
+banners each promised *"You can still tell them you're available"*, true
+when written on 11-21 and **false from 11-23**, when
+`block_if_not_roster` went on `declare_availability` -- and nothing
+noticed for ten days because the rule being removed was hiding those
+dates from precisely the acts the door refuses. The same stale promise
+had reached the `venue_preferred_revoked` email (*"they can still mark
+themselves available"*, to the VENUE), the venue digest's
+empty-calendar note (*"artists in range"* -- it is the roster), and two
+JS comments citing that email as authority. **Absent means YES** on both
+new fields, deliberately: an older payload is an older
+`roster_only_sql`, and that act could not have opened the modal at all.
+The withdrawal is NOT gated -- an approval revoked after the act
+answered leaves a live row on the venue's picking list, and the modal
+and the bulk list are the only ways off it, so `_availabilityBtn`'s
+guard is `block && !already` and `venuesWithDates()` keeps a blocked
+venue the act already holds a row at. The calendar BUBBLE stays `open`
+rather than `blocked`: grey-struck means *"nothing you can do here"*,
+the venue may still pick this act, and `blocked` is also what the bulk
+list reads for its row state.
 
 **A refusal that explains nothing reads as a broken screen.** *"No
 Matching Slot"* on a night with an OPEN slot is usually true, not a bug:
@@ -628,6 +697,40 @@ missed warning is one surprised venue getting an accurate email, a false
 block is a dead Delete button. The venue is emailed by the DELETE itself
 (`showcase_cleanup._asked_venues`), so the second dialog announces that
 mail rather than sending it.
+
+**And for three days that mail never reached the room that had agreed.**
+`notify_asked_venues_of_cancellation` filtered
+`p.claimed_venue_id IS NOT NULL`, on the reasoning that an unclaimed
+pitch went to a cold address with nobody on GigsFill to notify. That
+holds for an ask nobody answered and is **exactly inverted for the one
+that matters**: a cold pitch is answered through `reply_token`, which
+needs no account, so the room that read the email, pressed YES and
+settled a pay figure on the reply page is the room MOST likely to have
+no `claimed_venue_id`. A venue with a login got the mail; the venue that
+had actually agreed did not — reported 2026-12-01, "fixed" by wiring
+`_asked_venues` into the delete path, and **reported again on 12-03 with
+the same symptom**, because the notice that function so carefully calls
+filtered the row straight back out. The query is now
+`claimed_venue_id IS NOT NULL OR LOWER(reply) = 'yes'`, and the split is
+not "did they claim" or "did they answer" but **will GigsFill tell
+them**. An unclaimed row gets the EMAIL only (no venue row, so no
+Activity Center row) at `p.venue_email`, addressed through
+`_email_venue_cancellation(..., address=)`; de-duplication is keyed by
+venue id where there is one and by lower-cased ADDRESS where there is
+not, since every cold row's id is NULL. An UNANSWERED cold ask is still
+not mailed — a second unsolicited message to a room that ignored the
+first is the pitch sending itself twice — so `delete-impact` returns it
+as **`silent`** and the dialog says *"we will not email them again …
+let them know yourself"*, naming the rooms the promise DOES cover. A
+member ask stores an empty `venue_email` by design (an artist must never
+be handed a venue person's address), so an unclaimed row with no address
+is skipped rather than `int(None)`-ing. Two test traps: stubbing
+`_email_venue_cancellation` with a fixed arity breaks in six places the
+moment it grows a keyword (use `**k`), and stubbing that function at all
+cannot catch this bug — the bug is which ROWS reach it, so
+`tests/test_the_room_that_said_yes_is_told.py` intercepts
+`backend.scheduler.send_email` and reads the address list the real code
+built.
 
 **Anything that rewrites a file in this tree as root steals it from `www-data`.** `git checkout --`, `git stash`, a script that copies a backup back (`shutil.move`), an editor under sudo — all replace the inode. `backend/email_templates.py` is the one the app writes back to, and its export swallows its own failure, so a root-owned copy means admin template edits appear to save and vanish on the next restart. `chown www-data:www-data` whatever you touched; `tests/test_app_written_files_stay_writable.py` fails if that file slips.
 

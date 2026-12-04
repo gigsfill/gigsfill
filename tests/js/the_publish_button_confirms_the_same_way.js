@@ -89,6 +89,20 @@ function slice(fnName) {
 }
 
 const AWAITING_FN = slice('_awaitingForGig');
+/* The SEQUENCE moved out of the wiring function on 2026-12-03, into
+   `publishOneGig`, because the owner asked for the same button on three
+   more surfaces -- the Line-Up tab's unpublished strip, its date rows and
+   its draft cards -- and *"the user can do everything in all places so
+   they don't have to click around everywhere."* Four buttons calling four
+   copies of confirm/publish/ask/refresh is four places for the roster ask
+   to drift, and he had already asked on 11-23 that the confirmation be
+   the same modal everywhere.
+
+   So `_wirePublishOneGig` is now just the button's disabled state, and
+   everything this file is about lives in the function below it. Sliced in
+   rather than stubbed: a stub would pass forever after the real sequence
+   changed, which is the whole reason this suite slices at all. */
+const PUBLISH_ONE_FN = slice('publishOneGig');
 const WIRE_FN = slice('_wirePublishOneGig');
 check('sliced the real functions',
       AWAITING_FN.includes('/availability')
@@ -182,7 +196,9 @@ function build(opts) {
     }) };
   };
 
-  w.eval(AWAITING_FN + '\n' + WIRE_FN + '\n_wirePublishOneGig();');
+  w.eval(AWAITING_FN + '\n' + PUBLISH_ONE_FN
+         + '\nwindow.gfPublishOneGig = publishOneGig;\n'
+         + WIRE_FN + '\n_wirePublishOneGig();');
   return w;
 }
 

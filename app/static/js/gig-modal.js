@@ -479,36 +479,70 @@ async function renderGigModal(data, callbacks = {}) {
      * X to book gigs here", with no button, above a modal that stopped
      * rendering. Both halves were wrong. The copy describes a mechanism
      * that does not exist there, and the early return took away the one
-     * action that does: `routes/waitlist.declare_availability` checks the
-     * gig's state and the venue's suspension and nothing else -- not
-     * preferred status, not the frequency limit. The emails already say
-     * so; `venue_preferred_revoked` tells the venue in as many words that
-     * *"they can still mark themselves available for your dates"*, so the
-     * modal was contradicting mail we had already sent.
+     * action that does. NOTE, 2026-12-03: when this was written
+     * `declare_availability` checked the gig's state and the venue's
+     * suspension and nothing else, and that is no longer true --
+     * 2026-11-23 added `block_if_not_roster`, so an act outside the
+     * venue's approved list is refused. The three banners below kept
+     * promising availability for ten days because the dates were hidden
+     * from exactly those acts. `availability_block` is the server's
+     * answer and the banners read it; the frequency limit is still not a
+     * gate here (`finalize` has none).
      *
      * So: state the relationship, then fall through to the slots and the
      * date-wide "I'm Available" footer. Informational, not a gate.
      * `isBlastOpen` is not consulted -- it governs whether an act may book
      * without preferred status, and nobody books here. */
     if (data.venue_books) {
+      /* `availability_block` is the DOOR's answer, not a second rule read
+       * off `pref` (2026-12-03). Every sentence below used to promise
+       * *"you can tell them you're available"*, which was true when the
+       * three arms were written on 11-21 and stopped being true on
+       * 11-23, when `block_if_not_roster` went on
+       * `declare_availability`. Nothing noticed, because
+       * `roster_only_sql` then hid these dates from exactly the acts the
+       * door would refuse -- so the only reader of the false sentence
+       * was an act whose approval had been revoked while it held a live
+       * availability row.
+       *
+       * Dropping that hiding makes the refused act the COMMON reader, so
+       * the promise has to come off, and it comes off by asking the
+       * server rather than by re-deriving it here: `roster_block_reason`
+       * is one sentence shared with the gate. Absent (an older payload)
+       * it reads undefined and the copy degrades to what it has always
+       * said -- which is right, because an older server is an older
+       * `roster_only_sql`, and that act could not have opened this
+       * modal. */
+      const _blocked = !!data.availability_block;
       if (pref === null) {
         html += _banner('purple', '🎵 Not On Their Short List Yet',
-          `${_esc(data.venue_name)} books its own line-up, so there is nothing to
-           claim here — you tell them the nights you can play and they choose who
-           plays. Preferred status doesn't change that; it puts you on their short
-           list and lifts the limit on how often they can pick you.`);
+          `${_esc(data.venue_name)} books its own line-up — nobody claims a date
+           here, the venue picks who plays it. ` + (_blocked
+            ? `They pick from their own list of artists, so ask them to add you
+               as a preferred artist and you can start telling them which nights
+               you can play.`
+            : `You tell them the nights you can play and they choose. Preferred
+               status doesn't change that; it puts you on their short list and
+               lifts the limit on how often they can pick you.`));
       } else if (pref === 'pending') {
         html += _banner('yellow', '⏳ Preferred Status Pending',
-          `Your request is awaiting a response. You can tell them you're available
-           for this date either way — ${_esc(data.venue_name)} picks the line-up.`);
+          `Your request is awaiting a response. ` + (_blocked
+            ? `Once ${_esc(data.venue_name)} adds you, you can tell them which
+               of their nights you can play — they pick the line-up from their
+               own list.`
+            : `You can tell them you're available for this date either way —
+               ${_esc(data.venue_name)} picks the line-up.`));
       } else if (pref === 'revoked' || pref === 'denied') {
         html += _banner('red',
           `⛔ Preferred Status ${pref === 'revoked' ? 'Revoked' : 'Denied'}`,
           `${pref === 'revoked'
               ? `${_esc(data.venue_name)} has revoked your preferred status.`
               : 'This venue denied your preferred artist request.'}
-           You can still tell them you're available for their dates — they book
-           their own line-up, and this never hid their calendar from you.`);
+           ` + (_blocked
+            ? `Their calendar stays visible to you, but they pick their line-up
+               from their own list, so there is nothing to add here for now.`
+            : `You can still tell them you're available for their dates — they
+               book their own line-up.`));
       }
 
     } else if (pref === null && !isBlastOpen) {
@@ -555,7 +589,13 @@ async function renderGigModal(data, callbacks = {}) {
        * creates dates, so this banner is reachable there -- but "you don't
        * need Preferred Artist status to book it" names the wrong act.
        * Nobody books; the venue picks. (2026-11-21) */
-      const _openMsg = data.venue_books
+      /* A hand-booking venue's blast does NOT lift the roster gate:
+       * `block_if_not_roster` asks only the mode and the approved list,
+       * so "you don't need Preferred Artist status" would be the same
+       * false promise as the three banners above. */
+      const _openMsg = (data.venue_books && data.availability_block)
+        ? `${_esc(data.venue_name)} has opened this date up — but they pick their line-up from their own list of artists, so ask them to add you as a preferred artist first.`
+        : data.venue_books
         ? `${_esc(data.venue_name)} has opened this date to all nearby artists — you don't need Preferred Artist status to tell them you can play it.`
         : data.frequency_exempt
         ? `${_esc(data.venue_name)} marked this gig frequency-exempt — you don't need Preferred Artist status to book it.`
@@ -1057,7 +1097,12 @@ async function renderGigModal(data, callbacks = {}) {
        * -- and this is the moment they are most likely to want it, having
        * just answered one date at a venue that posted fifty. Only where
        * the module is loaded (the artist calendar); the modal is shared. */
-      const _bulkBtn = (data.venue_books && typeof window._abgAvailBulkOpen === 'function')
+      /* Suppressed when the roster gate is shut: that list's whole
+       * purpose is marking dates, and `venuesWithDates()` now drops a
+       * venue this act cannot answer -- so the button would open a
+       * picker that does not contain the venue it was pressed from. */
+      const _bulkBtn = (data.venue_books && !data.availability_block
+                        && typeof window._abgAvailBulkOpen === 'function')
         ? `<button class="_gig-btn _gig-btn-ghost"
              title="Go through this venue's other posted dates and mark the ones you can play."
              onclick="window._gmClose && window._gmClose(); window._abgAvailBulkOpen(${parseInt(data.venue_id, 10) || 0}, ${jsAttr(data.venue_name || '')})">
@@ -2119,6 +2164,20 @@ function _availabilityBtn(data) {
      only called when `venue_books` is set, so the test is belt rather
      than branch, and it keeps the function honest if that ever changes. */
   if (!already && !openBookable.length && !data.venue_books) return '';
+  /* The roster gate, asked of the SERVER (2026-12-03). A hand-booking
+     venue refuses availability from an act that is not on its approved
+     list, and since `roster_only_sql` stopped hiding those dates the act
+     can now open this modal -- so offering the button would be a dead
+     button, which is how the identical shape was reported on 11-25.
+     `_banner` above says why, and the Ask button is the live control.
+
+     Gated on `!already` and not unconditionally: the WITHDRAWAL has no
+     roster gate (`withdraw_availability` checks access and nothing
+     else), and an act whose approval was revoked while it held a live
+     availability row is exactly who needs the way out -- taking the
+     control away there would leave it on the venue's picking list with
+     no means of getting off. */
+  if (data.availability_block && !already) return '';
   const gigId = parseInt(data.id, 10) || 0;
   const viewerId = parseInt(data.viewer_id, 10) || 0;
   if (_needsReaffirm) {
@@ -2589,6 +2648,36 @@ function _availabilityRoster(data, vType) {
     _rosterShown = _ROSTER_FIRST;
   }
   _rosterData = data;
+  /* AFTER `_rosterData`, deliberately. The draft return below used to
+     sit at the top of this function, which skipped the three lines
+     above -- so opening a published night and then a draft left
+     `_rosterData` and the paging counters pointing at the PREVIOUS gig,
+     and every handler that reads them (`_gmAskArtists`, `_gmNudge`,
+     Show More, the offer buttons) would have acted on the wrong night.
+     None of them is reachable from a draft's modal today, since the
+     panel they live in is gone -- which is exactly why this was worth
+     moving rather than leaving: the hazard is invisible until somebody
+     adds a control, and it was caught by a suite calling one of those
+     handlers directly as a belt. */
+  /* A DRAFT SHOWS NOTHING HERE (2026-12-04, the owner: *"On Draft Gig
+     modal also remove the button 'Search For New Artists', and remove the
+     'Available For This Date' section at the top, again, nobody sees this
+     gig so there won't be any artists listed anyway."*)
+  
+     He is right about the mechanism and about the consequence. Nobody can
+     be available on an unpublished date -- `declare_availability` calls
+     `block_if_draft` -- so `availability_roster` is necessarily empty,
+     and the panel rendered a heading, an explanation of why it was
+     empty, and a search button, all about a list that cannot exist. His
+     framing is the one to keep: *"i like that the Draft gig is basically
+     worthless"*. A draft's modal is for editing the night and publishing
+     it, and the controls that do those two things are elsewhere in it.
+  
+     This is the whole panel, so `_awaitingBlock` and
+     `_askArtistsRow` go with it rather than each needing their own
+     draft arm. */
+  if (data.is_draft) return '';
+
 
   /* An honest empty state. "Nobody yet" and "this gig cannot collect
    * availability" are different facts and the venue acts differently on
@@ -2606,9 +2695,10 @@ function _availabilityRoster(data, vType) {
          ${_outCount === 1 ? 'is' : 'are'} above, with the time left to answer.
          Nobody else has marked themselves available for this date — anyone who
          does will appear here.`
-      : data.is_draft
-      ? `This date is still a draft, so no act can see it yet. Publish it and
-         availability will start landing here.`
+      /* No draft arm: `_availabilityRoster` returns '' for a draft
+         before reaching this, so a sentence about one could not be
+         read. Removed with the panel rather than left as a second
+         answer that looks like it is doing something (2026-12-04). */
       : `No act has marked itself available for this date yet. They appear
          here as they answer — nothing is sent either way until you finalize.`;
     /* The chase list belongs here MOST of all, and this return used to
@@ -3771,6 +3861,11 @@ window._gmFindArtists = function (gigId) {
  */
 function _awaitingBlock(data) {
   const list = data.availability_awaiting || [];
+  /* No draft arm here. `_availabilityRoster` returns '' for a draft
+     before it ever calls this, so a branch for one would be a second
+     answer to a question already settled one level up -- and an
+     unreachable one, which reads as the thing keeping the behavior
+     working. */
   if (!list.length) {
     /* SAY SO (2026-11-22). Returning '' here is why the owner read a
        picked night as having lost its controls: *"clicking gig bubble that

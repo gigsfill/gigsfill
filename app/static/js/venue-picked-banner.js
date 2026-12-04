@@ -152,13 +152,16 @@
 
   function _goToLineup() {
     /* Button-optional, which both `switchTab`s have been since 11-18 --
-       and it matters here, because `#lineupTabBtn` carries
-       `style="display:none"` until the page decides to show it, so the
-       button may not be findable at the moment this is clicked. */
-    var btn = document.getElementById('lineupTabBtn');
+       and as of 2026-12-04 there is no button at all: the Gig Line-Up
+       TAB became a collapsible section at the top of the Calendar page,
+       so `#lineupTabBtn` is gone. Nothing here changed, which is the
+       point of having routed through `switchTab` in the first place --
+       it now resolves the name `lineup` by opening the Calendar and
+       expanding that section. `TAB` is still the right constant: it is
+       the ADDRESS, as its own comment says, not the label. */
     if (typeof window.switchTab === 'function') {
       try {
-        window.switchTab(TAB, btn || undefined);
+        window.switchTab(TAB);
         window.scrollTo(0, 0);
         return;
       } catch (e) { /* fall through to the hard navigation */ }

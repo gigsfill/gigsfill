@@ -2779,6 +2779,48 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
 
+  /* WHAT DRAFTS ARE FOR, in the venue's own words (2026-12-04, the
+   * owner): *"Explain that DRAFT gigs are meant for the user to get a
+   * feel for their calendar going forward without artists seeing them
+   * yet. once they like the look of the calendar, they can publish all
+   * Draft gigs at once and begin collecting availability or allowing
+   * preferred artists to auto-book."*
+   *
+   * It is the PURPOSE, not the mechanics -- "artists cannot see it" was
+   * already on every surface and still left the venue asking what the
+   * feature was for. So it names the shape of the workflow: build it,
+   * look at it, publish the lot.
+   *
+   * THE TAIL IS MODE-DEPENDENT, because the two endings are different
+   * products. At a hand-booking venue publishing starts availability
+   * coming in and the venue picks; at an artist-booking venue it lets
+   * preferred artists book themselves. Both of those are his words, and
+   * saying both to a venue that only has one is the noise this is meant
+   * to cut. Read off the calendar's own cached rows -- the same
+   * `venue_books` flag the blast banner and the publish dialog branch on
+   * -- so there is no second fetch and no second rule. With an empty
+   * cache it names both, which is honest rather than guessing.
+   */
+  function _draftPurpose() {
+    let vb = null;
+    try {
+      const rows = (venueGigsCache || []);
+      if (rows.length) vb = rows.some(g => Number(g.venue_books) === 1);
+    } catch (e) { vb = null; }
+    const tail = vb === true
+      ? 'start collecting availability from your artists so you can pick '
+        + 'who plays each night.'
+      : vb === false
+        ? 'let your preferred artists book the nights themselves.'
+        : 'start collecting availability, or let your preferred artists '
+          + 'book the nights themselves \u2014 whichever your venue is set '
+          + 'to.';
+    return 'Drafts are for getting a feel for your calendar before anyone '
+      + 'else sees it: block the dates out, look at the month, change your '
+      + 'mind. When it looks right, publish them all at once with '
+      + '"Publish All Gigs" and ' + tail;
+  }
+
   function _applyDraftModalState(gig) {
     gig = gig || {};
     const chk = document.getElementById('gigSaveAsDraft');
@@ -2806,25 +2848,62 @@ document.addEventListener("DOMContentLoaded", async () => {
          enabled rather than disabled is deliberate: the common night
          can be un-published, and a control that begins dead and comes
          alive reads as a glitch, where one that begins live and
-         explains its refusal reads as an answer. An unpublished gig
-         keeps the old read-only treatment -- Publish This Gig below is
-         the way back. */
-      chk.disabled = isExisting && isDraftGig;
+         explains its refusal reads as an answer.
+
+         AND IT IS LIVE ON A DRAFT TOO, as of 2026-12-04 -- the other
+         direction, which was still a dead end. The owner: *"once a Gig
+         is created in Draft, editing that gig again ... the user cannot
+         turn off the 'Save as Draft' button, to turn it into a normal
+         gig. We might have done this by design, not sure ... let's make
+         the user be able to unclick 'Save as Draft' and it just goes to
+         a normal gig if they click Save Changes."*
+
+         It WAS by design, on the reasoning that Publish This Gig below
+         is the way back -- and that reasoning was incomplete in exactly
+         the way he spotted: a tick-box that can be ticked but never
+         un-ticked is a one-way switch wearing a two-way control's
+         shape, and the first thing anyone tries is to un-tick it. His
+         own reason for wanting it is the Hold Gig route, where he wants
+         the date live and then held rather than published-and-open.
+
+         So the pill is never disabled now. Both directions go through
+         Save Changes, and `publishGigBtn` stays as the one-press route
+         for somebody who only wants to publish. */
+      chk.disabled = false;
       const pill = chk.closest('.recurring-master-pill');
       if (pill) {
-        pill.style.opacity = (isExisting && isDraftGig) ? '0.75' : '';
-        pill.style.cursor = (isExisting && isDraftGig) ? 'default' : 'pointer';
+        pill.style.opacity = '';
+        pill.style.cursor = 'pointer';
+        /* THE DRAFT HALF OF THE EXPLANATION (2026-12-04). The owner,
+           of the paragraph this replaced on the Line-Up card: *"i like
+           this but it's also confusing. can you write this text in the
+           appropriate hover text area over Draft and Hold Gig buttons,
+           etc..."*
+
+           Three states, three sentences, each saying what pressing THIS
+           does from where the venue currently is. The thing all three
+           have to carry is what a draft costs -- that no artist can see
+           it, so nobody can answer, be asked, or be offered it -- which
+           is the fact the card's paragraph existed to deliver. Hold Gig
+           is named as the alternative but NOT explained here; its own
+           pill's tooltip does that, so neither box repeats the other. */
         pill.setAttribute('data-tooltip', isExisting
           ? (isDraftGig
-             ? 'This gig is unpublished. Use "Publish This Gig" below to '
-               + 'make it visible to artists.'
+             ? 'This gig is a draft, so no artist can see it \u2014 nobody '
+               + 'can mark themselves available for it, be asked about it, '
+               + 'or be offered it. Un-tick this and save to publish it '
+               + '("Publish This Gig" below does the same in one press). '
+               + 'To put the date up without letting anyone book it, use '
+               + 'Hold Gig instead.'
              : 'Tick this and save to take the gig off the calendar. '
-               + 'Artists stop seeing it; nothing is deleted and any '
-               + 'availability already collected is kept.')
-          : 'Save these dates without showing them to artists. Nothing is '
-            + 'published, nobody is emailed, and no artist can see or book '
-            + 'them until you press Publish. Use this to build a calendar '
-            + 'and curate it first.');
+               + 'Artists stop seeing it, so nobody can answer or be asked '
+               + 'about it; nothing is deleted and any availability '
+               + 'already collected is kept.')
+          : 'Nothing is published, nobody is emailed, and no artist can '
+            + 'see, answer or be asked about these until you press '
+            + 'Publish. ' + _draftPurpose()
+            + ' Or use Hold Gig to put a date up that only the artists '
+            + 'you name are offered.');
       }
       if (isExisting && !isDraftGig) _refreshUnpublishState(gig.id, chk);
     }
@@ -2844,6 +2923,36 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!box) return;                       // stale cached page: no banner
     const drafts = (gigs || []).filter(g => Number(g.is_draft) === 1);
     if (drafts.length === 0) { box.hidden = true; return; }
+
+    /* NOT AT A HAND-BOOKING VENUE (2026-12-04). The owner, of this
+       banner once the Gig Line-Up section moved to the top of the
+       calendar: *"we don't need this banner now since we moved the Gig
+       Line-Up section."*
+
+       Right: that section draws its own unpublished-dates strip -- same
+       count, same dates, same Publish All Gigs and a Publish This Gig
+       per row -- so the two said the same thing twice, a few hundred
+       pixels apart.
+
+       IT STAYS FOR EVERY OTHER VENUE, which is the part worth being
+       careful about: the Gig Line-Up section renders only where
+       `booking_mode` is `venue_books` (`_revealLineupTab`), so dropping
+       this banner outright would leave an `artist_books` venue with
+       drafts, no strip, and NO Publish All Gigs anywhere on the page.
+       The owner's own call once that was pointed out: *"you'r eright
+       about banner for other venues so they see banner when the gig
+       linup section isn't present."*
+
+       The mode comes off the gig ROWS this function was handed -- the
+       same `venue_books` flag `publishAllDrafts` and the blast banner
+       read. Not from `#lineupSection`'s visibility: that is set by
+       `_revealLineupTab` on page load while this runs from
+       `renderCalendar` after the gigs land, and reading it would be a
+       race whose losing side flashes a duplicate banner. */
+    if ((gigs || []).some(g => Number(g.venue_books) === 1)) {
+      box.hidden = true;
+      return;
+    }
 
     // Local calendar dates, compared as date-only strings. `gigs.date` is
     // venue-local naive text (CLAUDE.md: three clocks, and a gig date is
@@ -2880,32 +2989,71 @@ document.addEventListener("DOMContentLoaded", async () => {
        * the platform accent (`--purple`, the same #7c6bff as the stat
        * bubbles); green already means Publish on the button beside it, so
        * using it here would read as "done". */
+      /* Same spacing fix as the Line-Up strip's count, for the same
+         reason -- a big bold number against ordinary text needs more
+         than a word-space. Done together because they are the same
+         sentence in two places and one of them left crowded reads as
+         the odd one out. */
       head.innerHTML = `<span style="color:#7c6bff; font-size:1.05rem;`
-        + ` font-weight:800;">${n}</span>`
+        + ` font-weight:800; margin-right:4px;">${n}</span>`
         + ` Unpublished Gig${n === 1 ? '' : 's'}`
         + ` \u2014 Artists Cannot See ${n === 1 ? 'It' : 'Them'}`;
     }
     if (detail) {
-      const bits = [];
+      // The expensive case is said first and plainly: the blast windows
+      // are 4w / 2w / 1w / 36h, so a date published inside 4 weeks has
+      // already lost at least one of them.
+      /* Say the rows open: a list of dates does not look clickable, and
+         the whole feature is useless if nobody tries.
+
+         `innerHTML` since 2026-12-03, for the colour the owner asked for
+         -- *"make this banner section more colorful ... some different
+         colors for some of the text so it pops a bit more."* Safe here
+         for the same reason the headline above is: every value that
+         reaches this string is a NUMBER this function computed from
+         `drafts.length`. Nothing from a gig row, a title or a venue name
+         goes through it, and the per-gig rows below stay `textContent`.
+         Amber for the within-4-weeks count and red for the passed one,
+         matching the DRAFT word and the "date passed" marker in the list
+         -- so a colour means the same thing in both halves of the
+         banner. */
+      const _n = (v, color) => `<strong style="color:${color};">${v}</strong>`;
+      const html = [];
       if (soon) {
-        // The expensive case, said plainly. The blast windows are 4w / 2w
-        // / 1w / 36h, so a date published inside 4 weeks has already lost
-        // at least one of them.
-        bits.push(`${soon} ${soon === 1 ? 'is' : 'are'} within 4 weeks — `
-                  + `publishing late means fewer artists get the blast`);
+        html.push(`${_n(soon, '#fbbf24')} ${soon === 1 ? 'is' : 'are'} `
+                  + `within 4 weeks &mdash; publishing late means fewer `
+                  + `artists get the blast`);
       }
       if (past) {
-        bits.push(`${past} ${past === 1 ? 'date has' : 'dates have'} already `
+        html.push(`${_n(past, '#fca5a5')} `
+                  + `${past === 1 ? 'date has' : 'dates have'} already `
                   + `passed and can no longer be booked`);
       }
-      if (!bits.length) {
-        bits.push('Nothing is sent and nobody can book these until you '
+      if (!html.length) {
+        html.push('Nothing is sent and nobody can book these until you '
                   + 'press Publish');
       }
-      // Say the rows open: a list of dates does not look clickable, and
-      // the whole feature is useless if nobody tries.
-      detail.textContent = bits.join('. ') + '. '
-        + 'Open the list and click any date to see that gig.';
+      /* And what drafts are FOR, on the banner too (2026-12-04). The
+         pill's tooltip is read by somebody DECIDING to make one; this
+         line is read by somebody who already has several and is looking
+         at the count, which is exactly the moment "publish them all at
+         once" means something. Same `_draftPurpose()`, so the two cannot
+         describe the workflow differently. */
+      detail.innerHTML = html.join('. ') + '. '
+        + '<span style="color:#86efac;">Open the list and click any date '
+        + 'to see that gig.</span>';
+      /* A separate node with `textContent`, not more `innerHTML`. The
+         line above is safe because every value in it is a NUMBER this
+         function computed; `_draftPurpose()` is prose, and appending it
+         through `textContent` keeps that distinction visible instead of
+         widening the innerHTML string and relying on an escaper. It also
+         keeps `_renderDraftBanner`'s dependencies to one function the
+         jsdom suite can slice. */
+      const _purp = document.createElement('div');
+      _purp.style.cssText = 'margin-top:4px;color:var(--text-gray,#94a3b8);'
+        + 'font-weight:400;';
+      _purp.textContent = _draftPurpose();
+      detail.appendChild(_purp);
     }
     box.hidden = false;
 
@@ -2928,6 +3076,17 @@ document.addEventListener("DOMContentLoaded", async () => {
         String(a.date || '').localeCompare(String(b.date || '')));
       list.innerHTML = '';
       rows.forEach(g => {
+        /* TWO SIBLING BUTTONS IN A WRAPPER since 2026-12-03, because the
+           owner asked for a Publish on each date here too: *"on Calendar
+           page banner, if user expands the banner to show date lines,
+           add the 'Publish This Gig' button right justified here also."*
+        
+           A wrapper rather than a button inside the row button: they do
+           not nest and the browser drops one -- the same constraint that
+           already put Publish All outside the headline toggle. */
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'display:flex; gap:10px; align-items:center;'
+          + 'border-bottom:1px solid rgba(16,185,129,0.12);';
         // A real <button>: keyboard-reachable and announced, same reason
         // the headline toggle is one. All the resets are needed because a
         // button inherits none of them.
@@ -2935,10 +3094,9 @@ document.addEventListener("DOMContentLoaded", async () => {
         row.type = 'button';
         row.title = 'Open this gig';
         row.style.cssText = 'display:flex; gap:10px; align-items:baseline;'
-          + 'padding:4px 0; font-size:0.68rem; width:100%;'
+          + 'padding:5px 0; font-size:0.68rem; flex:1; min-width:0;'
           + 'background:none; border:0; text-align:left; font:inherit;'
-          + 'cursor:pointer; color:inherit;'
-          + 'border-bottom:1px solid rgba(255,255,255,0.05);';
+          + 'cursor:pointer; color:inherit;';
         // Hover affordance, inline because this element is built in JS and
         // the page's stylesheet has no hook for it.
         row.addEventListener('mouseenter', () => {
@@ -2971,29 +3129,121 @@ document.addEventListener("DOMContentLoaded", async () => {
         when.style.cssText = 'min-width:116px; color:var(--text);'
           + (_headSize ? `font-size:${_headSize};` : '');
         when.textContent = _fmt(g.date);
+        /* The SPAN, not the start alone (2026-12-03, the owner: *"in the
+           banner, the date lines, let's add the start and end time of the
+           gig too, now we just show the start time."*). An en dash and
+           `formatTime12Hour` on both ends, which is the spelling
+           `venue-lineup.js`'s `headTime` already uses for the same job --
+           a second format for one pair of times is how two screens come
+           to disagree about a night. A gig with no end_time keeps the
+           bare start rather than printing a dangling dash. */
+        const _when = g.start_time
+          ? formatTime12Hour(g.start_time)
+            + (g.end_time ? ' \u2013 ' + formatTime12Hour(g.end_time) : '')
+          : '';
+        /* The time is built up from nodes rather than one `textContent`
+           join, because it now carries its own colour and the title does
+           not -- and a gig title is venue-entered text, so it must stay
+           `textContent`. Colour is DECORATION here on purpose: the owner
+           is colour-blind, so the date, the time and the words carry the
+           meaning and the hue only makes the row easier to scan. */
         const what = document.createElement('span');
-        // Smaller than the date above it: the date is what the venue
-        // scans down the list, the time/title/type is context.
         what.style.cssText = 'color:var(--text-gray); flex:1;'
           + 'font-size:0.63rem;';
-        // textContent throughout: a gig title is venue-entered text and
-        // this is being put into the venue's own page.
-        const bits = [];
-        if (g.start_time) bits.push(formatTime12Hour(g.start_time));
-        if (g.title) bits.push(g.title);
-        if (g.artist_type) bits.push(g.artist_type);
-        what.textContent = bits.join(' \u00b7 ') || 'Open gig';
+        if (_when) {
+          const t = document.createElement('span');
+          // Cyan: the platform's "a time/detail" accent, and not the
+          // amber the DRAFT word uses nor the green the box outline uses,
+          // so three things in one banner stay three things.
+          t.style.cssText = 'color:#22d3ee; font-weight:600;';
+          t.textContent = _when;
+          what.appendChild(t);
+        }
+        const _rest = [];
+        if (g.title) _rest.push(g.title);
+        if (g.artist_type) _rest.push(g.artist_type);
+        if (_rest.length) {
+          const r = document.createElement('span');
+          r.textContent = (_when ? ' \u00b7 ' : '') + _rest.join(' \u00b7 ');
+          what.appendChild(r);
+        }
+        if (!_when && !_rest.length) what.textContent = 'Open gig';
         const past = document.createElement('span');
         if (String(g.date || '') < today) {
-          // Bold rather than colored. The owner is color-blind, so an
-          // amber accent is the weakest channel available -- the words
-          // "date passed" carry it, and the weight draws the eye.
-          past.style.cssText = 'color:var(--text); font-size:0.6rem;'
+          /* Bold AND coloured, in that order of importance. The owner is
+             colour-blind, so the WORDS "date passed" and the weight are
+             what carry this; the red is a third channel added 2026-12-03
+             with the rest of the colour, and removing it must leave the
+             state fully legible. */
+          past.style.cssText = 'color:#fca5a5; font-size:0.6rem;'
             + 'font-weight:700; white-space:nowrap;';
           past.textContent = 'date passed';
         }
         row.appendChild(when); row.appendChild(what); row.appendChild(past);
-        list.appendChild(row);
+        wrap.appendChild(row);
+        /* Right-justified, after the flexible row. The label comes from
+           `gf-lineup-row.js` when it is loaded -- one speller for the
+           four surfaces that now carry this button -- with the literal
+           as the fallback arm, because this banner renders on a page
+           where that module is loaded but a stale cached copy is exactly
+           what the `?v=` convention exists to catch, and a button
+           reading "undefined" is worse than a duplicated string. */
+        const pub = document.createElement('button');
+        pub.type = 'button';
+        const _R = (window.gfLineupRow && window.gfLineupRow.TEXT) || {};
+        pub.textContent = _R.publishOne || 'Publish This Gig';
+        pub.title = _R.publishOneTitle
+          || 'Publish just this date. Artists can see it straight away.';
+        /* BLACK on this green, not white (2026-12-03, the owner's
+           *"text needs to be black with this green button"*). The pair
+           comes from `gf-lineup-row.js` when it is loaded, so the four
+           publish buttons cannot be recoloured apart, with the literals
+           as the fallback arm for a stale cached copy -- an unreadable
+           button is worse than a duplicated hex. It is the same pair
+           `.calendar .gig.open` already uses on this fill. */
+        pub.style.cssText = 'flex-shrink:0; font-size:0.7rem;'
+          + 'font-weight:700; color:' + (_R.publishOnFill || '#000000')
+          + '; background:' + (_R.publishFill || '#10b981')
+          + '; border:none;'
+          + 'border-radius:6px; padding:4px 10px; cursor:pointer;'
+          + 'white-space:nowrap;';
+        pub.addEventListener('click', async (ev) => {
+          /* The row behind it opens the gig, so the publish must not
+             also open it -- the wrapper is a flex row, not a button, so
+             there is no nesting to bubble through, but the row's own
+             handler sits on a SIBLING and a stray bubble would be a
+             modal opening over the confirmation. */
+          ev.stopPropagation();
+          ev.preventDefault();
+          /* `window.gfPublishOneGig`, not the local `publishOneGig`, and
+             the reason is the same one that keeps the Line-Up tab's
+             buttons on the global: ONE door for four surfaces. It also
+             makes this row testable -- `venue_draft_banner_dom.js`
+             slices `_renderDraftBanner` out of a 252KB IIFE, so a
+             closure reference here is a ReferenceError at eval time
+             rather than a failed check, and the whole suite dies
+             reporting nothing. */
+          if (typeof window.gfPublishOneGig !== 'function') {
+            if (window.showErrorModal) {
+              window.showErrorModal('Publishing is not available yet '
+                + '\u2014 reload and try again.');
+            }
+            return;
+          }
+          const was = pub.textContent;
+          pub.disabled = true;
+          pub.textContent = 'Publishing\u2026';
+          try {
+            await window.gfPublishOneGig(g.id);
+          } finally {
+            /* The node may be gone: a successful publish re-renders this
+               list out from under it. */
+            try { pub.disabled = false; pub.textContent = was; }
+            catch (e) {}
+          }
+        });
+        wrap.appendChild(pub);
+        list.appendChild(wrap);
       });
     }
 
@@ -3095,9 +3345,14 @@ document.addEventListener("DOMContentLoaded", async () => {
           const note = document.createElement('p');
           note.style.cssText = 'margin:8px 0 0 0;font-size:0.72rem;'
             + 'color:var(--text-gray);line-height:1.5;';
-          note.textContent = 'One email each, listing the dates that act '
-            + 'could play. Un-tick anyone you would rather not email. An '
-            + 'act asked in the last 48 hours is skipped automatically.';
+          /* Same correction as the Line-Up panel's note (2026-12-04):
+             the email lists the dates the VENUE chose, and the act
+             answers with its availability -- it is not a per-act
+             filtered list of nights it could play. */
+          note.textContent = 'One email each to your preferred artists, '
+            + 'listing these dates for them to mark their availability. '
+            + 'Un-tick anyone you would rather not email. An act asked '
+            + 'in the last 48 hours is skipped automatically.';
           wrap.appendChild(note);
         }
       }
@@ -3162,13 +3417,39 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (btn && !btn.dataset.wired) {
       btn.dataset.wired = '1';
       btn.addEventListener('click', async () => {
+        await window.gfPublishAllDrafts(btn);
+      });
+    }
+  }
+
+  /* PUBLISH ALL GIGS, from either banner.
+   *
+   * Lifted out of `#venueDraftPublishBtn`'s handler on 2026-12-03, when
+   * the owner asked for the same button on the Line-Up tab's new
+   * unpublished-dates strip: *"in the banner we just added, let's add
+   * the 'Publish All' button right justified, just like we have it on
+   * the Calendar banner."* Two buttons, one sequence -- a second copy of
+   * confirm/publish/ask/refresh is four places for the roster ask to
+   * drift.
+   *
+   * `btn` is optional and only used for the disabled state, so a caller
+   * that renders its own button passes its own node.
+   *
+   * Reads `venueGigsCache`, which is the calendar's own array: the
+   * Line-Up board has a separate feed, and taking the ids from there
+   * would let the two screens disagree about what "all" means. The
+   * strip's COUNT comes from the board (so it matches its own cards) and
+   * the publish takes the calendar's list, which is the complete one.
+   */
+  async function publishAllDrafts(btn) {
+    const box = document.getElementById('venueDraftBanner');
         // Confirm, because this is what makes a year of dates solicit
         // artists -- and because `confirm()` does not exist inside an
         // artifact but this is an ordinary page, where it does.
         const drafts = (venueGigsCache || [])
           .filter(g => Number(g.is_draft) === 1);
         const ids = drafts.map(g => g.id);
-        if (!ids.length) { box.hidden = true; return; }
+        if (!ids.length) { if (box) box.hidden = true; return; }
         // The mode comes off the gig rows themselves (`venue_books_sql`
         // in `list_venue_gigs`), the same flag the blast banner above
         // already branches on -- no second fetch and no second rule.
@@ -3177,9 +3458,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         const roster = _vbooks ? await _pubLoadRoster() : [];
         const picked = await _pubConfirm(ids.length, _vbooks, roster);
         if (!picked) return;                 // cancelled
-        btn.disabled = true;
-        const _was = btn.textContent;
-        btn.textContent = 'Publishing...';
+        const _was = btn ? btn.textContent : '';
+        if (btn) { btn.disabled = true; btn.textContent = 'Publishing...'; }
         try {
           // Explicit ids, not the "publish everything" form: the venue is
           // confirming the number it was just shown, and a draft created
@@ -3194,6 +3474,16 @@ document.addEventListener("DOMContentLoaded", async () => {
           if (!res.ok) throw new Error(body.detail || 'Could not publish.');
           invalidateGigs();
           await renderCalendar();
+          /* The Line-Up board too -- its unpublished-dates strip reads a
+             separate feed and would keep counting what was just
+             published. Guarded for a stale cached copy of one file
+             beside a fresh copy of another. */
+          try {
+            if (window.gfLineup
+                && typeof window.gfLineup.load === 'function') {
+              await window.gfLineup.load();
+            }
+          } catch (e) { /* the publish stands */ }
           // 2026-11-23, the owner: *"how do artists know this gig is now
           // wanting their availability?"* -- at a hand-booking venue
           // publishing is silent by design (every blast is gated off),
@@ -3214,12 +3504,10 @@ document.addEventListener("DOMContentLoaded", async () => {
           if (window.showErrorModal) window.showErrorModal(String(e.message || e));
           else showAlert(String(e.message || e));
         } finally {
-          btn.disabled = false;
-          btn.textContent = _was;
+          if (btn) { btn.disabled = false; btn.textContent = _was; }
         }
-      });
-    }
   }
+  window.gfPublishAllDrafts = publishAllDrafts;
 
   /* Everyone on this venue's preferred list still awaiting an answer
    * about this one night, from the server's own answer -- the WHOLE
@@ -3257,124 +3545,148 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
 
-  // "Publish This Gig" (2026-11-20). The banner's Publish All is the bulk
-  // route; this is the owner's *"publish one gig at a time if they don't
-  // wanna publish the entire gig string"*. Same endpoint family, so the
-  // server-side guards (venue scoping, suspension, idempotent no-op on an
-  // already-published gig) are the ones already tested.
-  //
-  // 2026-11-23, the owner: *"Make sure the 'Publish This Gig' button at
-  // the bottom of modal brings up the same confirmation modal."* So it
-  // opens `gfAskArtistsDialog` -- the one the panel's button opens, not
-  // a second dialog that could word the same consequences differently.
-  //
-  // At a hand-booking venue publishing emails NOBODY on its own
-  // (`not_venue_books_sql` gates the open-gig sweep and the radius
-  // blast), which is the thing the venue could not tell from this
-  // screen and assumed the opposite of. The dialog now says it, and the
-  // ticks in it are the only mail that goes anywhere.
+  /* PUBLISHING ONE NIGHT, FROM ANYWHERE (2026-11-20, extended 2026-12-03)
+   *
+   * Originally the gig modal's `#publishGigBtn` and nothing else -- the
+   * owner's *"publish one gig at a time if they don't wanna publish the
+   * entire gig string"*. On 2026-12-03 he asked for the same button on
+   * three more surfaces: *"how about adding a 'Publish This Gig' button
+   * on the DRAFT gigs listed here too. So, user can do it all here if
+   * they want. Then, add the same button 'Publish This Gig' on the
+   * banner at the top, right justified for each of the dates listed ...
+   * Again, the user can do everything in all places so they don't have
+   * to click around everywhere."*
+   *
+   * Four callers is why this is a function on `window` and not four
+   * handlers. The sequence is confirm -> publish -> ask the roster ->
+   * refresh, and each step has a decision in it that took a report to
+   * get right:
+   *
+   *   - the CONFIRM comes first and a failure to show it ABORTS, because
+   *     publishing is not undoable from here and the venue has confirmed
+   *     nothing. `gfAskArtistsDialog` is the one dialog (2026-11-23,
+   *     *"Make sure the 'Publish This Gig' button at the bottom of modal
+   *     brings up the same confirmation modal"*), so four buttons cannot
+   *     word the same consequences four ways.
+   *   - the roster LOOKUP is a courtesy and must never kill the button,
+   *     which published long before the ask existed. Two belts: its own
+   *     try/catch and this one. A mutation run showed the whole handler
+   *     rejecting -- no publish, no error, nothing -- when the inner one
+   *     was removed.
+   *   - the ASK runs AFTER the publish, because `ask_dates` refuses a
+   *     draft and is right to: an artist cannot open an unpublished
+   *     date, so the email would link them to a gig that does not exist
+   *     for anybody.
+   *   - `askIds` is declared OUTSIDE the `if`, because the success line
+   *     reads it. A `let` inside threw a ReferenceError the outer catch
+   *     swallowed into an error modal -- the publish succeeded and the
+   *     venue was told it had failed.
+   *
+   * Returns `{published, cancelled, already, error}`. Never throws: a
+   * caller's own button handling must not depend on catching.
+   */
+  async function publishOneGig(gigId) {
+    const gid = parseInt(gigId, 10) || 0;
+    if (!gid) return { published: false, cancelled: true };
+
+    let askIds = [];
+    let info = { venue_books: null, awaiting: [] };
+    if (typeof window.gfAskArtistsDialog === 'function') {
+      try {
+        info = await _awaitingForGig(gid);
+      } catch (e) {
+        info = { venue_books: null, awaiting: [] };
+      }
+      let answer;
+      try {
+        /* No second argument: the dialog applies `_askableNow` itself,
+           which hardcodes `draft: false` for the reason it documents --
+           on a draft `askState` answers 'draft' for everybody, which is
+           true of today and useless to a dialog whose first step is to
+           publish. `is_draft: true` here is what the dialog's COPY
+           reads, so it still says it is about to publish. */
+        answer = await window.gfAskArtistsDialog(
+          { id: gid, venue_id: venueId, is_draft: true,
+            venue_books: info.venue_books,
+            availability_awaiting: info.awaiting });
+      } catch (e) {
+        if (window.showErrorModal) {
+          window.showErrorModal('Could not open the publish '
+            + 'confirmation, so nothing was published. Try again.');
+        }
+        return { published: false, cancelled: true };
+      }
+      if (answer === null) return { published: false, cancelled: true };
+      askIds = answer;
+    }
+
+    try {
+      const res = await fetch(`/api/gigs/${gid}/publish`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include'
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.detail || 'Could not publish.');
+
+      let askNote = '';
+      if (askIds && askIds.length) {
+        askNote = await _pubAskRoster([gid], askIds);
+      }
+
+      const modalEl = document.getElementById('gigModal');
+      if (modalEl) modalEl.classList.add('hidden');
+      invalidateGigs();
+      await renderCalendar();
+      /* And the Line-Up board, which is on this same page and draws the
+         unpublished-dates strip off its own feed -- publishing from
+         there and leaving the strip counting the night it just published
+         is the stale-screen half of this. Guarded: the module is loaded
+         here, but a stale cached copy of one file beside a fresh copy of
+         another is exactly what the cache-buster convention exists for. */
+      try {
+        if (window.gfLineup && typeof window.gfLineup.load === 'function') {
+          await window.gfLineup.load();
+        }
+      } catch (e) { /* the publish stands; the board repaints on its own */ }
+
+      if (window.showSuccessModal) {
+        /* "and book" is false at a hand-booking venue, where no artist
+           books anything -- the venue picks. Taken from the SERVER's
+           answer for this gig, not inferred from the calendar cache:
+           an older test asked whether ANY cached gig was hand-booked,
+           which is a venue-level fact read through an unrelated row, and
+           it answered wrongly whenever the cache was empty or loading. */
+        const _handBooked = info.venue_books === true;
+        window.showSuccessModal('Gig Published',
+          (body.already_published
+            ? 'That gig was already published.'
+            : (_handBooked
+                ? 'Artists on your preferred list can see this date now.'
+                : 'Artists can see and book this gig now.')) + askNote);
+      }
+      return { published: true, cancelled: false,
+               already: !!body.already_published };
+    } catch (e) {
+      if (window.showErrorModal) window.showErrorModal(String(e.message || e));
+      else showAlert(String(e.message || e));
+      return { published: false, cancelled: false,
+               error: String(e.message || e) };
+    }
+  }
+  window.gfPublishOneGig = publishOneGig;
+
   (function _wirePublishOneGig() {
     const btn = document.getElementById('publishGigBtn');
     if (!btn || btn.dataset.wired) return;
     btn.dataset.wired = '1';
     btn.addEventListener('click', async () => {
       if (!selectedGig || !selectedGig.id) return;
-      const gid = selectedGig.id;
       const _was = btn.textContent;
-
-      /* Confirm BEFORE publishing, because publishing is not undoable
-         from here. `null` is cancel; `[]` means publish and email
-         nobody, which is a real answer and not the same as cancelling. */
-      let askIds = [];
-      /* Declared OUT here, because the success line below reads it: a
-         `let` inside the `if` is out of scope there, which threw a
-         ReferenceError the outer catch swallowed into an error modal --
-         the publish succeeded and the venue was told it had failed.
-         Caught by the suite the same minute it was written. */
-      let info = { venue_books: null, awaiting: [] };
-      if (typeof window.gfAskArtistsDialog === 'function') {
-        /* The lookup is a COURTESY and must never be able to kill this
-           button, which published long before the ask existed. Its own
-           try/catch makes a throw unreachable today; this is the second
-           belt, because a mutation run showed the whole click handler
-           rejecting -- no publish, no error, nothing -- when that
-           catch was removed. An empty list is a fine answer: the dialog
-           still opens and still confirms the publish. */
-        try {
-          info = await _awaitingForGig(gid);
-        } catch (e) {
-          info = { venue_books: null, awaiting: [] };
-        }
-        /* The DIALOG is different: if the confirmation cannot be shown
-           we must not publish, because publishing is not undoable from
-           here and the venue has confirmed nothing. */
-        let answer;
-        try {
-          /* No second argument: the dialog applies `_askableNow`
-             itself, which hardcodes `draft: false` for the reason it
-             documents -- on a draft `askState` answers 'draft' for
-             everybody, which is true of today and useless to a dialog
-             whose first step is to publish. `is_draft: true` here is
-             what the dialog's COPY reads, so it still says it is about
-             to publish. */
-          answer = await window.gfAskArtistsDialog(
-            { id: gid, venue_id: venueId, is_draft: true,
-              venue_books: info.venue_books,
-              availability_awaiting: info.awaiting });
-        } catch (e) {
-          if (window.showErrorModal) {
-            window.showErrorModal('Could not open the publish '
-              + 'confirmation, so nothing was published. Try again.');
-          }
-          return;
-        }
-        if (answer === null) return;        // cancelled: nothing published
-        askIds = answer;
-      }
-
       btn.disabled = true;
       btn.textContent = 'Publishing...';
       try {
-        const res = await fetch(`/api/gigs/${gid}/publish`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include'
-        });
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(body.detail || 'Could not publish.');
-
-        /* AFTER the publish, because `ask_dates` refuses a draft -- an
-           artist cannot open an unpublished date, so the email would
-           link them to a gig that does not exist for anybody. Never
-           throws: the publish has already succeeded. */
-        let askNote = '';
-        if (askIds && askIds.length) {
-          askNote = await _pubAskRoster([gid], askIds);
-        }
-
-        const modalEl = document.getElementById('gigModal');
-        if (modalEl) modalEl.classList.add('hidden');
-        invalidateGigs();
-        await renderCalendar();
-        if (window.showSuccessModal) {
-          /* "and book" is false at a hand-booking venue, where no artist
-             books anything -- the venue picks. Taken from the SERVER's
-             answer for this gig, not inferred from the calendar cache:
-             that older test asked whether ANY cached gig was
-             hand-booked, which is a venue-level fact read through an
-             unrelated row, and it answered wrongly whenever the cache
-             was empty or still loading. */
-          const _handBooked = info.venue_books === true;
-          window.showSuccessModal('Gig Published',
-            (body.already_published
-              ? 'That gig was already published.'
-              : (_handBooked
-                  ? 'Artists on your preferred list can see this date now.'
-                  : 'Artists can see and book this gig now.')) + askNote);
-        }
-      } catch (e) {
-        if (window.showErrorModal) window.showErrorModal(String(e.message || e));
-        else showAlert(String(e.message || e));
+        await publishOneGig(selectedGig.id);
       } finally {
         btn.disabled = false;
         btn.textContent = _was;
@@ -7448,7 +7760,34 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
     const _draftChk = document.getElementById('gigSaveAsDraft');
     const _wantsUnpublish = !!(_draftChk && !_draftChk.disabled
                                && _draftChk.checked);
+    /* THE OTHER DIRECTION (2026-12-04): un-ticking the box on a draft
+       and saving publishes it. `update_gig` writes `is_draft` from the
+       payload, so the row is already correct by the time this runs --
+       what it does NOT do is fire what publishing fires: the catch-up
+       blast and a hold rotation that being a draft deferred
+       (`_kickoff_held_publishes`). The dedicated endpoint does both, and
+       is idempotent on an already-published gig, so calling it is right
+       whether or not the save already flipped the column.
+
+       Through `gfPublishOneGig`, not a bare POST, so it opens the SAME
+       confirmation every other publish opens -- the owner's 11-23 rule
+       -- and the venue gets the chance to say who to email. That dialog
+       can be cancelled, and cancelling it leaves the gig a draft, which
+       is why the success line below reads the ANSWER rather than
+       assuming. */
+    const _wantsPublish = !!(_draftChk && !_draftChk.checked);
     const _wasPublished = !!(selectedGig && Number(selectedGig.is_draft) !== 1);
+    let _published = false;
+    if (_wantsPublish && !_wasPublished
+        && typeof window.gfPublishOneGig === 'function') {
+      try {
+        const out = await window.gfPublishOneGig(parseInt(gigId, 10) || 0);
+        _published = !!(out && out.published);
+      } catch (e) {
+        /* The edits are committed; the shared sequence shows its own
+           error modal. Nothing more to say here. */
+      }
+    }
     let _unpublished = false;
     let _unpublishErr = '';
     if (_wantsUnpublish && _wasPublished) {
@@ -7469,11 +7808,17 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
     if (selectedGig) delete selectedGig.slots;
     _recurringSnapshot = null; // discard snapshot — changes were saved
     if (!silent) {
-      showGigSuccess(_unpublished
-        ? "Gig updated and taken off the calendar. Artists can no longer "
-          + "see it; nothing was deleted and any availability already "
-          + "collected is kept."
-        : "Gig updated!");
+      /* `_published` says nothing when the shared sequence already
+         showed its own "Gig Published" modal -- two success dialogs for
+         one press is the stacked-dialog shape this repo has a rule
+         about. */
+      if (!_published) {
+        showGigSuccess(_unpublished
+          ? "Gig updated and taken off the calendar. Artists can no longer "
+            + "see it; nothing was deleted and any availability already "
+            + "collected is kept."
+          : "Gig updated!");
+      }
       invalidateGigs(); await renderCalendar();
       if (_unpublishErr && typeof showAlert === 'function') {
         showAlert(_unpublishErr, 'Still published');
@@ -9064,18 +9409,37 @@ function initializeArtistSearch(venueId, venueData) {
    */
   window.gfFindArtistsForGig = function (gig) {
     gig = gig || {};
+    /* THE SEARCH MOVED TABS (2026-12-04). It was a collapsible section at
+       the top of the Calendar page; it is now the "Search Artists"
+       sub-tab of My Artists -- the owner: *"we would remove this section
+       from the top of the Calendar page altogether ... all Artist
+       functions are under one tab."*
+    
+       So this goes there instead, and it is the one place that knows: all
+       THREE callers reach the search through this function -- the gig
+       modal's "Search For New Artists", the Pending Offers banner's "Find
+       New Artists", and the Line-Up board's find-artists row -- which is
+       why the move cost one edit rather than three.
+    
+       Asked for explicitly, with the consequence named: pressing it now
+       leaves the calendar. The gig's filters are still carried, which is
+       what makes that survivable -- the venue lands on acts that could
+       play the night it was looking at rather than on an empty form. */
     try {
-      if (typeof switchTab === 'function') switchTab('calendar');
-    } catch (e) { /* already there */ }
-
-    /* Expand the panel. It is collapsed by default and its toggle lives
-       in the page, so this sets both halves — the section and the arrow —
-       rather than synthesizing a click, which would TOGGLE it shut if the
-       venue had already opened it. */
-    const _sec = document.getElementById('searchArtistsSection');
-    if (_sec) _sec.style.display = 'block';
-    const _icon = document.getElementById('searchToggleIcon');
-    if (_icon) _icon.textContent = '\u25bc';
+      if (typeof switchTab === 'function') switchTab('artists');
+      if (typeof switchMyArtistsSubTab === 'function') {
+        switchMyArtistsSubTab('search');
+      }
+    } catch (e) {
+      /* A stale bundle without the sub-tab switcher: the My Artists tab
+         is open either way, and its first sub-tab is the roster rather
+         than nothing. */
+      console.error('could not open the artist search', e);
+    }
+    /* No section/arrow to set any more: `.ma-subtab-content` owns
+       whether the panel shows, and `switchMyArtistsSubTab` has just put
+       `active` on it. The old code set `display` and the arrow glyph by
+       hand -- both of those elements are gone. */
 
     /* The gig's own requirements as filters. Cleared first: a filter left
        over from the venue's last search would silently narrow this one,
@@ -9110,7 +9474,26 @@ function initializeArtistSearch(venueId, venueData) {
   function applyFilters() {
     const artistNameFilter = searchArtistInput.value.toLowerCase().trim();
     const cityFilter = searchCityInput.value.toLowerCase().trim();
-    const mileRadius = parseInt(mileRadiusInput.value) || 20;
+    /* 100 MILES WHEN NOTHING IS ASKED FOR (2026-12-04). The owner, after
+       pressing Clear Filters: *"make sure if user 'Clear Filters' and
+       don't have a City or Mile Radius entered, that we only show 100
+       miles radius. right now, we show every aritst on the site, don't
+       want that!"*
+
+       He is right, and the cause is below rather than here: the radius
+       only ever applied INSIDE `if (cityCoords)`, so with no city there
+       was no origin to measure from and the whole distance stage was
+       skipped. Clear Filters blanks the city (it is pre-filled from the
+       venue on load), so one press took the search nationwide.
+
+       Two defaults, not one, because the question differs. With a city
+       typed the venue is asking "who is near THAT town" and 20 is the
+       tight, useful answer it has always given. With no city it is
+       asking "who is near ME", and 100 -- the top of the field's own
+       1-100 range -- is the widest reasonable answer rather than no
+       answer at all. */
+    const mileRadius = parseInt(mileRadiusInput.value)
+      || (cityFilter ? 20 : 100);
     _vcgEmptyReason = '';
 
     // Narrow by artist name first
@@ -9120,9 +9503,32 @@ function initializeArtistSearch(venueId, venueData) {
     }
     // Narrow by city + radius
     let cityCoords = null;
+    let originLabel = cityFilter;
     if (cityFilter && cities && Array.isArray(cities)) {
       const cityData = cities.find(c => c.city.toLowerCase() === cityFilter);
       if (cityData) cityCoords = { lat: cityData.lat, lon: cityData.lon };
+    }
+    /* NO CITY TYPED -> MEASURE FROM THE VENUE'S OWN TOWN. Resolved
+       through the same `cities` list the typed city uses, because the
+       venue payload carries no coordinates (`GET /api/venues/{id}` does
+       not select them) and adding a second source for one lookup is how
+       two distances come to disagree. */
+    if (!cityCoords && !cityFilter && venueData && venueData.city
+        && cities && Array.isArray(cities)) {
+      const _vc = cities.find(
+        c => c.city.toLowerCase() === String(venueData.city).toLowerCase());
+      if (_vc) {
+        cityCoords = { lat: _vc.lat, lon: _vc.lon };
+        originLabel = String(venueData.city);
+      } else {
+        /* The venue's own town is not in the list, so there is nothing
+           to measure from and the list stays national. Logged rather
+           than silently national: this is the one path that still does
+           what the owner was complaining about, and it should be
+           findable if it ever happens. */
+        console.warn('artist search: cannot place venue city '
+                     + venueData.city + ' — showing every artist');
+      }
     }
     if (cityCoords) {
       narrowed = narrowed.filter(a => {
@@ -9130,7 +9536,7 @@ function initializeArtistSearch(venueId, venueData) {
         return calculateDistance(cityCoords.lat, cityCoords.lon, a.latitude, a.longitude) <= mileRadius;
       });
       if (narrowed.length === 0) {
-        _vcgEmptyReason = `No artists within ${mileRadius} miles of ${cityFilter}. Try a larger Mile Radius.`;
+        _vcgEmptyReason = `No artists within ${mileRadius} miles of ${originLabel}. Try a larger Mile Radius.`;
       }
     } else if (cityFilter) {
       // City isn't in the us_cities list, so there are no coordinates to

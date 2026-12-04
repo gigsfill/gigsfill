@@ -701,143 +701,137 @@ def within_radius_sql(alias: str = "g", venue_alias: str = "v",
                 )"""
 
 
-def roster_only_sql(alias: str = "g", venue_alias: str = "v",
-                    uid_param: str = "uid", suffix: str = "ro",
-                    aid_param: str = None) -> str:
-    """A hand-booking venue's dates are its preferred roster's to see.
+# ─────────────────────────────────────────────────────────────────────────
+# `roster_only_sql` USED TO LIVE HERE, AND IS DELIBERATELY GONE
+#
+# It hid a hand-booking (`venue_books`) venue's dates from everyone
+# outside its APPROVED preferred roster. Added 2026-11-22 on the owner's
+# report -- *"Aztec Shawnee Theatre is showing up and it shouldn't.
+# Fridays Past is not a preferred artist but we're still seeing Aztec
+# calendar"* -- and removed on 2026-12-03, both halves on the same day.
+#
+# WHY THE REPORT WAS MISREAD
+#     It was about DISTANCE. Aztec is 1300 miles from the act that saw
+#     it, and `GET /gigs` had no distance filter at all -- the radius
+#     existed only for the blasts and the digest -- so this rule was
+#     standing in for one, and the reported pair happened to differ on
+#     both axes. `within_radius_sql` below is the real filter. With it in
+#     place, all this rule still did was hide a NEARBY room's calendar
+#     from a NEARBY act, which is the opposite of the intent: a blank
+#     calendar tells an act there is no work. The owner, on the artist
+#     calendar: *"this way Aztec doesn't ever show a blank calendar."* On
+#     the public city feed, the same day: *"yes public city feed, display
+#     PUblished gigs for hand-booking venues, same as all other
+#     venues."*
+#
+# WHAT REPLACED IT -- A SENTENCE, NOT A FILTER
+#     The act still cannot act on those dates: `block_direct_booking`
+#     409s all three booking doors on the MODE, and
+#     `block_if_not_roster` 403s availability. So the refusal had to
+#     become visible before the rows could be.
+#     `booking_mode.roster_block_reason` is that sentence -- the gate
+#     raises it and the screen prints it, ONE string -- surfaced as
+#     `gig_modal`'s `availability_block` and, per row for the bulk
+#     availability list, `/gigs`'s `can_declare_availability`.
+#
+# DO NOT REINSTATE IT. The deliberate tools for "nobody should see this"
+# are `venues.is_live = 0` (the whole room, `venue_live_sql` above) and
+# `gigs.is_draft = 1` (one night, `published_sql`). This was a third,
+# implicit one that nobody chose, and reinstating it would re-hide a
+# calendar the owner has now twice asked to be visible.
+#
+# THE LESSON WORTH KEEPING is what removing it exposed. The gig modal's
+# three `venue_books` banners each promised *"You can still tell them
+# you're available"* -- true when written on 11-21, FALSE from 11-23
+# when `block_if_not_roster` went on `declare_availability`. Nothing
+# noticed for ten days, because this rule was hiding those dates from
+# precisely the acts the door refuses. A visibility filter can keep a
+# false sentence alive indefinitely by hiding the rows from the only
+# people it is wrong for. The same stale claim had spread to the
+# `venue_preferred_revoked` email, the venue digest's empty-calendar
+# note, and two JS comments citing that email as their authority.
+#
+# `tests/test_a_hand_booked_calendar_is_its_rosters.py` is the record,
+# and it fails if a caller of this name ever reappears.
+# ─────────────────────────────────────────────────────────────────────────
 
-    2026-11-22, the owner, logged in as an artist with no relationship to
-    a `venue_books` venue: *"Aztec Shawnee Theatre is showing up and it
-    shouldn't. Fridays Past is not a preferred artist but we're still
-    seeing Aztec calendar. This shouldn't happen."*
 
-    At an `artist_books` venue an open date is an advertisement -- anyone
-    may see it and book it, which is what the platform is for. At a
-    `venue_books` venue nobody books anything: the venue hand-picks, and
-    everything it does to reach out (`awaiting_reply`, the Ask, the
-    Invite) is already scoped to its approved preferred artists. So a
-    stranger seeing those dates is being shown a calendar they have no
-    part in, and the blasts about such a venue were switched off on
-    2026-11-21 for the same reason (`booking_mode.not_venue_books_sql`).
+# ─────────────────────────────────────────────────────────────────────────
+# HOW FAR THE ACT WANTS TO LOOK
+#
+# `within_radius_sql` above takes the number; this is where the number
+# comes from. `artists.calendar_radius_miles` (NULL = 20), set from the
+# "Mile Radius (1-100)" box on the artist calendar and stored on the ACT
+# rather than in `localStorage`, because one account owns several acts.
+#
+# Two readers, because they hold two different kinds of handle:
+# `stored_calendar_radius` for a SQLAlchemy session (every route) and
+# `stored_calendar_radius_raw` for a DB-API cursor (the schedulers, which
+# is how the weekly digest reads it). Both clamp, both fall to the
+# default, and neither raises -- an act's radius is a view preference and
+# losing it must never cost them the query.
+# ─────────────────────────────────────────────────────────────────────────
 
-    Visible to, in order:
+CALENDAR_RADIUS_DEFAULT = 20
+CALENDAR_RADIUS_MIN = 1
+CALENDAR_RADIUS_MAX = 100
 
-      * every venue that is NOT hand-booking -- the normal case, and the
-        first clause so the common path is also the cheap one;
-      * the venue's own people (`venues.user_id` + `entity_users`), the
-        same ownership test `check_venue_access` uses;
-      * an artist on the venue's APPROVED preferred list, reached through
-        whichever of the asking user's artists holds the row;
-      * anyone already engaged with the night -- booked on it, or holding
-        a waitlist/availability row. Someone who answered before losing
-        preferred status must not watch the date disappear, and that is
-        the one case where hiding it would destroy work already done.
 
-    **This rule fails in the dangerous direction**, unlike the rest of
-    this module. `is_draft` defaults to 0, so forgetting that filter
-    shows one row too many; here a predicate that is wrong shows a
-    hand-booking venue's roster NOTHING, and the venue then sits waiting
-    for availability that no artist was ever offered the chance to give.
-    That is the shape of the suspension-warning bug this module's
-    docstring is about. So the tests pin both directions, and the
-    positive one -- *a preferred artist DOES see it* -- is the one that
-    matters more.
+def clamp_calendar_radius(value):
+    """1-100, with anything unusable falling to the default.
 
-    Anonymous callers get the first clause only, which is the right
-    answer for the public city calendar with no second rule to maintain:
-    with `:uid` NULL every other branch is false, so a hand-booking
-    venue's dates simply are not public.
-
-    `suffix` keeps the correlated aliases unique, because a caller may
-    already have `eu`/`eu2`/`a`/`pa` in scope -- `GET /api/gigs` has
-    three of those.
-
-    Two modes, and the difference is the whole point
-    ------------------------------------------------
-    Pass `aid_param` and the question becomes *"may THIS ARTIST see it"*:
-    the preferred row and the engagement test are scoped to that one
-    artist, and **the venue-owner escape hatch is dropped**.
-
-    That is not a detail. The owner's own account holds three artists AND
-    the hand-booking venue, so the account-level rule answered "yes, you
-    own the place" and left the reported bug exactly as it was -- Aztec
-    still on Fridays Past's calendar. On an artist's calendar the viewer is
-    acting AS an artist, the gig is not bookable by that artist, and who
-    the account happens to own elsewhere is not the question being asked.
-    It is the same mistake the showcase endpoints made the day before:
-    deriving an answer from the user when the request is about one of
-    their several entities.
-
-    Without `aid_param` the rule is account-level and keeps the owner
-    clause, which is what `GET /api/gigs`'s other caller needs -- the
-    venue's countersign modal looks one of its OWN gigs up through that
-    endpoint, and a hand-booking venue must not lose it.
+    Clamps UP to 1, never out to "no limit" -- the owner: *"make sure 0
+    doesn't make the limit unlimited so every venue across country shows
+    up."* `within_radius_sql` documents why nothing here can mean
+    unfiltered.
     """
-    for a in (alias, venue_alias, uid_param, suffix):
-        if not a or not str(a).replace("_", "").isalnum():
-            raise ValueError(f"bad SQL identifier: {a!r}")
-    if aid_param is not None and (
-            not aid_param or not str(aid_param).replace("_", "").isalnum()):
-        raise ValueError(f"bad SQL identifier: {aid_param!r}")
-    from backend.services.booking_mode import not_venue_books_sql
-    # The mode test comes from `booking_mode`, never typed out here: it
-    # LOWER(TRIM())s the column, and a bare `= 'venue_books'` would read
-    # a venue saved as 'Venue_Books' as artist-books -- publishing exactly
-    # the calendar this function exists to hide.
-    if aid_param is not None:
-        # Per-ARTIST. No owner clause: see "Two modes" above.
-        return (
-            f"AND ({not_venue_books_sql(venue_alias)}\n"
-            f"     OR (:{aid_param} IS NOT NULL AND (\n"
-            f"           EXISTS (SELECT 1 FROM preferred_artists pa_{suffix}\n"
-            f"                    WHERE pa_{suffix}.venue_id = {venue_alias}.id\n"
-            f"                      AND pa_{suffix}.artist_id = :{aid_param}\n"
-            f"                      AND pa_{suffix}.status = 'approved')\n"
-            f"           OR {alias}.artist_id = :{aid_param}\n"
-            f"           OR EXISTS (SELECT 1 FROM gig_slots gs_{suffix}\n"
-            f"                       WHERE gs_{suffix}.gig_id = {alias}.id\n"
-            f"                         AND gs_{suffix}.artist_id = :{aid_param})\n"
-            f"           OR EXISTS (SELECT 1 FROM gig_waitlist gw_{suffix}\n"
-            f"                       WHERE gw_{suffix}.gig_id = {alias}.id\n"
-            f"                         AND gw_{suffix}.artist_id = :{aid_param}))))"
-        )
-    return (
-        f"AND ({not_venue_books_sql(venue_alias)}\n"
-        f"     OR (:{uid_param} IS NOT NULL AND (\n"
-        f"           {venue_alias}.user_id = :{uid_param}\n"
-        f"           OR EXISTS (SELECT 1 FROM entity_users eu_{suffix}\n"
-        f"                       WHERE eu_{suffix}.entity_type = 'venue'\n"
-        f"                         AND eu_{suffix}.entity_id = {venue_alias}.id\n"
-        f"                         AND eu_{suffix}.user_id = :{uid_param})\n"
-        f"           OR EXISTS (SELECT 1 FROM preferred_artists pa_{suffix}\n"
-        f"                       JOIN artists a_{suffix}\n"
-        f"                         ON a_{suffix}.id = pa_{suffix}.artist_id\n"
-        f"                      WHERE pa_{suffix}.venue_id = {venue_alias}.id\n"
-        f"                        AND pa_{suffix}.status = 'approved'\n"
-        f"                        AND a_{suffix}.deleted_at IS NULL\n"
-        f"                        AND (a_{suffix}.user_id = :{uid_param}\n"
-        f"                             OR EXISTS (\n"
-        f"                                  SELECT 1 FROM entity_users ea_{suffix}\n"
-        f"                                   WHERE ea_{suffix}.entity_type = 'artist'\n"
-        f"                                     AND ea_{suffix}.entity_id = a_{suffix}.id\n"
-        f"                                     AND ea_{suffix}.user_id = :{uid_param})))\n"
-        f"           OR EXISTS (SELECT 1 FROM artists mine_{suffix}\n"
-        f"                      WHERE (mine_{suffix}.user_id = :{uid_param}\n"
-        f"                             OR EXISTS (\n"
-        f"                                  SELECT 1 FROM entity_users em_{suffix}\n"
-        f"                                   WHERE em_{suffix}.entity_type = 'artist'\n"
-        f"                                     AND em_{suffix}.entity_id = mine_{suffix}.id\n"
-        f"                                     AND em_{suffix}.user_id = :{uid_param}))\n"
-        f"                        AND ({alias}.artist_id = mine_{suffix}.id\n"
-        f"                             OR EXISTS (SELECT 1 FROM gig_slots gs_{suffix}\n"
-        f"                                         WHERE gs_{suffix}.gig_id = {alias}.id\n"
-        f"                                           AND gs_{suffix}.artist_id = mine_{suffix}.id)\n"
-        f"                             OR EXISTS (SELECT 1 FROM gig_waitlist gw_{suffix}\n"
-        f"                                         WHERE gw_{suffix}.gig_id = {alias}.id\n"
-        # Six closes, and counted rather than eyeballed: the first version
-        # had five and SQLite answered `near "ORDER": syntax error`, which
-        # names the next token and not the missing paren. The opens are
-        # `AND (`, then `OR (` and the `AND (` inside it, then the three
-        # this clause itself opened.
-        f"                                           AND gw_{suffix}.artist_id = mine_{suffix}.id))))))"
-    )
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return CALENDAR_RADIUS_DEFAULT
+    return max(CALENDAR_RADIUS_MIN, min(CALENDAR_RADIUS_MAX, n))
+
+
+def stored_calendar_radius(db, artist_id):
+    """This act's saved radius, or the default. Never raises.
+
+    Used by `routes/gigs.list_gigs` to pick the default when the request
+    names no radius, so the server and the box agree on the first paint
+    rather than the calendar rendering at 20 and then jumping.
+    """
+    from sqlalchemy import text as _text
+    try:
+        raw = db.execute(
+            _text("SELECT calendar_radius_miles FROM artists WHERE id = :a"),
+            {"a": int(artist_id)}
+        ).scalar()
+    except Exception as e:                          # pragma: no cover
+        logger.warning("calendar radius lookup failed for artist %s: %s",
+                       artist_id, e)
+        return CALENDAR_RADIUS_DEFAULT
+    if raw is None:
+        return CALENDAR_RADIUS_DEFAULT
+    return clamp_calendar_radius(raw)
+
+
+def stored_calendar_radius_raw(cursor, artist_id):
+    """The same answer off a raw DB-API cursor, for the schedulers.
+
+    The weekly artist digest computes its own nearby list and ran on a
+    fixed 20 until 2026-12-03, so an act that set the box to 100 saw a
+    hundred miles of calendar and was then emailed about twenty. Two
+    numbers for one question is the drift this module exists to prevent,
+    and the owner's call on it was *"this makes sense that it would
+    follow this setting now"*.
+    """
+    try:
+        row = cursor.execute(
+            "SELECT calendar_radius_miles FROM artists WHERE id = ?",
+            (int(artist_id),)).fetchone()
+    except Exception as e:                          # pragma: no cover
+        logger.warning("calendar radius lookup failed for artist %s: %s",
+                       artist_id, e)
+        return CALENDAR_RADIUS_DEFAULT
+    if not row or row[0] is None:
+        return CALENDAR_RADIUS_DEFAULT
+    return clamp_calendar_radius(row[0])

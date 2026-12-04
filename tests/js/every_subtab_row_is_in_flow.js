@@ -61,10 +61,14 @@ const SURFACES = [
   { page: 'app/admin.html',             bars: ['ps-subtabs'],
     banner: 'systemAlertsBanner' },
 ];
+/* FIVE bars since 2026-12-04: `ma-subtabs` is the venue's My Artists
+   row (My Preferred Artists / Search Artists / Invite Artists). Adding
+   one here is the whole maintenance cost of this suite -- every check
+   below is per bar. */
 const ALL_BARS = ['ec-subtabs', 'legal-subtabs', 'ps-subtabs',
-                  'artist-legal-subtabs'];
+                  'artist-legal-subtabs', 'ma-subtabs'];
 
-const EXPECTED_CHECKS = 32;   /* 4 declarations + 8 workarounds-gone + 4 border + 4x3 order + 4 overflow */
+const EXPECTED_CHECKS = 34;   /* 4 declarations + 8 workarounds-gone + 5 border + 5x2 order + 5 overflow + 2 */
 let failed = 0;
 let checks = 0;
 const ok = (name, cond, extra) => {
@@ -121,7 +125,7 @@ function pageCss(html) {
 {
   const sel = ALL_BARS.map((c) => '.' + c).join(',\n');
   const body = ruleBody(SHARED, sel);
-  ok('all four sub-tab bars share ONE rule in gigsfill.css', !!body,
+  ok('every sub-tab bar shares ONE rule in gigsfill.css', !!body,
      body ? body.replace(/\s+/g, ' ').trim().slice(0, 60) : 'not found');
   ok('and it is sticky at top:110 -- the bottom of .tabs',
      body && /position:\s*sticky/.test(body) && /top:\s*110px/.test(body));

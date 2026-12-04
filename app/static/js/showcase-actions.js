@@ -1567,8 +1567,32 @@
         + esc(joinNames(waiting)) + " about this night</strong> and "
         + "they have not answered yet. Deleting it withdraws the question.");
     }
-    lines.push("We will email them to say the night is off, so nobody is "
-      + "left holding a date that does not exist.");
+    /* The promise is only made about the rooms it is true of. GigsFill
+     * mails every venue that answered, and every venue with an account;
+     * it does NOT send a second unsolicited email to a cold address that
+     * ignored the first one, so saying "we will email them" over that
+     * list was a promise nothing kept -- reported 2026-12-03 as a venue
+     * that never got the mail. `silent` is the server's own answer to
+     * which rooms those are, so this branch cannot drift from the
+     * sender. An older server that does not send the field answers
+     * undefined, and the sentence degrades to the way it has always
+     * read. */
+    var silent = impact.silent || [];
+    if (agreed.length || waiting.length) {
+      /* Named, not "them", because the paragraph below names a second
+       * group and an unqualified "them" would then cover both. */
+      lines.push("We will email "
+        + esc(joinNames(agreed.concat(waiting)))
+        + " to say the night is off, so nobody is left holding a date "
+        + "that does not exist.");
+    }
+    if (silent.length) {
+      lines.push("<strong style=\"color:#fcd34d;\">"
+        + esc(joinNames(silent)) + " never answered</strong>, so we will "
+        + "not email them again about it \u2014 a second message to a "
+        + "room that ignored the first is not something we send. Let "
+        + "them know yourself if you had been talking.");
+    }
     return '<div style="margin:0 0 12px;padding:10px 12px;border-radius:8px;'
       + 'background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.3);">'
       + lines.map(function (l) {

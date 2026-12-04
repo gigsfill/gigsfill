@@ -1603,14 +1603,22 @@ def test_the_copy_never_names_a_setting_that_does_not_exist(world):
     #
     # 2026-12-03 added `artists.calendar_radius_miles`, which tripped this
     # check -- correctly, since it rested on "no such column exists". The
-    # answer is NOT to delete the guard but to say why that column does
-    # not redeem the sentence: it is a VIEW filter, how far an act wants
-    # its own calendar to reach, and it changes nothing about who can
-    # reach the ACT. The blasts measure from the venue's own
-    # `radius_miles`, and this digest's nearby search is still a fixed
-    # `_NEARBY_RADIUS_MI = 20` from the act's town. So an artist told to
-    # "set how far you will travel" would change this box and get the
-    # same email -- which is the original failure, one layer further in.
+    # answer is NOT to delete the guard but to say why that column still
+    # does not redeem the sentence.
+    #
+    # Later the same day the digest's NEARBY block was wired to it, so
+    # the box is no longer inert here: widen it and that one section
+    # reaches further (the comment that used to sit in this spot said the
+    # search was still a fixed 20 -- it is not, and a stale reason is
+    # worse than none, because the next reader checks the reason rather
+    # than the claim). What has not changed is the SCOPE. The nearby
+    # block is the one section an act's own radius moves: the main open
+    # list is preferred status and the venue's own filters, and all three
+    # blasts measure from the VENUE's `radius_miles` outwards -- a venue
+    # decides how far it will reach for an act, and no artist setting
+    # overrides that. So "set how far you will travel and more gigs will
+    # reach you" is still a promise this product does not keep, and the
+    # copy still must not make it.
     #
     # Any OTHER travel-ish column is still a reason to revisit the copy.
     VIEW_ONLY = {"calendar_radius_miles"}
@@ -1626,9 +1634,11 @@ def test_the_copy_never_names_a_setting_that_does_not_exist(world):
                    "how far you are willing to travel"):
         assert banned not in body.lower(), (
             f"the email promises a travel setting again ({banned!r}). "
-            f"`calendar_radius_miles` is not one: it filters the act's "
-            f"OWN calendar and changes nothing about who can reach them, "
-            f"so pointing them at it would not make the sentence true")
+            f"`calendar_radius_miles` is not one: it sets how far the "
+            f"act's OWN calendar and this digest's nearby block look, "
+            f"and changes nothing about who can reach them -- every "
+            f"blast measures from the venue's radius outwards -- so "
+            f"pointing them at it would not make the sentence true")
 
 
 # ── the venue's quiet week, which is NOT silent either now ──────────────

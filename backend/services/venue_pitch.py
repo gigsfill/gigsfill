@@ -698,11 +698,22 @@ def notify_asked_venues_of_cancellation(db, showcase_id):
     Four constraints, borrowed from the notice this mirrors:
 
     WHO IS TOLD
-        Any venue that has CLAIMED a pitch for this showcase. An
-        unclaimed pitch was sent to a cold address and the act's own
-        withdrawal is theirs to mention -- there is nobody on GigsFill to
-        notify, and mailing a stranger again about a night they never
-        answered is the pitch sending itself twice.
+        Any venue that has CLAIMED a pitch for this showcase -- and, since
+        2026-12-03, **any venue that said YES without claiming one**.
+
+        That second arm is the bug this notice was written to prevent,
+        surviving inside the fix. A cold pitch is answered through
+        `reply_token`, which needs no account, so the ROOM THAT AGREED is
+        the likeliest one to have no `claimed_venue_id` at all: it read
+        the email, pressed YES, perhaps settled a pay figure on the reply
+        page, and was the one party the withdrawal never reached. The
+        artist's own dialog promised otherwise (*"We will email them to
+        say the night is off"*), which is the shape of failure that reads
+        as a broken send rather than a policy.
+
+        There is no venue row and therefore no in-app row to write: the
+        notice is the EMAIL, addressed to `p.venue_email`, the address
+        the artist typed and the one the ask itself went to.
 
     WHO IS NOT
         A venue whose night is already a real gig (`s.gig_id`). The gig is
@@ -711,6 +722,13 @@ def notify_asked_venues_of_cancellation(db, showcase_id):
         its slot and the act's booking all stand is the
         accurate-sentence-saying-the-opposite failure. Same reason
         `notify_offers_date_removed` skips an act already booked.
+
+        An UNANSWERED cold ask, still. Nobody there has agreed to
+        anything, nobody is holding a date, and mailing a stranger a
+        second time about a night they ignored is the pitch sending itself
+        twice -- the anti-spam rule this whole module is built around. So
+        `GET /delete-impact` stops promising for those: it returns them as
+        `silent` and the dialog tells the artist to say so themselves.
 
     NO LINK
         There is no gig to point at and the showcase is withdrawn, so a
@@ -728,14 +746,15 @@ def notify_asked_venues_of_cancellation(db, showcase_id):
     try:
         rows = db.execute(text("""
             SELECT p.id, p.reply, p.reply_token, p.claimed_venue_id,
-                   p.agreed_pay, s.target_date, a.id AS artist_pk,
-                   a.name AS artist_name
+                   p.agreed_pay, p.venue_email, p.venue_name,
+                   s.target_date, a.id AS artist_pk, a.name AS artist_name
               FROM showcase_venue_pitches p
               JOIN artist_showcases s ON s.id = p.showcase_id
               JOIN artists a ON a.id = p.artist_id
              WHERE p.showcase_id = :s
-               AND p.claimed_venue_id IS NOT NULL
                AND s.gig_id IS NULL
+               AND (p.claimed_venue_id IS NOT NULL
+                    OR LOWER(COALESCE(p.reply, '')) = 'yes')
              ORDER BY p.id ASC"""), {"s": int(showcase_id)}).mappings().all()
     except Exception as err:
         logger.warning("[VenuePitch] cancellation notice: could not read the "
@@ -749,16 +768,31 @@ def notify_asked_venues_of_cancellation(db, showcase_id):
     told = 0
     seen = set()
     for r in rows:
-        vid = int(r["claimed_venue_id"])
+        vid = int(r["claimed_venue_id"]) if r["claimed_venue_id"] else None
+        cold_addr = ("" if vid else
+                     str(r["venue_email"] or "").strip().lower())
+        if vid is None and not cold_addr:
+            # A member ask stores an EMPTY address by design, so an
+            # unclaimed row with no address is one of those before the
+            # venue ever opened it -- there is nowhere to send and no
+            # account to notify.
+            continue
         # One notice per venue, not one per pitch: an act who asked the
         # same room about the night twice has still only cancelled once.
-        if vid in seen:
+        # Keyed by venue id where there is one and by ADDRESS where there
+        # is not, so two cold asks to the same inbox are also one notice.
+        key = ("v", vid) if vid else ("e", cold_addr)
+        if key in seen:
             clear_ask_notifications(db, r["reply_token"])
             continue
-        seen.add(vid)
+        seen.add(key)
         when = _pretty_date(r["target_date"]) or "a date soon"
         act = r["artist_name"] or "The act"
-        said_yes = (r["reply"] or "") == "yes"
+        # Lower-cased, matching the WHERE clause above: a row stored
+        # 'Yes' is SELECTED by the query and would otherwise be told
+        # *"there is nothing to answer"* about a night it committed to.
+        # The same case trap `booking_mode.normalize` exists for.
+        said_yes = str(r["reply"] or "").strip().lower() == "yes"
         if said_yes:
             body = (f"{act} has cancelled the {when} showcase you said yes "
                     f"to, so there is nothing to put on your calendar for "
@@ -769,30 +803,38 @@ def notify_asked_venues_of_cancellation(db, showcase_id):
             body = (f"{act} has cancelled the {when} showcase they asked you "
                     f"about, so there is nothing to answer. They can ask you "
                     f"about another night, and you can book them any time.")
-        try:
-            _ns.notify_venue_team(
-                db, vid, "showcase_cancelled",
-                f"{act} cancelled {when}", body,
-                # The act is named in the title because the title is
-                # rendered with no substitution, and carried as a column
-                # too so `/api/notifications` can hyperlink it -- a user
-                # with three bands otherwise cannot tell which cancelled.
-                artist_id=int(r["artist_pk"]))
-            db.commit()
+        if vid:
+            try:
+                _ns.notify_venue_team(
+                    db, vid, "showcase_cancelled",
+                    f"{act} cancelled {when}", body,
+                    # The act is named in the title because the title is
+                    # rendered with no substitution, and carried as a
+                    # column too so `/api/notifications` can hyperlink it
+                    # -- a user with three bands otherwise cannot tell
+                    # which cancelled.
+                    artist_id=int(r["artist_pk"]))
+                db.commit()
+                told += 1
+            except Exception as err:
+                logger.warning("[VenuePitch] cancellation notice to venue %s "
+                               "failed: %s", vid, err)
+        else:
+            # No account, so no Activity Center row to write -- the email
+            # IS the notice, and it is the only one this venue can get.
             told += 1
-        except Exception as err:
-            logger.warning("[VenuePitch] cancellation notice to venue %s "
-                           "failed: %s", vid, err)
         # Email as well, and not as a nicety: the fix above takes the
         # night OFF the calendar banner, so in-app alone would be a night
         # that silently disappeared between one login and the next.
         _email_venue_cancellation(db, vid, {
             "artist_name": act,
-            "venue_name": _venue_display_name(db, vid),
+            "venue_name": (_venue_display_name(db, vid) if vid
+                           else (str(r["venue_name"] or "").strip()
+                                 or "there")),
             "when": when,
             "said_yes": "1" if said_yes else "",
             "not_answered": "" if said_yes else "1",
-        }, f"{act} cancelled {when}", body)
+        }, f"{act} cancelled {when}", body, address=cold_addr or None)
         clear_ask_notifications(db, r["reply_token"])
 
     logger.info("[VenuePitch] showcase %s cancelled; %d venue(s) told",
@@ -809,8 +851,17 @@ def _venue_display_name(db, venue_id):
 
 
 def _email_venue_cancellation(db, venue_id, variables, fallback_subject,
-                              fallback_body):
-    """Mail the venue's whole team that the act withdrew the night.
+                              fallback_body, address=None):
+    """Mail the venue that the act withdrew the night.
+
+    Two kinds of recipient, one template. With a `venue_id` it goes to
+    that venue's WHOLE TEAM, because a venue team is one venue and the
+    person who read the ask is not necessarily the one who opens this.
+    With `address` instead -- a venue that answered the cold pitch
+    through its `reply_token` and never signed up -- it goes to that one
+    address, the same one the ask itself went to. There is no team to
+    find and no in-app row to pair it with, so this send is the entire
+    notice.
 
     A template, like everything else that reaches a user. `said_yes` and
     `not_answered` are TWO POSITIVE flags from one condition, because
@@ -823,13 +874,19 @@ def _email_venue_cancellation(db, venue_id, variables, fallback_subject,
     Never fatal: the cancellation is recorded and the in-app row is
     already written.
     """
-    try:
-        from backend.utils import get_all_entity_users
-        people = get_all_entity_users(db, "venue", int(venue_id)) or []
-    except Exception as err:
-        logger.warning("[VenuePitch] cancellation: no recipients for venue "
-                       "%s: %s", venue_id, err)
-        return
+    if venue_id:
+        try:
+            from backend.utils import get_all_entity_users
+            people = get_all_entity_users(db, "venue", int(venue_id)) or []
+        except Exception as err:
+            logger.warning("[VenuePitch] cancellation: no recipients for "
+                           "venue %s: %s", venue_id, err)
+            return
+    else:
+        addr = str(address or "").strip()
+        if not addr:
+            return
+        people = [{"email": addr}]
     if not people:
         return
     try:

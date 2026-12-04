@@ -479,6 +479,25 @@ def showcase_delete_impact(showcase_id: int, user=Depends(get_current_user),
     is being taken from that venue, so warning about it would train the
     artist to click through the warning that matters.
 
+    `silent` is the THIRD state, added 2026-12-03, and it exists because
+    the dialog's closing promise -- *"We will email them to say the night
+    is off"* -- was not true of every room in the list.
+    `venue_pitch.notify_asked_venues_of_cancellation` deliberately does
+    not mail an UNANSWERED cold ask: nobody there agreed to anything,
+    nobody is holding the date, and a second unsolicited email about a
+    night they ignored is the pitch sending itself twice, which is the one
+    thing this module is built to avoid. So an unanswered pitch with no
+    `claimed_venue_id` is reported separately and the dialog tells the
+    artist to say so themselves if they want to.
+
+    Which means the split here is NOT "did they answer" -- it is "will
+    GigsFill tell them", and the two differ on exactly one row: a venue
+    that said YES through its `reply_token` without ever signing up. That
+    room is the likeliest one to have agreed a pay figure and the one
+    with no account at all, and until the same date it was the only party
+    the withdrawal never reached. It is mailed now, so it belongs in
+    `agreed` whether it claimed or not.
+
     `venue_name` is what the ARTIST typed into the ask dialog, falling
     back to the GigsFill venue's own name for a member ask (where the
     artist picked a room out of our search and the column is blank by
@@ -492,14 +511,14 @@ def showcase_delete_impact(showcase_id: int, user=Depends(get_current_user),
     artist_id, _row = _owned_showcase(db, showcase_id, user)
     rows = db.execute(text("""
         SELECT p.venue_name, p.reply, p.agreed_at, p.sent,
-               v.venue_name AS claimed_name
+               p.claimed_venue_id, v.venue_name AS claimed_name
           FROM showcase_venue_pitches p
           LEFT JOIN venues v ON v.id = p.claimed_venue_id
          WHERE p.showcase_id = :s AND p.artist_id = :a
          ORDER BY p.id ASC"""),
         {"s": showcase_id, "a": artist_id}).mappings().all()
 
-    asked, agreed, waiting, passed = [], [], [], []
+    asked, agreed, waiting, passed, silent = [], [], [], [], []
     for r in rows:
         name = ((r["venue_name"] or "").strip()
                 or (r["claimed_name"] or "").strip()
@@ -518,7 +537,16 @@ def showcase_delete_impact(showcase_id: int, user=Depends(get_current_user),
         # terms settled on the YES screen) is deliberately NOT a third --
         # a yes without a pay figure is still a room holding the night,
         # and a sentence per shade of yes is a warning nobody reads.
-        (agreed if reply == "yes" else waiting).append(name)
+        if reply == "yes":
+            agreed.append(name)
+        elif r["claimed_venue_id"]:
+            waiting.append(name)
+        else:
+            # Asked, never answered, no account: the one group the
+            # cancellation notice deliberately does not mail. Named
+            # separately so the dialog's promise stays true of the rooms
+            # it is made about.
+            silent.append(name)
 
     def _uniq(seq):
         seen, out = set(), []
@@ -530,7 +558,7 @@ def showcase_delete_impact(showcase_id: int, user=Depends(get_current_user),
 
     return {"asked": _uniq(asked), "agreed": _uniq(agreed),
             "waiting": _uniq(waiting), "passed": _uniq(passed),
-            "needs_warning": bool(asked)}
+            "silent": _uniq(silent), "needs_warning": bool(asked)}
 
 
 @router.delete("/api/showcases/{showcase_id}")

@@ -1088,14 +1088,33 @@ def test_the_draft_surfaces_share_one_cue():
     maybe just outline it in the same color or dashed outline in that
     same color?"*
 
-    So the shared cue is the dashed edge COLOUR, not a shared fill, and
-    it scales with the surface: the bubble is small and needs a fill to
-    read as an object on a dark calendar, while a full-width banner with
-    a pale fill dominates an otherwise dark page.
+    So the shared cue is the DASH, and it scales with the surface: the
+    bubble is small and needs a fill to read as an object on a dark
+    calendar, while a full-width banner with a pale fill dominates an
+    otherwise dark page.
 
-    Pinned because it is three places that have to agree, and because
-    the filled-banner version was tried and rejected -- a later tidy-up
-    reaching for "make them all the same" would be undoing a decision.
+    THE COLOUR STOPPED BEING SHARED ON 2026-12-03, and this is the
+    record of that. The owner, of the calendar banner: *"can we make this
+    banner section more colorful, maybe green outlines some different
+    colors for some of the text so it pops a bit more."* So
+    `#venueDraftBanner` is green-outlined and the other two are not.
+
+    Why that is coherent rather than a drift. The banner is an ACTION
+    surface -- Publish All Gigs lives inside it, and since 12-03 so does
+    a Publish This Gig on every date it lists -- and green is this
+    page's publish colour. The bubble and `#gigDraftNotice` are STATE
+    surfaces: they say what a night IS and offer nothing, so they keep
+    the neutral grey. Greening the BUBBLE is specifically a bad idea and
+    the reason is in `.calendar .gig.draft`'s own comment: it sits beside
+    `.gig.open`'s green, the two are already only 1.88:1 apart in
+    luminance, and making the draft green too would collide with OPEN on
+    the one surface where they appear side by side.
+
+    So what is pinned now is: all three DASHED, the bubble and the notice
+    still sharing the bubble's fill colour, and the banner deliberately
+    not. A later tidy-up reaching for "make them all the same" would be
+    undoing one of two owner decisions -- which, is what this docstring
+    is for.
     """
     import re as _re
     html = VCG_HTML.read_text()
@@ -1124,9 +1143,22 @@ def test_the_draft_surfaces_share_one_cue():
     assert fill, f"the bubble lost its opaque fill: {bubble}"
     shared = fill.group(1).lower()
 
-    # Both banners are OUTLINED in it, not filled with it.
-    for name, block in (("venueDraftBanner", banner_tag),
-                        ("gigDraftNotice", notice_tag)):
+    # The CALENDAR banner is dashed but deliberately NOT in the shared
+    # colour any more -- green, because it is the surface the Publish
+    # buttons live on (2026-12-03). Pinned positively so the exemption is
+    # a decision rather than a gap.
+    assert "dashed" in banner_tag, (
+        "the calendar banner lost its dashed edge, which is the cue that "
+        "survives for a colour-blind reader -- the hue never was")
+    assert "rgba(16,185,129" in banner_tag, (
+        "the calendar banner is no longer green-outlined; the owner asked "
+        f"for green on 2026-12-03: {banner_tag}")
+    assert "border:1px solid" not in banner_tag, (
+        "a solid edge reads as a finished panel, not an unpublished one")
+
+    # The gig modal's notice is still OUTLINED in the shared colour, not
+    # filled with it: it is a state surface, like the bubble.
+    for name, block in (("gigDraftNotice", notice_tag),):
         assert edge_of(block) == shared, (
             f"#{name} is outlined in {edge_of(block)} but the bubble is "
             f"{shared} — the one cue tying these three together is that "
@@ -1163,11 +1195,42 @@ def test_the_banner_counts_and_can_publish():
         j += 1
     fn = src[i:j + 1]
     assert "is_draft" in fn
-    assert "/gigs/publish" in fn, "the banner cannot actually publish"
-    assert "gig_ids" in fn, (
-        "the banner should publish the explicit ids it just counted, not "
+
+    # The POST moved out of this function on 2026-12-03, into
+    # `publishAllDrafts`, because the owner asked for the same button on
+    # the Line-Up tab's unpublished strip -- *"let's add the 'Publish
+    # All' button right justified, just like we have it on the Calendar
+    # banner"* -- and two copies of confirm/publish/ask/refresh is two
+    # places for the roster ask to drift.
+    #
+    # So this now checks the banner REACHES the shared sequence, and the
+    # sequence is checked where it lives. Both halves, because either
+    # alone passes against a banner wired to nothing.
+    assert "gfPublishAllDrafts" in fn, (
+        "the banner's Publish All Gigs button no longer reaches the "
+        "shared publish sequence, so it does nothing")
+    k = src.index("async function publishAllDrafts(")
+    d2, depth2 = src.index("{", k), 0
+    while True:
+        if src[d2] == "{":
+            depth2 += 1
+        elif src[d2] == "}":
+            depth2 -= 1
+            if depth2 == 0:
+                break
+        d2 += 1
+    pub_all = src[k:d2 + 1]
+    assert "/gigs/publish" in pub_all, "the shared sequence cannot publish"
+    assert "gig_ids" in pub_all, (
+        "it should publish the explicit ids the banner just counted, not "
         "the 'everything' form -- a draft created in another tab meanwhile "
         "must not be swept in silently")
+    # And it refreshes BOTH screens: the calendar it was pressed from and
+    # the Line-Up board, whose unpublished strip reads a separate feed and
+    # would otherwise keep counting what was just published.
+    assert "renderCalendar" in pub_all and "gfLineup" in pub_all, (
+        "a publish that leaves one of the two screens stale is the "
+        "half-applied write this button is pressed once for")
     # Called from renderCalendar, so it refreshes with the calendar rather
     # than needing its own "now update the banner" call to forget.
     rc = src[src.index("async function renderCalendar()"):][:3000]

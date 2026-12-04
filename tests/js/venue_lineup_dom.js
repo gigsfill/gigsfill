@@ -174,9 +174,33 @@ console.log('— the board renders what is available —');
         !/nothing is sent until you press Finalize/i.test(html)
         && !/Nothing picked yet/i.test(html),
         html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 200));
-  check('and no empty bar element is left behind',
-        !doc.getElementById('lineupFinalizeBar'),
-        'an empty bordered box is the clutter, not just its words');
+  /* THE BUTTON CAME BACK on 2026-12-04, the bar's WORDS did not. The
+     owner: *"we lost the Finalize Calendar button we had before at the
+     very top upper right corner of the page"* and then *"Let's always
+     show the Final Calendar button, but hover text can explain why it's
+     blackened out."*
+  
+     Re-reading his 12-03 message, the objection was to the LINE -- *"no
+     real reason to clutter the page"* -- and returning `''` took the
+     control with it. So what this check pins now is the distinction he
+     drew: the element and the button exist, the panel CHROME and the
+     sentence do not. An empty bordered box was the clutter; a lone
+     right-justified button is not. */
+  const bar = doc.getElementById('lineupFinalizeBar');
+  check('the bar is still there, holding just the button', !!bar);
+  check('with no border or fill, so it is not an empty panel',
+        bar && !/border:/.test(bar.getAttribute('style') || '')
+        && !/background:/.test(bar.getAttribute('style') || ''),
+        bar && bar.getAttribute('style'));
+  check('and nothing in it but the Finalize button',
+        bar && bar.querySelectorAll('button').length === 1
+        && /Finalize Calendar/.test(bar.textContent),
+        bar && bar.textContent.trim());
+  check('which is disabled, with the reason in its tooltip',
+        bar && bar.querySelector('button').disabled === true
+        && /pick an act/i.test(
+             bar.querySelector('button').getAttribute('title') || ''),
+        bar && bar.querySelector('button').getAttribute('title'));
 }
 
 console.log('\n— picking sends nothing to an artist —');
@@ -379,8 +403,15 @@ console.log('\n— a night nobody has answered is still on the board —');
      silent card says nobody is available on it, the busy one counts
      who is. That is the fact the bar was summarising, and it is still
      on screen. */
-  check('the empty summary bar is gone',
-        !doc.getElementById('lineupFinalizeBar'));
+  /* The SUMMARY is gone; the button is not (2026-12-04 -- see the
+     longer note at the first of these checks). The distinction the bar
+     used to carry is per night now, which is what the check below
+     pins. */
+  check('the empty summary bar carries no counts',
+        !/upcoming nights/i.test(doc.body.textContent)
+        && !/with acts available/i.test(doc.body.textContent));
+  check('but the Finalize button is on screen, disabled',
+        !!doc.querySelector('#lineupFinalizeBar button[disabled]'));
   check('and each night still says which kind of empty it is',
         /Nobody available yet/.test(qOpen.textContent)
         && /available/.test(busy.textContent),
@@ -842,18 +873,54 @@ console.log('\n— the page actually wires it up —');
   const page = fs.readFileSync(
     path.join(ROOT, 'app/venue-create-gigs.html'), 'utf8');
   check('the module is loaded', /venue-lineup\.js\?v=\d+/.test(page));
-  check('the pane exists', page.includes('id="lineup-tab"'));
+  /* NO TAB ANY MORE (2026-12-04). The board is a collapsible section at
+     the top of the Calendar page -- the owner: *"the tab 'Gig Line-Up'
+     can move to the top of the Calendar page, where 'Search Artists'
+     section is currently. Have an arrow next to it just like Search
+     Artists have now."* So the pane is `#lineupSectionBody` and the
+     reveal targets `#lineupSection`.
+
+     The four checks below are the same four properties, repointed: the
+     board has a home, it has a render host, it starts hidden, and what
+     reveals it is still `booking_mode`. */
+  check('the section exists', page.includes('id="lineupSection"'));
   check('with the host the module renders into',
         page.includes('id="lineupBody"'));
-  check('the tab button exists', page.includes('id="lineupTabBtn"'));
-  check('and starts hidden, since most venues have nothing to pick',
-        /id="lineupTabBtn"[^>]*display:none/.test(page));
+  check('and a disclosure to open it, arrow and all',
+        page.includes('id="toggleLineupSection"')
+        && page.includes('id="lineupToggleIcon"'));
+  check('the section starts hidden, since most venues have nothing to pick',
+        /id="lineupSection"[\s\S]{0,160}?display:\s*none/.test(page));
+  check('and its body starts collapsed',
+        /id="lineupSectionBody"[^>]*display:\s*none/.test(page));
+  check('the old tab is gone, not merely hidden',
+        !page.includes('id="lineup-tab"')
+        && !page.includes('id="lineupTabBtn"'));
   const init = fs.readFileSync(
     path.join(ROOT, 'app/static/js/venue-create-gigs-init.js'), 'utf8');
-  check('the tab is revealed off booking_mode',
-        init.includes('lineupTabBtn') && init.includes('_vbooks'));
-  check('switchTab loads the board on entry',
-        /tabName === 'lineup'/.test(init));
+  check('the section is revealed off booking_mode',
+        init.includes('lineupSection') && init.includes('_vbooks'));
+  /* And the delegated click handler has somewhere to hang. This is the
+     check that would have caught the whole board going inert: the one
+     listener every control runs through was attached to `#lineup-tab`,
+     and when that element stopped existing the guarded lookup quietly
+     attached nothing -- reported as *"clicking doesn't do anything"* on
+     one button. */
+  const vl = fs.readFileSync(
+    path.join(ROOT, 'app/static/js/venue-lineup.js'), 'utf8');
+  check('the module delegates clicks from a container that EXISTS',
+        /_el\('lineupSection'\)/.test(vl)
+        && page.includes('id="lineupSection"'));
+  check('and says so loudly if it ever finds none',
+        /no container to delegate clicks from/.test(vl),
+        'a silent no-op here reads as a dead button');
+  /* `tabName === 'lineup'` survives as the ADDRESS: old `?tab=lineup`
+     links (in mail already sent, and in the Picked-nights banner) now
+     resolve to "open the Calendar and expand the section" rather than
+     bailing on an unknown tab. */
+  check('the lineup address still resolves somewhere',
+        /tabName === 'lineup'/.test(init)
+        && /gfOpenLineupSection/.test(init));
   // The cache-buster IS the deploy (CLAUDE.md): a fix to the init file
   // is not live until the page's ?v= moves.
   const m = page.match(/venue-create-gigs-init\.js\?v=(\d+)/);

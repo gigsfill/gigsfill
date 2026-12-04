@@ -216,7 +216,15 @@ def _lineup_buttons():
     for m in re.finditer(r"<button\b", js):
         # To the closing `>` of the open tag, across the string
         # concatenation the markup is built from.
-        chunk = js[m.start():m.start() + 700]
+        #
+        # Sliced to `</button>` rather than a fixed 700 characters: an
+        # open tag built from six concatenated lines with a long tooltip
+        # already runs past that, and when one did on 2026-12-04 the
+        # `class=` fell outside the window and the button was reported as
+        # having no class -- a windowing miss reading as a styling bug.
+        # CLAUDE.md's rule about fixed windows, in its smallest form.
+        _close = js.find("</button>", m.start())
+        chunk = js[m.start():(_close if _close > 0 else m.start() + 4000)]
         end = chunk.find(">")
         tag = chunk[:end if end > 0 else len(chunk)]
         cm = re.search(r'class="([^"]+)"', tag)

@@ -526,19 +526,93 @@
     askLabel: 'Ask',
     askTitle: 'Email this act and ask whether they can play this date. '
       + 'Nothing is held and nothing is booked.',
+    /* TITLE CASE ACROSS THIS COLUMN (2026-12-03, the owner, of the draft
+       one: *"we have 'Publish to ask', capitalize by the way."*).
+    
+       Capitalized as a SET, not just the label he named. These five are
+       the one status/action cell on a chase row -- exactly one of them
+       shows at a time -- and CLAUDE.md records the same decision for the
+       gig modal's four (`No Matching Slot`, `Night Is Full`, `Slot
+       Offered Out`, `Already Booked`) with the reason stated in reverse:
+       *"one lower-case label among them reads as a fault."* Capitalizing
+       his one and leaving "No reply yet" and "Not available" beside it
+       would be that fault, arrived at deliberately. */
     askedLabel: 'Asked',
     askedTitle: 'Already asked about this date. You can ask again after '
       + '48 hours.',
-    waitingLabel: 'No reply yet',
-    draftLabel: 'Publish to ask',
+    waitingLabel: 'No Reply Yet',
+    /* THE DRAFT CHIP IS NO LONGER REACHED, and is kept anyway.
+    
+       `draftLabel` reads where the Ask button goes on a chase row. As of
+       2026-12-04 neither surface renders a chase list for a draft at all,
+       so nothing draws it -- the owner called the list out: *"what's confusing is the DRAFT
+       gigs have the 'Show the 2 you could ask' ... But, they can't ask
+       anyone since it's a draft gig, so this option should go away."*
+       KEPT rather than deleted with the arms that print it, which is the
+       opposite of the call made for `roster_only_sql` the day before --
+       and the difference is what happens if the gate changes. A deleted
+       SQL visibility rule gets re-called and re-hides a calendar; a
+       deleted chase-row arm makes the row fall through to `else`, which
+       draws a live Ask button that the server answers 403. So the
+       defensive arm stays, the gate is where the behavior is tested
+       (`_chaseBlock`'s caller and `_awaitingBlock`'s first branch), and
+       the label is Title Cased with its siblings because if it ever
+       shows again it must not be the odd one out.
+    
+       `draftWhy` is what the venue gets instead -- one sentence naming
+       BOTH ways forward, because the owner's question was *"how do we get
+       the Venue User to understand these options?"* and the answer is to
+       put them side by side at the moment the choice matters:
+    
+         - PUBLISH, and the whole roster can answer; or
+         - HOLD, which publishes the date but lets nobody book it while
+           it is offered privately, act by act. That is his own reading:
+           *"instead of Draft Gig, they should use the Hold Gig feature,
+           which means the gig is live, everyone can see it, but nobody
+           can book it since it's being held."*
+    
+       Deliberately not a third mechanism. Hold Gig already does exactly
+       what he described -- *"Offer this gig privately to your preferred
+       artists first. Top of list goes first; each gets 24h to accept
+       before the next is offered"* -- accept books them, decline moves
+       on. Building a per-artist invitation on an unpublished date would
+       mean re-opening the draft gate at five doors, one of which was a
+       real bug: until 2026-11-20 `/hold/respond/{token}` let an artist
+       book an unpublished gig. */
+    draftLabel: 'Publish To Ask',
+    /* STILL REACHED, by the multi-date ask panel: it lists several
+       nights, disables a draft one, and uses this as the disabled
+       checkbox's tooltip beside the words DRAFT - PUBLISH FIRST. That
+       panel is a different control from the chase list and is correct as
+       it stands, so removing this broke it -- caught the same minute. */
     draftTitle: 'Publish this date first. An act cannot see an unpublished '
-      + 'gig, so there is nowhere to send them yet.',
+      + 'gig, so there is nowhere to send them yet. Hold Gig publishes it '
+      + 'with nobody able to book it, if you would rather offer it '
+      + 'privately first.',
+    /* `draftWhy` IS RETIRED. It was one sentence naming both ways
+       forward from a draft, printed on the draft card and in the gig
+       modal's roster panel. The owner liked the content and not the
+       placement: *"i like this but it's also confusing. can you write
+       this text in the appropriate hover text area over Draft and Hold
+       Gig buttons, etc..."*
+
+       He is right that it read as a wall of text on a card nobody had
+       asked a question of. An explanation belongs on the control it is
+       about, read at the moment the choice is made -- so it was split in
+       two and moved to the `data-tooltip` on each pill: the Save as
+       Draft one says what a draft costs and how to leave it, the Hold
+       Gig one says what holding does and that it can be set up before
+       publishing. Neither repeats the other.
+
+       Split rather than duplicated, because a tooltip that explains two
+       controls is the same wall of text in a smaller box. */
+
     /* They answered, and the answer was no (2026-12-02). Its own
        sentence because the venue does something different about it: a
        silence is worth chasing and a no is not, and the Ask button is
        gone for the same reason the three automatic senders have skipped
        such an act for months. */
-    saidNoLabel: 'Not available',
+    saidNoLabel: 'Not Available',
     saidNoTitle: 'This act has told you it cannot play this date. Nothing '
       + 'more will be emailed to it about this night \u2014 the automatic '
       + 'reminders skip it too.',
@@ -564,6 +638,57 @@
        the hold rotation only sees `source='hold'` rows and the acts
        that were not picked are still `source='availability'`. Both
        facts are now in the sentence. */
+    /* PUBLISHING, SPELLED ONCE (2026-12-03). The owner asked for these
+       buttons on four surfaces -- the calendar banner, its expanded date
+       rows, the Line-Up tab's unpublished strip and its date rows, and
+       the draft cards on that board -- *"the user can do everything in
+       all places so they don't have to click around everywhere."* Four
+       surfaces is four chances for the same button to be called three
+       things, which is exactly what `bookedLabelFor` and
+       `gfAvailabilityTitle` exist to prevent.
+
+       "Publish All Gigs" is his rename of "Publish All", and it is
+       applied wherever the bulk button appears. */
+    /* THE FILL DECIDES THE TEXT (2026-12-03, the owner: *"Publish This
+       Gig buttons, text needs to be black with this green button. do
+       this for all."*).
+
+       He is restating a rule this tree already has.
+       `.calendar .gig.open` fills with this same `#10b981` and sets
+       `color:#000000`, and `artist-availability-bulk.js` names the pair
+       `ON_GREEN`/`ON_RED` for exactly this reason -- light text on this
+       green is washed out, which is why black is right here and white is
+       right on the red.
+
+       Applied to "Publish All Gigs" too, though he named the per-gig
+       button: the two sit side by side in the same strip, and one green
+       pill with white text beside another with black reads as a
+       rendering fault. Named beside the fill so the two cannot be
+       changed apart -- the same reason that bulk module names them. */
+    publishFill: '#10b981',
+    publishOnFill: '#000000',
+    publishAll: 'Publish All Gigs',
+    publishAllTitle: 'Publish every unpublished date on your calendar. '
+      + 'Artists can see them straight away; nothing is emailed unless '
+      + 'you ask for it in the next step.',
+    publishOne: 'Publish This Gig',
+    publishOneTitle: 'Publish just this date. Artists can see it straight '
+      + 'away, and the next step asks whether to email anybody about it.',
+    /* The draft card's own line, replacing the counts line. The owner:
+       *"on the Draft dates we have Amber now, we still show 'Nobody
+       available yet...' line of data, nobody has seen this so this info
+       is worthless. How about replacing this line with 'DRAFT GIG -
+       Publish it so your artists can add their availability'."*
+
+       He is right about why: every count on that line is zero BECAUSE
+       the night is unpublished, so the line reported the consequence of
+       the state instead of the state. It also carries the word DRAFT,
+       which matters more than it looks -- the DRAFT chip beside the
+       title was removed in the same change at his request, and this is
+       now the only place the card SAYS it in words. The amber edge is
+       the second cue, not the first: the owner is colour-blind. */
+    draftCardLine: 'DRAFT GIG \u2014 Publish it so your artists can add '
+      + 'their availability',
     sendOffersNote: 'Each act you tick gets an email naming the slot, '
       + 'the time and the pay. Accepting is what BOOKS them \u2014 the '
       + 'slot is held for them until the offer runs out. Nobody else can '
@@ -596,6 +721,12 @@
       + 'one night. Nothing else about the date changes \u2014 acts you '
       + 'did not pick are not told, and the night is not opened up for '
       + 'other artists to book.',
+    /* The DISABLED button's reason (2026-12-04). It says what to do, not
+       just that the button is off -- a greyed control with "nothing to
+       finalize" on it tells the venue the state it can already see. */
+    finalizeNothingTitle: 'Nothing is picked yet, so there is nothing to '
+      + 'send. Open a night below and pick an act for it \u2014 picking is '
+      + 'private, and this button is what sends the offers.',
     finalizeTitle: 'Emails the offers for every act you have picked, '
       + 'across every published night at once. Nights with nobody '
       + 'picked are left alone: nothing is sent and nothing is opened '
@@ -717,11 +848,62 @@
     /* The batch ask (2026-11-22, the owner: *"this is where we need
        ability to send this out, or choose multiple new gigs to send
        out?"*). One email per artist covering the ticked dates. */
+    /* "PREFERRED artists", and not "the nights it could play"
+       (2026-12-04). The owner, on every sentence describing this:
+       *"make sure it says my preferred artists so the user knows that
+       only it's preferred artist would get these emails and all of
+       their preferred artist would get this email with the summary of
+       the gigs. the hover text also has the text that says something
+       about list the nights that the artist can play. this is wrong
+       when this list is simply all of the gigs that the venue user
+       wants the artist to see, and then they can then click their
+       availability."*
+
+       Both corrections matter and the second is the substantive one.
+       "the nights it could play" described a per-act filtered list, and
+       there is no such filtering: `ask_dates` reads `awaiting_reply`,
+       whose `can_nudge` is deliberately NOT narrowed by slot type
+       (CLAUDE.md: *"asking an act whether it is free is honest however
+       the night is promised"*), and the Ask email does not narrow its
+       date table either. So the act receives the dates the VENUE
+       ticked, and answers with its own availability -- which is the
+       whole point of the gesture. Saying "could play" invited the venue
+       to expect the platform had already matched them.
+
+       WHO: only the approved preferred roster, because that is the only
+       set `awaiting_reply` draws from -- and every one of them who has
+       not answered. Naming that in the label as well as the tooltips,
+       since a venue reading just the button should know the audience. */
     askDatesLabel: 'Ask About These Dates',
-    askDatesOpenLabel: 'Ask my artists about several dates',
-    askDatesTitle: 'Email everyone on your preferred list who has not '
-      + 'answered yet. Each act gets ONE email listing the dates it could '
-      + 'play. Nothing is held and nothing is booked.',
+    /* Title Case (2026-12-04, the owner: *"capitalize all words"*),
+       matching every other label in this file -- the four status labels,
+       the publish pair, Ask / Asked / No Reply Yet. It was the one
+       sentence-case control left on the board. */
+    askDatesOpenLabel: 'Ask My Preferred Artists About Several Dates',
+    /* THE DISCLOSURE'S OWN TOOLTIP (2026-12-04, the owner: *"make sure
+       we have hover text over that button Ask my artists...so user knows
+       exactly what it does"*).
+
+       It had one, and it was `askDatesTitle` -- the SEND's tooltip,
+       which says each act gets an email. Pressing this button sends
+       nothing: it opens a list of nights with tick-boxes, and the button
+       inside that list is what mails anybody. A tooltip promising an
+       email on a control that only opens a panel is the same class of
+       thing as a label that offers what the server refuses, and the
+       owner had just reported this button as doing nothing at all, so
+       being precise about what a press does matters more here than
+       usual. */
+    askDatesOpenTitle: 'Opens a list of your upcoming nights with '
+      + 'tick-boxes. Nothing is sent by opening it \u2014 you choose the '
+      + 'dates and the acts, then press "Ask About These Dates". Each of '
+      + 'your preferred artists then gets ONE email listing the dates '
+      + 'you ticked, instead of one email per date, and marks which of '
+      + 'them they are available for. Only your preferred artists are '
+      + 'emailed.',
+    askDatesTitle: 'Emails your preferred artists who have not answered '
+      + 'yet \u2014 one email each, listing the dates you ticked, and they '
+      + 'mark which they are available for. Nothing is held and nothing '
+      + 'is booked.',
     /* 2026-11-23, the owner: *"the Find Artists to Add button, make it a
        real button, is it blacked out for a reason? it still works
        though, so it is misleading. maybe call this button 'Search For
@@ -871,8 +1053,13 @@
   function chaseToggleLabel(list, open) {
     list = list || [];
     var asked = list.some(function (a) { return !!(a && a.anyone_asked); });
-    return (open ? '\u25be Hide' : '\u25b8 Show') + ' the ' + list.length
-      + (asked ? ' you have not heard from' : ' you could ask');
+    /* Title Case (2026-12-04, the owner, of this label: *"capitalize by
+       the way"*) -- the same pass the chase row's own five labels got the
+       day before, and for the reason CLAUDE.md states about the gig
+       modal's four: a lone sentence-case label among Title Case siblings
+       reads as a fault. This button sits directly above those rows. */
+    return (open ? '\u25be Hide' : '\u25b8 Show') + ' The ' + list.length
+      + (asked ? ' You Have Not Heard From' : ' You Could Ask');
   }
 
   /* How long an outstanding offer has left, in the venue's words.

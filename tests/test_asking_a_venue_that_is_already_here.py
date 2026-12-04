@@ -918,8 +918,12 @@ def _cancel(db, monkeypatch, showcase_id=900):
     from backend.routes import showcases as sc
     from backend.services import venue_pitch as vp
     mailed = []
+    # `**k` and not a fixed arity: `_email_venue_cancellation` grew an
+    # `address=` keyword on 2026-12-03 (the unclaimed-YES arm) and a
+    # pinned signature turns that into six TypeErrors in two files.
     monkeypatch.setattr(vp, "_email_venue_cancellation",
-                        lambda db_, vid, v, s_, b: mailed.append((vid, v)))
+                        lambda db_, vid, v, s_, b, **k:
+                            mailed.append((vid, v)))
     sc.update_showcase(showcase_id=showcase_id,
                        payload={"status": "cancelled"},
                        user=ARTIST_USER, db=db)
@@ -1001,9 +1005,18 @@ def test_the_asks_buttons_go_with_it(world, monkeypatch):
 
 
 def test_a_cold_pitch_with_no_claim_is_not_mailed_again(world, monkeypatch):
-    """An unclaimed pitch went to an address, not to a venue on here.
-    There is nobody to notify, and mailing a stranger again about a night
-    they never answered is the pitch sending itself twice.
+    """An UNANSWERED cold pitch went to an address, not to a venue on
+    here. Nobody there agreed to anything or is holding a date, and
+    mailing a stranger again about a night they ignored is the pitch
+    sending itself twice.
+
+    Narrowed on 2026-12-03 from "unclaimed" to "unclaimed AND
+    unanswered", because `claimed_venue_id IS NOT NULL` was also dropping
+    the room that said YES through its `reply_token` without signing up
+    -- the likeliest shape for a room that has actually agreed, and the
+    one the owner reported twice. The row inserted below has no `reply`,
+    so this test is unchanged by that and still pins the anti-spam half.
+    `tests/test_the_room_that_said_yes_is_told.py` pins the other.
 
     Called DIRECTLY and asserting the count, not through the route and
     asserting an empty mailbox: the route swallows an exception from this
@@ -1013,7 +1026,7 @@ def test_a_cold_pitch_with_no_claim_is_not_mailed_again(world, monkeypatch):
     from backend.services import venue_pitch as vp
     mailed = []
     monkeypatch.setattr(vp, "_email_venue_cancellation",
-                        lambda db_, vid, v, s_, b: mailed.append(vid))
+                        lambda db_, vid, v, s_, b, **k: mailed.append(vid))
     _ask(world)             # the member venue, claimed
     world.execute(text("""
         INSERT INTO showcase_venue_pitches

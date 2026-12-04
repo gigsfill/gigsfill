@@ -63,7 +63,7 @@ try {
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link href="/app/static/css/gigsfill.css?v=24" rel="stylesheet"/>
+<link href="/app/static/css/gigsfill.css?v=26" rel="stylesheet"/>
 <link href="/app/static/css/mobile.css?v=7" rel="stylesheet"/>
 <style>
   /* ── tokens ─────────────────────────────────────────────────────────
@@ -191,8 +191,27 @@ try {
     max-width: 46%; max-height: 62%;
     object-fit: contain;
     pointer-events: none;
-    /* A drop shadow keeps a light wordmark readable over a bright photo
-       without needing the opacity turned up. */
+    /* THE DROP SHADOW IS BACK, and taking it off was my error.
+       2026-12-04: it was removed along with the `.v2-logo` plate on the
+       reading that *"don't do other stuff to them"* covered it. It does
+       not. The owner's complaint was a BLACK RECTANGLE -- an opaque
+       plate behind the image -- and this is a soft shadow that boxes
+       nothing.
+
+       Worse, removing it broke a parity he had deliberately dialled in:
+       `#gfCoverPreviewLogo` in `artist-edit.html` mirrors this rule so
+       the editor shows what a visitor will see, and its own comments say
+       so ("Mirrors .v2-hero-scrim exactly", "Same treatment the profile
+       hero applies, or the preview shows a brighter image than the
+       visitor sees"). With the shadow on one side only, every adjustment
+       made in the editor landed differently on the public page -- which
+       is what he reported next: *"we had this dialed in where it
+       actually showed what the public page would show ... something is
+       changed and it's pissing me off!"*
+
+       So: the plate stays gone (that was the rectangle), this stays
+       (it is the parity). Changing either one means changing the
+       editor's copy in the same commit. */
     filter: drop-shadow(0 6px 18px rgba(0,0,0,0.55));
   }
   @media (max-width: 760px) { .v2-hero-logo { max-width: 62%; max-height: 50%; } }
@@ -207,16 +226,27 @@ try {
   }
   .v2-logo {
     width: 150px; height: 112px; flex: 0 0 auto;
-    border-radius: 12px;
-    /* `contain`, not `cover`: a band logo is usually a wide wordmark and
-       cover crops the name clean off. Padding + a dark plate means a
-       transparent PNG still reads against the hero photo. */
+    /* THE IMAGE, AND NOTHING ELSE (2026-12-04). The owner, of a
+       transparent PNG logo showing a black rectangle behind it: *"is
+       that the site doing something? didn't do that before."* It was:
+       this rule carried a near-black plate, a blur, a border and a drop
+       shadow, added with the hero-photo redesign so a light wordmark
+       would still read against a bright cover. His call on the
+       trade-off: *"just show the images as they are uploaded, don't do
+       other stuff to them, the users want their images as is."*
+
+       So the plate, the backdrop blur, the border, the shadow and the
+       inner padding are all gone. What a logo looks like is the
+       artist's own decision, and framing it changes their brand.
+
+       `object-fit: contain` STAYS, and is not "other stuff": a band logo
+       is usually a wide wordmark and `cover` would crop the name clean
+       off, which is the one thing that would actually alter the image.
+       The box size stays because the layout needs one. The consequence
+       accepted here is that a light transparent logo over a light cover
+       photo can wash out -- the artist can fix that by uploading a logo
+       with its own background, which is the version they chose. */
     object-fit: contain;
-    padding: 10px;
-    background: rgba(8, 11, 18, 0.72);
-    backdrop-filter: blur(6px);
-    border: 1px solid rgba(255,255,255,0.16);
-    box-shadow: 0 18px 40px rgba(0,0,0,0.55);
   }
   .v2-head { flex: 1 1 320px; min-width: 0; }
   .v2-name {

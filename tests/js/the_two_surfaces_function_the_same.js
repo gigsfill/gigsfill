@@ -136,13 +136,20 @@ async function modalHtml(w, roster, awaitingList, isDraft) {
      opened here -- the tab's equivalent is `chaseOpen` in `tabHtml`. A
      test that read the collapsed panel would compare two empties and
      pass whatever either surface rendered. */
-  if ((awaitingList || []).length) {
-    const t = Array.from(w.document.getElementById('gmRosterPanel')
-      .querySelectorAll('button'))
-      .find((b) => /you (have not heard from|could ask)/.test(b.textContent));
+  /* THE PANEL MAY NOT EXIST. `_availabilityRoster` returns '' for a
+     draft as of 2026-12-04 -- the owner: *"remove the 'Available For
+     This Date' section at the top, again, nobody sees this gig so there
+     won't be any artists listed anyway"* -- so both of these lookups
+     are null on a draft, and this helper crashed rather than failing a
+     check. Returning '' is the right answer: the caller's assertions
+     then read "the panel is absent", which is the behavior. */
+  const _panel = () => w.document.getElementById('gmRosterPanel');
+  if ((awaitingList || []).length && _panel()) {
+    const t = Array.from(_panel().querySelectorAll('button'))
+      .find((b) => /you (have not heard from|could ask)/i.test(b.textContent));
     if (t && /Show/.test(t.textContent)) w._gmAwaitingToggle();
   }
-  return w.document.getElementById('gmRosterPanel').innerHTML;
+  return _panel() ? _panel().innerHTML : '';
 }
 
 /* The Line-up tab's card for the same night, expanded, with its chase
@@ -290,13 +297,32 @@ async function chaseStates() {
   check('and the tab says the same thing',
         text(tabHtml(w, [], [asked], false, [])).includes(T.askedLabel));
 
-  /* A draft refuses BOTH gestures, with one sentence, on both screens. */
+  /* A DRAFT GETS NO CHASE LIST, on both screens, with one sentence.
+  
+     2026-12-04. These two checks asserted both surfaces showed the
+     `Publish To Ask` chip -- the state the owner called out: *"they
+     can't ask anyone since it's a draft gig, so this option should go
+     away."* He named the Line-Up tab; the cause is `ask_dates` refusing
+     a draft, which is not surface-specific, so BOTH changed together --
+     which is this file's whole premise. Repointed rather than deleted,
+     because what matters is still that the two agree. */
   const mDraft = text(await modalHtml(w, [], [one], true));
   const tDraft = text(tabHtml(w, [], [one], true, []));
-  check('the modal tells a draft to publish first',
-        mDraft.includes(T.draftLabel));
-  check('and the tab does too',
-        tDraft.includes(T.draftLabel), tDraft.slice(0, 300));
+  /* Both surfaces show NOTHING about availability on a draft, which is
+     the strongest form of "the two function the same". Nobody can be
+     available on an unpublished date, so a heading, an empty-state
+     sentence and a search button were all about a list that cannot
+     exist -- the owner's *"i like that the Draft gig is basically
+     worthless"*. */
+  check('the modal shows no availability panel on a draft',
+        mDraft === '', mDraft.slice(0, 200));
+  check('and the tab shows no chase list either',
+        !/you (could ask|have not heard from)/i.test(tDraft),
+        tDraft.slice(-200));
+  check('neither leaves the dead Publish To Ask chip behind',
+        !mDraft.includes(T.draftLabel) && !tDraft.includes(T.draftLabel));
+  check('and neither names an act it cannot reach',
+        !/Waiting|Silent/.test(mDraft), mDraft.slice(0, 200));
   check('the modal offers no Ask on a draft', !mDraft.includes(T.askTitle));
   check('the tab offers no Ask on a draft', !tDraft.includes(T.askTitle));
 }
@@ -323,10 +349,18 @@ async function sendingOneNight() {
         !mDraft.includes(T.sendNightLabel));
   check('the tab withholds it on a draft',
         !tDraft.includes(T.sendNightLabel));
-  check('the modal says why instead',
-        /[Pp]ublish this date/.test(mDraft), mDraft.slice(-240));
-  check('the tab says why instead',
-        /[Pp]ublish this date/.test(tDraft), tDraft.slice(-240));
+  /* Neither says why in the panel any more, because neither HAS a
+     panel on a draft (2026-12-04). The explanation moved to the
+     `data-tooltip` on the Save as Draft and Hold Gig pills -- the
+     owner: *"can you write this text in the appropriate hover text area
+     over Draft and Hold Gig buttons"* -- which is read where the choice
+     is made rather than on a card nobody asked a question of. The card
+     keeps its one-line DRAFT GIG sentence and its Publish button, which
+     the board's own suite pins. */
+  check('the modal offers nothing at all on a draft', mDraft === '',
+        mDraft.slice(-240));
+  check('and the tab offers no send either',
+        !tDraft.includes(T.sendNightLabel), tDraft.slice(-240));
 
   /* Nothing picked, nothing to send -- on both. */
   const plain = act({});
@@ -511,10 +545,18 @@ async function theInviteDoor() {
   check('a draft offers no ask in the panel, under either label',
         !mDraft.includes(T.publishAndAskLabel)
         && !mDraft.includes(T.askTheseLabel), mDraft.slice(-400));
-  check('and the search is still there, so the panel is not empty',
-        mDraft.includes(T.findArtistsLabel), mDraft.slice(-400));
+  /* The search went too, on 2026-12-04: *"remove the button 'Search For
+     New Artists'"*. It led to inviting somebody, which a draft cannot
+     do. This check previously read "so the panel is not empty" -- the
+     panel being empty IS the decision now. */
+  check('and no Search For New Artists, which leads nowhere on a draft',
+        !mDraft.includes(T.findArtistsLabel), mDraft.slice(-400));
+  check('the whole panel is absent, not merely button-less',
+        mDraft === '', mDraft.slice(0, 200));
+  /* The tab agrees by not drawing the chase list at all. */
   check('the tab agrees that a draft cannot be asked about',
-        text(tabHtml(w, [], [one], true, [])).includes(T.draftLabel));
+        !/you (could ask|have not heard from)/i.test(
+          text(tabHtml(w, [], [one], true, []))));
 
   /* An act inside the 48-hour cooldown is not askable, so the button
      must not appear for it alone -- it would be a click the server
@@ -598,10 +640,10 @@ async function theChaseLabel() {
   const mFresh = text(await modalHtml(w, [], [fresh]));
   const tFresh = text(tabHtml(w, [], [fresh], false, []));
   check('the modal says "you could ask" before anyone has been asked',
-        /you could ask/.test(mFresh) && !/not heard from/.test(mFresh),
+        /you could ask/i.test(mFresh) && !/not heard from/i.test(mFresh),
         mFresh.slice(0, 260));
   check('and so does the tab',
-        /you could ask/.test(tFresh) && !/not heard from/.test(tFresh),
+        /you could ask/i.test(tFresh) && !/not heard from/i.test(tFresh),
         tFresh.slice(0, 260));
 
   /* And the other way, which is what makes this a test of the state and
@@ -611,9 +653,9 @@ async function theChaseLabel() {
   const mAfter = text(await modalHtml(w, [], [after]));
   const tAfter = text(tabHtml(w, [], [after], false, []));
   check('the modal says "not heard from" once somebody has been asked',
-        /you have not heard from/.test(mAfter), mAfter.slice(0, 260));
+        /you have not heard from/i.test(mAfter), mAfter.slice(0, 260));
   check('and so does the tab',
-        /you have not heard from/.test(tAfter), tAfter.slice(0, 260));
+        /you have not heard from/i.test(tAfter), tAfter.slice(0, 260));
 
   /* One act asked, one not: the list is mixed, and "not heard from" is
      right for it -- the question WAS put about this night. */
@@ -622,7 +664,7 @@ async function theChaseLabel() {
     chaseAct({ artist_id: 412, anyone_asked: true, never_asked: true }),
   ]));
   check('a mixed list reads as not heard from',
-        /the 2 you have not heard from/.test(mixed), mixed.slice(0, 300));
+        /the 2 you have not heard from/i.test(mixed), mixed.slice(0, 300));
 }
 
 (async () => {

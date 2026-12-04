@@ -950,6 +950,20 @@ def get_gig_modal_data(
     availability_roster = []
     availability_awaiting = []
     availability_offers = []
+    # Resolved here rather than inline in the payload so the name is bound
+    # on every path through this function: a `NameError` in a dict literal
+    # 500s the whole modal, and the venue viewer reaches that literal too.
+    _availability_block = None
+    if viewer_type == "artist" and _venue_books_mode and viewer_id:
+        try:
+            from backend.services.booking_mode import (
+                roster_block_reason as _rbr)
+            _availability_block = _rbr(db, gig["venue_id"], viewer_id)
+        except Exception as _rbe:                   # pragma: no cover
+            logger.warning("availability block lookup failed gig=%s: %s",
+                           gig.get("id"), _rbe)
+            _availability_block = None
+
     if viewer_type == "venue" and _venue_books_mode:
         try:
             from backend.services import venue_lineup as _vl_roster
@@ -1324,6 +1338,24 @@ def get_gig_modal_data(
         # client has exactly one question and a string invites it to
         # re-implement `booking_mode.normalize` badly.
         "venue_books":             _venue_books_mode,
+        # Why this act cannot declare availability here, in the door's own
+        # words -- or None when it can (2026-12-03).
+        #
+        # `roster_only_sql` used to hide a hand-booking venue's dates from
+        # everyone but its approved roster, so every act who could see the
+        # "I'm Available" button was an act `block_if_not_roster` would
+        # accept and the footer had nothing to ask. Dropping that hiding
+        # -- the owner's *"Aztec doesn't ever show a blank calendar"* --
+        # makes the non-roster act the common case, and the three
+        # `venue_books` banners in `gig-modal.js` were promising it *"You
+        # can still tell them you're available"* over a door that has
+        # answered 403 since 2026-11-23.
+        #
+        # The SENTENCE comes from `roster_block_reason`, which the gate
+        # itself now raises, so the screen cannot say something the server
+        # will contradict. It falls open (None) on a lookup failure for
+        # the same reason the gate does.
+        "availability_block": _availability_block,
         # Slots with full per-viewer context
         "slots":         slot_data,
         # Blast info

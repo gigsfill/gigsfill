@@ -81,10 +81,27 @@ process.on('exit', () => {
   process.exitCode = failed ? 1 : 0;
 });
 
+/* The body of whichever rule lists this selector -- anywhere in its
+   list, not only last.
+   
+   The old version required the selector to be followed directly by `{`,
+   so it silently stopped finding the shared sub-tab rule the moment a
+   FIFTH bar was appended after `.artist-legal-subtabs` on 2026-12-04
+   (`.ma-subtabs`, when My Artists gained three sub-tabs). Four checks
+   then failed as though the rule had been deleted. A test that can only
+   see the last selector in a list is a test that breaks every time the
+   list grows, which is the opposite of what a shared rule is for. */
 function rule(sel) {
-  const m = new RegExp(sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-                       + '\\s*\\{([^}]*)\\}').exec(CSS);
-  return m ? m[1] : null;
+  const re = /([^{}]+)\{([^}]*)\}/g;
+  let m;
+  while ((m = re.exec(CSS)) !== null) {
+    const selectors = m[1]
+      .replace(/\/\*[\s\S]*?\*\//g, '')   /* comments are not selectors */
+      .split(',')
+      .map((x) => x.trim());
+    if (selectors.includes(sel)) return m[2];
+  }
+  return null;
 }
 
 /* ── 1. the bar is in flow, under the banner ──────────────────────────── */
@@ -165,8 +182,13 @@ function rule(sel) {
      which is why 66px of clearance is enough again everywhere. This bar
      is no longer a special case: it shares one rule with the other
      three, and that rule's own regressions are the other suite's job. */
-  const shared = rule('.ec-subtabs,\n.legal-subtabs,\n.ps-subtabs,\n.artist-legal-subtabs');
-  ok('this bar now shares ONE in-flow rule with the other three',
+  /* Asked by SELECTOR rather than by the exact list text: the list grew
+     a fifth bar on 2026-12-04 (`.ma-subtabs`) and a hardcoded four-name
+     string stopped matching, which read as "rule gone" about a rule
+     that was fine. `every_subtab_row_is_in_flow.js` owns the full
+     membership; this only needs to know THIS bar is in it. */
+  const shared = rule('.artist-legal-subtabs');
+  ok('this bar now shares ONE in-flow rule with the others',
      shared && /position:\s*sticky/.test(shared) && /top:\s*110px/.test(shared),
      shared ? shared.replace(/\s+/g, ' ').trim().slice(0, 60) : 'rule gone');
 }

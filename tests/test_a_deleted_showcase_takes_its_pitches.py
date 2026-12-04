@@ -551,8 +551,11 @@ def test_a_showcase_nobody_was_asked_about_warns_about_nothing(db, act):
 
     sid, _ext = _showcase(db, act, date="2027-04-05")
     out = scr.showcase_delete_impact(showcase_id=sid, user=act["user"], db=db)
+    # `silent` joined the shape on 2026-12-03: the rooms GigsFill will
+    # NOT mail (asked, never answered, no account), so the dialog's "we
+    # will email them" is said only about the ones it is true of.
     assert out == {"asked": [], "agreed": [], "waiting": [], "passed": [],
-                   "needs_warning": False}, out
+                   "silent": [], "needs_warning": False}, out
 
 
 def test_a_member_ask_falls_back_to_the_venues_own_name(db, act, room):

@@ -1429,46 +1429,19 @@ def delete_artist(artist_id: int, user=Depends(get_current_user), db=Depends(get
 # profile endpoint: how far a band will travel is the band's own setting
 # and has no business in a public payload.
 
-CALENDAR_RADIUS_DEFAULT = 20
-CALENDAR_RADIUS_MIN = 1
-CALENDAR_RADIUS_MAX = 100
+# The values and the two resolvers live in
+# `services/gig_visibility.py`, beside `within_radius_sql`, which is the
+# only thing that consumes them. They were defined here first and had to
+# move the moment a SCHEDULER needed them: the weekly digest computes its
+# own nearby list, and a scheduler module importing a FastAPI route
+# module to read one integer is the dependency that eventually becomes a
+# circular import. Re-exported, so every existing caller of
+# `routes.artists.stored_calendar_radius` -- `list_gigs` is one -- keeps
+# working.
 
-
-def clamp_calendar_radius(value):
-    """1-100, with anything unusable falling to the default.
-
-    Clamps UP to 1, never out to "no limit" -- the owner: *"make sure 0
-    doesn't make the limit unlimited so every venue across country shows
-    up."* `within_radius_sql` documents why nothing here can mean
-    unfiltered.
-    """
-    try:
-        n = int(value)
-    except (TypeError, ValueError):
-        return CALENDAR_RADIUS_DEFAULT
-    return max(CALENDAR_RADIUS_MIN, min(CALENDAR_RADIUS_MAX, n))
-
-
-def stored_calendar_radius(db, artist_id):
-    """This act's saved radius, or the default. Never raises.
-
-    Used by `routes/gigs.list_gigs` to pick the default when the request
-    names no radius, so the server and the box agree on the first paint
-    rather than the calendar rendering at 20 and then jumping.
-    """
-    try:
-        raw = db.execute(
-            text("SELECT calendar_radius_miles FROM artists WHERE id = :a"),
-            {"a": int(artist_id)}
-        ).scalar()
-    except Exception as e:                      # pragma: no cover
-        logger.warning("calendar radius lookup failed for artist %s: %s",
-                       artist_id, e)
-        return CALENDAR_RADIUS_DEFAULT
-    if raw is None:
-        return CALENDAR_RADIUS_DEFAULT
-    return clamp_calendar_radius(raw)
-
+from backend.services.gig_visibility import (        # noqa: E402
+    CALENDAR_RADIUS_DEFAULT, CALENDAR_RADIUS_MIN, CALENDAR_RADIUS_MAX,
+    clamp_calendar_radius, stored_calendar_radius)
 
 @router.get("/api/artists/{artist_id}/calendar-radius")
 def get_calendar_radius(artist_id: int, user=Depends(get_current_user),

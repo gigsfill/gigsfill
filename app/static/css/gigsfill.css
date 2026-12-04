@@ -106,7 +106,8 @@
 .ec-subtab.active,
 .legal-subtab.active,
 .artist-legal-subtab.active,
-.ps-subtab.active {
+.ps-subtab.active,
+.ma-subtab.active {
   border-radius: 8px;
 }
 
@@ -170,10 +171,22 @@
  * four bars would quietly stop pinning. The banners would still be
  * fine, which is exactly why nobody would notice.
  */
+/* `.ma-subtabs` joined this list on 2026-12-04, when My Artists became
+   three sub-tabs (My Preferred Artists / Search Artists / Invite
+   Artists) -- the owner: *"i'm thinking i want to expand this into 3 sub
+   tabs, exactly like we have Legal/Taxes tab."* Added to the SHARED rule
+   rather than declared on the page: a page `<style>` wins against
+   everything that is not `!important`, and `venue-create-gigs.html` had
+   a drifted `.ec-subtabs` position living there for three months for
+   exactly that reason.
+   NOTE the comment sits ABOVE the rule, not inside the selector list --
+   `every_subtab_row_is_in_flow.js` matches the list as one string, and a
+   comment between selectors made all four of its first checks fail. */
 .ec-subtabs,
 .legal-subtabs,
 .ps-subtabs,
-.artist-legal-subtabs {
+.artist-legal-subtabs,
+.ma-subtabs {
   position: sticky;
   top: 110px;
   z-index: 85;
@@ -253,10 +266,19 @@
 body.venue-hidden .tabs {
   top: calc(60px + var(--hidden-banner-h)) !important;
 }
+/* The push STAYS for every bar, `.ma-subtabs` included: it moves `.tabs`
+   too, and a sticky `top` has to clear `.tabs` wherever that ends up.
+   Forgetting one would hide that bar behind the tab row on a hidden
+   venue only -- the configuration least likely to be looked at.
+   COMMENT ABOVE THE RULE, not inside the selector list: the list is
+   matched as one string by `the_hidden_venue_banner.js` within a
+   200-character window, and a comment between selectors pushed the
+   `top:` declaration out of reach. Second time today. */
 body.venue-hidden .ec-subtabs,
 body.venue-hidden .legal-subtabs,
 body.venue-hidden .artist-legal-subtabs,
-body.venue-hidden .ps-subtabs {
+body.venue-hidden .ps-subtabs,
+body.venue-hidden .ma-subtabs {
   top: calc(110px + var(--hidden-banner-h)) !important;
 }
 body.venue-hidden .book-gigs-container:has(> .tabs),

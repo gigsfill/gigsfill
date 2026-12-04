@@ -281,12 +281,15 @@ def roster_member(db, venue_id, artist_id) -> bool:
     until the real one is tightened (CLAUDE.md, with `flyers.py` as the
     standing example).
 
-    Deliberately NARROWER than `gig_visibility.roster_only_sql`, which
-    also admits anyone already engaged with the night. That is right for
-    SEEING a date -- an act that answered before losing its approval must
-    not watch the date vanish -- and wrong for ADDING one: an existing
-    row is not a licence to put yourself on the venue's calendar for a
-    night you were never invited to.
+    Deliberately NARROWER than `gig_visibility.roster_only_sql` was,
+    which also admitted anyone already engaged with the night. That was
+    right for SEEING a date -- an act that answered before losing its
+    approval must not watch the date vanish -- and wrong for ADDING one:
+    an existing row is not a licence to put yourself on the venue's
+    calendar for a night you were never invited to. That rule is gone
+    (2026-12-03, both feeds; the tombstone in `gig_visibility.py` says
+    why), so seeing a date is no longer gated at all and this is the only
+    place the distinction still lives.
     """
     from sqlalchemy import text
     if not venue_id or not artist_id:
@@ -300,6 +303,44 @@ def roster_member(db, venue_id, artist_id) -> bool:
     return row is not None
 
 
+def roster_block_reason(db, venue_id, artist_id,
+                        action="mark yourself available"):
+    """The sentence this venue would refuse that act with, or None.
+
+    Split out of `block_if_not_roster` on 2026-12-03, when a SCREEN
+    needed the same answer. Until then the gate was the only thing that
+    knew: `roster_only_sql` hid a hand-booking venue's dates from
+    everyone but its roster, so the only act who could see the "I'm
+    Available" button was an act the door would accept, and the modal
+    had no reason to ask. (That helper has since been deleted outright --
+    the artist calendar first, the public city feed the same day.)
+
+    Removing that hiding -- the nearby non-roster act now sees the
+    calendar and is told how to get on it -- makes this a question the
+    footer has to ask before it draws a control. A refusal the UI
+    contradicts reads as a dead button, and the gig modal's own
+    `venue_books` banners were promising *"You can still tell them
+    you're available"* over a door that has answered 403 since
+    2026-11-23. One copy of the sentence, so they cannot drift.
+
+    Falls OPEN (returns None) exactly as the gate does, and for the same
+    reason: see below.
+    """
+    try:
+        if not venue_books(db, venue_id):
+            return None
+        if roster_member(db, venue_id, artist_id):
+            return None
+    except Exception as e:
+        logger.warning(
+            f"roster_block_reason fell open venue={venue_id} "
+            f"artist={artist_id}: {e}")
+        return None
+    return ("This venue picks its line-up from its own list of artists, so "
+            f"you need to be one of theirs before you can {action} for "
+            "their dates. Ask them to add you as a preferred artist.")
+
+
 def block_if_not_roster(db, venue_id, artist_id,
                         action="mark yourself available"):
     """Refuse an act that is not on a hand-booking venue's own roster.
@@ -307,12 +348,20 @@ def block_if_not_roster(db, venue_id, artist_id,
     2026-11-23, the owner: *"artists have to be preferred to add their
     availability for venue calendar too."*
 
-    `roster_only_sql` already hides a `venue_books` venue's dates from a
+    `roster_only_sql` used to hide a `venue_books` venue's dates from a
     stranger, so no button offered this -- but a direct POST or a page
     left open from before an approval was revoked would have put a
     non-roster act on the venue's own picking list, and `pick` does not
     check approval either. Exactly the shape of the ban gap closed at
     this same door on 2026-11-21.
+
+    That helper was deleted on 2026-12-03, so this is no longer a
+    belt-and-braces gate: it is the only thing standing between a nearby
+    stranger and a hand-booking venue's picking list, and the act CAN now
+    see the date. Which is why the sentence lives in
+    `roster_block_reason` and the screen reads it -- the gate refusing
+    something no control offers is harmless; a gate refusing something a
+    control DOES offer is a dead button.
 
     Falls **OPEN** on a lookup failure, and the direction is the
     important part: refusing wrongly loses an answer the venue is
@@ -322,22 +371,9 @@ def block_if_not_roster(db, venue_id, artist_id,
     ignore it or ban them.
     """
     from fastapi import HTTPException
-    try:
-        if not venue_books(db, venue_id):
-            return
-        on_roster = roster_member(db, venue_id, artist_id)
-    except Exception as e:
-        logger.warning(
-            f"block_if_not_roster fell open venue={venue_id} "
-            f"artist={artist_id}: {e}")
-        return
-    if not on_roster:
-        raise HTTPException(
-            403,
-            "This venue picks its line-up from its own list of artists, so "
-            f"you need to be one of theirs before you can {action} for "
-            "their dates. Ask them to add you as a preferred artist."
-        )
+    reason = roster_block_reason(db, venue_id, artist_id, action=action)
+    if reason:
+        raise HTTPException(403, reason)
 
 
 def block_direct_booking(db, gig_id, hold_token=None):

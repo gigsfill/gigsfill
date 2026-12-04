@@ -197,3 +197,73 @@ def test_a_legacy_single_slot_booking_is_still_listed(db):
     assert got[38]["already_on_this_gig"] is True
     assert got[38]["booked_slot_number"] is None, (
         "there is no slot row to name")
+
+
+# ── the column the board was never sent ─────────────────────────────────
+#
+# 2026-12-03. `venue-lineup.js` tests `gig.is_draft` FIRST in every colour
+# chain, prints the word DRAFT beside the title, and draws the amber edge.
+# None of it had ever fired, because `get_venue_availability` did not
+# SELECT the column -- so `r["is_draft"]` was absent, the payload had no
+# such key, and the client read `undefined` as false.
+#
+# Found while adding the unpublished-dates strip the owner asked for,
+# which would have been inert for exactly the same reason. CLAUDE.md names
+# this failure under the taxonomy write sites: *"miss a SELECT and you get
+# the worse failure -- a filter reading a column its query never selected
+# looks perfectly correct and filters nothing."*
+#
+# Pinned on the FEED and not on the renderer, because the renderer was
+# already correct and had been for weeks.
+
+def _board(db):
+    """The board feed, as the Line-Up tab fetches it.
+
+    The gig is re-dated into the window first. This file's fixture uses
+    2099-06-01, which `roster_for_gig` is happy with because it has no
+    date filter at all -- but the BOARD measures from the venue's own
+    today and clamps `days` to 800, so a 2099 row is simply not on it and
+    every assertion here would fail for a reason that has nothing to do
+    with drafts. +30 days, far from any boundary: the window is computed
+    from `venue_today`, and a fixture dated tomorrow would pass or fail
+    by the hour.
+    """
+    import datetime as _dtm
+    import types as _t
+    from backend.routes.waitlist import get_venue_availability
+    db.execute(text("UPDATE gigs SET date = :d WHERE id = 780"),
+               {"d": (_dtm.date.today() + _dtm.timedelta(days=30)).isoformat()})
+    db.commit()
+    got = get_venue_availability(
+        venue_id=21, user=_t.SimpleNamespace(id=70, is_admin="false"), db=db)
+    return {int(g["gig_id"]): g for g in (got.get("gigs") or [])}
+
+
+def test_the_board_says_which_nights_are_unpublished(db):
+    """A draft night and a published one, and the payload tells them
+    apart. Both directions, because a flag stuck at True would mark every
+    night on the board unpublished."""
+    _setup(db)
+    db.execute(text("UPDATE gigs SET is_draft = 1 WHERE id = 780"))
+    db.commit()
+    rows = _board(db)
+    assert 780 in rows, "the draft night left the board entirely"
+    assert rows[780]["is_draft"] is True, (
+        "the board cannot see that this night is unpublished, so its "
+        "DRAFT marker and the strip above the cards both stay silent")
+
+    db.execute(text("UPDATE gigs SET is_draft = 0 WHERE id = 780"))
+    db.commit()
+    assert _board(db)[780]["is_draft"] is False, (
+        "stuck True would mark every night on the board unpublished")
+
+
+def test_a_draft_night_is_flagged_not_filtered(db):
+    """It stays ON the board deliberately. A pick on a night nobody can
+    see is the thing most likely to fall through the cracks -- `finalize`
+    skips it -- so hiding it would remove the only place the venue would
+    notice."""
+    _setup(db)
+    db.execute(text("UPDATE gigs SET is_draft = 1 WHERE id = 780"))
+    db.commit()
+    assert 780 in _board(db)

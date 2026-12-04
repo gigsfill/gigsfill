@@ -48,6 +48,27 @@ const FN = slice('_renderDraftBanner');
 check('sliced the real function', FN.length > 500 && FN.includes('venueDraftList'),
       FN.length + ' chars');
 
+/* `publishAllDrafts` was lifted out of the Publish All click handler on
+   2026-12-03, so the Line-Up tab's new strip could press the same
+   sequence -- the owner asked for the button on both banners and a
+   second copy of confirm/publish/ask/refresh is two places for the
+   roster ask to drift. The handler now calls `window.gfPublishAllDrafts`,
+   which is OUTSIDE this slice, so it has to be sliced in too and hung on
+   the stub window; without it the click throws
+   "gfPublishAllDrafts is not a function" and the POST assertions below
+   fail with no hint about why. */
+const PUB_ALL = slice('publishAllDrafts');
+/* The banner's detail line names what drafts are FOR (2026-12-04, the
+   owner: *"Explain that DRAFT gigs are meant for the user to get a feel
+   for their calendar going forward without artists seeing them yet"*),
+   and the sentence is shared with the Save as Draft pill's tooltip --
+   so it is a function, and the slice needs it. Sliced rather than
+   stubbed: its mode-dependent tail is the part worth checking. */
+const PURPOSE_FN = slice('_draftPurpose');
+check('sliced the real publish-all sequence',
+      PUB_ALL.includes('gig_ids') && PUB_ALL.includes('is_draft'),
+      PUB_ALL.length + ' chars');
+
 // ── the banner markup, lifted from the real page ───────────────────────
 const HTML = fs.readFileSync(path.join(ROOT, 'app/venue-create-gigs.html'), 'utf8');
 const bStart = HTML.indexOf('<div id="venueDraftBanner"');
@@ -83,11 +104,23 @@ global.fetch = async (url, opts) => {
 let opened = [];
 const openGigModal = (g) => { opened.push(g); };
 
+/* The two helpers `publishAllDrafts` calls. Stubbed rather than sliced:
+   `_pubLoadRoster` fetches and `_pubConfirm` builds a dialog, and neither
+   is what this suite is about -- it is about which ids the POST carries.
+   `_pubConfirm` answering `{artist_ids: []}` is the "publish and email
+   nobody" answer, which is a real answer and not the same as cancelling. */
+const _pubLoadRoster = async () => [];
+const _pubConfirm = async () => ({ artist_ids: [] });
+const _pubAskRoster = async () => '';
+
 // eslint-disable-next-line no-new-func
 const make = new Function(
   'document', 'window', 'venueId', 'formatTime12Hour', 'venueGigsCache',
   'invalidateGigs', 'renderCalendar', 'showAlert', 'fetch', 'openGigModal',
-  FN + '; return _renderDraftBanner;');
+  '_pubLoadRoster', '_pubConfirm', '_pubAskRoster',
+  PUB_ALL + '\n window.gfPublishAllDrafts = publishAllDrafts;\n'
+  + PURPOSE_FN + '\n'
+  + FN + '; return _renderDraftBanner;');
 
 const today = new Date();
 const iso = (d) => d.toISOString().slice(0, 10);
@@ -102,7 +135,8 @@ const GIGS = [
 venueGigsCache = GIGS;
 const render = make(document, dom.window, venueId, formatTime12Hour,
                     venueGigsCache, invalidateGigs, renderCalendar,
-                    showAlert, global.fetch, openGigModal);
+                    showAlert, global.fetch, openGigModal,
+                    _pubLoadRoster, _pubConfirm, _pubAskRoster);
 render(GIGS);
 
 const banner = document.getElementById('venueDraftBanner');
@@ -155,7 +189,25 @@ check('caret points right when closed', caret.innerHTML.includes('9656')
 toggle.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
 check('clicking the line opens the list', list.hidden === false);
 check('aria-expanded flips to true', toggle.getAttribute('aria-expanded') === 'true');
-const rows = list.children;
+/* `list.children` are WRAPPERS as of 2026-12-03: each date line is now a
+   flex row holding the clickable date button and a right-justified
+   "Publish This Gig" button, because the owner asked for one per date
+   here -- and a button cannot nest inside a button, the browser drops
+   one. So the thing these checks mean by "row" is the date button
+   inside, and `pubs` is the new sibling. Asserted on explicitly below so
+   a future change that flattens the shape back fails here rather than
+   silently testing the wrapper's own (absent) styles. */
+const wraps = list.children;
+const rows = Array.from(wraps).map(w => w.querySelector('button'));
+const pubs = Array.from(wraps).map(w => w.querySelectorAll('button')[1]);
+check('each date line wraps a row button and a publish button',
+      Array.from(wraps).every(w => w.querySelectorAll('button').length === 2),
+      Array.from(wraps).map(w => w.querySelectorAll('button').length).join(','));
+check('the publish button is the SECOND, so it is right of the date',
+      pubs.every(b => b && /Publish This Gig/.test(b.textContent)),
+      pubs.map(b => b && b.textContent).join('|'));
+check('and it is the shared label, not a fifth spelling',
+      pubs.every(b => b.textContent.trim() === 'Publish This Gig'));
 check('one row per draft (3), published gig excluded', rows.length === 3,
       'got ' + rows.length);
 const text = list.textContent;
@@ -184,8 +236,8 @@ check('the detail stays smaller than the date',
 // The owner: *"make them each clickable and if the user clicks one of
 // them open up the gig bubble or model so they can see that gig."*
 check('rows are real buttons (keyboard-reachable)',
-      Array.from(rows).every(r => r.tagName === 'BUTTON'),
-      Array.from(rows).map(r => r.tagName).join(','));
+      rows.every(r => r && r.tagName === 'BUTTON'),
+      rows.map(r => r && r.tagName).join(','));
 check('rows look clickable', rows[0].style.cursor === 'pointer',
       rows[0].style.cursor);
 
@@ -198,7 +250,7 @@ check('it opens THAT row\'s gig, by identity not by copy',
 
 // Every row, so none is inert.
 opened = [];
-Array.from(rows).forEach(r =>
+rows.forEach(r =>
   r.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })));
 check('every row opens its own gig', opened.length === rows.length
       && new Set(opened.map(g => g.id)).size === rows.length,
@@ -211,6 +263,16 @@ rows[0].dispatchEvent(new dom.window.MouseEvent('mouseleave', { bubbles: true })
 check('rows highlight on hover and clear after',
       hovered !== 'none' && hovered !== '' && rows[0].style.background === 'none',
       JSON.stringify([hovered, rows[0].style.background]));
+
+/* The publish button must not ALSO open the gig. It sits beside the row
+   button rather than inside it, so there is no nesting to bubble
+   through -- but the handler stops propagation anyway, and a modal
+   opening behind a publish confirmation is the stacked-dialog bug this
+   repo already has a rule about. */
+opened = [];
+pubs[0].dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+check('pressing Publish does not also open the gig modal',
+      opened.length === 0, 'opened ' + opened.length);
 
 // ── 4. clicking again closes it ────────────────────────────────────────
 toggle.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
@@ -255,7 +317,13 @@ setTimeout(() => {
      slice without it throws on every published gig while shipping
      fine. `selectedGig` is the module-scope variable that helper reads
      to check the modal has not moved on; both are passed in. */
+  /* `_draftPurpose` too (2026-12-04): the CREATE-path tooltip now ends
+     with it -- the owner asked for drafts' purpose to be explained, and
+     it is one sentence shared with the calendar banner. A slice without
+     it throws on the create arm while shipping fine, which is the same
+     shape `_refreshUnpublishState` had on 12-03. */
   const FN2 = slice('_refreshUnpublishState') + '\n'
+    + slice('_draftPurpose') + '\n'
     + slice('_applyDraftModalState');
   check('sliced _applyDraftModalState', FN2.includes('publishGigBtn'));
 
@@ -292,11 +360,24 @@ setTimeout(() => {
   // ── a draft gig ──────────────────────────────────────────────────
   apply({ id: 42, is_draft: 1 });
   check('draft: checkbox shows as selected', chk.checked === true);
-  check('draft: checkbox is read-only (Publish is the action)', chk.disabled === true);
+  /* LIVE IN BOTH DIRECTIONS as of 2026-12-04. This asserted the draft
+     checkbox was read-only, on the reasoning that Publish This Gig below
+     was the way back -- which the owner found incomplete: *"the user
+     cannot turn off the 'Save as Draft' button, to turn it into a normal
+     gig ... let's make the user be able to unclick 'Save as Draft' and
+     it just goes to a normal gig if they click Save Changes."* A box that
+     can be ticked and never un-ticked is a one-way switch wearing a
+     two-way control's shape, and un-ticking it is the first thing
+     anyone tries. */
+  check('draft: the checkbox can be un-ticked to publish',
+        chk.disabled === false);
   check('draft: the banner shows', note.hidden === false);
   check('draft: Publish This Gig shows', btn.style.display !== 'none');
-  check('draft: the tooltip points at the Publish button',
-        /Publish This Gig/.test(pill.getAttribute('data-tooltip')),
+  check('draft: the tooltip says un-ticking publishes it, and names the '
+        + 'one-press route too',
+        /[Uu]n-tick this and save to publish/.test(
+          pill.getAttribute('data-tooltip'))
+        && /Publish This Gig/.test(pill.getAttribute('data-tooltip')),
         pill.getAttribute('data-tooltip'));
 
   // ── a published gig ──────────────────────────────────────────────
@@ -335,4 +416,118 @@ setTimeout(() => {
   check('string "1" is still a draft', chk.checked === true && note.hidden === false);
   apply({ id: 45, is_draft: null });
   check('null is not a draft', chk.checked === false && note.hidden === true);
+})();
+
+// ══════════════════════════════════════════════════════════════════════
+// WHAT DRAFTS ARE FOR (2026-12-04)
+//
+// The owner: *"Explain that DRAFT gigs are meant for the user to get a
+// feel for their calendar going forward without artists seeing them yet.
+// once they like the look of the calendar, they can publish all Draft
+// gigs at once and begin collecting availability or allowing preferred
+// artists to auto-book."*
+//
+// "Artists cannot see it" was already on every surface and still left
+// him asking what the feature was FOR, so this is the purpose rather
+// than the mechanics. Two readers, two moments: the pill's tooltip is
+// read by somebody deciding to make a draft, the banner line by somebody
+// who already has several -- which is when "publish them all at once"
+// means something. One sentence, so they cannot drift.
+// ══════════════════════════════════════════════════════════════════════
+(function draftPurpose() {
+  const purpose = new Function('venueGigsCache',
+    slice('_draftPurpose') + '; return _draftPurpose;');
+
+  /* Hand-booking: publishing starts availability coming in. */
+  const vb = purpose([{ id: 1, venue_books: 1 }])();
+  check('[purpose] it is about getting a feel for the calendar',
+        /feel for your calendar/i.test(vb), vb);
+  check('[purpose] before anyone else sees it',
+        /before anyone else sees it/i.test(vb));
+  check('[purpose] and names publishing them all at once',
+        /publish them all at once/i.test(vb) && /Publish All Gigs/.test(vb),
+        vb);
+  check('[purpose] hand-booking ends with collecting availability',
+        /collecting availability/i.test(vb) && !/book the nights/i.test(vb),
+        vb);
+
+  /* Artist-booking: publishing lets preferred artists book themselves.
+     A different product, so a different ending -- saying both to a venue
+     that only has one is the noise this is meant to cut. */
+  const ab = purpose([{ id: 1, venue_books: 0 }])();
+  check('[purpose] artist-booking ends with them booking themselves',
+        /book the nights themselves/i.test(ab)
+        && !/collecting availability/i.test(ab), ab);
+
+  /* An empty cache cannot know, so it names both rather than guessing.
+     Guessing here would tell a hand-booking venue that artists will
+     book its dates, which `block_direct_booking` refuses. */
+  const unknown = purpose([])();
+  check('[purpose] an unknown mode names both endings',
+        /collecting availability/i.test(unknown)
+        && /book the nights themselves/i.test(unknown), unknown);
+
+  /* And it reaches BOTH surfaces. The banner's own line is appended as
+     a text node rather than more innerHTML -- the numbers above it are
+     computed, this is prose. */
+  const src = fs.readFileSync(
+    path.join(ROOT, 'app/static/js/venue.create-gigs.js'), 'utf8');
+  check('[purpose] the banner prints it',
+        /_purp\.textContent = _draftPurpose\(\)/.test(src));
+  check('[purpose] as a text node, not widened innerHTML',
+        !/innerHTML[^;]*_draftPurpose/.test(src));
+  check('[purpose] and the Save as Draft tooltip prints it too',
+        /data-tooltip[\s\S]{0,900}_draftPurpose\(\)/.test(src),
+        'the pill is where the choice is actually made');
+})();
+
+// ══════════════════════════════════════════════════════════════════════
+// THE BANNER STANDS DOWN WHERE THE LINE-UP SECTION SERVES (2026-12-04)
+//
+// The owner, once Gig Line-Up moved to the top of the Calendar page:
+// *"we don't need this banner now since we moved the Gig Line-Up
+// section."* That section draws its own unpublished-dates strip -- same
+// count, same dates, same Publish All Gigs -- so the two said the same
+// thing twice.
+//
+// And then, on the consequence being pointed out: *"you'r eright about
+// banner for other venues so they see banner when the gig linup section
+// isn't present."* The section renders only at a `venue_books` venue, so
+// an `artist_books` venue would otherwise be left with drafts and no
+// Publish All Gigs anywhere on the page.
+//
+// Both arms, because dropping it outright and keeping it outright are
+// each one line, and only the pair is the decision.
+// ══════════════════════════════════════════════════════════════════════
+(function draftBannerByMode() {
+  const mkGigs = (venueBooks) => [
+    { id: 1, date: plus(10), start_time: '19:00', title: 'A', is_draft: 1,
+      venue_books: venueBooks ? 1 : 0 },
+    { id: 2, date: plus(20), start_time: '20:00', title: 'B', is_draft: 0,
+      venue_books: venueBooks ? 1 : 0 },
+  ];
+
+  render(mkGigs(false));
+  const box = document.getElementById('venueDraftBanner');
+  check('[artist_books] the banner shows -- it is the only Publish All Gigs',
+        box.hidden === false);
+  check('[artist_books] and still counts the draft',
+        /1/.test(document.getElementById('venueDraftHeadline').textContent),
+        document.getElementById('venueDraftHeadline').textContent);
+
+  render(mkGigs(true));
+  check('[venue_books] the banner stands down -- the Line-Up strip says it',
+        box.hidden === true);
+
+  /* The mode is read off the ROWS, not off `#lineupSection`'s
+     visibility: that is set by `_revealLineupTab` on page load while
+     this runs from `renderCalendar` after the gigs land, so reading it
+     would be a race whose losing side flashes a duplicate banner. */
+  const src = fs.readFileSync(
+    path.join(ROOT, 'app/static/js/venue.create-gigs.js'), 'utf8');
+  const fn = slice('_renderDraftBanner');
+  check('[mode] read from the gig rows, not the section element',
+        /some\(g => Number\(g\.venue_books\) === 1\)/.test(fn)
+        && !/getElementById\('lineupSection'\)/.test(fn),
+        'reading the element would be a page-load race');
 })();

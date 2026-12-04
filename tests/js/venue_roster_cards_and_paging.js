@@ -230,7 +230,7 @@ function moreBtn(w) {
   const panel = () => w.document.getElementById('gmRosterPanel');
   let txt = panel().textContent.replace(/\s+/g, ' ');
   check('the panel offers the not-answered list',
-     /Show the 2 you (have not heard from|could ask)/.test(txt),
+     /Show The 2 You (Have Not Heard From|Could Ask)/i.test(txt),
      txt.slice(-160));
   check('and keeps it closed, since the answers are the point',
      !/Silent Act/.test(txt), txt.slice(-200));
@@ -240,12 +240,12 @@ function moreBtn(w) {
   check('opening it names them', /Silent Act/.test(txt) && /Wrong Type/.test(txt),
      txt.slice(-250));
   /* 2026-11-21: it now offers to ASK them. The old assertion here was
-     "No reply yet", which is still what the row says once the venue has
+     "No Reply Yet", which is still what the row says once the venue has
      asked or the server refuses -- `tests/js/the_venue_can_ask.js` covers
      both of those. What matters on THIS payload (nothing asked yet, the
      act fits a slot) is that the venue is given the action. */
   check('an act that could be picked is offered an Ask',
-     /Ask/.test(txt) && !/No reply yet/.test(txt), txt.slice(-250));
+     /Ask/.test(txt) && !/No Reply Yet/.test(txt), txt.slice(-250));
   check('an act that cannot be picked tonight says so instead',
      /Does not fit this night/.test(txt), txt.slice(-250));
   check('the axes are comma-spaced like everywhere else',

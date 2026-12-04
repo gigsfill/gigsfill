@@ -218,10 +218,18 @@ const header = (w) => $(w, 'myArtists').querySelector('div');
     check('the other Settings sub-tabs are untouched',
           d.querySelectorAll('.ec-subtab').length === 3,
           String(d.querySelectorAll('.ec-subtab').length));
+    /* `lineup-tab` is NOT in this list any more: the Gig Line-Up tab
+       became a collapsible section at the top of the Calendar page on
+       2026-12-04, so the panel is `#lineupSectionBody` and there is no
+       tab button. Asserted positively below rather than just dropped,
+       so this check still fails if the board loses its home. */
     check('every other tab panel still exists',
-          ['calendar-tab', 'activity-tab', 'lineup-tab', 'emailcenter-tab',
+          ['calendar-tab', 'activity-tab', 'emailcenter-tab',
            'users-tab', 'payments-tab', 'analytics-tab', 'taxes-tab']
             .every((id) => !!$(w, id)));
+    check('and the Line-Up board lives in the calendar section now',
+          !$(w, 'lineup-tab') && !!$(w, 'lineupSectionBody')
+          && !!$(w, 'lineupBody'));
   }
 
   console.log('\n-- opening the tab loads the invited list --');

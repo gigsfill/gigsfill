@@ -3808,6 +3808,40 @@ def remind_unpublished_drafts(conn, tz=None, today=None, now=None):
             vname = (conn.execute("SELECT venue_name FROM venues WHERE id = ?",
                                   (venue_id,)).fetchone() or ["your venue"])[0]
 
+            # WHICH VENUE THIS IS, because the email's reason to hurry
+            # is only true at one kind (2026-12-04). The owner, reading
+            # Aztec's copy of it: *"it says 'we send your open gigs to
+            # nearby artists four weeks, ....' Is this true? I thought
+            # this type of venue that hand-books we got rid of
+            # notifications."*
+            #
+            # He is right and the email was wrong. All three automatic
+            # blasts -- `process_open_gig_notifications`,
+            # `process_radius_blast`, `fire_cancelled_gig_blast` -- are
+            # gated off at a `venue_books` venue by
+            # `booking_mode.not_venue_books_sql` (2026-11-21), so
+            # publishing late costs that venue none of what the sentence
+            # claimed. Manufactured urgency in a reminder is worse than
+            # no reminder: the next true one gets filtered with it.
+            #
+            # TWO POSITIVE FLAGS from one condition, which is this
+            # repo's rule -- there is no `{{^var}}` pass and sections do
+            # not nest, so an inverted section mails as literal text
+            # (CLAUDE.md). Falls to the ARTIST-BOOKS wording on a lookup
+            # failure, because that is the commoner venue and the
+            # sentence it gets is the one that was always there.
+            try:
+                from backend.services.booking_mode import venue_books_sql
+                _vb_row = conn.execute(
+                    f"SELECT {venue_books_sql('v')} FROM venues v "
+                    f"WHERE v.id = ?", (venue_id,)).fetchone()
+                _hand_books = bool(_vb_row and _vb_row[0])
+            except Exception as _me:
+                logger.warning(f"[DRAFT_REMINDER] venue {venue_id} mode "
+                               f"lookup failed, using the open-gig "
+                               f"wording: {_me}")
+                _hand_books = False
+
             subject, body = _render_template(
                 conn, "venue_unpublished_drafts",
                 {
@@ -3815,14 +3849,20 @@ def remind_unpublished_drafts(conn, tz=None, today=None, now=None):
                     "draft_count": str(len(rows)),
                     "soon_count": str(len(soon)),
                     "soonest_date": str(soonest_date or ""),
+                    "venue_books": "1" if _hand_books else "",
+                    "artist_books": "" if _hand_books else "1",
                     "calendar_url": f"{site}/app/venue-create-gigs.html?venue_id={venue_id}",
                 },
                 f"{len(rows)} unpublished gig(s) — artists cannot see them",
                 f"<p>Hi {vname}, you have {len(rows)} gig(s) saved as drafts "
                 f"and never published. {len(soon)} of them fall within the "
-                f"next four weeks, the soonest on {soonest_date}. Artists "
-                f"cannot see or book a draft. Open your calendar and press "
-                f"Publish All.</p>"
+                f"next four weeks, the soonest on {soonest_date}. "
+                + ("Artists cannot see a draft, so nobody can mark "
+                   "themselves available for it and you have nobody to "
+                   "pick from."
+                   if _hand_books else
+                   "Artists cannot see or book a draft.")
+                + f" Open your calendar and press Publish All Gigs.</p>"
                 f'<p><a href="{site}/app/venue-create-gigs.html?venue_id={venue_id}">'
                 f"Review my calendar</a></p>",
             )

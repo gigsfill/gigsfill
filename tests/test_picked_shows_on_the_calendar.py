@@ -543,8 +543,16 @@ def test_finalize_and_pick_share_one_spacing():
     #                       Giving them BTN would make them read as two
     #                       more buttons competing with Ask and Offer
     #                       Slot, which are the actions on that panel.
+    #   vl-draft-row        a full-width date line in the unpublished
+    #                       strip (2026-12-03), the same shape as the
+    #                       gig header above and for the same reason: a
+    #                       pill's padding would push the date off the
+    #                       row. Its SIBLING `vl-draft-pub` is a real
+    #                       pill and does use BTN, which is the
+    #                       distinction -- the row is a disclosure, the
+    #                       button beside it is an action.
     _NOT_PILLS = ("lineup-gig-toggle", "lineup-find-artists",
-                  "lineup-manage-roster")
+                  "lineup-manage-roster", "vl-draft-row")
     bad = [b[:100] for b in buttons
            if "BTN" not in b and not any(c in b for c in _NOT_PILLS)]
     assert not bad, ("these set their own spacing instead of BTN:\n  "

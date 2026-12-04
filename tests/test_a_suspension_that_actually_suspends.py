@@ -1109,13 +1109,33 @@ def test_the_venue_switchtab_survives_being_called_without_a_button():
     only then move `active`.
     """
     src = (ROOT / "app" / "static" / "js" / "venue-create-gigs-init.js").read_text()
+    # BRACE-MATCHED, not a 700-character window. The window silently
+    # stopped covering the part this test is about on 2026-12-04, when
+    # `switchTab` grew a `lineup` redirect at the top (the Gig Line-Up tab
+    # became a section, and old `?tab=lineup` links still have to land
+    # somewhere) -- `body.index` then raised `substring not found` about a
+    # function that was fine. CLAUDE.md's standing rule: slice to braces,
+    # never to a fixed window.
     i = src.index("function switchTab(tabName, button) {")
-    body = src[i:i + 700]
+    _j, _d = src.index("{", i), 0
+    for _k in range(_j, len(src)):
+        if src[_k] == "{":
+            _d += 1
+        elif src[_k] == "}":
+            _d -= 1
+            if _d == 0:
+                break
+    body = src[i:_k + 1]
     resolve = body.index("getElementById(tabName + '-tab')")
     bail = body.index("if (!_content) return;")
     clear = body.index("querySelectorAll('.tab')")
     use = body.index("_btn.classList.add('active')")
     assert resolve < bail < clear < use, "the order IS the fix"
+    # The `lineup` arm returns BEFORE any of that, which is its own kind
+    # of safety: it never reaches the `active`-clearing at all.
+    assert body.index("tabName === 'lineup'") < resolve, (
+        "the lineup redirect must return before the panel work, or an old "
+        "link clears every tab and then bails on a missing #lineup-tab")
     assert "button ||" in body, "the button must be optional"
     assert "if (_btn)" in body, "a missing button must not be dereferenced"
     assert "button.classList.add" not in body, "the unguarded deref is back"

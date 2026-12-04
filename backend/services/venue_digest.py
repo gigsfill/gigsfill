@@ -615,10 +615,16 @@ HIDDEN_NOTE = ("Your venue is currently HIDDEN, so none of these nights is "
 # night that exists and has nobody on it -- and reads oddly when there is
 # no night at all.
 EMPTY_NOTE = {
+    # "artists in range" was wrong in this mode and became visibly so on
+    # 2026-12-03, when a hand-booking venue's calendar stopped being
+    # hidden from acts outside its roster: `block_if_not_roster` refuses
+    # availability from anyone the venue has not approved, so the acts
+    # that can answer are the venue's own list and not everybody nearby.
     True: ("You pick who plays, so a date goes up and then waits for you: "
-           "artists in range can mark themselves available for it, you "
-           "choose one, and the offer goes out when you press Finalize. "
-           "Nothing is published to whoever books first."),
+           "the artists on your preferred list can mark themselves "
+           "available for it, you choose one, and the offer goes out when "
+           "you press Finalize. Nothing is published to whoever books "
+           "first."),
     False: ("Once a night is up and published, artists in range can see it "
             "and book it themselves \u2014 you only hear from us when "
             "somebody does. A night left as a DRAFT is invisible to them, "

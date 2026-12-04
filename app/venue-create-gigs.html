@@ -2553,6 +2553,53 @@
 .ec-subtab-content { display: none; }
 .ec-subtab-content.active { display: block; }
 
+/* My Artists Sub-tabs (2026-12-04) ------------------------------------
+   The owner: *"My Artists Tab, i'm thinking i want to expand this into 3
+   sub tabs, exactly like we have Legal/Taxes tab ... This will be cleaner
+   and all Artist functions are under one tab."*
+
+   LAYOUT ONLY. `position` / `top` / `z-index` / `background` belong to
+   the one rule in `gigsfill.css` that every sub-tab bar on the site
+   shares -- declaring them here is the drift that left this page with a
+   dead `.ec-subtabs` position for three months. The border-bottom IS
+   this page's, and `every_subtab_row_is_in_flow.js` checks each bar
+   still declares one: without it the pinned bar loses the line that
+   separates it from the panel scrolling underneath. */
+.ma-subtabs {
+  display: flex;
+  gap: 2px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+  padding: 6px 0 0;
+}
+/* The button is `.ec-subtab`'s, declared again rather than aliased: the
+   two bars are independent and a shared selector would mean a change to
+   one silently restyling the other. Same values on purpose. */
+.ma-subtab {
+  padding: 8px 14px;
+  background: transparent;
+  border: none;
+  color: var(--text-gray);
+  cursor: pointer;
+  font: 600 0.78rem 'Inter', sans-serif;
+  border-bottom: 2px solid transparent;
+  transition: all 0.2s;
+  white-space: nowrap;
+  margin-bottom: -1px;
+  flex-shrink: 0;
+}
+.ma-subtab:hover {
+  color: var(--text);
+  background: rgba(255,255,255,0.03);
+}
+.ma-subtab.active {
+  color: #10b981;
+  border-bottom-color: #10b981;
+  background: rgba(16,185,129,0.1);
+}
+.ma-subtab-content { display: none; }
+.ma-subtab-content.active { display: block; }
+
 /* Legal/Taxes Sub-tabs — exactly matches main .tab styling */
 .legal-subtab {
   padding: 8px 14px;
@@ -2824,7 +2871,7 @@
 <script src="/app/static/js/timezone-utils.js?v=3"></script>
 <script src="/app/static/js/auth.guard.js?v=5"></script>
 <script src="/app/static/js/time-format.js?v=1"></script>
-<link href="/app/static/css/gigsfill.css?v=24" rel="stylesheet"/>
+<link href="/app/static/css/gigsfill.css?v=26" rel="stylesheet"/>
 <!-- The two banners above the calendar share one column grid and take
      their accents from the Gig Line-Up tab. See venue-banners.css. -->
 <link href="/app/static/css/venue-banners.css?v=6" rel="stylesheet"/>
@@ -2923,14 +2970,17 @@
        would break both for no visible gain. The tab had outgrown "Email
        Center" anyway: it holds booking policy, fee absorption and the
        invite tools. -->
-  <!-- Phase 3 (2026-11-20). Hidden unless this venue books its own
-       line-up: for every other venue there is nothing to pick, because
-       artists book directly and no availability rows exist. Revealed by
-       `loadEmailNotifPrefs` off the same `booking_mode` value the
-       Preferences toggle reads, so the tab and the toggle cannot
-       disagree. -->
-  <button class="tab" id="lineupTabBtn" style="display:none;"
-          onclick="switchTab('lineup', this)">Gig Line-Up <span id="lineupBadge"></span></button>
+  <!-- THE GIG LINE-UP TAB WAS HERE and is gone (2026-12-04). The board
+       is a collapsible section at the top of the Calendar page now -- the
+       owner: *"the tab 'Gig Line-Up' can move to the top of the Calendar
+       page, where 'Search Artists' section is currently."*
+
+       The Phase 3 visibility rule did not go with it: that section is
+       still shown only to a venue that books its own line-up, because
+       for every other venue there is nothing to pick. `_revealLineupTab`
+       now shows and hides `#lineupSection`, driven off the same
+       `booking_mode` value the Preferences toggle reads so the two
+       cannot disagree. -->
   <button class="tab" onclick="switchTab('emailcenter', this)">Settings</button>
   <button class="tab" onclick="switchTab('payments', this)">Payments</button>
   <button class="tab" onclick="switchTab('users', this)">Users <span id="usersBadge">(0)</span></button>
@@ -2945,25 +2995,305 @@
 <!-- TAB 1: CALENDAR -->
 <div class="tab-content active" id="calendar-tab">
 
+<!-- THE BANNERS COME FIRST (2026-12-04) ------------------------------
+     The owner, once the Gig Line-Up section landed above them: *"what
+     other banners do we show on the Calendar page? Let's move them all
+     to the very top, above the Gig Lineup arrow line."*
+
+     Three of them, and the ORDER between the first two is a decision
+     rather than an accident -- what is waiting on the VENUE, then what
+     is waiting on an ARTIST (2026-12-01). The drafts banner is last of
+     the three and only ever renders at a venue the Gig Line-Up section
+     does NOT serve; see `_renderDraftBanner`. -->
+<!-- Picked-but-not-sent banner — populated by venue-picked-banner.js
+     from GET /api/venues/{id}/lineup/picks.
+
+     ABOVE the pending-hold banner on purpose, and that order is the
+     point of it. 2026-12-01, the owner: *"let's add another section
+     above this one, same format, that shows all the gigs that have
+     artists selected but the offer hasn't gone out. make the entire
+     section clickable and if clicked take user to the Line-up tab page
+     so they can finalize these gigs."* The two sections are the two
+     halves of one question -- what is waiting on ME, then what is
+     waiting on an ARTIST -- so the one the venue can act on comes
+     first. -->
+<div id="venuePickedBanner"></div>
+
+<!-- Venue-side Pending Offers banner (the element id keeps the old
+     "hold" word, which is the address not the label) — populated by
+     venue-hold-offers-banner.js polling /api/me/venue-hold-offers.
+     Sits above the calendar so the venue user sees the live state
+     of every active hold + can act on exhausted ones. -->
+<div id="venueHoldOffersBanner"></div>
+
+<!-- ── NIGHTS A VENUE SAID YES TO, NOT YET ON THE CALENDAR (2026-11-24) ──
+     The owner, after signing in from a pitch email: *"i chose Venue Demo,
+     it took me to the calendar and that's it. so, i don't see the gig, or
+     anything."*
+
+     A pitch is addressed to an EMAIL, so until Confirm nothing tied the
+     agreed night to a venue and the `?pitch=` link was the only route to
+     it -- one dismissed dialog and it was unreachable, with the artist
+     waiting. `proposal()` now records `claimed_venue_id` on the first
+     open, and this reads
+     `/api/venues/{id}/showcase-pitches/pending` on every load.
+     Populated by venue-create-gigs-init.js. -->
+<div id="pitchPendingBanner"></div>
+
+<!-- ── UNPUBLISHED-DRAFTS BANNER (2026-11-20) ────────────────────────────
+     The owner, asking for it unprompted: *"also think about alerting venue
+     user if they forget they put gigs draft and never published"*.
+
+     This is the primary alert, and deliberately not an email. The failure
+     is silent -- a venue believes its calendar is live while artists see
+     nothing -- so the place to say so is the page where they are looking
+     at that calendar, every time, for free. The emailed reminder is the
+     backstop for the venue that is NOT looking, and only fires when a
+     draft is close enough to its date to be losing blast windows.
+
+     Rendered by venue.create-gigs.js from the gig cache it already has
+     (`/api/venues/{id}/gigs` is unwindowed, so the count covers the whole
+     calendar and not just the month on screen). Hidden when there are no
+     drafts: a banner that is always there is a banner nobody reads.
+──────────────────────────────────────────────────────────────────── -->
+<!-- 2026-12-03, the owner: *"can we make this banner section more
+     colorful, maybe green outlines some different colors for some of the
+     text so it pops a bit more."*
+
+     GREEN OUTLINE, STILL DASHED. The dash is load-bearing and the colour
+     is not: `.calendar .gig.draft` is dashed too, and the dashed edge is
+     how a draft reads as unfinished on a screen whose owner is
+     colour-blind. Swapping the grey for green changes the channel that
+     carries nothing and leaves the one that carries the state.
+
+     Green here does NOT read as "done", which is why the 2026-11-21 note
+     on `venueDraftHeadline` refused green for the COUNT and that count is
+     still purple. An outline is chrome: it says "look at this box". The
+     green on the Publish All button inside it is the action, and the two
+     are different elements doing different jobs. Softened to 0.55 alpha
+     on the fill so the box reads as a tint rather than a second panel. -->
+<div id="venueDraftBanner" hidden
+     style="margin:0 0 14px; border-radius:10px;
+            background:rgba(16,185,129,0.08);
+            border:1px dashed rgba(16,185,129,0.55);
+            box-shadow:0 0 0 1px rgba(16,185,129,0.10);">
+  <!-- 2026-11-20, the owner: *"Get rid of the pencil icon and then add if
+       you click on that line somewhere or anywhere that it opens up and
+       lists all of the gigs that you're about to publish."*
+
+       The whole line is the toggle, not a separate chevron, which is what
+       "somewhere or anywhere" asks for. A <button> rather than a div with
+       a handler: it is keyboard-reachable and screen-reader-announced for
+       free, and `aria-expanded` is the attribute that says which way it
+       currently is. The Publish button sits OUTSIDE it, because a button
+       inside a button does not nest and the browser would drop one. -->
+  <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;
+              padding:12px 14px;">
+    <button type="button" id="venueDraftToggle" aria-expanded="false"
+            aria-controls="venueDraftList"
+            style="flex:1; min-width:220px; text-align:left; background:none;
+                   border:none; padding:0; cursor:pointer; color:var(--text);
+                   font-family:inherit;">
+      <strong id="venueDraftHeadline" style="font-size:0.88rem;
+              line-height:1.5;">You Have Unpublished Gigs</strong>
+      <!-- 2026-11-21: *"make the arrow to the right of this a little
+           bigger so user can easily see it."* 0.7rem in the muted grey was
+           nearly invisible against the dashed banner, and this arrow is
+           the only thing saying the line opens. -->
+      <span id="venueDraftCaret" aria-hidden="true"
+            style="font-size:1.05rem; line-height:1; color:#7c6bff;
+                   margin-left:8px; vertical-align:-1px;">&#9656;</span>
+      <div id="venueDraftDetail"
+           style="font-size:0.78rem; color:var(--text-gray); margin-top:3px;
+                  font-weight:400;"></div>
+    </button>
+    <button type="button" id="venueDraftPublishBtn"
+            style="font-size:0.78rem; font-weight:700; color:#000000;
+                   background:#10b981; border:none; border-radius:7px;
+                   padding:7px 14px; cursor:pointer; white-space:nowrap;"
+            title="Publish every unpublished date on your calendar. Artists can see them straight away; nothing is emailed unless you ask for it in the next step.">
+      <!-- 2026-12-03, the owner: *"rename button to 'Publish All Gigs'
+           wherever we use this."* The Line-Up tab's strip draws its copy
+           from `gf-lineup-row.js`'s `TEXT.publishAll`, which carries the
+           same string; this one is static markup, so the two are pinned
+           against each other in
+           `tests/js/an_unpublished_date_is_not_hidden_on_the_board.js`
+           rather than sharing a declaration. -->
+      Publish All Gigs
+    </button>
+  </div>
+  <!-- The list the line opens. Scrolls rather than growing without
+       bound: the venue this was built for plans a year at a time, so 52
+       rows is the ordinary case, not the edge one. -->
+  <div id="venueDraftList" hidden
+       style="padding:0 14px 12px; max-height:260px; overflow-y:auto;
+              border-top:1px dashed rgba(16,185,129,0.35);
+              margin-top:0;"></div>
+</div>
+
+<!-- GIG LINE-UP, at the top of the calendar (2026-12-04) --------------
+     The owner: *"on the Calendar page, I'm thinking the tab 'Gig
+     Line-Up' can move to the top of the Calendar page, where 'Search
+     Artists' section is currently. Have an arrow next to it just like
+     Search Artists have now, clicking the arrow or Gig Line-Up, opens
+     the contents in this section."*
+
+     So this is the Search Artists disclosure's exact shape -- an arrow
+     and a cyan label, the whole line clickable -- with the board inside.
+
+     THE TAB IS GONE and the ADDRESS is not. `?tab=lineup` links exist in
+     mail already sent and in the Picked-nights banner's own history, so
+     `switchTab` resolves that name by opening the Calendar tab and
+     expanding this section rather than bailing on an unknown tab. Same
+     split as `lineup` the address versus "Gig Line-Up" the label.
+
+     `#lineupSection` is what `_revealLineupTab` shows and hides, and
+     `#lineupBadge` moved onto the toggle -- it was on the tab button,
+     and leaving a second copy there would have been two elements with
+     one id, which is the `#modalOverlay` report in miniature.
+
+     A real <button> for the disclosure, not an <a href="#">: the one it
+     replaces was an anchor whose handler had to `preventDefault()` every
+     click, and a button is keyboard-reachable and announced for free
+     with `aria-expanded` saying which way it is. -->
+<section class="panel" id="lineupSection"
+         style="margin-bottom: 16px; display: none;">
+  <div style="margin-bottom: 12px;">
+    <button type="button" id="toggleLineupSection"
+            aria-expanded="false" aria-controls="lineupSectionBody"
+            style="background:none; border:0; padding:0; cursor:pointer;
+                   color: var(--cyan); font: 600 0.9rem 'Inter', sans-serif;
+                   display:inline-flex; align-items:center; gap:6px;">
+      <span id="lineupToggleIcon" aria-hidden="true">&#9654;</span>
+      Gig Line-Up <span id="lineupBadge"></span>
+    </button>
+  </div>
+  <div id="lineupSectionBody" style="display: none;">
+    <!-- No <h2> here (2026-12-04, the owner: *"expanding this section,
+         lose the first text line 'Gig Line-Up', redudant."*). It was the
+         tab panel's own heading and made sense when the tab bar above it
+         said nothing; the disclosure button now says "Gig Line-Up" two
+         lines up, so the heading repeated the control that opened it. -->
+    <!-- 2026-12-03, the owner, having created four recurring nights and
+         one draft and had nobody answer any of them: *"Gig Line-Up shows
+         this text at the top 'Every published date someone has said they
+         can play' ...Not correct because no artist has responded to these
+         gigs yet. AND, there's one gig that is a draft and doesn't show
+         up on artist's calendars yet."*
+
+         Both halves were wrong, and both had been true once. The board
+         listed only nights with availability until 2026-11-21, when it
+         started listing EVERY upcoming date -- `venue-lineup.js`'s empty
+         state was rewritten that day for exactly that reason and this
+         sentence was not. And drafts are on the board deliberately,
+         flagged rather than filtered, because a pick on a night nobody
+         can see is the thing most likely to fall through the cracks.
+
+         So the sentence now describes the board, and the draft line is
+         its own sentence rather than a clause -- the strip
+         `venue-lineup.js` draws above the cards repeats the count, and
+         the two are read together. -->
+    <p style="margin:0 0 14px;font-size:0.82rem;color:var(--text-gray);">
+      Every upcoming date on your calendar, whether or not anybody has
+      answered yet. Pick who you want for each night &mdash;
+      <strong>nothing is sent until you press Finalize Calendar</strong>,
+      so you can change your mind as often as you like. Dates you have not
+      published are here too, marked
+      <strong style="color:#fbbf24;">DRAFT</strong> &mdash; artists cannot
+      see those or answer them until you publish.
+    </p>
+    <div id="lineupBody"></div>
+  </div>
+</section>
+
+
+<!-- CALENDAR -->
+<section class="panel calendar-wrapper">
+<div class="calendar-toolbar">
+<button class="btn ghost" id="prevMonth">◀ Prev</button>
+<h2 id="monthLabel">Month YYYY</h2>
+<button class="btn ghost" id="nextMonth">Next ▶</button>
+</div>
+<div style="text-align:right; padding: 0 0 8px 0; display:flex; justify-content:flex-end; gap:8px;">
+  <!-- "Show All Gigs" — sortable list view of every gig this venue
+       has scheduled (open + booked). Same shared modal the public
+       calendars use; venue owner sees the full row set (no auth-gated
+       endpoints involved since /api/gigs/public covers this venue's
+       gigs, same as the venue's public profile). -->
+  <button type="button" onclick="openVenueCreateGigsList()"
+    style="font-size:0.75rem; color:var(--text-muted); background:transparent; padding:4px 10px; border:1px solid rgba(255,255,255,0.1); border-radius:6px; cursor:pointer;"
+    onmouseover="this.style.borderColor='rgba(34,197,94,0.4)';this.style.color='#22c55e'"
+    onmouseout="this.style.borderColor='rgba(255,255,255,0.1)';this.style.color='var(--text-muted)'">📋 Show All Gigs</button>
+  <button id="venueSubscribeBtn" type="button" style="font-size:0.75rem; color:var(--text-muted); background:transparent; padding:4px 10px; border:1px solid rgba(255,255,255,0.1); border-radius:6px; transition:all 0.2s; cursor:pointer;" onmouseover="this.style.borderColor='rgba(168,85,247,0.4)';this.style.color='#a855f7'" onmouseout="this.style.borderColor='rgba(255,255,255,0.1)';this.style.color='var(--text-muted)'" title="Add this calendar to Google, Apple or Outlook so it stays up to date">🔗 Subscribe to Calendar Feed</button>
+</div>
+<div class="calendar-header">
+<div>Sun</div><div>Mon</div><div>Tue</div>
+<div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+</div>
+<div class="calendar" id="calendar"></div>
+</section>
+</div>
+<!-- TAB 2: ACTIVITY CENTER -->
+<div class="tab-content" id="activity-tab">
+<section class="panel center">
+<div id="venueActivityCenter">
+<p style="color: var(--text-muted);">Loading notifications…</p>
+</div>
+</section>
+</div>
+
+<!-- TAB 3: MY ARTISTS -->
+<div class="tab-content" id="artists-tab">
+<!-- 2026-11-24, the owner: *"should we combine this page with the Invite
+     Artists tab under Settings? so anthing dealing with Artists are on one
+     page, 'My Artists' tab?"* -- and then, 2026-12-04: *"My Artists Tab,
+     i'm thinking i want to expand this into 3 sub tabs, exactly like we
+     have Legal/Taxes tab. Tab 1 would be 'My Preferred Artists', default
+     to showing ... Tab 2 would be 'Search Artists', this is the same
+     section on the top of the Calendar page ... Tab 3 is 'Invite
+     Artists' ... This will be cleaner and all Artist functions are under
+     one tab, 'My Artists'."*
+
+     Two stacked sections became three sub-tabs, and Search Artists moved
+     here off the Calendar page entirely.
+
+     EVERY ELEMENT ID IS UNCHANGED, which is what lets
+     `venue-email-center.js:loadInvitedArtists`, the artist-search
+     handlers and `gfFindArtistsForGig` keep working untouched -- only
+     the containers moved. Same rule as `lineup` the address versus "Gig
+     Line-Up" the label. -->
+<div class="ma-subtabs">
+  <button class="ma-subtab active" id="maSubtabPreferred"
+          onclick="switchMyArtistsSubTab('preferred', this)">My Preferred Artists</button>
+  <button class="ma-subtab" id="maSubtabSearch"
+          onclick="switchMyArtistsSubTab('search', this)">Search Artists</button>
+  <button class="ma-subtab" id="maSubtabInvite"
+          onclick="switchMyArtistsSubTab('invite', this)">Invite Artists</button>
+</div>
+
+<!-- SUB-TAB 1: My Preferred Artists (the default) -->
+<div class="ma-subtab-content active" id="ma-preferred">
+<section class="panel">
+<div id="myArtists"></div>
+</section>
+</div>
+
+<!-- SUB-TAB 2: Search Artists (moved from the top of the Calendar page,
+     2026-12-04). Its old expandable toggle is gone: the sub-tab IS the
+     toggle now, so a second disclosure inside it would be two controls
+     for one thing. -->
+<div class="ma-subtab-content" id="ma-search">
 <!-- SEARCH ARTISTS SECTION WITH PANEL BACKGROUND -->
 <section class="panel" style="margin-bottom: 16px;">
-  <!-- SEARCH ARTISTS TOGGLE LINK -->
-  <div style="margin-bottom: 12px;">
-    <a href="#" id="toggleSearchArtists" style="
-      color: var(--cyan);
-      text-decoration: none;
-      font-size: 0.9rem;
-      font-weight: 600;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    ">
-      <span id="searchToggleIcon">▶</span> Search Artists
-    </a>
-  </div>
-
-  <!-- SEARCH ARTISTS EXPANDABLE CONTENT (Hidden by default) -->
-  <div id="searchArtistsSection" style="display: none;">
+  <!-- 2026-12-04: no longer `display:none`. This was an expandable
+       section at the top of the Calendar page; it is now the whole of
+       the "Search Artists" sub-tab, and `.ma-subtab-content` owns
+       whether it shows. The ID STAYS -- `gfFindArtistsForGig`,
+       `venue-create-gigs-init.js` and the search handlers all address
+       it, and renaming it would break three callers for no visible
+       gain (same rule as `lineup` the address versus "Gig Line-Up" the
+       label). -->
+  <div id="searchArtistsSection">
 
 <!-- Row 1: Artist, City, Mile Radius - Inline Labels -->
 <div style="display: grid; grid-template-columns: 2fr 1.5fr 1fr; gap: 12px; margin-bottom: 8px;">
@@ -3159,162 +3489,10 @@
 <div id="artistResultsList" style="margin-top: 8px;"></div>
   </div>
 </section>
-
-<!-- Picked-but-not-sent banner — populated by venue-picked-banner.js
-     from GET /api/venues/{id}/lineup/picks.
-
-     ABOVE the pending-hold banner on purpose, and that order is the
-     point of it. 2026-12-01, the owner: *"let's add another section
-     above this one, same format, that shows all the gigs that have
-     artists selected but the offer hasn't gone out. make the entire
-     section clickable and if clicked take user to the Line-up tab page
-     so they can finalize these gigs."* The two sections are the two
-     halves of one question -- what is waiting on ME, then what is
-     waiting on an ARTIST -- so the one the venue can act on comes
-     first. -->
-<div id="venuePickedBanner"></div>
-
-<!-- Venue-side Pending Offers banner (the element id keeps the old
-     "hold" word, which is the address not the label) — populated by
-     venue-hold-offers-banner.js polling /api/me/venue-hold-offers.
-     Sits above the calendar so the venue user sees the live state
-     of every active hold + can act on exhausted ones. -->
-<div id="venueHoldOffersBanner"></div>
-
-<!-- ── NIGHTS A VENUE SAID YES TO, NOT YET ON THE CALENDAR (2026-11-24) ──
-     The owner, after signing in from a pitch email: *"i chose Venue Demo,
-     it took me to the calendar and that's it. so, i don't see the gig, or
-     anything."*
-
-     A pitch is addressed to an EMAIL, so until Confirm nothing tied the
-     agreed night to a venue and the `?pitch=` link was the only route to
-     it -- one dismissed dialog and it was unreachable, with the artist
-     waiting. `proposal()` now records `claimed_venue_id` on the first
-     open, and this reads
-     `/api/venues/{id}/showcase-pitches/pending` on every load.
-     Populated by venue-create-gigs-init.js. -->
-<div id="pitchPendingBanner"></div>
-
-<!-- ── UNPUBLISHED-DRAFTS BANNER (2026-11-20) ────────────────────────────
-     The owner, asking for it unprompted: *"also think about alerting venue
-     user if they forget they put gigs draft and never published"*.
-
-     This is the primary alert, and deliberately not an email. The failure
-     is silent -- a venue believes its calendar is live while artists see
-     nothing -- so the place to say so is the page where they are looking
-     at that calendar, every time, for free. The emailed reminder is the
-     backstop for the venue that is NOT looking, and only fires when a
-     draft is close enough to its date to be losing blast windows.
-
-     Rendered by venue.create-gigs.js from the gig cache it already has
-     (`/api/venues/{id}/gigs` is unwindowed, so the count covers the whole
-     calendar and not just the month on screen). Hidden when there are no
-     drafts: a banner that is always there is a banner nobody reads.
-──────────────────────────────────────────────────────────────────── -->
-<div id="venueDraftBanner" hidden
-     style="margin:0 0 14px; border-radius:10px;
-            background:rgba(124,139,161,0.12);
-            border:1px dashed #7c8ba1;">
-  <!-- 2026-11-20, the owner: *"Get rid of the pencil icon and then add if
-       you click on that line somewhere or anywhere that it opens up and
-       lists all of the gigs that you're about to publish."*
-
-       The whole line is the toggle, not a separate chevron, which is what
-       "somewhere or anywhere" asks for. A <button> rather than a div with
-       a handler: it is keyboard-reachable and screen-reader-announced for
-       free, and `aria-expanded` is the attribute that says which way it
-       currently is. The Publish button sits OUTSIDE it, because a button
-       inside a button does not nest and the browser would drop one. -->
-  <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;
-              padding:12px 14px;">
-    <button type="button" id="venueDraftToggle" aria-expanded="false"
-            aria-controls="venueDraftList"
-            style="flex:1; min-width:220px; text-align:left; background:none;
-                   border:none; padding:0; cursor:pointer; color:var(--text);
-                   font-family:inherit;">
-      <strong id="venueDraftHeadline" style="font-size:0.88rem;
-              line-height:1.5;">You Have Unpublished Gigs</strong>
-      <!-- 2026-11-21: *"make the arrow to the right of this a little
-           bigger so user can easily see it."* 0.7rem in the muted grey was
-           nearly invisible against the dashed banner, and this arrow is
-           the only thing saying the line opens. -->
-      <span id="venueDraftCaret" aria-hidden="true"
-            style="font-size:1.05rem; line-height:1; color:#7c6bff;
-                   margin-left:8px; vertical-align:-1px;">&#9656;</span>
-      <div id="venueDraftDetail"
-           style="font-size:0.78rem; color:var(--text-gray); margin-top:3px;
-                  font-weight:400;"></div>
-    </button>
-    <button type="button" id="venueDraftPublishBtn"
-            style="font-size:0.78rem; font-weight:600; color:#fff;
-                   background:#10b981; border:none; border-radius:7px;
-                   padding:7px 14px; cursor:pointer; white-space:nowrap;">
-      Publish All
-    </button>
-  </div>
-  <!-- The list the line opens. Scrolls rather than growing without
-       bound: the venue this was built for plans a year at a time, so 52
-       rows is the ordinary case, not the edge one. -->
-  <div id="venueDraftList" hidden
-       style="padding:0 14px 12px; max-height:260px; overflow-y:auto;
-              border-top:1px dashed #7c8ba1;
-              margin-top:0;"></div>
 </div>
 
-<!-- CALENDAR -->
-<section class="panel calendar-wrapper">
-<div class="calendar-toolbar">
-<button class="btn ghost" id="prevMonth">◀ Prev</button>
-<h2 id="monthLabel">Month YYYY</h2>
-<button class="btn ghost" id="nextMonth">Next ▶</button>
-</div>
-<div style="text-align:right; padding: 0 0 8px 0; display:flex; justify-content:flex-end; gap:8px;">
-  <!-- "Show All Gigs" — sortable list view of every gig this venue
-       has scheduled (open + booked). Same shared modal the public
-       calendars use; venue owner sees the full row set (no auth-gated
-       endpoints involved since /api/gigs/public covers this venue's
-       gigs, same as the venue's public profile). -->
-  <button type="button" onclick="openVenueCreateGigsList()"
-    style="font-size:0.75rem; color:var(--text-muted); background:transparent; padding:4px 10px; border:1px solid rgba(255,255,255,0.1); border-radius:6px; cursor:pointer;"
-    onmouseover="this.style.borderColor='rgba(34,197,94,0.4)';this.style.color='#22c55e'"
-    onmouseout="this.style.borderColor='rgba(255,255,255,0.1)';this.style.color='var(--text-muted)'">📋 Show All Gigs</button>
-  <button id="venueSubscribeBtn" type="button" style="font-size:0.75rem; color:var(--text-muted); background:transparent; padding:4px 10px; border:1px solid rgba(255,255,255,0.1); border-radius:6px; transition:all 0.2s; cursor:pointer;" onmouseover="this.style.borderColor='rgba(168,85,247,0.4)';this.style.color='#a855f7'" onmouseout="this.style.borderColor='rgba(255,255,255,0.1)';this.style.color='var(--text-muted)'" title="Add this calendar to Google, Apple or Outlook so it stays up to date">🔗 Subscribe to Calendar Feed</button>
-</div>
-<div class="calendar-header">
-<div>Sun</div><div>Mon</div><div>Tue</div>
-<div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
-</div>
-<div class="calendar" id="calendar"></div>
-</section>
-</div>
-<!-- TAB 2: ACTIVITY CENTER -->
-<div class="tab-content" id="activity-tab">
-<section class="panel center">
-<div id="venueActivityCenter">
-<p style="color: var(--text-muted);">Loading notifications…</p>
-</div>
-</section>
-</div>
-
-<!-- TAB 3: MY ARTISTS -->
-<div class="tab-content" id="artists-tab">
-<!-- 2026-11-24, the owner: *"should we combine this page with the Invite
-     Artists tab under Settings? so anthing dealing with Artists are on one
-     page, 'My Artists' tab? this makes the most sense. Maybe have 2
-     sections on this page, the first is My Artists that we have now, show
-     10 artists, then have the page scrolling...then below this in a new
-     section have the current 'Invite Artists' page."*
-
-     So this tab is now the one place artists are dealt with: the roster
-     first (capped at ten rows so the section below is reachable without
-     scrolling past a long list), then Invited Artists, moved here whole
-     from Settings -> Invite Artists. The element ids are unchanged, which
-     is what lets `venue-email-center.js:loadInvitedArtists` keep working
-     untouched; only its TRIGGER moved, to `switchTab('artists')`. -->
-<section class="panel">
-<div id="myArtists"></div>
-</section>
-
+<!-- SUB-TAB 3: Invite Artists -->
+<div class="ma-subtab-content" id="ma-invite">
 <!-- ── INVITED ARTISTS (moved from Settings -> Invite Artists, 11-24) ──
      "Invite Artists" emails people who are NOT on GigsFill yet. That is a
      different job from My Artists' per-artist "Invite as Preferred
@@ -3368,22 +3546,9 @@
   </div>
 </section>
 </div>
-
-<!-- TAB: EMAIL CENTER -->
-<!-- TAB: LINE-UP (Phase 3 of venue-controlled booking) -->
-<div class="tab-content" id="lineup-tab">
-  <section class="panel">
-    <h2 style="margin:0 0 4px;font-size:1.05rem;">Gig Line-Up</h2>
-    <p style="margin:0 0 14px;font-size:0.82rem;color:var(--text-gray);">
-      Every published date someone has said they can play. Pick who you
-      want for each night &mdash; <strong>nothing is sent until you press
-      Finalize Calendar</strong>, so you can change your mind as often as
-      you like.
-    </p>
-    <div id="lineupBody"></div>
-  </section>
 </div>
 
+<!-- TAB: EMAIL CENTER -->
 <div class="tab-content" id="emailcenter-tab">
 <section class="panel">
   <!-- Sub-tabs -->
@@ -4796,7 +4961,7 @@
 
       <div class="recurring-toggle-row" id="holdGigToggleRow">
         <label class="recurring-master-pill hold-master-pill"
-          data-tooltip="This allows you to hold a gig for certain artists first. If they don't respond or are unavailable to perform, you can then decide to open the gig to everyone or cancel it.">
+          data-tooltip="Publishes the date with nobody able to book it, and offers it privately to the artists you name, in order — each gets their window to accept before the next is asked. Accepting books them. You can set a hold up on a gig that is still a draft: the offer goes out the moment you publish. If nobody takes it you can open the date to everyone or cancel it.">
           <input type="checkbox" id="holdGigCheckbox" hidden>
           <span>🔒 Hold Gig</span>
         </label>
@@ -4913,7 +5078,13 @@
            gig at a time if they don't wanna publish the entire gig string
            they have in queue"*. Shown only on a gig that IS a draft; the
            banner's Publish All stays the bulk route. -->
-      <button class="btn primary" id="publishGigBtn" style="display:none; background:#10b981; border-color:#10b981;">Publish This Gig</button>
+      <!-- Black text on this green (2026-12-03, the owner: *"same with
+           calendar page 'Publish This Gig' button"*). `.btn.primary`
+           sets a light text colour, so the override has to be here with
+           the fill it belongs to -- the same pair `.calendar .gig.open`
+           uses and `gf-lineup-row.js` names for the four JS-built
+           publish buttons. -->
+      <button class="btn primary" id="publishGigBtn" style="display:none; background:#10b981; border-color:#10b981; color:#000000; font-weight:700;">Publish This Gig</button>
       <button class="btn primary" id="saveGig">Save</button>
       <button class="btn danger hidden" id="deleteGig">Delete</button>
       <button class="btn ghost" id="cancelGig">Close</button>
@@ -5005,8 +5176,8 @@
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
-<script src="/app/static/js/gf-lineup-row.js?v=22"></script>
-<script src="/app/static/js/gig-modal.js?v=106"></script>
+<script src="/app/static/js/gf-lineup-row.js?v=29"></script>
+<script src="/app/static/js/gig-modal.js?v=109"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/gf-modals.js?v=15"></script>
 <script src="/app/static/js/hold-mgmt.js?v=17"></script>
@@ -5020,8 +5191,8 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=331"></script>
-<script src="/app/static/js/venue-lineup.js?v=29"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=340"></script>
+<script src="/app/static/js/venue-lineup.js?v=38"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=11" defer></script>
 <script src="/app/static/js/flyer-editor.js?v=43" defer></script>
@@ -5041,7 +5212,7 @@
 </footer>
 
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
-<script src="/app/static/js/venue-create-gigs-init.js?v=36"></script>
+<script src="/app/static/js/venue-create-gigs-init.js?v=37"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
 <script src="/app/static/js/gig-hover-card.js?v=30"></script>
@@ -5141,8 +5312,8 @@
     });
   };
 </script>
-<script src="/app/static/js/venue-picked-banner.js?v=4" defer></script>
-<script src="/app/static/js/venue-hold-offers-banner.js?v=26" defer></script>
+<script src="/app/static/js/venue-picked-banner.js?v=5" defer></script>
+<script src="/app/static/js/venue-hold-offers-banner.js?v=27" defer></script>
 <script src="/app/static/js/sw-register.js?v=1"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>
 <script>

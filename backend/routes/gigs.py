@@ -1671,7 +1671,7 @@ def list_gigs(request: Request, artist_id: int = None,
               radius_miles: int = None,
               user=Depends(get_current_user), db=Depends(get_db)):
     from backend.services.gig_visibility import published_or_owned_sql as _gv_pub_owned
-    from backend.services.gig_visibility import roster_only_sql as _gv_roster
+    from backend.services.gig_visibility import published_sql as _gv_pub_only
     from backend.services.gig_visibility import within_radius_sql as _gv_near
     # 2026-11-23: a venue that has not switched itself live is nobody
     # else's to see, its gigs included. Beside the draft and roster
@@ -1901,26 +1901,83 @@ def list_gigs(request: Request, artist_id: int = None,
                 --
                 -- Taken from the helper, not written out: the first fix
                 -- typed this clause here by hand and `test_the_rule_is_
-                -- defined_once` correctly objected. Ownership mirrors the
-                -- `is_test` clause above, `entity_users` included, so a
-                -- venue's own team still sees its drafts.
-                """ + _gv_pub_owned() + """
-                -- 2026-11-22: and a hand-booking venue's dates, to anyone
-                -- outside its preferred roster. The owner, logged in as an
-                -- artist with no relationship to one: *"Aztec Shawnee
-                -- Theatre is showing up and it shouldn't."*
+                -- defined_once` correctly objected.
                 --
-                -- Nobody books anything at a `venue_books` venue -- it
-                -- hand-picks, and every way it reaches out is already
-                -- scoped to its approved preferred acts -- so a stranger
-                -- was being shown a calendar they have no part in. The
-                -- blasts about such a venue were switched off on
-                -- 2026-11-21 for the same reason.
+                -- TWO MODES, AND THE OWNER ESCAPE IS DROPPED WHEN THE
+                -- CALLER NAMES AN ARTIST (2026-12-04).
                 --
-                -- From the helper, not written out here: this endpoint had
-                -- the draft rule typed into it by hand once already and
-                -- `test_the_rule_is_defined_once` objected.
-                """ + _gv_roster(aid_param=("aid" if _aid else None)) + """
+                -- `published_or_owned_sql` lets the asking USER see a
+                -- draft at a venue they are on, which is right -- *"a
+                -- draft is *for* the venue and hiding it from them is the
+                -- one thing the feature must not do"*. But that bind is
+                -- an ACCOUNT id -- written without its colon, because a
+                -- bind parameter inside a SQL comment is counted by
+                -- SQLAlchemy and ignored by SQLite, which is the
+                -- "statement uses 18, there are 19 supplied" error the NB
+                -- further down this same query warns about. It cost a
+                -- round trip here on 2026-12-04.
+                --
+                -- One account owns a venue AND an act: the
+                -- owner's own does. So Aztec's unpublished dates were on
+                -- Fridays Past's calendar, and the owner's instruction is
+                -- flat: *"Draft gigs should NOT show up on Artist
+                -- calendars, period. ... make sure we do not show Draft
+                -- gigs to anyone."*
+                --
+                -- This is the SAME trap `roster_only_sql` documented at
+                -- length and solved with exactly this split: on an
+                -- artist-facing surface the viewer is acting AS an
+                -- artist, and who their account happens to own elsewhere
+                -- is not the question being asked. The draft rule never
+                -- got the same treatment, so it kept the hole its
+                -- sibling had already closed.
+                --
+                -- Nothing is lost: a venue reads its drafts on its own
+                -- calendar (`list_venue_gigs`), where they are the point.
+                -- `artist_id` absent means the VENUE's countersign modal,
+                -- which looks one of its own gigs up through here and
+                -- must keep the escape.
+                """ + (_gv_pub_only("g") if _aid else _gv_pub_owned()) + """
+                -- NO ROSTER CLAUSE HERE ANY MORE (2026-12-03).
+                --
+                -- `roster_only_sql` hid a hand-booking venue's dates from
+                -- everyone outside its approved preferred list, on the
+                -- owner's 2026-11-22 report: *"Aztec Shawnee Theatre is
+                -- showing up and it shouldn't."* The reasoning was that
+                -- nobody books anything at such a venue, so a stranger was
+                -- being shown a calendar they have no part in.
+                --
+                -- What the report was really about was DISTANCE. Aztec is
+                -- 1300 miles from the act that saw it, and this feed had no
+                -- distance filter at all -- the radius existed only for the
+                -- blasts and the digest -- so the roster rule was the only
+                -- thing standing in for one, and the reported pair happened
+                -- to differ on both axes. The owner, once that was traced:
+                -- *"Aztec shouldn't show up on Fridays Past calendar
+                -- because it's 1300 miles away. it should only appear when
+                -- they search for gigs in that area, like we have it for
+                -- everyone on the site now."*
+                --
+                -- `within_radius_sql` below is that filter, and it is the
+                -- honest one. With it in place the roster rule only hides a
+                -- NEARBY venue's calendar from a nearby act -- which is the
+                -- opposite of what the owner wants, since a blank calendar
+                -- tells an act there is no work: *"this way Aztec doesn't
+                -- ever show a blank calendar."*
+                --
+                -- The act still cannot DO anything on those dates --
+                -- `block_direct_booking` 409s all three booking doors and
+                -- `block_if_not_roster` refuses availability -- so the
+                -- refusal had to become a sentence before the rows could be
+                -- shown. That is `booking_mode.roster_block_reason`, which
+                -- the gate raises and the gig modal reads
+                -- (`availability_block`), plus the per-row
+                -- `can_declare_availability` below for the bulk list.
+                --
+                -- A venue that genuinely wants no audience has `is_live = 0`
+                -- (`venue_live_sql`, directly below) and a per-date one has
+                -- `is_draft`. Those are the deliberate tools; this was a
+                -- third, implicit one nobody chose.
                 """ + _gv_live("v", alias="g",
                                aid_param=("aid" if _aid else None)) + """
                 """ + (_gv_near(aid_param="aid") if _aid else "") + """
@@ -1960,10 +2017,47 @@ def list_gigs(request: Request, artist_id: int = None,
         except Exception as _vfe:
             logger.warning(f"[GIG PAY] viewer lineup lookup failed: {_vfe}")
 
+        # Can this act put its hand up at a hand-booking venue?
+        #
+        # The bulk availability list (`artist-availability-bulk.js`) is
+        # built entirely from THESE rows -- it never fetches again -- and
+        # it draws an "I'm Available" button per date. Since the roster
+        # clause came off this query, a nearby non-roster act gets those
+        # rows, and every one of those buttons would 403 through
+        # `block_if_not_roster`. A dead button on fifty rows at once.
+        #
+        # Resolved once PER VENUE and not per gig: it is a property of the
+        # pair, a calendar is dozens of dates at a handful of rooms, and
+        # the gate itself falls open on a lookup failure, so a cached True
+        # is the same answer the door would give.
+        _avail_ok_cache = {}
+
+        def _can_declare(venue_id):
+            if not _aid or not venue_id:
+                return None
+            key = int(venue_id)
+            if key not in _avail_ok_cache:
+                try:
+                    _avail_ok_cache[key] = not _booking_mode.roster_block_reason(
+                        db, key, _aid)
+                except Exception as _ce:
+                    # Open, like the gate: a button that 409s is recoverable,
+                    # a calendar an act cannot answer is the failure this
+                    # whole module calls the dangerous direction.
+                    logger.warning(
+                        f"[GIGS] roster check fell open venue={venue_id} "
+                        f"artist={_aid}: {_ce}")
+                    _avail_ok_cache[key] = True
+            return _avail_ok_cache[key]
+
         # Enrich all gigs with their slots
         result = []
         for row in rows:
             gig = dict(row)
+            if gig.get("venue_books"):
+                _cd = _can_declare(gig.get("venue_id"))
+                if _cd is not None:
+                    gig["can_declare_availability"] = 1 if _cd else 0
             slots = db.execute(
                 text("""
                     SELECT gs.id as slot_id, gs.slot_number, gs.start_time, gs.end_time,
@@ -2178,18 +2272,14 @@ def list_public_gigs(request: Request, db=Depends(get_db),
     """
     from backend.services import gig_pay as _gp
     from backend.services.gig_visibility import published_sql as _gv_pub
-    # `suffix="rp"` so the correlated aliases cannot collide with this
-    # query's own `eu` / `gs2` / `gc2`.
-    from backend.services.gig_visibility import roster_only_sql as _ro_sql
     from backend.services.gig_visibility import venue_live_sql as _gv_live
 
     def _gv_roster_pub():
-        # Both clauses, one helper each: a venue still setting itself up
-        # has no public calendar at all, and with `:uid` NULL the live
-        # clause is the only one of the two that can be true.
-        return (_ro_sql(alias="g", venue_alias="v", uid_param="uid",
-                        suffix="rp")
-                + "\n" + _gv_live("v", suffix="lvp", alias="g"))
+        # Named for what it used to bundle. The roster clause is GONE
+        # (2026-12-03, second half) and `venue_live_sql` is what is left,
+        # which is the only one of the two that could ever be true with
+        # `:uid` NULL anyway.
+        return _gv_live("v", suffix="lvp", alias="g")
 
     try:
         rows = db.execute(
@@ -2374,19 +2464,38 @@ def list_public_gigs(request: Request, db=Depends(get_db),
                   -- the comment. Second time in two days a COMMENT broke a
                   -- query: the other was a brace in an f-string one.
                   --
-                  -- A hand-booking venue's dates are not city-wide
-                  -- discovery (2026-11-22). Nobody books anything at a
-                  -- `venue_books` venue, so a stranger browsing a town is
-                  -- being shown a calendar they have no part in -- the
-                  -- same reason the artist feed and the blasts exclude
-                  -- them.
+                  -- A VENUE STILL SETTING ITSELF UP has no public
+                  -- calendar (`venue_live_sql`). That is all this clause
+                  -- does now.
+                  --
+                  -- It also excluded hand-booking venues from
+                  -- city-wide discovery, from 2026-11-22 until
+                  -- 2026-12-03, on the reasoning that nobody books
+                  -- anything at a `venue_books` venue so a stranger
+                  -- browsing a town was being shown a calendar they have
+                  -- no part in. The owner reversed it the same day he
+                  -- reversed it on the artist calendar: *"yes public city
+                  -- feed, display PUblished gigs for hand-booking venues,
+                  -- same as all other venues."* A town's listings are a
+                  -- town's listings, and a room that wants no audience
+                  -- has `is_live = 0`.
+                  --
+                  -- DRAFTS ARE UNTOUCHED BY ANY OF THAT, and they are the
+                  -- line the owner drew in the same breath: *"Draft gigs
+                  -- are always hidden from everyone except that venue
+                  -- user until published."* `published_sql` above is that
+                  -- rule, and here it carries NO owner escape -- unlike
+                  -- `list_gigs`, which uses `published_or_owned_sql`.
+                  -- Deliberate: this is the public shop window, a venue
+                  -- reads its own drafts on its own calendar, and a draft
+                  -- surfacing on the page strangers see is the one thing
+                  -- the draft feature exists to prevent.
                   --
                   -- The only_venue escape above keeps the venue's OWN
                   -- page working, which is the "special link" case the
-                  -- `is_test` clause above treats the same way. Hiding a
-                  -- venue's dates on its own shop window is a different
-                  -- decision from keeping them out of a city-wide browse,
-                  -- and only the second one was asked for.
+                  -- `is_test` clause above treats the same way. It
+                  -- bypasses the is_live clause and NOT the draft one,
+                  -- which is the right way round.
                   AND (:only_venue IS NOT NULL
                        OR (1 = 1 """ + _gv_roster_pub() + """))
                 -- 2026-09-10: cancelled gigs ARE returned here so the venue's

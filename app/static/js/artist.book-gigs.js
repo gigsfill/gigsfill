@@ -1077,11 +1077,21 @@ document.addEventListener("DOMContentLoaded", async () => {
      * a date the server would accept. At a venue that books its own
      * line-up neither of these reasons holds:
      *
-     *   - revoked/denied preferred status: `declare_availability` never
-     *     looks at it, and `venue_preferred_revoked` tells the venue in
-     *     as many words that *"they can still mark themselves available
-     *     for your dates -- revoking preferred status doesn't hide your
-     *     calendar from them."* The calendar was contradicting that mail.
+     *   - revoked/denied preferred status: the date is still THERE for
+     *     this act, which is what `blocked` (grey, struck through) would
+     *     deny. It is no longer answerable by them -- 2026-11-23 put
+     *     `block_if_not_roster` on `declare_availability`, and the
+     *     reasoning written here on 11-21 (and the sentence
+     *     `venue_preferred_revoked` carried to the venue) went stale that
+     *     day; both were corrected on 12-03. The CONTROL is now gated on
+     *     the server's own `availability_block` / the row's
+     *     `can_declare_availability`, in `gig-modal.js` and
+     *     `artist-availability-bulk.js`, so a wrong answer there is a
+     *     missing button and not a mislabelled night. This branch keeps
+     *     deciding only the paint, and `open` is the honest paint: the
+     *     venue may still pick this act, and an act holding a live
+     *     availability row from before the revocation needs the night
+     *     reachable to withdraw it.
      *   - the frequency limit (below): it governs artist self-booking,
      *     and `venue_lineup.finalize` has no frequency gate -- the venue
      *     may pick whoever it likes, however recently they played.

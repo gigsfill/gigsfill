@@ -1,295 +1,143 @@
-"""A hand-booking venue's dates are its preferred roster's to see.
+"""A hand-booking venue's calendar is NOT its roster's alone, and the
+rule that said otherwise is gone.
 
 2026-11-22, the owner, logged in as an artist with no relationship to a
 `venue_books` venue: *"Aztec Shawnee Theatre is showing up and it
 shouldn't. Fridays Past is not a preferred artist but we're still seeing
 Aztec calendar. This shouldn't happen."*
 
-At an `artist_books` venue an open date is an advertisement — anyone may see
-it and book it. At a `venue_books` venue nobody books anything: the venue
-hand-picks, and everything it does to reach out (`awaiting_reply`, Ask,
-Offer Slot) is already scoped to its approved preferred artists. The blasts
-about such a venue were switched off on 2026-11-21 for the same reason. So
-a stranger seeing those dates was being shown a calendar they have no part
-in.
+`gig_visibility.roster_only_sql` was the answer, and it was the wrong
+one. The report was about DISTANCE: Aztec is 1300 miles from the act that
+saw it, and `GET /gigs` had no distance filter at all -- the radius
+existed only for the blasts and the digest -- so that rule was standing
+in for one, and the reported pair happened to differ on both axes.
 
-**This rule fails in the dangerous direction**, unlike the draft rule next
-to it. `is_draft` defaults to 0, so forgetting that filter shows one row too
-many; here a wrong predicate shows the roster NOTHING and the venue sits
-waiting for availability nobody was offered the chance to give — the shape
-of the suspension-warning bug. So the positive direction is tested first and
-hardest: *a preferred artist DOES see it*.
+`within_radius_sql` shipped on 2026-12-03 and the rule came off both
+feeds the same day:
 
-The second thing these tests pin is that the rule is per ARTIST, not per
-account. The owner's own account holds three artists AND the hand-booking
-venue, so an account-level answer said "you own the place" and left the
-reported bug exactly as it was.
+    *"Aztec shouldn't show up on Fridays Past calendar because it's 1300
+    miles away. it should only appear when they search for gigs in that
+    area, like we have it for everyone on the site now."*
+
+    *"do all published gigs show up, but when clicked they get the 'need
+    to be preferred artist to add availability banner on each gig modal'?
+    ... this way Aztec doesn't ever show a blank calendar."*
+
+    *"yes public city feed, display PUblished gigs for hand-booking
+    venues, same as all other venues. Draft gigs are always hidden from
+    everyone except that venue user until published."*
+
+So this file no longer tests a filter. It tests THREE things, and the
+first is why it was kept rather than deleted:
+
+  1. **the helper stays dead.** `roster_only_sql` is gone and nothing
+     calls it. A dead visibility rule with a long authoritative docstring
+     and a green suite is exactly what a later reader reinstates, which
+     is why `gig_visibility.py` carries a tombstone where it was and why
+     the check below is an import-and-grep rather than a comment.
+  2. **both feeds show the dates**, and the artist feed carries the
+     refusal with them -- `can_declare_availability`, from the same
+     `booking_mode.roster_block_reason` that `block_if_not_roster`
+     raises, so no screen can offer what the door refuses.
+  3. **drafts are still hidden from everyone**, which is the line the
+     owner drew in the same breath. The public feed uses `published_sql`
+     with NO owner escape, deliberately: a venue reads its own drafts on
+     its own calendar, and a draft on the page strangers see is the one
+     thing the draft feature exists to prevent.
+
+Two separate rules are NOT affected and are pinned at the bottom so a
+future sweep does not take them along: the 6am digest and the three
+blasts still leave a `venue_books` venue out (`not_venue_books_sql`, the
+owner's 11-21 call -- *"Since this venue is using the different process,
+these blasts should not be sent out"*), because who gets EMAILED is a
+different question from what a calendar shows.
+
+THE LESSON, which outlived the rule: the modal's three `venue_books`
+banners each promised *"You can still tell them you're available"* --
+true when written on 11-21 and false from 11-23, when
+`block_if_not_roster` went on `declare_availability`. Nothing noticed for
+ten days, because this rule was hiding those dates from precisely the
+acts the door refuses. A visibility filter can keep a false sentence
+alive indefinitely by hiding the rows from the only people it is wrong
+for.
 """
 import types
 
 import pytest
 from sqlalchemy import text
 
-from backend.services.gig_visibility import roster_only_sql
 
 
-@pytest.fixture
-def world(db):
-    """One hand-booking venue, one ordinary venue, and four artists."""
-    from tests.conftest import create_real_table
-    create_real_table(db, "preferred_artists")
-    db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash) VALUES
-            (700, 'Hand', 'Booker',  'hand@t.test', 'h'),
-            (701, 'Pref',  'Artist', 'pref@t.test', 'h'),
-            (702, 'Stray', 'Artist', 'stray@t.test', 'h'),
-            (703, 'Both',  'Hats',   'both@t.test', 'h')"""))
-    # 703 owns the hand-booking venue AND an artist, which is the owner's
-    # own shape and the reason this rule is per-artist.
-    db.execute(text("""
-        INSERT INTO venues (id, user_id, venue_name, city, state, booking_mode,
-                            timezone) VALUES
-            (700, 703, 'The Hand Booked', 'Shawnee', 'KS', 'venue_books',
-             'America/Chicago'),
-            (701, 700, 'The Open Room',   'Shawnee', 'KS', 'artist_books',
-             'America/Chicago')"""))
-    db.execute(text("""
-        INSERT INTO artists (id, user_id, name, city, state, artist_type,
-                             band_formats, styles) VALUES
-            (700, 701, 'Preferred Act', 'Shawnee', 'KS', 'Live Band',
-             'Full Band', 'Rock'),
-            (701, 702, 'Stray Act',     'Shawnee', 'KS', 'Live Band',
-             'Full Band', 'Rock'),
-            (702, 703, 'Owners Act',    'Shawnee', 'KS', 'Live Band',
-             'Full Band', 'Rock'),
-            (703, 702, 'Booked Act',    'Shawnee', 'KS', 'Live Band',
-             'Full Band', 'Rock')"""))
-    db.execute(text("""INSERT INTO preferred_artists (venue_id, artist_id, status)
-                       VALUES (700, 700, 'approved')"""))
-    db.execute(text("""
-        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay, status,
-                          artist_type, is_multi_slot, is_draft) VALUES
-            (700, 700, '2099-07-01', '20:00', '23:00', 300, 'open',
-             'Live Band', 1, 0),
-            (701, 701, '2099-07-02', '20:00', '23:00', 300, 'open',
-             'Live Band', 1, 0)"""))
-    db.commit()
-    return {"hand": 700, "open": 701, "pref": 700, "stray": 701,
-            "owners": 702, "booked": 703,
-            "u_pref": 701, "u_stray": 702, "u_both": 703, "u_other": 700}
+# ── the rule is gone, and must stay gone ────────────────────────────────
 
+def test_the_helper_no_longer_exists():
+    """Removed rather than left unused (2026-12-03).
 
-def _visible(db, *, uid=None, aid=None):
-    """Gig ids this viewer may see, through the real fragment."""
-    frag = roster_only_sql(aid_param=("aid" if aid is not None else None))
-    params = {"uid": uid}
-    if aid is not None:
-        params["aid"] = aid
-    rows = db.execute(
-        text("""SELECT g.id FROM gigs g JOIN venues v ON v.id = g.venue_id
-                 WHERE g.status = 'open' """ + frag + " ORDER BY g.id"),
-        params).mappings().all()
-    return sorted(r["id"] for r in rows)
-
-
-# ── the direction that must not break ────────────────────────────────────
-
-def test_a_preferred_artist_still_sees_the_dates(db, world):
-    """FIRST, because it is the failure that costs the venue its calendar:
-    a predicate that is merely too strict shows the roster nothing and the
-    venue waits for availability nobody could give."""
-    got = _visible(db, uid=world["u_pref"], aid=world["pref"])
-    assert world["hand"] in got, got
-    assert world["open"] in got, got
-
-
-def test_an_ordinary_venues_dates_are_unaffected(db, world):
-    """Only `venue_books` venues are scoped. An open date at an ordinary
-    venue is an advertisement and stays one for everybody."""
-    for uid, aid in ((world["u_stray"], world["stray"]),
-                     (world["u_pref"], world["pref"]),
-                     (None, None)):
-        got = _visible(db, uid=uid, aid=aid)
-        assert world["open"] in got, (uid, aid, got)
-
-
-# ── the reported bug ─────────────────────────────────────────────────────
-
-def test_an_artist_with_no_relationship_does_not_see_them(db, world):
-    got = _visible(db, uid=world["u_stray"], aid=world["stray"])
-    assert world["hand"] not in got, got
-    assert got == [world["open"]], got
-
-
-def test_owning_the_venue_does_not_show_it_on_an_artists_calendar(db, world):
-    """The reported bug, and the reason the rule is per ARTIST.
-
-    User 703 owns the hand-booking venue AND an artist. Asked at account
-    level the answer is "yes, you own the place" -- which is true and
-    beside the point: on an artist's calendar the viewer is acting as an
-    artist, the gig is not bookable by that artist, and who the account
-    owns elsewhere is not the question. This is the same mistake the
-    showcase endpoints made the day before, one layer over.
+    An unused SQL visibility helper is worse than none: it reads as a
+    live rule, it has a confident docstring, and the obvious thing for
+    the next reader to do with it is call it again -- which would re-hide
+    a calendar the owner has now twice asked to be visible. The tombstone
+    comment in `gig_visibility.py` says so where the function was.
     """
-    as_artist = _visible(db, uid=world["u_both"], aid=world["owners"])
-    assert world["hand"] not in as_artist, (
-        "the venue's own dates are on an unrelated artist's calendar "
-        "because the same account owns the venue: %s" % as_artist)
-
-    # And the account-level form still answers yes, which is what the
-    # venue's own countersign lookup needs.
-    account = _visible(db, uid=world["u_both"])
-    assert world["hand"] in account, account
+    import backend.services.gig_visibility as gv
+    assert not hasattr(gv, "roster_only_sql"), (
+        "roster_only_sql is back. If a hand-booking venue's calendar "
+        "needs hiding again, the tools are venues.is_live = 0 for the "
+        "room and gigs.is_draft = 1 for one night -- read the tombstone "
+        "in services/gig_visibility.py first")
 
 
-def test_an_unapproved_request_is_not_a_relationship(db, world):
-    """A pending or denied row carries the same columns as an approved
-    one. Only `approved` is a relationship."""
-    for status in ("pending", "denied", "revoked"):
-        db.execute(text("""UPDATE preferred_artists SET status = :s
-                            WHERE venue_id = 700 AND artist_id = 700"""),
-                   {"s": status})
-        db.commit()
-        got = _visible(db, uid=world["u_pref"], aid=world["pref"])
-        assert world["hand"] not in got, (status, got)
+def test_nothing_calls_it():
+    """The grep, because `hasattr` alone would pass against a private
+    copy pasted back into a route -- which is how this codebase got
+    `flyers.py`'s own access gate missing `deleted_at IS NULL`.
+
+    Comments and docstrings are stripped first: several modules discuss
+    the rule by name on purpose, and the tombstone itself is 40 lines of
+    it. That strip has bitten this repo twice on exactly this kind of
+    assertion.
+    """
+    import ast
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parent.parent
+    offenders = []
+    for path in sorted((root / "backend").rglob("*.py")):
+        src = path.read_text(encoding="utf-8")
+        if "roster_only_sql" not in src:
+            continue
+        try:
+            tree = ast.parse(src)
+        except SyntaxError:                         # pragma: no cover
+            continue
+        # Every string literal in the file, docstrings included, plus
+        # every `#` comment -- whatever is left is real code.
+        spans = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                for ln in range(node.lineno, (node.end_lineno or node.lineno) + 1):
+                    spans.add(ln)
+        for i, line in enumerate(src.splitlines(), start=1):
+            if i in spans:
+                continue
+            bare = line.split("#", 1)[0]
+            if "roster_only_sql" in bare:
+                offenders.append(f"{path.relative_to(root)}:{i}: {line.strip()}")
+    assert not offenders, (
+        "roster_only_sql is referenced in live code again:\n"
+        + "\n".join(offenders))
 
 
-def test_another_venues_approval_is_not_a_key_to_this_one(db, world):
-    """Over-filtering is not the only way to get this wrong: dropping the
-    venue from the predicate would make one approval open every
-    hand-booking venue on the platform."""
-    db.execute(text("""INSERT INTO venues (id, user_id, venue_name, city, state,
-                                           booking_mode)
-                       VALUES (702, 700, 'Another Hand', 'Tulsa', 'OK',
-                               'venue_books')"""))
-    db.execute(text("""INSERT INTO gigs (id, venue_id, date, start_time,
-                                         end_time, pay, status, artist_type,
-                                         is_multi_slot, is_draft)
-                       VALUES (702, 702, '2099-07-03', '20:00', '23:00', 300,
-                               'open', 'Live Band', 1, 0)"""))
-    db.commit()
-    got = _visible(db, uid=world["u_pref"], aid=world["pref"])
-    assert 702 not in got, (
-        "an approval at one hand-booking venue opened another's calendar: %s"
-        % got)
-    assert world["hand"] in got, got
-
-
-# ── nobody loses work they already did ──────────────────────────────────
-
-def test_an_act_already_on_the_night_keeps_seeing_it(db, world):
-    """Booked, and then preferred status is revoked. Hiding the date would
-    take away a gig they are playing."""
-    db.execute(text("""INSERT INTO gig_slots (id, gig_id, slot_number,
-                              start_time, end_time, pay, status, artist_type,
-                              band_formats, artist_id)
-                       VALUES (7000, 700, 1, '20:00', '23:00', 300, 'booked',
-                               'Live Band', 'Full Band', :a)"""),
-               {"a": world["booked"]})
-    db.commit()
-    got = _visible(db, uid=world["u_stray"], aid=world["booked"])
-    assert world["hand"] in got, got
-
-
-def test_an_act_that_already_answered_keeps_seeing_it(db, world):
-    """They raised a hand before the rule existed, or before losing
-    preferred status. The date must not vanish from under a declaration
-    they already made."""
-    db.execute(text("""INSERT INTO gig_waitlist (gig_id, artist_id, source,
-                                                 position)
-                       VALUES (700, :a, 'availability', 0)"""),
-               {"a": world["stray"]})
-    db.commit()
-    got = _visible(db, uid=world["u_stray"], aid=world["stray"])
-    assert world["hand"] in got, got
-
-
-def test_a_single_slot_booking_counts_too(db, world):
-    """`gigs.artist_id` on a single-slot gig, `gig_slots.artist_id` on a
-    multi-slot one -- CLAUDE.md's rule, and a check that reads only one of
-    them hides a gig from the act playing it."""
-    db.execute(text("""INSERT INTO gigs (id, venue_id, date, start_time,
-                                         end_time, pay, status, artist_type,
-                                         is_multi_slot, is_draft, artist_id)
-                       VALUES (703, 700, '2099-07-04', '20:00', '23:00', 300,
-                               'booked', 'Live Band', 0, 0, :a)"""),
-               {"a": world["booked"]})
-    db.commit()
-    rows = db.execute(
-        text("""SELECT g.id FROM gigs g JOIN venues v ON v.id = g.venue_id
-                 WHERE g.id = 703 """
-             + roster_only_sql(aid_param="aid")),
-        {"uid": world["u_stray"], "aid": world["booked"]}).mappings().all()
-    assert [r["id"] for r in rows] == [703], (
-        "the act booked on this single-slot gig cannot see it")
-
-
-# ── anonymous ───────────────────────────────────────────────────────────
-
-def test_the_dates_are_not_public(db, world):
-    """With no viewer every branch but the mode test is false, which is the
-    right answer for the city-wide calendar and needs no second rule."""
-    got = _visible(db, uid=None)
-    assert got == [world["open"]], got
-
-
-# ── the venue's own people, at account level ────────────────────────────
-
-def test_a_team_member_on_the_venue_sees_them_at_account_level(db, world):
-    """`entity_users`, the same ownership test `check_venue_access` uses --
-    so a multi-user venue account is not locked out of its own gigs."""
-    db.execute(text("""INSERT INTO entity_users (user_id, entity_type,
-                                                 entity_id, role)
-                       VALUES (:u, 'venue', 700, 'member')"""),
-               {"u": world["u_other"]})
-    db.commit()
-    got = _visible(db, uid=world["u_other"])
-    assert world["hand"] in got, got
-
-
-def test_a_team_member_on_a_preferred_artist_sees_them(db, world):
-    """The band's second booker holds no `artists.user_id` row, and a check
-    that reads only that column would hide the venue from them."""
-    db.execute(text("""INSERT INTO entity_users (user_id, entity_type,
-                                                 entity_id, role)
-                       VALUES (:u, 'artist', 700, 'member')"""),
-               {"u": world["u_other"]})
-    db.commit()
-    got = _visible(db, uid=world["u_other"], aid=None)
-    assert world["hand"] in got, got
-
-
-# ── the mode test itself ────────────────────────────────────────────────
-
-def test_a_capitalised_mode_is_still_hand_booking(db, world):
-    """The predicate comes from `booking_mode.not_venue_books_sql`, which
-    LOWER(TRIM())s the column. A bare `!= 'venue_books'` would read
-    'Venue_Books' as artist-books and publish the calendar."""
-    db.execute(text("""UPDATE venues SET booking_mode = ' Venue_Books '
-                        WHERE id = 700"""))
-    db.commit()
-    got = _visible(db, uid=world["u_stray"], aid=world["stray"])
-    assert world["hand"] not in got, got
-
-
-def test_a_blank_mode_is_an_ordinary_venue(db, world):
-    """The recoverable direction: a venue that never set a mode is an
-    ordinary one and its dates stay visible."""
-    for blank in (None, "", "artist_books"):
-        db.execute(text("UPDATE venues SET booking_mode = :m WHERE id = 700"),
-                   {"m": blank})
-        db.commit()
-        got = _visible(db, uid=world["u_stray"], aid=world["stray"])
-        assert world["hand"] in got, (blank, got)
-
-
-def test_the_fragment_refuses_an_interesting_alias():
-    """It is interpolated into SQL."""
-    for bad in ("g; DROP TABLE gigs", "", None, "a b"):
-        with pytest.raises(ValueError):
-            roster_only_sql(alias=bad)
-    with pytest.raises(ValueError):
-        roster_only_sql(aid_param="1; DROP TABLE gigs")
+def test_the_tombstone_says_why():
+    """A deletion with no explanation gets undone by whoever reads the
+    git log and not the reasoning. Pinned on the two things a reader
+    needs: that it was deliberate, and what to use instead."""
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parent.parent
+           / "backend" / "services" / "gig_visibility.py").read_text()
+    assert "roster_only_sql` USED TO LIVE HERE" in src
+    assert "DO NOT REINSTATE" in src
+    assert "is_live" in src and "is_draft" in src
 
 
 # ══ the endpoint, driven for real ═══════════════════════════════════════
@@ -389,18 +237,63 @@ def _ids(rows):
     return {r["id"] for r in (rows or [])}
 
 
-def test_the_feed_hides_them_from_an_unrelated_artist(feed):
-    """The reported bug, through the endpoint the calendar actually calls."""
+def test_the_feed_shows_them_and_explains_them(feed):
+    """Reversed on 2026-12-03, and this test is the record of it.
+
+    It asserted `8630 not in ids` -- the hand-booking venue's date hidden
+    from an unrelated act -- which was the owner's 11-22 request and is
+    now the opposite of his 12-03 one. Repointed rather than deleted,
+    because the pair of assertions is the decision: the date IS shown,
+    and the row says the act cannot answer it.
+
+    Neither artist here has coordinates, so `within_radius_sql` falls
+    open and distance is not what is being tested. That is the point --
+    with the radius filter doing its job, what is left of the old rule is
+    only ever hiding a NEARBY room from a nearby act.
+    """
     import types as _types
     from backend.routes.gigs import list_gigs
     rows = list_gigs(_req(), artist_id=8621,
                      user=_types.SimpleNamespace(id=8603, is_admin="false"),
                      db=feed)
     ids = _ids(rows)
-    assert 8631 in ids, (
-        "the ordinary venue's gig vanished too -- the filter is too strict, "
-        "which is the failure that shows nobody anything")
-    assert 8630 not in ids, "the hand-booking venue's date is still visible"
+    assert 8631 in ids, "the ordinary venue's gig vanished"
+    assert 8630 in ids, (
+        "the hand-booking venue's date is hidden again -- a blank calendar "
+        "tells an act there is no work")
+    by_id = {r["id"]: r for r in rows}
+    assert by_id[8630].get("can_declare_availability") == 0, (
+        "shown WITHOUT the refusal flag is the dead button: the bulk list "
+        "would draw 'I'm Available' on every one of these dates and the "
+        "door answers 403")
+
+
+def test_the_feed_says_a_preferred_act_CAN_answer(feed):
+    """The other half of the same flag, and the direction that fails
+    expensively: a flag stuck at 0 would take the control away from the
+    roster the venue is actually waiting on."""
+    import types as _types
+    from backend.routes.gigs import list_gigs
+    rows = list_gigs(_req(), artist_id=8620,
+                     user=_types.SimpleNamespace(id=8602, is_admin="false"),
+                     db=feed)
+    by_id = {r["id"]: r for r in rows}
+    assert by_id[8630].get("can_declare_availability") == 1
+
+
+def test_an_ordinary_venue_carries_no_such_flag(feed):
+    """It is a question about hand-booking venues only. Setting it on an
+    `artist_books` row would invite a reader to gate a BOOKING on it, and
+    the answer there is `block_direct_booking`'s, not this one's."""
+    import types as _types
+    from backend.routes.gigs import list_gigs
+    rows = list_gigs(_req(), artist_id=8621,
+                     user=_types.SimpleNamespace(id=8603, is_admin="false"),
+                     db=feed)
+    by_id = {r["id"]: r for r in rows}
+    assert "can_declare_availability" not in by_id[8631], (
+        "absent means 'yes' to the client, which is right for a venue "
+        "where this question does not arise")
 
 
 def test_the_feed_keeps_them_for_a_preferred_artist(feed):
@@ -415,12 +308,14 @@ def test_the_feed_keeps_them_for_a_preferred_artist(feed):
 
 
 def test_the_feed_scopes_by_artist_and_not_by_account(feed):
-    """The mutation that survived the fragment tests: calling the helper
-    WITHOUT `aid_param` so the answer is account-level again.
+    """The per-artist property, now that there is no fragment to ask.
 
-    The venue's own user also holds an artist here, which is the owner's
-    shape. Asked as that artist the answer must be no, even though the
-    account owns the venue.
+    This used to assert the hand-booking venue was hidden from an act
+    whose ACCOUNT owns the venue -- the owner's own shape, and the
+    mutation that survived every fragment test. The visibility half is
+    reversed, but the SCOPING half still matters and moved to
+    `can_declare_availability`: that answer must be about the artist
+    named in the request, not about what the account owns elsewhere.
     """
     import types as _types
     from backend.routes.gigs import list_gigs
@@ -433,19 +328,11 @@ def test_the_feed_scopes_by_artist_and_not_by_account(feed):
     rows = list_gigs(_req(), artist_id=8622,
                      user=_types.SimpleNamespace(id=8601, is_admin="false"),
                      db=feed)
-    assert 8630 not in _ids(rows), (
-        "the venue's own dates are on an unrelated artist's calendar "
-        "because the same account owns the venue")
-
-    # With no artist named, the account-level answer stands -- the venue's
-    # countersign modal looks its own gigs up through this endpoint.
-    rows = list_gigs(_req(), artist_id=None,
-                     user=_types.SimpleNamespace(id=8601, is_admin="false"),
-                     db=feed)
-    assert 8630 in _ids(rows), (
-        "the venue cannot find its own hand-booking gig through this "
-        "endpoint, which is what the countersign modal does")
-
+    row = {r["id"]: r for r in rows}[8630]
+    assert row["can_declare_availability"] == 0, (
+        "the account owns this venue, but the question was asked AS an "
+        "artist that is not on its preferred list -- answering it from "
+        "the account is the trap that left the original bug in place")
 
 def test_naming_someone_elses_artist_is_refused(feed):
     """`artist_id` is a request parameter. Unchecked, it would let anyone
@@ -460,6 +347,132 @@ def test_naming_someone_elses_artist_is_refused(feed):
                   user=_types.SimpleNamespace(id=8603, is_admin="false"),
                   db=feed)                          # ...asked for by a stranger
     assert e.value.status_code in (403, 404), e.value.status_code
+
+
+# ══ the public city feed ════════════════════════════════════════════════
+#
+# 2026-12-03, the owner: *"yes public city feed, display PUblished gigs
+# for hand-booking venues, same as all other venues. Draft gigs are
+# always hidden from everyone except that venue user until published."*
+#
+# `/api/gigs/public` is ANONYMOUS (`get_optional_user`), which is why it
+# kept the rule for half a day after the artist calendar lost it: there
+# is nobody there to ask a venue for preferred status. The owner's answer
+# is that a town's listings are a town's listings, and a room that wants
+# no audience has `is_live = 0`.
+
+def _public(db, user=None, venue_id=None):
+    from backend.routes.gigs import list_public_gigs
+    return list_public_gigs(_req(), db=db, user=user, venue_id=venue_id)
+
+
+def _in_window(db):
+    """Two more nights, one per venue, INSIDE the public feed's window.
+
+    That feed is capped at `date('now', '+90 days')` -- an anti-scraper
+    limit from the May 2026 audit -- and the shared `feed` fixture dates
+    its gigs 2099, which `list_gigs` is happy with because it has no such
+    cap. A test written against the 2099 rows here passes for the wrong
+    reason in one direction and fails for the wrong reason in the other,
+    which is how the first draft of this block went.
+
+    +14 days, deliberately nowhere near a boundary: that SQL asks for
+    `date('now')`, which is UTC and so up to 8 hours ahead of every US
+    venue, and a fixture dated tomorrow would pass or fail by the hour.
+    """
+    import datetime as _dt
+    soon = (_dt.date.today() + _dt.timedelta(days=14)).isoformat()
+    for gid, vid in ((8640, 8610), (8641, 8611)):
+        db.execute(text("DELETE FROM gigs WHERE id = :i"), {"i": gid})
+        db.execute(text("""
+            INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                              status, is_multi_slot, artist_type, is_draft)
+            VALUES (:i, :v, :d, '20:00', '23:00', 300, 'open', 1,
+                    'Live Band', 0)"""), {"i": gid, "v": vid, "d": soon})
+    db.commit()
+    return {"hand": 8640, "open": 8641}
+
+
+def _pub_ids(res):
+    rows = res.get("gigs", res) if isinstance(res, dict) else res
+    return {int(r["id"]) for r in (rows or [])}
+
+
+def test_the_public_feed_lists_a_hand_booking_venues_published_night(feed):
+    """The reversal, anonymously. `user=None` is the case that could not
+    possibly have passed before: with `:uid` NULL every branch of the old
+    rule was false, so a hand-booking venue simply had no public
+    calendar.
+    """
+    ids = _in_window(feed)
+    got = _pub_ids(_public(feed))
+    assert ids["hand"] in got, (
+        "the hand-booking venue's published night is still missing from "
+        "the public city feed")
+    assert ids["open"] in got, "the ordinary venue's night vanished too"
+
+
+def test_a_draft_is_hidden_from_the_public_feed(feed):
+    """The line the owner drew in the same breath. `published_sql` here
+    carries NO owner escape -- unlike `list_gigs`, which uses
+    `published_or_owned_sql` -- so a draft is invisible on this feed even
+    to the venue's own people, who read their drafts on their own
+    calendar. A draft on the page strangers see is the one thing the
+    draft feature exists to prevent.
+    """
+    import types as _types
+    ids = _in_window(feed)
+    gid = ids["hand"]
+    feed.execute(text("UPDATE gigs SET is_draft = 1 WHERE id = :i"),
+                 {"i": gid})
+    feed.commit()
+    try:
+        assert gid not in _pub_ids(_public(feed)), "anonymous sees a draft"
+        # The venue's own owner, and with the only_venue escape engaged --
+        # the two ways in that bypass the is_live clause. Neither may
+        # bypass this one.
+        owner = _types.SimpleNamespace(id=8601, is_admin="false")
+        assert gid not in _pub_ids(_public(feed, user=owner))
+        assert gid not in _pub_ids(_public(feed, user=owner, venue_id=8610))
+        assert gid not in _pub_ids(_public(feed, venue_id=8610))
+        # And the published sibling is still there, so the assertions
+        # above are not passing on an empty feed.
+        assert ids["open"] in _pub_ids(_public(feed))
+    finally:
+        feed.execute(text("UPDATE gigs SET is_draft = 0 WHERE id = :i"),
+                     {"i": gid})
+        feed.commit()
+
+
+def test_a_venue_not_yet_live_still_has_no_public_calendar(feed):
+    """`venue_live_sql` is what is LEFT of that clause, and it is the
+    deliberate tool for "nobody should see this room". Removing the
+    roster half must not have taken it along -- they were bundled in one
+    `_gv_roster_pub()` helper, so a careless delete removes both.
+    """
+    ids = _in_window(feed)
+    feed.execute(text("UPDATE venues SET is_live = 0 WHERE id = 8610"))
+    feed.commit()
+    try:
+        assert ids["hand"] not in _pub_ids(_public(feed))
+        assert ids["open"] in _pub_ids(_public(feed)), (
+            "the other venue went with it -- the clause is too broad")
+    finally:
+        feed.execute(text("UPDATE venues SET is_live = 1 WHERE id = 8610"))
+        feed.commit()
+
+
+def test_the_public_feed_answers_nothing_about_availability(feed):
+    """`can_declare_availability` is an artist-side answer that needs a
+    named artist, and this feed has neither. Inventing one here would be
+    a different rule in a second place -- the shape of the bug this whole
+    change is about."""
+    _in_window(feed)
+    rows = _public(feed)
+    rows = rows.get("gigs", rows) if isinstance(rows, dict) else rows
+    assert rows, "nothing came back, so this asserts nothing"
+    for r in rows:
+        assert "can_declare_availability" not in r, r
 
 
 # ══ the daily digest ════════════════════════════════════════════════════

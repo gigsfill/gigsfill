@@ -53,8 +53,8 @@ TEMPLATES = {
 <tr>
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Your calendar has unpublished dates</h1>
-<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{venue_name}}, you saved <strong>{{draft_count}}</strong> gig(s) as drafts and they have not been published. Artists cannot see them and cannot book them.</p>
-<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>{{soon_count}}</strong> of them fall within the next four weeks \u2014 the soonest is <strong>{{soonest_date}}</strong>. We send your open gigs to nearby artists four weeks, two weeks, one week and 36 hours before the date, so publishing late means fewer artists hear about it.</p>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{venue_name}}, you saved <strong>{{draft_count}}</strong> gig(s) as drafts and they have not been published.{{#artist_books}} Artists cannot see them and cannot book them.{{/artist_books}}{{#venue_books}} Artists cannot see them, so nobody can mark themselves available and you have nobody to pick from.{{/venue_books}}</p>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>{{soon_count}}</strong> of them fall within the next four weeks \u2014 the soonest is <strong>{{soonest_date}}</strong>.{{#artist_books}} We send your open gigs to nearby artists four weeks, two weeks, one week and 36 hours before the date, so publishing late means fewer artists hear about it.{{/artist_books}}{{#venue_books}} You pick your own line-up, so no open-gig emails go out either way \u2014 but your artists cannot answer a date they cannot see, so a late publish is less time for them to tell you they are free.{{/venue_books}}</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-radius: 6px; margin: 0 0 24px 0;">
 <tbody>
 <tr><td style="padding: 16px 20px; font-size: 14px; color: #4b5563;">
@@ -64,7 +64,7 @@ TEMPLATES = {
 </td></tr>
 </tbody>
 </table>
-<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Open your calendar and press <strong>Publish All</strong> on the banner at the top. If you meant to leave these unpublished, you can ignore this \u2014 we will only mention it again if a draft gets close to its date.</p>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Open your calendar and press <strong>Publish All Gigs</strong> on the banner at the top. If you meant to leave these unpublished, you can ignore this \u2014 we will only mention it again if a draft gets close to its date.</p>
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 8px 0;">
 <tbody><tr><td style="background-color:#10b981;border-radius:6px;">
 <a href="{{calendar_url}}" target="_blank" style="display:block;padding:12px 24px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">Review my calendar</a>
@@ -130,13 +130,20 @@ TEMPLATES = {
     # you will travel" decides which gigs reach you; the owner, reading the
     # preview: *"We don't have a setting where they can say how far they
     # will travel."* He is right -- there is no travel/radius/distance
-    # column on `artists`, no field for one anywhere (all 30 "radius" hits
-    # on artist-edit.html are CSS `border-radius`), and the digest's nearby
-    # search uses a FIXED `_NEARBY_RADIUS_MI = 20` measured from the act's
-    # own town. So the line now names only things an artist can actually
-    # change, plus Preferred Artist status, which is the real lever for a
-    # venue's calendar. Telling somebody to adjust a control that is not
-    # there is the same failure as a button the server refuses.
+    # column on `artists` and no field for one anywhere. So the line now
+    # names only things an artist can actually change, plus Preferred
+    # Artist status, which is the real lever for a venue's calendar.
+    # Telling somebody to adjust a control that is not there is the same
+    # failure as a button the server refuses.
+    #
+    # 2026-12-03: `artists.calendar_radius_miles` now exists -- the "Mile
+    # Radius (1-100)" box on the act's calendar -- and the digest's
+    # nearby block reads it. That does NOT make the old sentence true,
+    # and the reason is scope: the box sets how far the act LOOKS, while
+    # every blast measures outwards from the VENUE's own `radius_miles`.
+    # Who can reach the act is still the venue's decision, so the copy
+    # must not go back to promising otherwise.
+    # `test_the_update_is_weekly.py` holds the tripwire.
     #
     # What it recommends is always a VENUE. "Recommend GigsFill" sits in the
     # dropdown for every user, and a venue signup is the only one affiliate
@@ -2571,7 +2578,7 @@ TEMPLATES = {
 <td style="padding: 32px 40px;">
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Status Revoked</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">You&#39;ve revoked preferred artist status for <strong>{{artist_name}}</strong> at <strong>{{venue_name}}</strong>.</p>
-<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{#artist_books}}They can no longer auto-book gigs.{{/artist_books}}{{#venue_books}}They&#39;re off your short list, and your frequency limit applies to them again. They can still mark themselves available for your dates &mdash; revoking preferred status doesn&#39;t hide your calendar from them.{{/venue_books}} Any existing confirmed bookings remain scheduled. You can cancel their remaining booked gigs individually from your Calendar if needed.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{#artist_books}}They can no longer auto-book gigs.{{/artist_books}}{{#venue_books}}They&#39;re off your short list, and your frequency limit applies to them again. They can no longer mark themselves available for your dates, though your calendar stays visible to them.{{/venue_books}} Any existing confirmed bookings remain scheduled. You can cancel their remaining booked gigs individually from your Calendar if needed.</p>
 <a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Manage Venue</a></td>
 </tr>
 <tr>

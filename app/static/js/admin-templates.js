@@ -103,7 +103,7 @@
     // 2026-11-20. These five are exactly what the sender supplies -- a
     // hint naming a variable it does not supply tells admin to use
     // something that mails as literal {{text}}.
-    venue_unpublished_drafts:          '{{venue_name}}, {{draft_count}}, {{soon_count}}, {{soonest_date}}, {{calendar_url}}',
+    venue_unpublished_drafts:          '{{venue_name}}, {{draft_count}}, {{soon_count}}, {{soonest_date}}, {{calendar_url}}, {{#venue_books}}, {{#artist_books}}',
     venue_unfinalized_picks:           '{{venue_name}}, {{pick_count}}, {{soonest_date}}, {{pick_dates}}, {{lineup_url}}',
     showcase_member_ask:               '{{artist_name}}, {{venue_name}}, {{when}}, {{headcount}}, {{message}}, {{reply_url}}',
     showcase_cancelled_venue:          '{{artist_name}}, {{venue_name}}, {{when}}, {{said_yes}}, {{not_answered}}',

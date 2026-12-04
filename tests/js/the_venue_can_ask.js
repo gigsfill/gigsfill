@@ -111,8 +111,12 @@ async function mount(w, gigId, roster, awaitingList, postAnswer, isDraft) {
 
 function panel(w) { return w.document.getElementById('gmRosterPanel'); }
 function toggle(w) {
+  /* Case-insensitive: this is a LOCATOR, not an assertion about the
+     label, and pinning the case made four unrelated checks fail on a
+     Title Case pass that changed nothing they are about (2026-12-04,
+     the owner asked for the label capitalized). */
   return Array.from(panel(w).querySelectorAll('button'))
-    .find(b => /you (have not heard from|could ask)/.test(b.textContent));
+    .find(b => /you (have not heard from|could ask)/i.test(b.textContent));
 }
 function askButtons(w) {
   return Array.from(panel(w).querySelectorAll('button'))
@@ -157,7 +161,7 @@ async function pressAsk(w, btn) {
     check('an empty roster still offers the chase list',
           !!toggle(w), panel(w).textContent.slice(0, 200));
     check('and it counts the acts it could ask',
-          toggle(w) && /the 2 you (have not heard from|could ask)/
+          toggle(w) && /the 2 you (have not heard from|could ask)/i
             .test(toggle(w).textContent),
           toggle(w) && toggle(w).textContent.trim());
     check('the empty state still says nobody has answered',
@@ -216,7 +220,7 @@ async function pressAsk(w, btn) {
     check('an act that fits nothing says that instead',
           /Does not fit this night/.test(txt), txt.slice(-500));
     check('an act refused for some other reason is not called Asked',
-          (txt.match(/No reply yet/g) || []).length === 1, txt.slice(-500));
+          (txt.match(/No Reply Yet/g) || []).length === 1, txt.slice(-500));
   }
 
   // ── an act nobody has asked yet, with no can_nudge in the payload ─────
@@ -416,26 +420,44 @@ async function pressAsk(w, btn) {
           /O'Malley/.test(asked || ''), asked);
   }
 
-  // ── a draft offers neither button ─────────────────────────────────────
-  // Both doors refuse a draft with the same sentence, because an artist
-  // cannot SEE an unpublished date: Ask would mail a link that 404s and
-  // Offer Slot would hand them an offer for a gig that exists for nobody.
-  // The server has said so since the Ask shipped; this is the screen
-  // stopping two clicks that both come back 409.
+  // ── a draft gets NO chase list at all ─────────────────────────────────
+  // Both doors refuse a draft, because an artist cannot SEE an
+  // unpublished date: Ask would mail a link that 404s and Offer Slot
+  // would hand them an offer for a gig that exists for nobody.
+  //
+  // THE WHOLE PANEL IS GONE for a draft as of 2026-12-04, in two steps
+  // the same day. First the chase list went, because it rendered a
+  // `Publish To Ask` chip where each Ask button goes -- the owner:
+  // *"they can't ask anyone since it's a draft gig, so this option
+  // should go away."* Then the panel around it went too: *"remove the
+  // button 'Search For New Artists', and remove the 'Available For This
+  // Date' section at the top, again, nobody sees this gig so there won't
+  // be any artists listed anyway ... i like that the Draft gig is
+  // basically worthless."*
+  //
+  // So `_availabilityRoster` returns '' and `#gmRosterPanel` does not
+  // exist. That is what crashed this block when the second step landed:
+  // every assertion here dereferenced `panel(w)`, which is now null.
+  // Worth keeping as a note -- the suite reported "CRASHED after 0
+  // recorded failures" rather than a failed check, and a crash that
+  // exits non-zero is the only reason it was not read as a pass.
   {
     const w = build();
     await mount(w, 980, [], [waiting(1)], null, true);
-    openChase(w);
-    check('a draft offers no Ask and no Offer Slot',
-          askButtons(w).length === 0
-          && !/Offer Slot/.test(panel(w).textContent),
-          panel(w).textContent.slice(-300));
-    check('and says what to do about it',
-          /Publish to ask/.test(panel(w).textContent),
-          panel(w).textContent.slice(-300));
-    check('the chase list itself still renders, which is the reason to publish',
-          /Waiting 1/.test(panel(w).textContent),
-          panel(w).textContent.slice(-300));
+    check('a draft gets no availability panel at all', !panel(w),
+          'nobody can be available on an unpublished date, so the '
+          + 'heading, its empty-state sentence and the search button were '
+          + 'all about a list that cannot exist');
+    check('so there is no Ask, no Offer Slot and no chase disclosure',
+          !panel(w), 'all three live inside that panel');
+    /* The modal is not EMPTY -- editing the night and publishing it are
+       what a draft's modal is for, and both controls are elsewhere in
+       it. Checked on the page rather than in this fragment, since
+       `#publishGigBtn` is static markup. */
+    const pageSrc = fs.readFileSync(
+      path.join(ROOT, 'app/venue-create-gigs.html'), 'utf8');
+    check('and the modal still has its Publish This Gig button',
+          /id="publishGigBtn"/.test(pageSrc));
   }
 
   // ── a published gig is unaffected ─────────────────────────────────────
@@ -448,7 +470,7 @@ async function pressAsk(w, btn) {
           && /Offer Slot/.test(panel(w).textContent),
           panel(w).textContent.slice(-300));
     check('and does not tell them to publish',
-          !/Publish to ask/.test(panel(w).textContent));
+          !/Publish To Ask/.test(panel(w).textContent));
   }
 
   // ── an empty chase list SAYS it is empty ──────────────────────────────

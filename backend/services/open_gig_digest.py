@@ -45,6 +45,9 @@ import logging
 from datetime import datetime
 
 from backend.services.gig_visibility import published_sql as _gv_pub
+from backend.services.gig_visibility import (
+    CALENDAR_RADIUS_DEFAULT,
+    stored_calendar_radius_raw as _stored_calendar_radius_raw)
 from backend.services.booking_mode import not_venue_books_sql as _bm_not_vb
 logger = logging.getLogger("gigsfill.open_gig_digest")
 
@@ -985,7 +988,8 @@ def _fetch_availability_calls_live(cursor, artist_id: int,
 
     Scope is the venue's **approved preferred** artists, the same set every
     other hand-booking gesture is scoped to (`awaiting_reply`, the Ask, the
-    Invite) and the same set `gig_visibility.roster_only_sql` lets see the
+    Invite) and the same set `gig_visibility.roster_only_sql` used to let
+    see the
     calendar at all -- so this email cannot invite an artist to answer a
     date its own calendar does not show it.
 
@@ -2256,7 +2260,21 @@ def build_digest_for_user(cursor, user_id: int, allow_empty: bool = False) -> di
     # value of the row.
     avail_calls: list[dict] = []
     contributing_artist_names: list[str] = []
-    _NEARBY_RADIUS_MI = 20
+    # How far out the nearby block looks -- PER ACT, from
+    # `artists.calendar_radius_miles`, which is the "Mile Radius (1-100)"
+    # box on that act's own calendar.
+    #
+    # This was a fixed 20 until 2026-12-03. The box shipped on the
+    # calendar the same week and the digest did not read it, so an act
+    # that set 100 was shown a hundred miles of calendar and then emailed
+    # about twenty -- two numbers answering one question, and the email
+    # was the one that looked broken. The owner's call: *"this makes
+    # sense that it would follow this setting now"*.
+    #
+    # Resolved per artist and not per user: one account owns several
+    # acts, each with its own radius, and a merged figure would describe
+    # neither.
+    _radii: dict[int, int] = {}
 
     # Only the platform owner sees demo venues in a digest, so the Wolfe
     # Canyon and Enegren mockups can be exercised end to end without a real
@@ -2270,10 +2288,12 @@ def build_digest_for_user(cursor, user_id: int, allow_empty: bool = False) -> di
         opens = _fetch_artist_open_gigs_live(cursor, int(art_id), window_days=28,
                                              show_test=_show_test)
         books = _fetch_artist_booked_gigs_live(cursor, int(art_id), window_days=28)
+        _radius = _stored_calendar_radius_raw(cursor, int(art_id))
+        _radii[int(art_id)] = _radius
         nearby = _fetch_artist_open_gigs_live(
             cursor, int(art_id), window_days=28,
             mode="nearby_non_preferred",
-            nearby_radius_miles=_NEARBY_RADIUS_MI,
+            nearby_radius_miles=_radius,
             show_test=_show_test,
         )
         exts = _fetch_artist_external_gigs_for_digest(cursor, int(art_id), window_days=28)
@@ -2348,7 +2368,15 @@ def build_digest_for_user(cursor, user_id: int, allow_empty: bool = False) -> di
 
     subj, body = _render_digest_email_live(
         salutation=salutation, rows=all_open, booked_rows=all_booked,
-        nearby_rows=all_nearby, nearby_radius_miles=_NEARBY_RADIUS_MI,
+        # The sentence is "these gigs are within N miles of you" over a
+        # list MERGED across every act on the account, so N has to be
+        # the widest radius that contributed a row. The minimum would
+        # describe a 40-mile gig -- shown because the act that wants it
+        # asked for 50 -- as being within 20, which is the
+        # accurate-sounding sentence that is false.
+        nearby_rows=all_nearby,
+        nearby_radius_miles=(max(_radii.values()) if _radii
+                             else CALENDAR_RADIUS_DEFAULT),
         multi_artist_user=(len(artists) > 1),
         availability_calls=avail_calls,
     )

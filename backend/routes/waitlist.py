@@ -326,11 +326,14 @@ def join_waitlist(gig_id: int, artist_id: int, user=Depends(get_current_user), d
 
         # 2026-11-23, the owner: *"artists have to be preferred to add
         # their availability for venue calendar too."* Beside the ban for
-        # the same reason it is here: `roster_only_sql` hides these dates
-        # from a stranger so no button offered this, but a direct POST or
-        # a page left open from before an approval was revoked would have
-        # put a non-roster act on the venue's own picking list -- and
-        # `pick` does not check approval either.
+        # the same reason it is here. `roster_only_sql` USED to hide these
+        # dates from a stranger so no button offered this -- that helper
+        # was deleted on 2026-12-03 and a nearby stranger now sees the
+        # calendar, so this gate is the only thing between them and the
+        # venue's picking list. Its sentence is `roster_block_reason`'s,
+        # which the gig modal prints as `availability_block` so no control
+        # offers what this refuses -- and `pick` does not check approval
+        # either.
         _bm.block_if_not_roster(db, gig["venue_id"], artist_id)
 
         # 2026-11-21, the owner: *"we need to check availability with bands.
@@ -2465,6 +2468,26 @@ def get_venue_availability(venue_id: int, days: int = 400,
             SELECT g.id   AS gig_id,
                    g.date, g.start_time, g.end_time, g.title, g.pay,
                    g.artist_type AS gig_artist_type,
+                   -- 2026-12-03: THIS COLUMN WAS MISSING, and three
+                   -- things downstream had been reading it as false ever
+                   -- since. `venue-lineup.js` tests `gig.is_draft` FIRST
+                   -- in every colour chain, prints the word DRAFT beside
+                   -- the title, and draws the amber edge -- none of which
+                   -- had ever fired on this board, because the feed never
+                   -- sent the column. Exactly the failure CLAUDE.md names
+                   -- under the taxonomy write sites: *"miss a SELECT and
+                   -- you get the worse failure -- a filter reading a
+                   -- column its query never selected looks perfectly
+                   -- correct and filters nothing."*
+                   --
+                   -- Found while adding the unpublished-dates strip the
+                   -- owner asked for, which would have been inert for the
+                   -- same reason. The picks feed
+                   -- (`venue_lineup.picks_for_venue`) has always selected
+                   -- it, which is why Finalize correctly skips a draft
+                   -- while the board it is pressed from showed no sign
+                   -- one was there.
+                   COALESCE(g.is_draft, 0) AS is_draft,
                    COALESCE(g.is_multi_slot, 0) AS is_multi_slot,
                    -- 2026-12-02, for the BOOKED state below. This is
                    -- NOT the answer to "who is on this gig" -- it is
@@ -2574,6 +2597,9 @@ def get_venue_availability(venue_id: int, days: int = 400,
                 "start_time": r["start_time"], "end_time": r["end_time"],
                 "title": r["title"], "pay": r["pay"],
                 "artist_type": r["gig_artist_type"],
+                # Selected but never forwarded is the same inert fix one
+                # layer along, so both halves land together.
+                "is_draft": bool(r["is_draft"]),
                 "is_multi_slot": bool(r["is_multi_slot"]),
                 "open_slots": r["open_slots"],
                 "available": [],

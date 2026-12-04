@@ -409,13 +409,32 @@
        locally would take the artist_books arm every time -- which is the
        exact wording being removed. */
     const vBooks = !!o.venue_books;
+    /* BLACK ON THIS GREEN (2026-12-03, the owner, having asked for it on
+       the publish buttons: *"make sure black text over green buttons are
+       on gig lineup too, check everywhere."*)
+    
+       These two are the only other solid-`#10b981` buttons on this page,
+       and they sit a few hundred pixels from the publish ones -- one
+       green pill with white text beside another with black reads as a
+       rendering fault. It is the rule `.calendar .gig.open` on this very
+       page already follows and `gf-lineup-row.js` names: light text on
+       this green is washed out.
+    
+       Read from the shared pair when that module is loaded, with the
+       literals as the fallback arm: this banner renders on a page where
+       it is, but a stale cached copy of one file beside a fresh copy of
+       another is exactly what the `?v=` convention exists for, and an
+       unreadable button is worse than a duplicated hex. */
+    const _GT = (window.gfLineupRow && window.gfLineupRow.TEXT) || {};
+    const GFILL = _GT.publishFill || '#10b981';
+    const GTEXT = _GT.publishOnFill || '#000000';
     const primary = vBooks
       ? `<button type="button" class="vhob-find" data-gig="${parseInt(o.gig_id, 10)}"
           data-tooltip="Open the artist search at the top of your calendar, filtered to what this night needs. Nothing is sent."
-          style="padding:6px 14px;background:#10b981;border:none;border-radius:5px;color:#fff;cursor:pointer;font-size:0.78rem;font-weight:600;">Find New Artists</button>`
+          style="padding:6px 14px;background:${GFILL};border:none;border-radius:5px;color:${GTEXT};cursor:pointer;font-size:0.78rem;font-weight:700;">Find New Artists</button>`
       : `<button type="button" class="vhob-open" data-gig="${parseInt(o.gig_id, 10)}"
           data-tooltip="Open the remaining slots to all artists."
-          style="padding:6px 14px;background:#10b981;border:none;border-radius:5px;color:#fff;cursor:pointer;font-size:0.78rem;font-weight:600;">Open to All</button>`;
+          style="padding:6px 14px;background:${GFILL};border:none;border-radius:5px;color:${GTEXT};cursor:pointer;font-size:0.78rem;font-weight:700;">Open to All</button>`;
 
     // Action buttons row — only shown when exhausted.
     const actions = isExhausted ? `

@@ -90,6 +90,32 @@
     return '$' + n.toFixed(n % 1 ? 2 : 0);
   }
 
+  /* Can this act actually answer this night?
+
+     `can_declare_availability` comes from `GET /gigs`, resolved per venue
+     by the same `booking_mode.roster_block_reason` that
+     `block_if_not_roster` raises -- so this list and the door cannot
+     disagree (2026-12-03).
+
+     It exists because `roster_only_sql` came off that feed the same day.
+     Until then a hand-booking venue's dates reached only its approved
+     roster, so every row here was a row the door would accept and no
+     check was needed. Now a nearby non-roster act gets those rows, and
+     this screen draws an "I'm Available" button PER DATE -- fifty dead
+     buttons on one screen, each one a 403.
+
+     Absent means YES, deliberately and in two cases that both need it:
+     an older payload (served before the field existed, when the act
+     could not have seen these rows at all), and a venue-side or
+     anonymous feed that never resolves it. The gate itself falls open on
+     a lookup failure for the same reason -- an act that cannot answer a
+     calendar is the expensive failure, a button that 409s is not. */
+  function canAnswer(g) {
+    return !g || g.can_declare_availability === undefined
+           || g.can_declare_availability === null
+           || Number(g.can_declare_availability) === 1;
+  }
+
   /* Every hand-booked venue this act can see upcoming dates at.
      Built off the calendar's rows, so it inherits every visibility rule
      the server applied to them — drafts, test venues, suspensions. */
@@ -100,6 +126,18 @@
     gigs.forEach(g => {
       if (Number(g.venue_books) !== 1) return;
       if (String(g.date || '') < today) return;
+      /* A venue whose list this act is not on has nothing for it to mark,
+         so it does not belong in the picker -- the button that opens the
+         picker is gated on this count, and "Mark Available Dates" leading
+         to a screen with no usable control is the dead end the count
+         exists to prevent.
+
+         Unless the act ALREADY holds availability there: an approval
+         revoked after the answer leaves a live row on the venue's picking
+         list, withdrawal has no roster gate, and this list is the only
+         place with a way out of it. */
+      if (!canAnswer(g) && !(window._myAvailabilityGigIds
+                             && window._myAvailabilityGigIds.has(g.id))) return;
       const k = String(g.venue_id);
       if (!byId[k]) {
         byId[k] = { venue_id: g.venue_id, venue_name: g.venue_name || 'Venue',
@@ -528,6 +566,17 @@
       tint = 'background:rgba(239,68,68,0.07);box-shadow:inset 3px 0 0 #ef4444;';
       action = stateBtns(gid, { isUnavailable: true, full: false });
       badges.push(badge("\u2713 You Said You Can't Play", 'no'));
+    } else if ((r.cls === 'open' || r.cls === 'blast-open')
+               && !canAnswer(g)) {
+      /* Open, and not this act's to answer: the venue picks from its own
+         list. A badge rather than a disabled button, because the thing to
+         do about it is not on this screen -- it is "ask them to add you",
+         which the gig modal's own footer offers. Hollow, like every other
+         badge here: filled means pressable. */
+      badges.push(badge('Not On Their List', 'quiet'));
+      why = '<span style="color:#94a3b8;">'
+            + esc('This venue picks its line-up from its own artists. Ask '
+                  + 'them to add you as a preferred artist.') + '</span>';
     } else if (r.cls === 'open' || r.cls === 'blast-open') {
       /* Nothing said, so no badge: the blank slate IS the state, and a
          badge reading "no answer yet" would be a label on every untouched
@@ -706,10 +755,12 @@
      EITHER source will do. The preferred list is the owner's rule and the
      race-free one; the gig list is kept as the second arm because an act
      can hold availability at a venue whose preferred status was later
-     revoked (`roster_only_sql` keeps showing those dates on purpose --
-     *"someone who answered before losing preferred status must not watch
-     the date disappear"*), and that act still needs the way back in to
-     withdraw. */
+     revoked -- those dates stay visible on purpose, *"someone who
+     answered before losing preferred status must not watch the date
+     disappear"*, which was `roster_only_sql`'s engagement carve-out
+     until that rule came off the feed on 2026-12-03 and every nearby
+     hand-booking venue became visible anyway -- and that act still needs
+     the way back in to withdraw. */
   window._abgSyncAvailBulkBtn = function () {
     const btn = document.getElementById('artistMarkAvailBtn');
     if (!btn) return;
