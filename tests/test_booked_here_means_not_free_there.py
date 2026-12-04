@@ -365,3 +365,130 @@ def test_nonsense_arguments_do_nothing(db, world):
     for args in ((None, 630, BOOKER, DAY), (ART, 630, None, DAY),
                  (ART, 630, BOOKER, None), (ART, 630, BOOKER, "")):
         assert release_other_venues(db, *args)["released"] == 0, args
+
+
+# ── the answer is REVERSED, not erased (2026-12-04) ─────────────────────
+#
+# The owner, having watched a withdrawal leave the night blank: *"oh, I
+# see, it deletes my prior response so it's blank when we really wanted to
+# say that I'm not available now. So instead of having to go blank, just
+# have it reverse my selection. I'm not available now because I booked a
+# gig at another venue."*
+#
+# The difference is what the VENUE can act on. Three states --- available,
+# said nothing, can't play --- and the middle one means *"this act has not
+# looked at the date"*. So deleting the row did not return the night to
+# neutral; it told the venue something false, with no explanation and the
+# act simply gone off the picking list. `awaiting_reply` LISTS a declined
+# act with `said_no` for exactly this reason: a chase list that silently
+# shrinks makes a venue wonder where somebody went.
+
+
+def _declined(db, gig_id, artist_id=ART):
+    return db.execute(
+        text("SELECT source FROM gig_artist_declines "
+             "WHERE gig_id = :g AND artist_id = :a"),
+        {"g": gig_id, "a": artist_id}).scalar()
+
+
+def test_a_released_night_reads_as_cant_play_not_as_silence(db, world):
+    """The report itself. The row goes AND the no is recorded."""
+    _retime(db, world["planner_gig"], '15:00', '18:00')   # clashes
+    _avail(db, world["planner_gig"])
+    out = _go(db, world)
+    assert out["released"] == 1, out
+    assert out["declined"] == 1, out
+    assert _rows(db, world["planner_gig"]) == 0, "the availability row stayed"
+    assert _declined(db, world["planner_gig"]) is not None, (
+        "the night went blank instead of reading 'can't play' -- the venue "
+        "is told this act never looked at the date, and the act vanishes "
+        "off the picking list with no explanation")
+
+
+def test_the_decline_records_why(db, world):
+    """Nothing reads `source` yet. It is recorded because the answer is
+    unrecoverable later, and because 'the act booked elsewhere' is the
+    first question anyone will ask of a decline nobody pressed."""
+    _retime(db, world["planner_gig"], '15:00', '18:00')
+    _avail(db, world["planner_gig"])
+    _go(db, world)
+    assert _declined(db, world["planner_gig"]) == "booked_elsewhere", (
+        "the decline is indistinguishable from one the artist typed")
+
+
+def test_a_kept_night_is_not_declined_either(db, world):
+    """The matinee case, the other half. A night the act CAN still play
+    must not be answered on its behalf --- that is the error the owner
+    stopped on 12-04, and recording a no would be the same mistake with a
+    worse ending: a date-wide release lost an answer, this would invert
+    one."""
+    _avail(db, world["planner_gig"])            # 19:00-21:00, no clash
+    out = _go(db, world)
+    assert out["kept"] == 1 and out["released"] == 0, out
+    assert out["declined"] == 0, out
+    assert _declined(db, world["planner_gig"]) is None, (
+        "an act that can play both nights was told it cannot play one"
+    )
+    assert _rows(db, world["planner_gig"]) == 1
+
+
+def test_declaring_availability_again_is_the_way_back(db, world):
+    """The reversal has to be reversible, or this is a one-way door that
+    an act cannot undo from any screen. `join_waitlist` calls
+    `clear_decline` unconditionally for precisely this, and that is the
+    ONLY route back to yes --- so a test of the flip that does not check
+    it is pinning half a feature."""
+    from backend.services import gig_reminders as _gr
+    _retime(db, world["planner_gig"], '15:00', '18:00')
+    _avail(db, world["planner_gig"])
+    _go(db, world)
+    assert _gr.has_declined(db, world["planner_gig"], ART)
+    _gr.clear_decline(db, world["planner_gig"], ART)
+    assert not _gr.has_declined(db, world["planner_gig"], ART), (
+        "nothing clears this, so the act is stuck at 'can't play'"
+    )
+
+
+def test_recording_the_answer_twice_is_harmless(db, world):
+    """`record_decline` is ON CONFLICT DO NOTHING, and this runs from
+    `notify_gig_booked`, which five booking doors reach --- a retry, a
+    double-press or a re-delivered booking must not raise where the money
+    has already moved."""
+    from backend.services import gig_reminders as _gr
+    _retime(db, world["planner_gig"], '15:00', '18:00')
+    _avail(db, world["planner_gig"])
+    assert _go(db, world)["declined"] == 1
+    # Second pass: the availability row is gone, so nothing is released and
+    # nothing is recorded again, and crucially nothing raises.
+    out = _go(db, world)
+    assert out["released"] == 0 and out["declined"] == 0, out
+    assert _gr.has_declined(db, world["planner_gig"], ART)
+
+
+def test_the_release_survives_a_decline_that_cannot_be_written(db, world,
+                                                               monkeypatch):
+    """The row is already gone by then, so a failure here leaves the night
+    reading 'said nothing' --- the OLD behaviour, which is a loss and not a
+    corruption. It must not roll the release back: re-adding the
+    availability would tell the venue the act is free for a set it cannot
+    play, which is the one outcome worse than silence."""
+    from backend.services import gig_reminders as _gr2
+    from backend.services import availability_release as ar
+    _retime(db, world["planner_gig"], '15:00', '18:00')
+    _avail(db, world["planner_gig"])
+
+    def _boom(*a, **k):
+        raise RuntimeError("declines table is on fire")
+
+    # `release_other_venues` imports `gig_reminders` INSIDE itself, so the
+    # module attribute is the only patch point that reaches it -- patching
+    # a name on `availability_release` would bind nothing and this test
+    # would pass by not testing the failure path at all.
+    monkeypatch.setattr(_gr2, "record_decline", _boom)
+    out = ar.release_other_venues(db, ART, world["booked_gig"], BOOKER, DAY)
+    assert out["released"] == 1, out
+    assert out["declined"] == 0, out
+    assert _rows(db, world["planner_gig"]) == 0, (
+        "the release was rolled back, so the act is still advertised as "
+        "available for a set that clashes with the gig it just booked"
+    )

@@ -3987,49 +3987,195 @@ async function runBookingPrecheck(gigId, artistId, slotId) {
         ? ' (' + formatTime12Hour(r.start_time)
           + (r.end_time ? '–' + formatTime12Hour(r.end_time) : '') + ')'
         : '';
-      const _names = _rows.map(r => _esc2(r.venue_name) + _esc2(_when(r)));
-      const _body =
-        `<p style="margin:0 0 4px;line-height:1.6;">You have told `
-        + `${_rows.length > 1 ? 'these venues' : 'this venue'} you are available `
-        + `that night:</p>`
-        + `<ul style="margin:6px 0 0;padding-left:20px;line-height:1.6;">`
-        + _names.map(n => `<li>${n}</li>`).join('') + `</ul>`
-        + `<p style="margin:10px 0 0;line-height:1.6;color:var(--text-muted);font-size:0.9rem;">`
-        + `Booking this gig does not withdraw that — and `
-        + `${_rows.length > 1 ? 'those venues' : 'that venue'} can still put you `
-        + `on the night. Withdraw it unless you can play both.</p>`;
+      /* TWO GROUPS, because only one of them is a choice (2026-12-04).
+       *
+       * The server flags each row with `clashes` -- asked through
+       * `availability_release`'s own predicate, so this screen and the
+       * automatic release cannot disagree. A clashing night is one the act
+       * genuinely cannot play, so "Keep It" was a button whose effect
+       * `release_other_venues` undid a second later. The owner, asked
+       * whether to drop the button or let the choice win: *"yes first
+       * option"*.
+       *
+       * `clashes !== true` and not `!r.clashes`: an older payload has no
+       * such field, and absent must mean "no clash claimed" -- the
+       * pre-fix behaviour, where every row is a free choice. The same
+       * direction the server fails in.
+       */
+      const _clash = _rows.filter(r => r.clashes === true);
+      const _free  = _rows.filter(r => r.clashes !== true);
+      const _li = rs => `<ul style="margin:6px 0 0;padding-left:20px;line-height:1.6;">`
+        + rs.map(r => `<li>${_esc2(r.venue_name)}${_esc2(_when(r))}</li>`).join('')
+        + `</ul>`;
+      const _s = (rs, one, many) => (rs.length > 1 ? many : one);
+
+      let _body = '';
+      if (_clash.length) {
+        _body +=
+          `<p style="margin:0 0 4px;line-height:1.6;">`
+          + `${_s(_clash, 'This venue', 'These venues')} ${_s(_clash, 'is', 'are')} `
+          + `expecting you might play, and the set you are booking `
+          + `overlaps ${_s(_clash, 'it', 'them')}:</p>`
+          + _li(_clash)
+          + `<p style="margin:8px 0 0;line-height:1.6;color:var(--text-muted);font-size:0.9rem;">`
+          + `You cannot be in two places, so ${_s(_clash, 'it', 'they')} will be `
+          + `marked <strong>Can’t Play</strong> — not left blank, so `
+          + `${_s(_clash, 'that venue', 'those venues')} ${_s(_clash, 'knows', 'know')} `
+          + `to pick somebody else.</p>`;
+      }
+      if (_free.length) {
+        _body +=
+          `<p style="margin:${_clash.length ? '14px' : '0'} 0 4px;line-height:1.6;">`
+          + `${_s(_free, 'This one', 'These')} ${_s(_free, 'does', 'do')} not overlap, `
+          + `so you could still play ${_s(_free, 'it', 'them')}:</p>`
+          + _li(_free)
+          + `<p style="margin:8px 0 0;line-height:1.6;color:var(--text-muted);font-size:0.9rem;">`
+          + `Booking this gig does not change that on its own, and `
+          + `${_s(_free, 'that venue', 'those venues')} can still put you on the `
+          + `night. Keep it if you can play both.</p>`;
+      }
+
+      /* The title follows the groups: with nothing keepable this dialog is
+         a confirmation, not a question, and calling it "you are free
+         elsewhere" would be describing the state it is about to end. */
+      const _title = _free.length
+        ? 'You Told Another Venue You Are Free'
+        : (_clash.length > 1 ? 'These Dates Clash' : 'That Date Clashes');
+
+      /* Declared BEFORE the handlers that close over it. They only CALL it
+         at click time, by which point the promise executor below has
+         assigned it -- but a `let` read before its declaration has
+         executed is a TDZ ReferenceError, and `node --check` cannot see
+         the difference. Hoisting the declaration makes the order explicit
+         rather than merely lucky. */
+      let resolve_;
+      const _buttons = [
+        { text: 'Never Mind', style: 'ghost',
+          onClick: () => resolve_('cancel'), action: () => resolve_('cancel') },
+      ];
+      /* NO "Keep It" WHEN NOTHING IS KEEPABLE. Offering it for a night the
+         act cannot play is a button the automatic release immediately
+         undoes -- a control that lies about its own effect, which is the
+         shape CLAUDE.md records under "a dead button". */
+      if (_free.length) {
+        _buttons.push({ text: 'Book & Keep It', style: 'ghost',
+          onClick: () => resolve_('keep'), action: () => resolve_('keep') });
+      }
+      /* "Can't Play" and not "Withdraw": since 2026-12-04 this arm RECORDS
+         AN ANSWER rather than deleting one, and the two read completely
+         differently to the venue. It is also the label the gig modal's own
+         red button and the bulk list's badge already use
+         (`gfCantPlayTitle`), so one gesture has one name across all three
+         surfaces. */
+      _buttons.push({ text: 'Book & Can’t Play', style: 'primary',
+        onClick: () => resolve_('withdraw'), action: () => resolve_('withdraw') });
 
       const _choice = await new Promise(resolve => {
-        showStyledModal('Available Somewhere Else That Night', _body, [
-          { text: 'Never Mind', style: 'ghost',
-            onClick: () => resolve('cancel'), action: () => resolve('cancel') },
-          { text: 'Book & Keep It', style: 'ghost',
-            onClick: () => resolve('keep'), action: () => resolve('keep') },
-          { text: 'Book & Withdraw', style: 'primary',
-            onClick: () => resolve('withdraw'), action: () => resolve('withdraw') },
-        ], { tone: 'warning', onClose: () => resolve('cancel') });
+        resolve_ = resolve;
+        showStyledModal(_title, _body, _buttons,
+                        { tone: 'warning', onClose: () => resolve('cancel') });
       });
       if (_choice === 'cancel') return false;
-      if (_choice === 'withdraw') {
+      /* A CLASHING NIGHT IS ANSWERED EITHER WAY, and the dialog is what
+         answers it -- not `release_other_venues` afterwards. Both would
+         reach the same state, but leaving it to the sweep means a failure
+         there shows as the act still advertised for a set it cannot play,
+         with the booking already committed and nothing on screen to say
+         so. Here the act is told and the booking is cancelled.
+
+         So the CHOICE is only ever about the nights that do not clash:
+         "Keep It" keeps those and still answers the clashing ones. */
+      const _toAnswer = _choice === 'keep' ? _clash : _rows;
+      if (_toAnswer.length && (_choice === 'withdraw' || _choice === 'keep')) {
         /* Awaited, and a failure CANCELS the booking rather than
          * proceeding: the act asked to not be on two hooks, and booking
          * while the withdrawal silently failed delivers the opposite of
          * what they pressed. */
-        for (const r of _rows) {
+        /* `POST /unavailable`, NOT `DELETE /waitlist` (2026-12-04).
+         *
+         * The owner: *"it deletes my prior response so it's blank when we
+         * really wanted to say that I'm not available now ... instead of
+         * having to go blank, just have it reverse my selection."*
+         *
+         * Deleting the availability row returns the night to SAID
+         * NOTHING, and that state means "this act has not looked at the
+         * date" -- so the venue was told something false, with no
+         * explanation and no act on its picking list. The three states
+         * are available / said nothing / can't play, and the one this
+         * gesture means is the third.
+         *
+         * This door already does both halves and in the right order:
+         * `mark_unavailable` withdraws the availability FIRST through
+         * `withdraw_availability` -- which notifies the venue when the act
+         * had been PICKED, the case where this costs it its line-up -- and
+         * only then records the decline. A local DELETE plus a second call
+         * would be a fourth copy of a rule that has one home, and would
+         * leave the act both declined and available for the moment
+         * between, which the venue's board reads as both.
+         *
+         * Idempotent (`record_decline` is ON CONFLICT DO NOTHING), so the
+         * second press of a button that looked dead is harmless.
+         */
+        for (const r of _toAnswer) {
           try {
-            const _r = await fetch(`/api/gigs/${r.gig_id}/waitlist?artist_id=${artistId}`,
-                                   { method: 'DELETE', credentials: 'include' });
-            if (!_r.ok) throw new Error('HTTP ' + _r.status);
+            const _r = await fetch(
+              `/api/gigs/${r.gig_id}/unavailable?artist_id=${artistId}`,
+              { method: 'POST', credentials: 'include' });
+            if (!_r.ok) {
+              /* The SERVER's sentence. Each refusal names the control
+                 that would work instead -- "decline that offer", "cancel
+                 your slot from the gig itself" -- and a generic failure
+                 would send the act hunting for a button already on
+                 screen. */
+              let _d = null;
+              try { _d = await _r.json(); } catch (_je) { _d = null; }
+              throw new Error((_d && _d.detail) || ('HTTP ' + _r.status));
+            }
           } catch (_we) {
-            showStyledModal('Could Not Withdraw',
-              `<p style="line-height:1.6;">We could not withdraw your availability at `
-              + `${_esc2(r.venue_name)}, so nothing has been booked. Try again in a moment.</p>`,
+            /* The booking is CANCELLED on failure, which is deliberate:
+               the act asked not to be on two hooks, and booking while the
+               answer silently failed to save delivers the opposite of
+               what was pressed. */
+            showStyledModal('Could Not Save That',
+              `<p style="line-height:1.6;">We could not tell `
+              + `${_esc2(r.venue_name)} you cannot play that date, so `
+              + `nothing has been booked.</p>`
+              + `<p style="line-height:1.6;margin-top:10px;color:var(--text-muted);font-size:0.9rem;">`
+              + `${_esc2((_we && _we.message) || 'Try again in a moment.')}</p>`,
               [{ text: 'OK', style: 'ghost' }]);
             return false;
           }
         }
+        /* RELOAD AND REPAINT. The loader only refreshes the two sets;
+           nothing on screen changes until something renders, and this arm
+           called no renderer -- so the act pressed "Book & Withdraw",
+           the row really went (verified in the journal and the database
+           on 2026-12-04), and both the bubble and the bulk list kept the
+           answer that had just been taken back. The owner: *"I chose
+           withdraw my availability and nothing happened on my
+           availability with Aztec. It still shows it as the same."*
+
+           `gfSetUnavailable` in `gig-modal.js` is the shape to copy -- it
+           calls the loader AND `renderCalendar`, which is why the other
+           two answers have never been reported this way. A write whose
+           effect is invisible is indistinguishable from a write that
+           failed, and the user presses again: he booked this gig TWICE.
+
+           Guarded and wrapped, because this runs mid-booking: the
+           withdrawal has already committed by here, and a repaint that
+           throws must not be what stops the booking that the act is
+           three dialogs into. The bulk list, if it is open, redraws off
+           the same sets through its own refresh hook. */
         if (typeof window.loadArtistAvailability === 'function') {
           await window.loadArtistAvailability();
+        }
+        try {
+          if (typeof renderCalendar === 'function') renderCalendar();
+          if (typeof window._abgAvailBulkRefresh === 'function') {
+            window._abgAvailBulkRefresh();
+          }
+        } catch (_pe) {
+          console.warn('[book] repaint after withdrawal failed', _pe);
         }
       }
     }

@@ -570,16 +570,93 @@ def test_the_available_popup_offers_no_unbook_button():
     assert "I'm Available Anyway" in body
 
 
-def test_the_booking_popup_offers_the_withdrawal():
-    """The other direction DOES offer a way out, because withdrawing
-    availability costs nothing and tells that venue nothing."""
+def test_the_booking_popup_reverses_the_answer():
+    """The other direction DOES offer a way out, and since 2026-12-04 it
+    REVERSES the answer rather than deleting it.
+
+    The owner, having watched a withdrawal leave the night blank: *"it
+    deletes my prior response so it's blank when we really wanted to say
+    that I'm not available now ... instead of having to go blank, just
+    have it reverse my selection. I'm not available now because I booked a
+    gig at another venue."*
+
+    The three states are available / said nothing / can't play, and the
+    middle one means *"this act has not looked at the date"* -- so
+    deleting the availability row did not return the night to neutral, it
+    told the venue something false, with the act simply gone off its
+    picking list and no explanation. This is what `awaiting_reply` lists
+    `said_no` for.
+
+    So the door is `POST /unavailable`, not `DELETE /waitlist`:
+    `mark_unavailable` withdraws the availability FIRST through
+    `withdraw_availability` -- which notifies the venue when the act had
+    been PICKED, the case where this costs it its line-up -- and only then
+    records the decline. A local DELETE plus a second call would leave the
+    act declined AND available for the moment between.
+
+    BRACE-MATCHED, not a fixed window. The old version read 3600
+    characters from the anchor, which CLAUDE.md names as the recurring
+    test-matcher bug: the block grew past it the moment the dialog learned
+    to split clashing dates from free ones, and the assertions then looked
+    at the wrong half of the function.
+    """
     from tests.test_pay_tbd import _js_code_lines
     js = _js_code_lines(
         (ROOT / "app" / "static" / "js" / "artist.book-gigs.js").read_text())
     i = js.index("data.availability_elsewhere")
-    body = js[i:i + 3600]
-    assert "Book & Withdraw" in body and "Book & Keep It" in body
-    assert "/waitlist?artist_id=" in body, "the withdraw button withdraws nothing"
+    depth, end = 0, None
+    for j in range(js.index("{", i), len(js)):
+        if js[j] == "{":
+            depth += 1
+        elif js[j] == "}":
+            depth -= 1
+            if depth == 0:
+                end = j + 1
+                break
+    assert end, "unbalanced availability_elsewhere block"
+    body = js[i:end]
+
+    assert "Book & Can\u2019t Play" in body or "Can\u2019t Play" in body, (
+        "the third button no longer offers the answer -- it is named for "
+        "the gesture the gig modal and the bulk list already call "
+        "'Can't Play', so one gesture has one name on all three surfaces")
+    assert "Book & Keep It" in body, (
+        "there is no way to book and keep an answer that does not clash")
+    assert "/unavailable?artist_id=" in body, (
+        "the button still DELETES the availability row, which returns the "
+        "night to 'said nothing' -- the venue is told this act never "
+        "looked at the date")
+    assert "/waitlist?artist_id=" not in body, (
+        "the old delete-only door is back; it cannot record the answer")
     assert "return false" in body, (
-        "a failed withdrawal must cancel the booking, not proceed as though "
+        "a failed write must cancel the booking, not proceed as though "
         "the act is on one hook when it is on two")
+
+
+def test_keep_it_is_not_offered_for_a_date_that_clashes():
+    """*"yes first option"* -- 2026-12-04, asked whether to drop the
+    button or let the choice win.
+
+    The dialog lists other venues by DATE, with no overlap test, because
+    an act can genuinely play two rooms in a day. For a date whose times
+    really do overlap, "Book & Keep It" was a button
+    `release_other_venues` undid a second later -- a control that lies
+    about its own effect. So the server flags each row with `clashes`,
+    asked through `availability_release`'s OWN predicate rather than a
+    second copy of the overlap arithmetic, and the button is drawn only
+    when something is actually keepable.
+    """
+    from tests.test_pay_tbd import _js_code_lines
+    js = _js_code_lines(
+        (ROOT / "app" / "static" / "js" / "artist.book-gigs.js").read_text())
+    assert "r.clashes === true" in js, (
+        "the dialog does not read the clash flag, so it cannot tell a "
+        "date the act could still play from one it cannot")
+    assert "_free.length" in js, (
+        "Keep It is not gated on there being anything keepable")
+
+    gigs = (ROOT / "backend" / "routes" / "gigs.py").read_text()
+    assert "availability_release" in gigs and "night_is_blocked" in gigs, (
+        "the precheck works the overlap out itself instead of asking the "
+        "module that acts on it -- two copies of this rule is how the "
+        "screen and the sweep came to disagree in the first place")

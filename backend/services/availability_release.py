@@ -178,15 +178,61 @@ def _night_is_blocked(db, gig_id, booked):
     return all(_overlaps(w, booked) for w in windows)
 
 
-def release_other_venues(db, artist_id, gig_id, venue_id, date):
-    """Drop this act's availability on nights it can no longer play.
+# ── the same question, asked BEFORE the booking ──────────────────────────
+#
+# The booking dialog needs to know which of the act's other answers that
+# night it can no longer honour -- and it must get that from the SAME
+# predicate this module releases on, or the two drift and the screen offers
+# a choice the automatic rule overrides a second later. That is exactly what
+# happened on 2026-12-04: the dialog listed other venues by DATE with no
+# overlap test, so "Book & Keep It" on a genuinely clashing night was taken
+# back by `release_other_venues` immediately afterwards. The owner's fix,
+# asked and answered the same day: *"yes first option"* -- do not offer
+# "Keep It" for a night whose times clash, because "I can play both" is not
+# true there.
+#
+# Thin wrappers rather than making the privates public: the names say what
+# a caller outside this module is allowed to ask, and the internals stay
+# free to change shape.
 
-    Returns {"released": int, "kept": int, "clashing_offers": [...]} --
-    `kept` being rows left alone because the times do not clash, and the
-    last being live offers elsewhere that clash and were deliberately
-    left standing for the act to answer.
+
+def window_for(start, end):
+    """(start, end) in minutes for one set, overnight ends pushed past
+    midnight. None when the start is unusable -- and an unknown is not a
+    conflict, so every caller must read None as "do not claim a clash"."""
+    return _window(start, end)
+
+
+def night_is_blocked(db, gig_id, window):
+    """Can the act no longer play ANY open slot of `gig_id`, given `window`?
+
+    The public face of the rule `release_other_venues` acts on. Conservative
+    in the same direction: every open slot must overlap, one slot that does
+    not is a slot the act could still take, and a night with no usable times
+    answers False.
     """
-    out = {"released": 0, "kept": 0, "clashing_offers": []}
+    if not window:
+        return False
+    return _night_is_blocked(db, gig_id, window)
+
+
+def release_other_venues(db, artist_id, gig_id, venue_id, date):
+    """Flip this act's answer to "can't play" on nights it can no longer play.
+
+    The availability row goes AND a decline is recorded, so the night reads
+    as the act's own no rather than as a night it never looked at -- see the
+    loop below for why the difference matters to the venue.
+
+    Returns {"released": int, "declined": int, "kept": int,
+    "clashing_offers": [...]} -- `kept` being rows left alone because the
+    times do not clash, and the last being live offers elsewhere that clash
+    and were deliberately left standing for the act to answer.
+    """
+    from backend.services import gig_reminders as _gr
+    # `declined` is a subset of `released`: the row went in both cases, and
+    # the two differ only when recording the answer failed. Counted apart
+    # so the log can say which happened.
+    out = {"released": 0, "declined": 0, "kept": 0, "clashing_offers": []}
     try:
         aid, vid = int(artist_id), int(venue_id)
         day = str(date or "")[:10]
@@ -236,6 +282,54 @@ def release_other_venues(db, artist_id, gig_id, venue_id, date):
                            AND finalized_at IS NULL"""),
                 {"rid": int(r["id"])})
             db.commit()
+            # REVERSED, NOT ERASED (2026-12-04). The owner, having watched
+            # a withdrawal leave the night blank: *"it deletes my prior
+            # response so it's blank when we really wanted to say that I
+            # clicked 'I'm not available now' ... instead of having to go
+            # blank, just have it reverse my selection. I'm not available
+            # now because I booked a gig at another venue."*
+            #
+            # He is right, and the difference is what the VENUE can do
+            # with it. The three states are available / said nothing /
+            # can't play, and the middle one means *"this act has not
+            # looked at the date"* -- so deleting the row did not return
+            # the night to neutral, it told the venue something false.
+            # Worse, it is the one state with no explanation: the act
+            # simply disappears off the picking list and the venue is left
+            # wondering where it went. "Can't play" is information; a
+            # blank is an absence that reads as a bug.
+            #
+            # `record_decline` and not a second INSERT: `gig_reminders` is
+            # the only writer of this table (CLAUDE.md), the write is
+            # ON CONFLICT DO NOTHING so a re-run is safe, and
+            # `join_waitlist` calls `clear_decline` unconditionally, which
+            # is what makes this reversible -- declaring availability
+            # again is the way back.
+            #
+            # `source` records WHY. Nothing reads that column yet, so this
+            # is for whoever next asks why an act went quiet on a date;
+            # it costs nothing and the answer is unrecoverable later.
+            #
+            # Still no email, which is the owner's standing call --
+            # *"I don't think we should notify venues that the artist has
+            # another gig or is booked at another venue"*. The venue reads
+            # it off its own board, where `awaiting_reply` now shows
+            # `said_no` instead of dropping the act, so the honest state
+            # arrives without naming the other room.
+            try:
+                _gr.record_decline(db, int(r["gig_id"]), aid,
+                                   user_id=None, source="booked_elsewhere")
+                out["declined"] += 1
+            except Exception as derr:
+                # The row is already gone, so the night reads as "said
+                # nothing" -- the old behaviour. Worth a warning and not a
+                # rollback: re-adding the availability would tell the
+                # venue the act is free for a set it cannot play.
+                logger.warning(
+                    "[AVAIL_RELEASE] released gig=%s for artist=%s but could "
+                    "not record the decline, so that night now reads as no "
+                    "answer rather than as unavailable: %s",
+                    r["gig_id"], aid, derr)
             out["released"] += 1
         except Exception as err:
             # Per row, like `process_payouts_now`'s loop: one bad row must
@@ -249,10 +343,11 @@ def release_other_venues(db, artist_id, gig_id, venue_id, date):
     out["clashing_offers"] = _live_offers_elsewhere(db, aid, vid, day, booked)
     if out["released"] or out["clashing_offers"]:
         logger.info("[AVAIL_RELEASE] artist=%s booked venue=%s on %s "
-                    "(%s): released %d, kept %d that do not clash, "
+                    "(%s): %d night(s) flipped to can't-play (%d recorded), "
+                    "kept %d that do not clash, "
                     "%d live offer(s) left standing",
-                    aid, vid, day, booked, out["released"], out["kept"],
-                    len(out["clashing_offers"]))
+                    aid, vid, day, booked, out["released"], out["declined"],
+                    out["kept"], len(out["clashing_offers"]))
     return out
 
 
