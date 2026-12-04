@@ -318,6 +318,40 @@ def notify_gig_booked(db, gig_details: dict, gig_id: int, venue_id: int, artist_
     artist_name = gig_details.get("artist_name", "artist")
     date = gig_details.get("date", "")
 
+    # ── THE ACT IS NO LONGER FREE ELSEWHERE THAT NIGHT ──────────────────
+    #
+    # 2026-12-04, the owner: *"if there are multiple venues getting
+    # availability, if the artist clicks that they are available for
+    # multiple venues, asking as soon as a venue offers them a spot and
+    # they book it and accept it. We should automatically mark their
+    # availability as unavailable for the other venues."*
+    #
+    # HERE, in a notification function, because this is the ONE place all
+    # five booking doors meet -- `book_gig`, `book_slot`,
+    # `book_with_contract`, the hold-offer token accept and the series
+    # accept. A data change does not belong in a dispatch function on
+    # principle; the alternative was five call sites, and CLAUDE.md has
+    # three separate entries about a sweep that covered four of five
+    # places. Same reasoning as `delete_gig_completely` carrying the
+    # date-removal notice for its eight callers.
+    #
+    # FIRST, before the notification work, and inside its OWN try: every
+    # caller wraps this whole function in a bare `except` that logs, so a
+    # failure in the rows below would otherwise skip the release silently
+    # and leave two other venues planning around an act that cannot play.
+    # And it never raises on its own account, because the booking is
+    # already committed by the time we are here.
+    try:
+        from backend.services.availability_release import (
+            release_other_venues, warn_artist_of_clashes)
+        _rel = release_other_venues(db, artist_id, gig_id, venue_id, date)
+        if _rel.get("clashing_offers"):
+            warn_artist_of_clashes(db, artist_id, _rel["clashing_offers"],
+                                   str(date or "")[:10], venue_name)
+    except Exception as _re:
+        logger.warning("[BOOKED] availability release failed artist=%s "
+                       "gig=%s: %s", artist_id, gig_id, _re)
+
     # Look up slot_number for this artist on multi-slot gigs (best-effort).
     # Empty string for single-slot — keeps the legacy message phrasing intact.
     slot_suffix = ""

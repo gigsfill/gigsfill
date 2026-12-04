@@ -153,12 +153,68 @@
 
   /* One venue's upcoming dates, soonest first, each with the state the
      calendar would paint it. */
+  /* ALL VENUES, ORDERED BY DATE (2026-12-04).
+   *
+   * The owner: *"What happens when there are multiple venues that have
+   * availability that they are trying to get from these artists? Are
+   * they all mixed together based on date which would make the most
+   * sense to me but then the header of the top of the pop-up would not
+   * make sense since this listing Aztec theater."*
+   *
+   * Mixed, and he spotted the consequence before asking: the header
+   * named one venue because the list WAS one venue -- a picker chose it
+   * first. The act's question is "what am I free for", which is a
+   * calendar question, so the list is now every hand-booking venue's
+   * dates in date order with the venue on each row, and the venue picker
+   * became a filter rather than a gate.
+   *
+   * The real reason it matters is the clash: two venues wanting the same
+   * Friday is exactly what the act has to SEE, because saying yes to
+   * both is correct and only one of them can end in a booking. Marked
+   * per date below.
+   *
+   * `venueId` falsy means every venue; a real id still filters, which is
+   * what the gig modal's "Show All Dates" passes and what the filter
+   * chips set.
+   */
+  /* Venue ids this act may answer for, whatever the distance.
+   *
+   * 2026-12-04. The mixed list reads the artist's CALENDAR feed, and
+   * that feed is distance-filtered to their Mile Radius since the same
+   * week. So a hand-booking venue 150 miles away that has APPROVED this
+   * act and is collecting availability would not appear here -- while
+   * the gig modal would happily let them answer it, because
+   * `within_radius_sql` exempts an approved preferred roster from the
+   * radius on purpose.
+   *
+   * The act could answer the date from the calendar and not find it in
+   * the list built to collect answers. Invisible before, because the
+   * picker was per-venue and you picked the venue you already knew
+   * about. `pickerVenues()` had already merged the approved roster in
+   * for exactly this reason; the mixed view needs the same merge, which
+   * is what this is. Same rule the server applies, in one place both
+   * readers use. */
+  function _answerableVenueIds() {
+    const out = {};
+    try {
+      (handBookingVenuesApproved() || []).forEach(function (r) {
+        if (r && r.venue_id) out[String(parseInt(r.venue_id, 10))] = 1;
+      });
+    } catch (e) { /* the roster feed is a courtesy; the gigs still list */ }
+    return out;
+  }
+
   function rowsForVenue(venueId) {
     const gigs = (typeof window._abgAllGigs !== 'undefined' && window._abgAllGigs) || [];
     const today = todayStr();
-    const vid = parseInt(venueId, 10);
+    const vid = parseInt(venueId, 10) || 0;
+    const approved = vid ? null : _answerableVenueIds();
     return gigs
-      .filter(g => parseInt(g.venue_id, 10) === vid
+      .filter(g => (vid
+                      ? parseInt(g.venue_id, 10) === vid
+                      : Number(g.venue_books) === 1
+                        && (canAnswer(g)
+                            || !!approved[String(parseInt(g.venue_id, 10))]))
                 && String(g.date || '') >= today)
       .map(g => {
         let cls = 'open';
@@ -279,7 +335,13 @@
       '<div style="display:flex;align-items:center;justify-content:space-between;'
       + 'padding:16px 22px;border-bottom:1px solid #2a3040;gap:10px;flex-wrap:wrap;">'
       + '<div><div style="font-size:1.05rem;font-weight:700;color:#e2e8f0;">'
-      + '✋ Dates at ' + esc(STATE.venueName || 'this venue') + '</div>'
+      /* Named only when the list IS one venue. The owner's point
+         exactly: "Dates at Aztec Theater" over a mixed list is a header
+         that contradicts its own contents. */
+      + (STATE.venueId
+          ? '\u270B Dates at ' + esc(STATE.venueName || 'this venue')
+          : '\u270B Mark Your Available Dates')
+      + '</div>'
       + '<div id="availBulkSub" style="font-size:0.75rem;color:#94a3b8;margin-top:2px;"></div></div>'
       + '<button onclick="window._abgAvailBulkClose()" style="background:transparent;'
       + 'border:none;color:#94a3b8;font-size:1.3rem;cursor:pointer;line-height:1;'
@@ -320,7 +382,67 @@
       + 'Telling them you are available does not book anything. They pick the '
       + 'line-up for each night, and you will hear from us if they confirm you.'
       + '</p>'
-      + rows.map(rowHtml).join('');
+      + _venueChips(rows)
+      + (function () {
+          const cl = _clashDates(rows);
+          return rows.map((r) => rowHtml(r, cl)).join('');
+        })();
+  }
+
+  /* One chip per venue with dates in range, plus All.
+   *
+   * The per-venue view survives as a FILTER rather than the gate it used
+   * to be -- a venue that posted fifty dates is still worth reading on
+   * its own, and that is the view this feature was built in. Drawn only
+   * when there is more than one venue to choose between: two chips where
+   * one says "All" and the other names the only venue is a control with
+   * no choice in it.
+   *
+   * Reads the unfiltered set, never `rows` -- `rows` is already narrowed
+   * by the current chip, so deriving the chips from it would make every
+   * other venue disappear the moment one was picked, with no way back.
+   */
+  function _venueChips() {
+    /* `pickerVenues()`, not `venuesWithDates()`: it already merges the
+       approved hand-booking venues that the distance-filtered calendar
+       feed leaves out, which is the same set `rowsForVenue` now shows.
+       Chips derived from the narrower list would offer no way to reach a
+       venue whose dates are in the list. */
+    const all = pickerVenues();
+    if (all.length < 2) return '';
+    const chip = (id, label, on) =>
+      '<button type="button" onclick="window._abgAvailBulkFilter(' + id + ')" '
+      + 'style="font-size:0.72rem;padding:4px 10px;border-radius:999px;'
+      + 'cursor:pointer;white-space:nowrap;'
+      + (on ? 'background:#0d9488;border:1px solid #0d9488;color:#000000;'
+            + 'font-weight:700;'
+            : 'background:transparent;border:1px solid rgba(255,255,255,0.18);'
+            + 'color:#94a3b8;font-weight:600;') + '">'
+      + esc(label) + '</button>';
+    return '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px;">'
+      + chip(0, 'All venues', !STATE.venueId)
+      + all.map(v => chip(v.venue_id, v.venue_name,
+                          STATE.venueId === v.venue_id)).join('')
+      + '</div>';
+  }
+
+  /* Dates this act is being asked about by MORE THAN ONE venue.
+   *
+   * The whole reason for mixing the list. Said in WORDS on the row, not
+   * by a colour: the owner is colour-blind, and this is the one piece of
+   * information the old per-venue list could not show at all. */
+  function _clashDates(rows) {
+    const byDay = {};
+    (rows || []).forEach((r) => {
+      const d = String((r.g && r.g.date) || '').slice(0, 10);
+      if (!d) return;
+      (byDay[d] = byDay[d] || new Set()).add(String(r.g.venue_id));
+    });
+    const out = {};
+    Object.keys(byDay).forEach((d) => {
+      if (byDay[d].size > 1) out[d] = byDay[d].size;
+    });
+    return out;
   }
 
   /* A filled night somebody ELSE holds, which a cancellation reopens --
@@ -535,7 +657,7 @@
       + esc(text) + '</span>';
   }
 
-  function rowHtml(r) {
+  function rowHtml(r, clashes) {
     const g = r.g;
     const gid = parseInt(g.id, 10) || 0;
     const marked = (r.cls === 'available-mine');
@@ -646,10 +768,32 @@
       + esc(fmtDate(g.date)) + (g.title ? ' <span style="font-weight:500;'
         + 'font-style:italic;color:#94a3b8;font-size:0.78rem;">'
         + esc(g.title) + '</span>' : '') + '</div>'
+      /* THE VENUE, whenever the list is not already one venue's. Without
+         it a mixed list is a column of dates with no way to tell whose
+         they are -- which is the only thing the per-venue header used to
+         supply. */
+      + (!STATE.venueId
+          ? '<div style="font-size:0.78rem;font-weight:600;color:#e2e8f0;'
+            + 'margin-top:1px;">' + esc(g.venue_name || 'Venue') + '</div>'
+          : '')
       + '<div style="font-size:0.74rem;color:#94a3b8;margin-top:2px;">'
       + esc(time) + ' · <span style="color:#22c55e;font-weight:600;">'
       + esc(fmtPay(g)) + '</span>'
       + (why ? ' · ' + why : '') + '</div>'
+      /* TWO VENUES WANT THIS NIGHT. Said in words, because the owner is
+         colour-blind and because this is the fact the per-venue list
+         could not show at all. Saying yes to both is CORRECT -- it is
+         how a venue gets a choice -- so this states the position rather
+         than warning against it, and names what happens when one of them
+         books: `availability_release` drops the others. */
+      + ((clashes && clashes[String(g.date || '').slice(0, 10)] && !STATE.venueId)
+          ? '<div style="font-size:0.72rem;color:#fbbf24;margin-top:3px;'
+            + 'font-weight:600;">\u26A0 '
+            + clashes[String(g.date || '').slice(0, 10)]
+            + ' venues want this night. You can tell them all you are '
+            + 'free \u2014 whoever books you first gets it, and we take '
+            + 'you off the others.</div>'
+          : '')
       + statusRow + '</div>'
       + '<div>' + action + '</div></div>';
   }
@@ -770,7 +914,37 @@
     btn.style.display = n ? '' : 'none';
   };
 
-  window.openArtistAvailabilityBulk = openPicker;
+  /* A chip re-renders the same overlay rather than reopening it: the
+     overlay carries the header, and reopening would reset the scroll
+     position the act was reading from. */
+  window._abgAvailBulkFilter = function (venueId) {
+    const vid = parseInt(venueId, 10) || 0;
+    STATE.venueId = vid;
+    if (vid) {
+      const hit = pickerVenues().filter(v => v.venue_id === vid)[0];
+      STATE.venueName = (hit && hit.venue_name) || '';
+    } else {
+      STATE.venueName = '';
+    }
+    /* The HEADER changes with the filter (named venue vs "Mark Your
+       Available Dates"), and it lives outside `#availBulkBody`, so a
+       body-only re-render would leave it contradicting the list -- the
+       exact fault the owner reported about the old header. */
+    openList(STATE.venueId, STATE.venueName);
+  };
+
+  /* The header button opens the MIXED list, not the picker (2026-12-04).
+     The picker was a gate: pick a venue before you can answer anything.
+     The chips inside the list do the same job without standing between
+     the act and the dates. `openPicker` stays exported below -- nothing
+     calls it now, and it is the way back if the mixed list turns out to
+     be the wrong default. */
+  window.openArtistAvailabilityBulk = function () {
+    const vs = pickerVenues();
+    if (!vs.length) return openPicker();   // its empty state is the right one
+    openList(0, '');
+  };
+  window._abgAvailBulkPicker = openPicker;
   window._abgAvailBulkOpen = openList;
   window._abgAvailBulkClose = close;
   window._abgAvailBulkMark = mark;
