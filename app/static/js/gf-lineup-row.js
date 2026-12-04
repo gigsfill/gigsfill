@@ -565,6 +565,20 @@
     askedLabel: 'Asked',
     askedTitle: 'Already asked about this date. You can ask again after '
       + '48 hours.',
+    /* The multi-date picker's version of the same fact, Title Case
+       because it sits beside "N Artist(s) Could Answer" (2026-12-04, the
+       owner: *"maybe we make this red letters, capitalize all words in
+       these phrases, and add how much time user has to wait before
+       sending again"*). RED, because it is the reason a date arrives
+       unticked -- the one thing on that row the venue has to notice. */
+    askedAgainLabel: 'Already Asked',
+    /* "Can ask again in 44h" / "in 2d 4h", from the SERVER's hours.
+       `nudge_again_in_hours` is computed in UTC in `awaiting_reply`,
+       because `nudged_at` is a naive UTC string and `new Date(str)`
+       reads it as local -- which would under-report the wait by the
+       venue's whole UTC offset. Null means no wait, and prints
+       nothing. */
+    askAgainPrefix: 'Can Ask Again In ',
     waitingLabel: 'No Reply Yet',
     /* THE DRAFT CHIP IS NO LONGER REACHED, and is kept anyway.
     
@@ -1088,6 +1102,86 @@
    * from the rows here: inferring it would mean two surfaces each deciding
    * what "nobody has been asked" means.
    */
+  /* AN ACT THAT ANSWERED IS NOT ON THE CHASE LIST (2026-12-04).
+   *
+   * The owner, reading Aztec's Gig Line-Up: *"Both are showing Fifty
+   * Proof, but on the Fifty Proof line it shows 'Responded-Can't Play'
+   * and Slot pulldown, Offer Slot button and 'Asked' ... Test Artist New
+   * with 'Responded - Can't Play' shows up under 'Show the 2 You Have Not
+   * Heard From', which both of these shouldn't be true, if we have a
+   * response from them!"*
+   *
+   * `awaiting_reply` is right to keep returning a declined act, and that
+   * is why this splits rather than asking the server to drop it. Its
+   * 2026-12-02 decision stands: a chase list that silently shrinks makes
+   * a venue wonder where somebody went, and "they said no" is what the
+   * venue wants when it decides who to ask next.
+   *
+   * The GIG MODAL already solved this for itself, by dropping anyone
+   * shown in the roster above -- its `roster_for_gig` folds declines in.
+   * The LINE-UP TAB cannot borrow that: its roster is
+   * `get_venue_availability`'s `available`, which filters
+   * `source = 'availability'` and so has never contained a refusal. So
+   * the two surfaces agreed on the rule and disagreed on the list, which
+   * is exactly the split a shared helper exists to close.
+   *
+   * Returns both halves. The caller decides where the refusals go; what
+   * it may NOT do is leave them in a list labelled "you have not heard
+   * from" or "you could ask", because both sentences are false of an act
+   * that answered.
+   */
+  function splitAwaiting(list, rosterIds) {
+    var shown = {};
+    (rosterIds || []).forEach(function (id) {
+      var n = parseInt(id, 10);
+      if (n) shown[n] = true;
+    });
+    var chase = [], saidNo = [];
+    (list || []).forEach(function (a) {
+      var aid = parseInt(a && a.artist_id, 10) || 0;
+      /* Shown above wins over `said_no`: an act already on the roster is
+         served better there whatever its answer was, and a row in two
+         places is the duplicate reported the same day. */
+      if (shown[aid]) return;
+      if (a && a.said_no) saidNo.push(a);
+      else chase.push(a);
+    });
+    return { chase: chase, saidNo: saidNo };
+  }
+
+  /* The refusals' own group heading. Counted and Title Case like its
+     sibling, and it says ANSWERED rather than "declined" -- the venue's
+     question was "are you free", and this is the answer to it. */
+  function saidNoGroupLabel(n) {
+    /* "Artist(s)" rather than a singular/plural pair, which is the form
+       the owner asked for on the sibling toggle the same day -- and the
+       two headings sit one above the other, so they have to match. */
+    return n + ' Artist(s) Answered \u2014 Can\u2019t Play This Date';
+  }
+
+  /* "Can Ask Again In 44h" from the server's hours, or "" when there is
+     no wait. Null and 0 are different facts here: null is askable now and
+     must print nothing, which is why this cannot use `Number(h) || 0`. */
+  function nudgeAgainText(hours) {
+    if (hours == null || hours === '') return '';
+    var h = Number(hours);
+    if (!isFinite(h) || h <= 0) return '';
+    return TEXT.askAgainPrefix + fmtWait(h);
+  }
+
+  /* Compact and rounded UP, because a venue told "1h" that then refuses
+     for another fifty minutes reads as a broken gate. Shares nothing with
+     `fmtRemaining`, which rounds an offer deadline to the nearest and
+     ends in "left"; two sentences, two jobs. */
+  function fmtWait(h) {
+    if (h < 1) return Math.max(1, Math.ceil(h * 60)) + 'm';
+    if (h < 24) return Math.ceil(h) + 'h';
+    var days = Math.floor(h / 24);
+    var rem = Math.ceil(h - days * 24);
+    if (rem >= 24) { days += 1; rem = 0; }
+    return days + 'd' + (rem ? ' ' + rem + 'h' : '');
+  }
+
   function chaseToggleLabel(list, open) {
     list = list || [];
     var asked = list.some(function (a) { return !!(a && a.anyone_asked); });
@@ -1096,7 +1190,11 @@
        day before, and for the reason CLAUDE.md states about the gig
        modal's four: a lone sentence-case label among Title Case siblings
        reads as a fault. This button sits directly above those rows. */
+    /* "Artist(s)" after the number (2026-12-04, the owner: *"with these
+       pulldowns add Artist(s) after the number"*). The count alone read
+       as a number of dates on a board whose every other count is one. */
     return (open ? '\u25be Hide' : '\u25b8 Show') + ' The ' + list.length
+      + ' Artist(s)'
       + (asked ? ' You Have Not Heard From' : ' You Could Ask');
   }
 
@@ -1298,6 +1396,9 @@
     offerTitle: offerTitle,
     isNewToList: isNewToList,
     chaseToggleLabel: chaseToggleLabel,
+    splitAwaiting: splitAwaiting,
+    saidNoGroupLabel: saidNoGroupLabel,
+    nudgeAgainText: nudgeAgainText,
     ordinalTitle: ordinalTitle,
     fmtRemaining: fmtRemaining,
     offerUrgent: offerUrgent,

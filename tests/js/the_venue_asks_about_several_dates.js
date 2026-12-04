@@ -117,7 +117,9 @@ console.log('\n- which nights come up ticked -');
         ticked(doc).join(','));
   /* Listed rather than hidden: re-asking after a few days is legitimate,
      and a date missing from the list reads as a bug. */
-  check('and it says so', /already asked/.test(
+  // Title Case since 2026-12-04 (the owner: *"capitalize all words in
+  // these phrases"*), and red, and carrying the wait.
+  check('and it says so', /Already Asked/.test(
     doc.getElementById('lineupBody').textContent));
 
   /* A draft cannot be asked about -- `ask_dates` refuses one, because an

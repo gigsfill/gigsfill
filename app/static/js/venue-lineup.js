@@ -237,8 +237,22 @@
       return {
         gig: g,
         draft: !!g.is_draft,
-        waiting: awaiting.length,
+        /* The chase half, not the raw array: an act that answered
+           "can't play" cannot answer again, and `ask_dates` skips it --
+           so counting it here promised the venue a reply from somebody
+           the email will not even reach. */
+        waiting: _chaseCount(g),
         asked: awaiting.some(function (a) { return !!a.anyone_asked; }),
+        /* The LONGEST wait among the acts on this night, because the
+           date becomes askable again only when it has lapsed for
+           somebody. Server-computed hours; null means no wait. */
+        waitHours: awaiting.reduce(function (acc, a) {
+          var h = (a && a.nudge_again_in_hours);
+          if (h == null) return acc;
+          h = Number(h);
+          if (!isFinite(h) || h <= 0) return acc;
+          return (acc == null || h > acc) ? h : acc;
+        }, null),
       };
     }).filter(function (r) { return r.draft || r.waiting > 0; });
   }
@@ -312,8 +326,26 @@
         + 'value="' + g.gig_id + '"' + pre + '>'
         + '<span style="font-size:0.8rem;">' + when
         + ' <span style="color:var(--text-gray);font-size:0.72rem;">&middot; '
-        + r.waiting + (r.waiting === 1 ? ' could answer' : ' could answer')
-        + (r.asked ? ' &middot; already asked' : '') + '</span></span></label>';
+        /* Title Case, "Artist(s)", and the wait spelled out (2026-12-04,
+           the owner: *"already asked, maybe we make this red letters,
+           capitalize all words in these phrases, and add how much time
+           user has to wait before sending again, 48 hours is default
+           time, not sure if we count this down, if so, put correct time
+           to wait in here"*). We do count it down -- `_claim_nudge`
+           stamps `CURRENT_TIMESTAMP` and the gate compares against
+           `NUDGE_COOLDOWN_HOURS` -- and until now no screen said so, so
+           "already asked" read as permanent. */
+        + r.waiting + ' Artist(s) Could Answer'
+        + (r.asked
+            ? '</span> <span style="color:var(--danger,#ef4444);'
+              + 'font-size:0.72rem;font-weight:700;">&middot; '
+              + _esc(T.askedAgainLabel)
+              + (R().nudgeAgainText(r.waitHours)
+                  ? ' \u00b7 ' + _esc(R().nudgeAgainText(r.waitHours))
+                  : '')
+              + '</span>'
+            : '</span>')
+        + '</span></label>';
     }).join('');
 
     return '<div class="content-card" style="margin:0 0 10px;padding:12px 14px;">'
@@ -951,9 +983,45 @@
     return h + '</div>';
   }
 
+  /* How many acts this venue could still ask about this night.
+   *
+   * `gig.awaiting` is NOT that number: it includes the acts that
+   * answered "can't play", which `awaiting_reply` returns on purpose
+   * (2026-12-02) and which no screen may count as unanswered. Three
+   * places asked and all three asked the raw array -- the card's counts
+   * line, the chase disclosure's gate, and the multi-date picker, which
+   * is where the owner saw it: *"Again, 1 could answer, i believe the
+   * artists have already answered."*
+   *
+   * Reads the same `splitAwaiting` the rows do, so the heading and the
+   * number cannot disagree. */
+  function _chaseCount(gig) {
+    gig = gig || {};
+    return R().splitAwaiting(gig.awaiting || [],
+                             (gig.available || []).map(function (a) {
+                               return a && a.artist_id;
+                             })).chase.length;
+  }
+
   function _chaseBlock(gig) {
-    var list = gig.awaiting || [];
-    var answered = (gig.available || []).length;
+    /* AN ACT THAT ANSWERED IS NOT SOMEONE YOU HAVE NOT HEARD FROM
+       (2026-12-04). `gfLineupRow.splitAwaiting` is the shared rule and
+       its comment carries the owner's report; the gig modal reached the
+       same answer by filtering on its roster, which this board cannot do
+       because `get_venue_availability`'s `available` only ever holds
+       `source = 'availability'` rows and so never contains a refusal.
+
+       Split FIRST, so the count, the toggle label and both empty states
+       all read the chase half. Deriving them from the unsplit list is
+       how "Show The 2 You Have Not Heard From" came to name an act that
+       had answered. */
+    var _parts = R().splitAwaiting(gig.awaiting || [],
+                                   (gig.available || []).map(function (a) {
+                                     return a && a.artist_id;
+                                   }));
+    var list = _parts.chase;
+    var saidNo = _parts.saidNo;
+    var answered = (gig.available || []).length + saidNo.length;
     if (!list.length) {
       var why = answered
         ? 'You have heard back from everyone on your preferred list for '
@@ -964,7 +1032,8 @@
       return '<div style="margin-top:9px;padding-top:8px;'
         + 'border-top:1px solid var(--border,#1f2937);font-size:0.72rem;'
         + 'color:var(--text-gray,#94a3b8);line-height:1.5;">'
-        + _esc(why) + _findArtistsRow(gig) + '</div>';
+        + _esc(why) + _saidNoGroup(gig, saidNo)
+        + _findArtistsRow(gig) + '</div>';
     }
     var open = state.chaseOpen[gig.gig_id] === true;
     return '<div style="margin-top:9px;padding-top:8px;'
@@ -982,6 +1051,42 @@
             + _findArtistsRow(gig)
             + '</div>'
           : '')
+      /* OUTSIDE the disclosure, deliberately. A refusal hidden behind a
+         toggle labelled "you have not heard from" is the report this
+         came out of, and the venue has nothing to press on it -- so
+         there is nothing to collapse. */
+      + _saidNoGroup(gig, saidNo)
+      + '</div>';
+  }
+
+  /* The acts that ANSWERED, and the answer was no.
+   *
+   * Its own group rather than a drop, for `awaiting_reply`'s own
+   * 2026-12-02 reason: a chase list that silently shrinks makes a venue
+   * wonder where somebody went, and a refusal is what the venue wants
+   * when it decides who to ask next. On this board there is nowhere else
+   * it could appear -- `available` holds only the acts that said yes.
+   *
+   * Rendered OUTSIDE the chase disclosure, so it is visible whether or
+   * not the venue opens the list, and whether or not there is anybody
+   * left to chase. A refusal hidden behind a toggle labelled "you have
+   * not heard from" is the bug this came out of.
+   *
+   * The rows are the same `_chaseRow` the chase half uses, so the badge,
+   * the axes and the town are spelled once. `askState` already answers
+   * `saidno` for these, which is what suppresses Ask -- the Offer Slot
+   * control is deliberately LEFT, because a venue that has spoken to the
+   * act since is entitled to offer anyway and the row now says plainly
+   * what the act answered. */
+  function _saidNoGroup(gig, saidNo) {
+    if (!saidNo || !saidNo.length) return '';
+    return '<div style="margin-top:9px;padding-top:8px;'
+      + 'border-top:1px solid var(--border,#1f2937);">'
+      + '<div style="font-size:0.7rem;font-weight:700;'
+      + 'letter-spacing:0.03em;color:var(--text-gray,#94a3b8);'
+      + 'margin-bottom:6px;">'
+      + _esc(R().saidNoGroupLabel(saidNo.length)) + '</div>'
+      + saidNo.map(function (a) { return _chaseRow(gig, a); }).join('')
       + '</div>';
   }
 
@@ -1048,7 +1153,11 @@
        earlier. Gating the disclosure on `available` alone made the Ask
        and Offer Slot buttons unreachable on every silent date, which is
        most of a fresh calendar. */
-    var hasChase = (gig.awaiting || []).length > 0;
+    /* The chase half only. An act that answered "can't play" is not
+       somebody the venue could ask, so counting it here printed
+       "Nobody available yet - 2 you could ask" about a night one of the
+       two had already refused. */
+    var hasChase = _chaseCount(gig) > 0;
     var hasActs = all.length > 0;
     /* ALWAYS openable (2026-11-22). The rule this replaces was "do not
        offer a disclosure that opens onto nothing", which was right when
@@ -1327,7 +1436,7 @@
       : ((availableActs.length ? availableActs.length + ' available'
                   : (hasChase
                       ? 'Nobody available yet \u00b7 '
-                        + (gig.awaiting || []).length
+                        + _chaseCount(gig)
                         + ' you could ask'
                       : 'Nobody available yet \u00b7 '
                         + 'nobody on your list to ask'))

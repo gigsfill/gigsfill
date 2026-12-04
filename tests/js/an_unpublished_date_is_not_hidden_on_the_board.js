@@ -629,7 +629,8 @@ const flat = (el) => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
   ok('[published] the chase disclosure is still there',
      /You Could Ask/i.test(live), live.slice(0, 200));
   ok('[published] Title Cased, as asked',
-     /Show The 2 You Could Ask/.test(live), live.slice(0, 200));
+     /Show The 2 Artist\(s\) You Could Ask/.test(live),
+     live.slice(0, 200));
   ok('[published] and no draft sentence',
      !/cannot see it at all/.test(live));
   VL._state.expanded = {};

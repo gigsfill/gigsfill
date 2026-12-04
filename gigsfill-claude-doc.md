@@ -8,6 +8,41 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-04 (an act that answered is not one you have not heard
+  from):** the owner, reading Aztec's Gig Line-Up: *"Both are showing
+  Fifty Proof ... Test Artist New with 'Responded - Can't Play' shows up
+  under 'Show the 2 You Have Not Heard From', which both of these
+  shouldn't be true, if we have a response from them!"* and, of the
+  multi-date picker, *"Again, 1 could answer, i believe the artists have
+  already answered."* **A frontend split, not a server filter.**
+  `awaiting_reply` returns a declined act on purpose (2026-12-02 -- *"a
+  chase list that silently shrinks makes a venue wonder where somebody
+  went"*), and the GIG MODAL already excluded it by dropping anyone shown
+  in the roster above, because `roster_for_gig` folds declines in. The
+  Line-Up board cannot borrow that: its roster is
+  `get_venue_availability`'s `available`, which filters
+  `source = 'availability'` and has therefore never held a refusal. So
+  both surfaces held the same rule over different lists --
+  `gf-lineup-row.splitAwaiting` is now the one copy of it, and the
+  refusals get their own heading (`saidNoGroupLabel`) **outside** the
+  disclosure, since the venue has nothing to press on them and a refusal
+  behind a toggle reading *"you have not heard from"* is the report
+  itself. **THREE consumers read the raw array** and all three were wrong
+  by the same act -- the card's counts line, the chase disclosure, and
+  the picker -- so a test of the disclosure alone passes against two of
+  the three; `_chaseCount` is the single answer now. Both pulldowns say
+  *"N Artist(s)"* (his request), the picker's note is Title Case and RED
+  with the wait spelled out, and the wait is a new server field,
+  **`nudge_again_in_hours`**, computed in UTC in `awaiting_reply` for the
+  reason `fmtRemaining` documents: `nudged_at` is a naive UTC string and
+  `new Date(str)` in the browser reads it as LOCAL, which would
+  under-report the wait by the venue's whole offset. `None` means no wait
+  and prints nothing -- `Number(h) || 0` there would print *"0h"* on an
+  act the venue can ask right now. `tests/js/an_answered_act_is_not_chased.js`
+  drives all three consumers and three mutations go red; four label pins
+  in other suites were repointed, including the cross-surface parity one.
+  Sections: *Booking pipeline*.
+
 - **2026-12-04 (the demo guard moves to the two shared transports):**
   the owner, on being shown the three unguarded waitlist senders:
   *"Unguarded, waitlist, fix this!!!"*. Rather than a fourth, fifth and

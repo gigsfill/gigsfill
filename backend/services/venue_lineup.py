@@ -626,6 +626,35 @@ NUDGE_COOLDOWN_HOURS = 48
 NUDGE_KEY = "availability_nudge"
 
 
+def _nudge_wait_hours(nudged_at):
+    """Hours until this act may be asked about this night again.
+
+    `None` when there is no wait at all. Both halves of that are real:
+    never asked, and asked longer ago than `NUDGE_COOLDOWN_HOURS`.
+
+    The column is a naive UTC `CURRENT_TIMESTAMP`, so the comparison is
+    made in UTC here rather than handed to the browser -- see the note at
+    the field itself.
+    """
+    if not nudged_at:
+        return None
+    raw = str(nudged_at)[:19].replace("T", " ")
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            when = _dt.strptime(raw, fmt)
+            break
+        except ValueError:
+            when = None
+    if when is None:
+        # An unparseable stamp must not read as "ask away": the row says
+        # somebody was asked, and that is the half we are sure of.
+        logger.warning("nudge cooldown: unparseable nudged_at %r", nudged_at)
+        return float(NUDGE_COOLDOWN_HOURS)
+    left = (when + _td(hours=NUDGE_COOLDOWN_HOURS)) - _dt.utcnow()
+    secs = left.total_seconds()
+    return round(secs / 3600.0, 2) if secs > 0 else None
+
+
 def awaiting_reply(db, venue_id, gig_id):
     """The venue's own acts that have NOT answered this night.
 
@@ -826,6 +855,27 @@ def awaiting_reply(db, venue_id, gig_id):
             "can_nudge": bool(slots) and not r["said_no"] and (
                 not r["nudged_at"]
                 or str(r["nudged_at"])[:19] <= nudge_cutoff),
+            # HOW LONG UNTIL THE VENUE MAY ASK AGAIN (2026-12-04).
+            #
+            # The owner, of the multi-date picker's "already asked": *"add
+            # how much time user has to wait before sending again, 48
+            # hours is default time, not sure if we count this down, if
+            # so, put correct time to wait in here"*. We do count it down
+            # -- `_claim_nudge` writes `CURRENT_TIMESTAMP` and the gate
+            # compares against `NUDGE_COOLDOWN_HOURS` -- but no screen
+            # had ever said so, so "already asked" read as permanent.
+            #
+            # Computed HERE, in UTC, for the reason `fmtRemaining`'s
+            # comment gives about the offer window: `nudged_at` is a naive
+            # UTC string and `new Date(str)` in the browser reads it as
+            # LOCAL, which would tell a Pacific venue it has eight hours
+            # less to wait than it does. The server knows which clock the
+            # column is in; the browser does not.
+            #
+            # None means "no wait" -- either never asked or the cooldown
+            # has lapsed -- which is a different fact from 0 and is what
+            # keeps the UI from printing "0h left" on an askable act.
+            "nudge_again_in_hours": _nudge_wait_hours(r["nudged_at"]),
             "blocked_by_offer": bool(slots) and not offerable,
             "matching_slots": [{
                 "slot_id": sl["id"] if "id" in sl.keys() else sl.get("id"),

@@ -160,8 +160,11 @@ async function pressAsk(w, btn) {
     await mount(w, 971, [], [waiting(1), waiting(2)]);
     check('an empty roster still offers the chase list',
           !!toggle(w), panel(w).textContent.slice(0, 200));
+    // "Artist(s)" since 2026-12-04, the owner: *"with these pulldowns
+    // add Artist(s) after the number"*. Repointed rather than loosened --
+    // the count and the word are both part of what he asked for.
     check('and it counts the acts it could ask',
-          toggle(w) && /the 2 you (have not heard from|could ask)/i
+          toggle(w) && /the 2 artist\(s\) you (have not heard from|could ask)/i
             .test(toggle(w).textContent),
           toggle(w) && toggle(w).textContent.trim());
     check('the empty state still says nobody has answered',

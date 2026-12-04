@@ -664,7 +664,11 @@ async function theChaseLabel() {
     chaseAct({ artist_id: 412, anyone_asked: true, never_asked: true }),
   ]));
   check('a mixed list reads as not heard from',
-        /the 2 you have not heard from/i.test(mixed), mixed.slice(0, 300));
+        // "Artist(s)" after the number since 2026-12-04, the owner's own
+        // request on both pulldowns. The COUNT is still the point of this
+        // check -- two silent acts, both counted.
+        /the 2 artist\(s\) you have not heard from/i.test(mixed),
+        mixed.slice(0, 300));
 }
 
 (async () => {
