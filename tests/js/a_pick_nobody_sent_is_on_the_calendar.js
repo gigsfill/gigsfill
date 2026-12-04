@@ -214,10 +214,10 @@ const PICKS = envelope(GIGS);
     const flat = t.banner().textContent.replace(/\s+/g, ' ');
     ok('it counts the DATES in the headline',
        /2 Dates Ready To Finalize/.test(flat), flat.slice(0, 120));
-    ok('it says nobody has been told yet',
-       /nobody has been told/.test(html), html.slice(0, 200));
-    ok('and that the dates are not booked',
-       /not booked/.test(html));
+    ok('it says the acts have not been told yet',
+       /haven\u2019t been told/.test(html), html.slice(0, 200));
+    ok('and that the dates are not booked yet',
+       /not booked yet/.test(html));
     ok('it names every act picked, because one user owns several',
        html.indexOf('Test Artist New') > 0
        && html.indexOf('Fifty Proof') > 0

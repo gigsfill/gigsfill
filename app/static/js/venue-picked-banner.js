@@ -354,13 +354,15 @@
       + 'margin-top:3px;line-height:1.5;">'
       + (acts === 1 ? 'You have picked an act for '
                     : 'You have picked acts for ')
-      + (nights === 1 ? 'this date' : 'these dates') + ', and '
-      + '<strong style="color:#4ade80;">nobody has been told</strong>'
-      + ' \u2014 no email has gone out and '
-      + (nights === 1 ? 'the date is' : 'the dates are') + ' not booked. '
+      + (nights === 1 ? 'this date' : 'these dates') + ', but '
+      + '<strong style="color:#4ade80;">they haven\u2019t been told'
+      + '</strong> \u2014 '
+      + (nights === 1 ? 'the date is' : 'the dates are')
+      + ' not booked yet. '
       + '<span style="color:#86efac;">Finalize Calendar</span> sends '
       + (acts === 1 ? 'the offer' : 'the offers')
-      + ', and lists every date before anything goes. '
+      + ' to artists and lists all dates, making them ready for artists '
+      + 'to mark their availability. '
       + 'Click a date to open the gig.</div>'
       + '<div style="margin-top:8px;max-height:220px;overflow-y:auto;'
       + 'border-top:1px dashed rgba(' + A + ',0.3);padding-top:4px;">'
