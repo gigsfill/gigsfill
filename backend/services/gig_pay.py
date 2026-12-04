@@ -227,6 +227,53 @@ def parse_formats(raw):
 
 # ── the gig's ladder ──────────────────────────────────────────────────────
 
+def _audit_gig_row(gig_row):
+    """Log once per call site when a GIG row was selected too thin.
+
+    The slot-row twin of this has existed since the rungs were added, and
+    its absence here cost two blast senders (2026-12-04): a gig row with no
+    ladder columns makes `has_ladder` answer False, so `quote_for_artist`
+    returns `(None, None)`, so the caller -- correctly, per that function's
+    contract -- quotes the flat `pay`. Every layer behaves as documented and
+    the artist is emailed $200 for a night that pays a full band $400.
+
+    Why a warning and not a raise: pricing must never 500 over a column
+    list, and a thin row still gets the answer it got before these columns
+    existed. But that answer is silently wrong about MONEY for exactly the
+    gigs the columns were added for, so the query gets named.
+
+    Only fires on a row that looks like a gig row and carries NONE of the
+    four. A caller that has the columns and finds them all NULL is a gig
+    with no ladder, which is most gigs and not a bug. A row with no `pay`
+    and no `id` is not a gig row -- several internal callers pass a bare
+    `{"band_formats": ...}` to ask a lineup question, and warning about
+    those would be noise that teaches you to ignore the log.
+    """
+    if not isinstance(gig_row, dict) or not gig_row:
+        return
+    if "pay" not in gig_row and "id" not in gig_row:
+        return
+    if any(col in gig_row for col in LADDER_COLUMNS):
+        return
+    try:
+        import traceback
+        site = "unknown"
+        for frame in reversed(traceback.extract_stack()[:-1]):
+            if not frame.filename.endswith("gig_pay.py"):
+                site = f"{frame.filename}:{frame.lineno}"
+                break
+    except Exception:
+        site = "unknown"
+    if site in _warned_gig_sites:
+        return
+    _warned_gig_sites.add(site)
+    logger.warning(
+        "[GIG PAY] gig row selected without %s at %s -- a lineup ladder on "
+        "this gig is invisible, so it will be quoted at the flat pay. Add "
+        "gig_pay.LADDER_SELECT to that query.",
+        ", ".join(LADDER_COLUMNS), site)
+
+
 def ladder_from_row(gig_row):
     """{lineup: cents} for the lineups this gig prices. Empty when flat.
 
@@ -292,6 +339,7 @@ LADDER_SELECT = ", ".join(LADDER_COLUMNS)
 SLOT_PRICING_SELECT = "artist_type, band_formats, pay, " + LADDER_SELECT
 
 _warned_slot_sites = set()
+_warned_gig_sites = set()
 
 
 def _audit_slot_row(slot_row):
@@ -391,7 +439,16 @@ def ladder_for(gig_row, slot_row=None):
         return {}
     if not lineups_apply(gig_row, slot_row):
         return {}
-    return _slot_ladder(slot_row) or ladder_from_row(gig_row)
+    _slot = _slot_ladder(slot_row)
+    if _slot:
+        return _slot
+    # The gig's ladder is now the whole answer, so a gig row selected
+    # without the rungs is about to price this night off the flat figure.
+    # Audited HERE and not in `ladder_from_row`, which `_slot_ladder` also
+    # calls with slot rows and which several callers reach with rows that
+    # legitimately have no ladder.
+    _audit_gig_row(gig_row)
+    return ladder_from_row(gig_row)
 
 
 def governing_artist_type(gig_row=None, slot_row=None):

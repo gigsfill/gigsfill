@@ -3203,6 +3203,38 @@ def booking_precheck(gig_id: int, artist_id: int, slot_id: int = None,
         from backend.routes.waitlist import _artist_date_conflicts
         _bk, _av = _artist_date_conflicts(db, artist_id, str(gig.get("date") or "")[:10],
                                           exclude_gig_id=gig_id)
+        # DOES THIS ONE ACTUALLY CLASH? (2026-12-04)
+        #
+        # The list above is matched on DATE alone, and the act may well be
+        # able to play both -- *"some bands I know play a 1:48 PM gig and
+        # then they play again from 7 to 9 PM around town"*. So the dialog
+        # used to offer "Book & Keep It" for every row, and for a row whose
+        # times really do overlap that choice was taken straight back by
+        # `release_other_venues` a moment later. The owner chose to stop
+        # offering it there rather than let the automatic rule lose: *"yes
+        # first option"*.
+        #
+        # Asked through `availability_release`'s OWN predicate, never a
+        # second copy of the overlap arithmetic. Two copies of this rule is
+        # how the screen and the sweep came to disagree in the first place,
+        # and the failure is invisible -- both answers look reasonable
+        # alone. Fails the same way too: an unusable time answers False, so
+        # the dialog offers the choice and the sweep leaves the row be.
+        try:
+            from backend.services import availability_release as _ar
+            _mine = (_ar.window_for(slot["start_time"], slot["end_time"])
+                     if slot_id and slot else None) \
+                or _ar.window_for(gig.get("start_time"), gig.get("end_time"))
+            for _row in _av:
+                _row["clashes"] = _ar.night_is_blocked(
+                    db, _row["gig_id"], _mine)
+        except Exception as _xe:
+            # No flag at all reads as "nothing clashes" in the browser,
+            # which offers Keep It everywhere -- the pre-fix behaviour, and
+            # the safe direction: the act keeps a choice it may not need
+            # rather than losing one it does.
+            logger.warning("booking-precheck clash flags failed artist=%s "
+                           "gig=%s: %s", artist_id, gig_id, _xe)
         result["availability_elsewhere"] = _av
     except Exception as _ce:
         logger.warning("booking-precheck availability lookup failed for "
@@ -8876,6 +8908,29 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
     gig = db.execute(text("""
         SELECT g.id, g.date, g.start_time, g.end_time, g.pay, g.notes, g.artist_type,
                g.title, g.band_formats, g.styles, g.repertoire, g.status,
+               -- THE LADDER, missing here until 2026-12-04. The owner, of a
+               -- blast for gig 765: *"the pay says $200, when it is a range
+               -- depending on lineup, $200-400. make sure these email
+               -- templates are using proper pay."*
+               --
+               -- `_build_slots_html` below calls `gig_pay.quote_for_artist`
+               -- precisely so each recipient is quoted the rung THEY would be
+               -- paid, and its own docstring names the bug it exists to stop.
+               -- It was being handed a gig row with no rungs on it, so
+               -- `has_ladder` answered False, the quote came back
+               -- `(None, None)` -- which every caller is told to read as
+               -- "this gig has no ladder, keep doing what you did" -- and the
+               -- Pay row printed the flat `g.pay`. $200 for a night that pays
+               -- a full band $400.
+               --
+               -- The missed-SELECT trap exactly as CLAUDE.md states it: a
+               -- resolver reading a column its query never asked for looks
+               -- correct and quietly answers None, and None is a legitimate
+               -- value here. The slot query twenty lines down had the four
+               -- columns from the start, which is why this survived -- a gig
+               -- whose ladder sits on a SLOT quoted the range correctly, and
+               -- every real gig in this database carries it on the GIG.
+               g.pay_solo, g.pay_duo, g.pay_trio, g.pay_full_band,
                v.venue_name, v.city, v.state
         FROM gigs g JOIN venues v ON v.id = g.venue_id
         WHERE g.id = :gid AND g.status = 'open'
@@ -9897,7 +9952,14 @@ def batch_blast(request: Request, venue_id: int, data: dict, background_tasks: B
         gig = db.execute(text("""
             SELECT g.id, g.date, g.start_time, g.end_time, g.pay, g.title,
                    g.artist_type, g.band_formats, g.styles, g.repertoire,
-                   g.notes, g.status
+                   g.notes, g.status,
+                   -- The ladder, same omission and same template as
+                   -- `fire_cancelled_gig_blast` (2026-12-04). The BATCH blast
+                   -- sends `cancelled_gig_preferred_blast` too, so fixing one
+                   -- sender and not the other leaves the same email quoting
+                   -- the flat figure down the other road -- which is the
+                   -- shape of half the entries in CLAUDE.md.
+                   g.pay_solo, g.pay_duo, g.pay_trio, g.pay_full_band
             FROM gigs g WHERE g.id = :gid AND g.venue_id = :vid
         """), {"gid": gig_id, "vid": venue_id}).mappings().first()
         # `status='open'` alone does not mean "still fillable": a gig
