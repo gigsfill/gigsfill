@@ -4239,6 +4239,19 @@ async function renderCalendar() {
     // Banner before the grid: it is the one thing on this page that can
     // mean "none of what you are about to look at is live".
     try { _renderDraftBanner(gigs); } catch (e) { console.error('draft banner', e); }
+    /* OPEN GIGS, the fourth summary button's panel (2026-12-04). Handed
+       the calendar's own array rather than fetching its own: a
+       self-fetching panel would be a second opinion about what is on
+       this calendar, and the two would disagree the moment either
+       filter moved. Guarded and wrapped like the line above -- a stale
+       cached page has no such script, and the calendar must still
+       render. */
+    try {
+      if (window.GfVenueOpenGigs
+          && typeof window.GfVenueOpenGigs.render === 'function') {
+        window.GfVenueOpenGigs.render(gigs);
+      }
+    } catch (e) { console.error('open gigs panel', e); }
     const days = getMonthDays(year, month);
     
     // v93: Get today's date for comparison

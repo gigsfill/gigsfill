@@ -3057,6 +3057,17 @@
      strip tries both. -->
 <div id="venueUnpublishedPanel"></div>
 
+<!-- Published nights with nobody on them and nothing in flight, written
+     by venue-open-gigs-panel.js from the calendar's own gig array
+     (2026-12-04, the owner: *"add another button at the top of calendar,
+     to the right of Unpublished Gigs, name it 'Open Gigs' ... all gigs
+     on the calendar that are open but no artist picked yet. Easy way for
+     the User to see if any of the gigs have fallen through the
+     cracks"*). The four buttons partition: a draft is under
+     Draft/Unpublished, a pick under Ready To Finalize, an offer under
+     Pending Offers, and this is the state before all three. -->
+<div id="venueOpenGigsPanel"></div>
+
 <div id="venuePickedBanner"></div>
 
 <!-- Venue-side Pending Offers banner (the element id keeps the old
@@ -5231,7 +5242,7 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=344"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=345"></script>
 <script src="/app/static/js/venue-lineup.js?v=44"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=11" defer></script>
@@ -5252,7 +5263,7 @@
 </footer>
 
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
-<script src="/app/static/js/venue-create-gigs-init.js?v=38"></script>
+<script src="/app/static/js/venue-create-gigs-init.js?v=39"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
 <script src="/app/static/js/gig-hover-card.js?v=31"></script>
@@ -5552,13 +5563,14 @@
   };
 </script>
 <script src="/app/static/js/venue-picked-banner.js?v=8" defer></script>
+<script src="/app/static/js/venue-open-gigs-panel.js?v=1" defer></script>
 <!-- The three summaries' buttons (2026-12-04). `defer` like its siblings,
      and it owns no markup beyond the strip itself: it reads each panel's
      `data-gf-count` and re-reads on a short interval, because none of the
      three renderers knows it is there. Load order does not matter for
      correctness -- an absent count reads as "not rendered yet", not as
      zero -- but it sits here so the four are read together. -->
-<script src="/app/static/js/venue-alert-strip.js?v=4" defer></script>
+<script src="/app/static/js/venue-alert-strip.js?v=5" defer></script>
 <script src="/app/static/js/venue-hold-offers-banner.js?v=28" defer></script>
 <script src="/app/static/js/sw-register.js?v=1"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>

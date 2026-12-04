@@ -542,6 +542,30 @@ function _revealLineupTab(show) {
      save. Renaming it would have been three edits for no behaviour. */
   const el = _el('lineupSection');
   if (el) el.style.display = show ? '' : 'none';
+  /* PUBLISH THE MODE, for `venue-alert-strip.js` (2026-12-04).
+   *
+   * That file owns the row of summary buttons and has no gig data of its
+   * own, and one of those buttons -- Ready To Finalize -- opens a panel
+   * that can never hold anything at an `artist_books` venue, because
+   * picking and finalizing are the hand-booking flow end to end. The
+   * owner, looking at Venue Demo: *"this venue type doesn't have a need
+   * for Ready to Finalize."*
+   *
+   * Set HERE because this is the one place that already has the answer
+   * from the server (`/api/venues/{id}`'s `booking_mode`), and all three
+   * of this function's call sites are exactly the three moments the mode
+   * can change: page load, the Settings load, and the toggle's own save.
+   * A second fetch would be a second opinion.
+   *
+   * NOT read off `#lineupSection`'s visibility by the strip, which is
+   * the obvious shortcut and a race: that style is set here on load
+   * while the strip renders on `DOMContentLoaded` and every 4s, so the
+   * losing side would flash the wrong row of buttons. An attribute is a
+   * fact; a style is a render. */
+  try {
+    document.body.dataset.gfBookingMode = show ? 'venue_books'
+                                               : 'artist_books';
+  } catch (e) { /* the strip shows every button when it cannot tell */ }
   /* EAGER LOAD, from 2026-12-04. The board itself is still lazy -- the
      section is shut by default and expanding it is what used to trigger
      the first fetch -- but its unpublished strip now renders into the

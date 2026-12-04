@@ -104,17 +104,62 @@
        First one that reports something wins, else the first that
        exists. One button either way, and neither renderer had to learn
        about the other. */
-    { key: 'drafts', label: 'Unpublished Gigs',
+    { key: 'drafts', label: 'Draft/Unpublished Gigs',
       el: ['venueUnpublishedPanel', 'venueDraftBanner'],
-      title: 'Dates you have created but not published. Artists cannot '
-        + 'see them, so they cannot answer them either.' },
+      title: 'Dates you have created but not published. They are still '
+        + 'drafts, so artists cannot see them and cannot answer them '
+        + 'either.' },
+    /* OPEN GIGS, second (2026-12-04, the owner: *"add another button at
+       the top of calendar, to the right of Unpublished Gigs, name it
+       'Open Gigs' ... all gigs on the calendar that are open but no
+       artist picked yet. Easy way for the User to see if any of the gigs
+       have fallen through the cracks and they need to assign artists
+       to."*).
+
+       SECOND rather than last, because the row is ordered by how early
+       in a night's life the state is: unpublished, then live but
+       untouched, then picked, then sent. "To the right of Unpublished
+       Gigs" is where he asked for it and it is also where that ordering
+       puts it.
+
+       USEFUL IN BOTH MODES, which is why it carries no `modes` key. At a
+       `venue_books` venue it is the night nobody has been picked for; at
+       an `artist_books` venue it is the night no artist has booked. Same
+       rows, same question -- *"which of my dates has nothing happening
+       on it"* -- and `venue-open-gigs-panel.js` needs no branch for it
+       because the predicate is about the GIG, not about who fills
+       it. */
+    { key: 'open', label: 'Open Gigs', el: 'venueOpenGigsPanel',
+      title: 'Published dates with nobody on them and nothing sent — '
+        + 'no artist booked, nobody picked, no offer out.' },
     { key: 'picked', label: 'Ready To Finalize', el: 'venuePickedBanner',
+      /* HAND-BOOKING ONLY (2026-12-04, the owner, looking at Venue Demo:
+         *"this venue type doesn't have a need for Ready to Finalize,
+         etc ... We should make these buttons useful for this Venue type.
+         so they should have 'Draft/Unpublished Gigs' and 'Open
+         Gigs'."*)
+
+         Picking and finalizing are the `venue_books` flow end to end --
+         `pick` and `finalize` exist nowhere else, and `venue-lineup.js`
+         does not even load at an `artist_books` venue -- so this panel
+         can never hold anything there. A permanently grey "Ready To
+         Finalize 0" is not a neutral zero: it advertises a workflow the
+         venue does not have, which is what he was reading. */
+      modes: ['venue_books'],
       /* "Dates", not "Nights" (2026-12-04, the owner, of this hover
          text). It also matches the Unpublished button's own wording
          directly above it, so the row reads in one vocabulary -- and
          `gigs.date` is what the thing actually is. */
       title: 'Dates with an act picked and no offer sent yet. Nothing '
         + 'has gone out.' },
+    /* NO `modes` HERE, deliberately, and it is the one the owner's
+       *"etc"* might have meant. At an `artist_books` venue the
+       CANCELLATION rotation does send real hold offers -- that is what
+       `hold_status` and `/hold/respond/{token}` are -- so this panel can
+       and does hold something there, and hiding it would hide a date
+       genuinely waiting on an artist. It greys to 0 on its own when
+       there is nothing, which is the honest answer rather than a missing
+       control. */
     { key: 'offers', label: 'Pending Offers', el: 'venueHoldOffersBanner',
       title: 'Offers already sent, waiting on an artist to answer.' },
   ];
@@ -133,7 +178,7 @@
   function _loadOpen() {
     try {
       var v = window.localStorage.getItem(LS_KEY);
-      return v && PANELS.some(function (p) { return p.key === v; }) ? v : null;
+      return v && _shown(v) ? v : null;
     } catch (e) { return null; }
   }
 
@@ -142,6 +187,35 @@
       if (k) window.localStorage.setItem(LS_KEY, k);
       else window.localStorage.removeItem(LS_KEY);
     } catch (e) { /* a per-viewer convenience; losing it costs nothing */ }
+  }
+
+  /* The venue's booking mode, as published by `_revealLineupTab` in
+     `venue-create-gigs-init.js` -- the one place that already has it
+     from the server.
+
+     ABSENT MEANS UNKNOWN, AND UNKNOWN SHOWS EVERYTHING. Hiding a
+     control the venue really does have is the worse failure, and the
+     attribute lands within a tick of page load; the cost of guessing
+     wrong this way is one button appearing and then going away, which
+     is what `render`'s 4s poll fixes by itself. */
+  function _mode() {
+    try {
+      return String((document.body && document.body.dataset
+                     && document.body.dataset.gfBookingMode) || '');
+    } catch (e) { return ''; }
+  }
+
+  /* The buttons this venue type has any use for. */
+  function _panels() {
+    var m = _mode();
+    if (!m) return PANELS;
+    return PANELS.filter(function (p) {
+      return !p.modes || p.modes.indexOf(m) >= 0;
+    });
+  }
+
+  function _shown(key) {
+    return _panels().some(function (p) { return p.key === key; });
   }
 
   /* How many things are under this button, per its own renderer.
@@ -272,9 +346,14 @@
      outranks any class: a panel collapsed by a class would stay open the
      moment its own renderer set a style. One property, one owner. */
   function _apply() {
+    /* ALL of them, not `_panels()`: a panel this venue type has no
+       button for must be actively hidden, or its own renderer leaves it
+       on screen with nothing above it to close it -- a card the venue
+       cannot collapse, which is the stacked-cards complaint this whole
+       file exists to answer. */
     PANELS.forEach(function (p) {
       var el = _elOf(p);
-      var show = (_open === p.key);
+      var show = (_open === p.key) && _shown(p.key);
       if (el) {
         el.style.display = show ? '' : 'none';
         /* `#venueDraftBanner` is collapsed by the `hidden` ATTRIBUTE by
@@ -294,6 +373,7 @@
   }
 
   function _toggle(key) {
+    if (!_shown(key)) return;          // no button, nothing to open
     var p = PANELS.filter(function (x) { return x.key === key; })[0];
     /* AN EMPTY BUTTON DOES NOT OPEN. There is nothing under it, so
        expanding it would show an empty box -- and since the halo now
@@ -323,7 +403,7 @@
     var strip = document.getElementById(STRIP_ID);
     if (!strip) return;                       // stale cached page
     _installStyles();
-    var html = PANELS.map(function (p) {
+    var html = _panels().map(function (p) {
       var n = _count(p);
       var exists = !!_elOf(p);
       /* A panel element that is not on the page at all gets no button:

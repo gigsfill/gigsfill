@@ -8,6 +8,59 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-04 (Open Gigs, and a button row that fits the venue
+  type):** the owner: *"add another button at the top of calendar, to the
+  right of Unpublished Gigs, name it 'Open Gigs' ... all gigs on the
+  calendar that are open but no artist picked yet. Easy way for the User
+  to see if any of the gigs have fallen through the cracks"*, plus
+  *"maybe we rename 'Unpublished Gigs' to 'Draft/Unpublished Gigs'"* and,
+  of Venue Demo, *"this venue type doesn't have a need for Ready to
+  Finalize, etc ... so they should have 'Draft/Unpublished Gigs' and
+  'Open Gigs'."* **THE FOUR BUTTONS PARTITION**, which is the whole
+  design: a draft is under Draft/Unpublished, a pick under Ready To
+  Finalize, an offer under Pending Offers, and Open Gigs is the state
+  before all three -- the one state that had no summary, and on a
+  year-long calendar the night that gets forgotten. The partition is also
+  where the bug would have been: **a slot with a pick, and a slot with an
+  offer out, are both still `status = 'open'`** (accepting is what books
+  one, and a pick never touches the status), so the naive reading of
+  "open" counts them and the same night appears under two buttons -- the
+  2026-11-24 `source='hold'` blindness, now paid for on seven surfaces.
+  `venue-open-gigs-panel.js` is handed the calendar's own
+  `venueGigsCache` rather than fetching, because a self-fetching panel is
+  a second opinion about what is on this calendar. Its clock is
+  `gfToday()` -- the browser half of the three-clocks rule, and it bites
+  in the direction that HIDES work: `toISOString()` is UTC, so from about
+  4pm Pacific tonight's unassigned gig would drop off the list during the
+  hours a venue is most likely looking at it. The legacy arm is
+  load-bearing: a single-slot gig may have NO `gig_slots` rows and keeps
+  its act on `gigs.artist_id`, so without it the oldest gigs on a
+  calendar are the ones this panel never mentions. **Ready To Finalize is
+  now `modes: ['venue_books']`** -- picking and finalizing exist nowhere
+  else, and a permanently grey *"Ready To Finalize 0"* advertises a
+  workflow the venue does not have. **Pending Offers deliberately keeps
+  no `modes`**: the cancellation rotation sends real hold offers at an
+  `artist_books` venue, so hiding it would hide a date genuinely waiting
+  on an artist. The mode reaches `venue-alert-strip.js` as
+  `document.body.dataset.gfBookingMode`, written by
+  `_revealLineupTab` -- the one place that already has `booking_mode`
+  from the server, and whose three call sites are exactly the three
+  moments it can change; NOT read off `#lineupSection`'s visibility,
+  which is a style set on load against a strip that renders every 4s.
+  Absent means unknown and shows every button, because hiding a control
+  the venue does have is the worse failure. `_apply` iterates ALL panels
+  so a filtered-out one is actively hidden rather than left on screen
+  with nothing to collapse it. Two test traps: the suite HUNG with no
+  output until killed, because `venue-alert-strip.js` installs
+  `setInterval(render, 4000)` and a live jsdom timer keeps node running
+  for ever (windows are closed in a teardown now); and the clock
+  assertion failed against correct code because this module's own comment
+  quotes `toISOString().slice(0,10)` to explain the bug -- comments are
+  stripped before the search, the mistake CLAUDE.md records as having
+  bitten twice on `date('now')`.
+  `tests/js/a_night_nothing_happened_to.js`, 57 checks, five mutations
+  red. Sections: *Venue calendar + gig modal*.
+
 - **2026-12-04 (an act that answered is not one you have not heard
   from):** the owner, reading Aztec's Gig Line-Up: *"Both are showing
   Fifty Proof ... Test Artist New with 'Responded - Can't Play' shows up
