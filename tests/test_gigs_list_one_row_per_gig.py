@@ -67,12 +67,27 @@ def test_date_stays_the_first_column():
     assert first == "date", "first column is %r, not 'date'" % first
 
 
-def test_the_parent_row_summarises_rather_than_naming_one_act():
+def test_the_parent_row_names_nobody_at_all():
+    """The date line's Artist cell is EMPTY on a multi-slot night.
+
+    It used to read "2 of 3 booked" / "All 2 open", and that count came from
+    `artist_name`, which is NULL until an act ACCEPTS -- so a night with an
+    offer out, or a pick, said "All 2 open" beside a Status column saying
+    Offer Out. 2026-12-04, the owner: *"under artist column we have 'All 2
+    open', which isn't true. so let's not have anything on this line, just
+    have the artist names if booked when expanded."*
+
+    Repointed rather than loosened: the assertion it replaces pinned the
+    summary, which an owner decision removed. What still has to hold is the
+    other half of the original rule -- the parent must not borrow ONE slot's
+    artist as the gig's, which would read as "this act is playing" on a
+    night three acts are playing.
+    """
     code = _launcher()
-    assert "_artist_summary" in code
+    assert "_artist_summary" not in code, (
+        "the count is gone; it read artist_name, which is NULL until an "
+        "act accepts")
     assert "_slot_count" in code
-    # And it must not pick one slot's artist as the gig's artist, which would
-    # read as "this act is playing" on a night three acts are playing.
     assert re.search(r"artist_name:\s*''", code), (
         "the multi-slot parent should carry no single artist name")
 

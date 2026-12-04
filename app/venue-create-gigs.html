@@ -5215,7 +5215,7 @@
 <script src="/app/static/js/messages.js?v=17"></script>
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
-<script src="/app/static/js/gig-lineup-text.js?v=4"></script>
+<script src="/app/static/js/gig-lineup-text.js?v=5"></script>
 <script src="/app/static/js/gf-lineup-row.js?v=30"></script>
 <script src="/app/static/js/gig-modal.js?v=112"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
@@ -5256,7 +5256,7 @@
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
 <script src="/app/static/js/gig-hover-card.js?v=31"></script>
-<script src="/app/static/js/public-gigs-list-modal.js?v=14"></script>
+<script src="/app/static/js/public-gigs-list-modal.js?v=15"></script>
 <script>
   // "Show All Gigs" launcher for the venue create-gigs page. Reads
   // window._vcgGigsCache() (venue.create-gigs.js exposes this). Same
@@ -5341,6 +5341,78 @@
       return { label: 'Open', state: 'open' };
     };
 
+    /* WHAT IT PAYS -- through `window.gfSlotPayText`, the one place that
+     * prices a RAW calendar row (the lineup ladder, a door deal, the
+     * three states of a bare figure, and the slot-then-gig fallback that
+     * keeps an unpriced slot on a priced gig from quoting $0.00). No
+     * local fallback: an empty cell is honest, a wrong figure is not.
+     */
+    const _payOf = (slot, gig) => {
+      if (typeof window.gfSlotPayText !== 'function') return '';
+      try { return window.gfSlotPayText(slot, gig) || ''; }
+      catch (e) { return ''; }
+    };
+
+    /* THE NIGHT'S pay, from its slots' own answers. Identical answers
+     * collapse to the one figure; differing NUMBERS become a range; and
+     * anything else -- a door slot beside a flat one, a TBD beside a
+     * figure -- reads EMPTY, because the slot rows directly below carry
+     * the detail and a single number over two different deals would be
+     * the accurate-sounding sentence saying the wrong thing.
+     */
+    const _rollPay = (texts) => {
+      const live = texts.filter(Boolean);
+      if (!live.length) return '';
+      if (live.every(t => t === live[0])) return live[0];
+      /* Only PURE MONEY folds into a span -- one figure, or a ladder's
+         own range. A TBD slot or a door split's words cannot, and a span
+         that quietly dropped them would describe only the slots that
+         happened to be plain figures while reading as the whole night. */
+      const nums = [];
+      for (let i = 0; i < live.length; i++) {
+        const t = String(live[i]).replace(/,/g, '').trim();
+        if (!/^\$[0-9.]+( *\u2013 *\$[0-9.]+)?$/.test(t)) return '';
+        (t.match(/[0-9]+(?:\.[0-9]+)?/g) || [])
+          .forEach(n => nums.push(Number(n)));
+      }
+      if (!nums.length) return '';
+      const fmt = (n) => '$' + n.toLocaleString(
+        'en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const lo = Math.min.apply(null, nums);
+      const hi = Math.max.apply(null, nums);
+      return lo === hi ? fmt(lo) : fmt(lo) + ' \u2013 ' + fmt(hi);
+    };
+
+    /* THE THREE AXES -- act type, lineup, styles -- through
+     * `window.gfSlotAxes`, which owns the slot-over-gig rule and the
+     * booked-lineup rule (`gfLineupText`: once a slot is booked the
+     * lineup has SETTLED and is a term of the agreement, so the cell
+     * must stop advertising all four).
+     */
+    const _axesOf = (slot, gig) => {
+      if (typeof window.gfSlotAxes !== 'function') {
+        return { artist_type: '', lineup: '', styles: '' };
+      }
+      try {
+        return window.gfSlotAxes(slot, gig)
+               || { artist_type: '', lineup: '', styles: '' };
+      } catch (e) { return { artist_type: '', lineup: '', styles: '' }; }
+    };
+
+    /* On the DATE line, a value only when every slot agrees on it.
+     * A mixed night -- a band at 7, a DJ at 10 -- has no single act type
+     * and no single style list, and printing the gig's umbrella there
+     * would describe neither set. Blank, with the slot rows carrying
+     * each one, is the same decision the Artist cell took when "All 2
+     * open" came off it.
+     */
+    const _agreed = (vals) => {
+      const live = vals.filter(Boolean);
+      if (!live.length) return '';
+      return live.length === vals.length && live.every(v => v === live[0])
+        ? live[0] : '';
+    };
+
     const rows = [];
     (source || []).forEach(g => {
       const slots = Array.isArray(g.slots) ? g.slots.slice() : [];
@@ -5358,27 +5430,44 @@
         slots.sort((a, b) => (a.slot_number || 0) - (b.slot_number || 0));
         const starts = slots.map(s => s.start_time).filter(Boolean).sort();
         const ends   = slots.map(s => s.end_time).filter(Boolean).sort();
-        const booked = slots.filter(s => s.artist_name).length;
         // Resolved ONCE, in slot order, and used for both the slot rows
         // and the night's roll-up -- two passes over the same slots is
         // two answers that can disagree.
         const _states = slots.map(_slotStatus);
         const _rolled = _gigStatus(_states.map(st => st.state));
+        const _pays = slots.map(sl => _payOf(sl, g));
+        const _axes = slots.map(sl => _axesOf(sl, g));
+        /* LINEUP on the date line comes from `gfGigLineups`, the repo's
+         * own answer for a GIG that holds several slots: booked slots
+         * contribute what they booked, and while any slot is still open
+         * the gig is still offering its whole list, so that wins. Not
+         * `_agreed`, which would blank a half-booked night that still
+         * has a true answer. */
+        const _gigLineup = (typeof window.gfGigLineups === 'function')
+          ? (window.gfGigLineups(g) || []).join(', ')
+          : _agreed(_axes.map(a => a.lineup));
         rows.push(Object.assign({}, base, {
           start_time: starts[0] || g.start_time,
           end_time: ends[ends.length - 1] || g.end_time,
           is_multi_slot: true,
           slot_number: null,
           _slot_count: slots.length,
-          /* No single artist on a multi-slot night. "2 of 3 booked" is the
-             fact the venue is scanning this list for; the names are one
-             click away and listing them here would be the flat list again
-             inside one cell. */
-          _artist_summary: booked
-            ? booked + ' of ' + slots.length + ' booked'
-            : 'All ' + slots.length + ' open',
+          /* NOTHING in the Artist cell on the date line (2026-12-04, the
+             owner: *"under artist column we have 'All 2 open', which
+             isn't true. so let's not have anything on this line, just
+             have the artist names if booked when expanded."*).
+             It counted `artist_name`, which is NULL until an act
+             ACCEPTS -- so a night with an offer out, or a pick, read as
+             "All 2 open" while the Status column beside it said Offer
+             Out. The roll-up the venue is scanning for is the STATUS
+             column; the names are on the slot rows, which now open by
+             default. */
           artist_name: '',
           artist_id: null,
+          _pay: _rollPay(_pays),
+          _artist_type: _agreed(_axes.map(a => a.artist_type)),
+          _lineup: _gigLineup,
+          _styles: _agreed(_axes.map(a => a.styles)),
           _status: _rolled.label,
           _status_state: _rolled.state,
           /* The ARTIST cell on a slot row names whoever the slot is
@@ -5395,6 +5484,10 @@
             title: slots[i].title || '',
             _status: st.label,
             _status_state: st.state,
+            _pay: _pays[i],
+            _artist_type: _axes[i].artist_type,
+            _lineup: _axes[i].lineup,
+            _styles: _axes[i].styles,
           })),
         }));
       } else {
@@ -5430,6 +5523,10 @@
                      || g.artist_id || null,
           _status: st.label,
           _status_state: st.state,
+          _pay: _payOf(only, g),
+          _artist_type: _axesOf(only, g).artist_type,
+          _lineup: _axesOf(only, g).lineup,
+          _styles: _axesOf(only, g).styles,
         }));
       }
     });
@@ -5439,14 +5536,18 @@
       title: '\u{1F4C5} All Gigs' + (window._vcgVenueName ? ' \u2014 ' + window._vcgVenueName : ''),
       rows: rows,
       exportBasename: `${nameSlug}_gigs`,
-      // Venue owner already knows where the venue is — no address /
-      // city column. Artist gets flex space; Time is one combined
-      // column ("7:00 PM – 10:00 PM"). `date` stays FIRST: it is the
-      // cell the slot-disclosure arrow and the Expand All button are
-      // rendered into. `status` LAST, after the time, because the venue
-      // scans down the dates and reads across only on the row it
-      // stopped at.
-      columns: ['date', 'venue', 'artist', 'time', 'status'],
+      /* The owner's own order (2026-12-04): *"lose the Venue Column.
+         have columns in this order: Date, Time, Artist, Pay, Status"*.
+         No venue column at all -- this list is one venue's own calendar
+         and there was nowhere new to click to; `_no_venue_link` on every
+         row had already said as much. The gig's TITLE moves under the
+         date, since the Venue cell was carrying it. No address or city
+         either, for the same reason.
+
+         `date` stays FIRST: it is the cell the slot-disclosure arrow and
+         the Expand All button render into. */
+      columns: ['date', 'time', 'artist', 'pay',
+                'artist_type', 'lineup', 'styles', 'status'],
     });
   };
 </script>

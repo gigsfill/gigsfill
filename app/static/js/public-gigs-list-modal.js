@@ -54,6 +54,19 @@
     // it does not fetch and must not learn one feed's columns. The token
     // (`_status_state`) picks the tone.
     status: 'Status',
+    // 2026-12-04. The caller hands over `_pay`, already formatted -- the
+    // three-state rule (NULL is TBD, 0 is a charity night, a figure is a
+    // figure), door terms and the lineup ladder all live in
+    // `gfSlotPayText`, and this module neither fetches nor prices.
+    pay: 'Pay',
+    /* The three axes (2026-12-04). Same contract as `status` and `pay`:
+       the caller hands over `_artist_type` / `_lineup` / `_styles`
+       already resolved, because the slot-over-gig rule and the
+       booked-lineup rule live in `gfSlotAxes` and this module neither
+       fetches nor decides. */
+    artist_type: 'Artist Type',
+    lineup: 'Lineup',
+    styles: 'Styles',
   };
 
   /* Hollow badges, every one of them. FILLED means pressable in this
@@ -68,7 +81,18 @@
     partial:   '#fbbf24',
     pending:   '#fbbf24',
     offer:     '#22d3ee',
-    picked:    '#c4b5fd',
+    /* GREEN, the same green, on the owner's instruction (2026-12-04:
+       *"make the Picked bubble green also, same as artist name and Slot
+       label"*). It was violet, matching the calendar bubble, and violet
+       is not a cue the owner can use -- he is colour-blind, which is why
+       every badge here spells its state in WORDS and the tint is only
+       ever the second cue. So Picked and Booked share one green meaning
+       "an act is attached to this slot", and "Picked" / "Booked" is what
+       tells them apart. Sharing it exactly is deliberate: two
+       nearly-matching greens side by side read as a rendering fault,
+       which is the thing to avoid, not two identical ones under
+       different words. */
+    picked:    '#22c55e',
     open:      '#64748b',
     cancelled: '#f87171',
   };
@@ -170,6 +194,16 @@
       if (sortCol === 'end')     return r.end_time   || '';
       if (sortCol === 'time')    return r.start_time || '';
       if (sortCol === 'status')  return String(r._status || '').toLowerCase();
+      /* Pay sorts on the FIRST NUMBER in the string, so "$200.00 –
+         $400.00" sorts at 200 and "TBD" at -1 rather than alphabetically,
+         where $1,000 lands between $100 and $200. */
+      if (sortCol === 'artist_type') return String(r._artist_type || '').toLowerCase();
+      if (sortCol === 'lineup')      return String(r._lineup || '').toLowerCase();
+      if (sortCol === 'styles')      return String(r._styles || '').toLowerCase();
+      if (sortCol === 'pay') {
+        const m = String(r._pay || '').replace(/,/g, '').match(/\d+(?:\.\d+)?/);
+        return m ? Number(m[0]) : -1;
+      }
       return '';
     };
     STATE.rows.sort((a, b) => {
@@ -240,6 +274,9 @@
         // schedule that said "Partly Booked" on every line of a gig would
         // be useless for the one question it is for.
         _status: c._status || '', _status_state: c._status_state || '',
+        _pay: c._pay || '',
+        _artist_type: c._artist_type || '', _lineup: c._lineup || '',
+        _styles: c._styles || '',
       })));
     });
     return out;
@@ -312,6 +349,11 @@
     const _thDate    = _thBase + 'padding:9px 10px;width:1%;min-width:150px;';
     const _thTime    = _thBase + 'padding:9px 10px;width:1%;min-width:150px;';
     const _thAddress = _thBase + 'padding:9px 10px;max-width:220px;';
+    /* The three axes wrap rather than push the table wider: Styles is a
+       comma list and "Country, Pop, Rock, Blues" is longer than any
+       other cell on the row. `white-space: normal` on the HEADER too, or
+       "Artist Type" alone sets a 90px floor the body never needed. */
+    const _thAxis    = _thBase + 'padding:9px 8px;width:1%;min-width:72px;white-space:normal;';
     const _thCompact = _thBase + 'padding:9px 6px;width:1%;';
     const _thFlex    = _thBase + 'padding:9px 10px;';
     const _thFor = (col) => {
@@ -319,6 +361,9 @@
       if (col === 'time')    return _thTime;
       if (col === 'address') return _thAddress;
       if (col === 'venue' || col === 'artist') return _thFlex;
+      if (col === 'artist_type' || col === 'lineup' || col === 'styles') {
+        return _thAxis;
+      }
       return _thCompact;
     };
     /* The Expand All / Collapse All control rides in the DATE header,
@@ -344,6 +389,21 @@
 
     const cols = STATE.columns.slice();
     const hasArtistCol = cols.includes('artist');
+    const hasVenueCol = cols.includes('venue');
+    /* A BOUNDARY ROUND EACH DATE and its slots (2026-12-04, the owner:
+       *"draw a boundry around each date and slot lines, so each date is
+       easy to see, like we have in the banners"*). A rule above the date
+       row, a rule under the last row of its group, and a rail down the
+       left of the whole group -- which in a table is what "a box round
+       these rows" can actually be, since there is no element wrapping a
+       parent and its children.
+
+       Only for a caller whose rows HAVE slots. The three public lists
+       are flat, and banding every row of a flat list would be a heavier
+       grid than they ever asked for. */
+    const hasGroups = _expandableKeys().length > 0;
+    const GEDGE = 'rgba(148,163,184,0.38)';
+    const _rail = hasGroups ? `border-left:3px solid ${GEDGE};` : '';
     const showSplitHeader = STATE.sortCol === 'date';
     const pastCount = STATE.rows.filter(isPast).length;
     // Divider row spans all columns dynamically now that columns are configurable.
@@ -362,8 +422,19 @@
     // rows below line up under the date they belong to. `lead` is empty for
     // every non-expandable row, which is all of them for three of the four
     // callers.
-    const _cellDate = (r, past, dateColor, lead) =>
-      `<td style="padding:9px 10px;width:1%;min-width:150px;font-size:0.82rem;color:${dateColor};white-space:nowrap;vertical-align:top;font-weight:600;">${lead || ''}${esc(fmtDate(r.date))}</td>`;
+    const _cellDate = (r, past, dateColor, lead) => {
+      /* THE GIG'S TITLE normally rides in the Venue cell. A caller that
+         drops the Venue column (the venue's own list, 2026-12-04 -- it
+         knows what venue it is) would otherwise lose the title with no
+         cell left to hold it, which is silent loss of something the
+         venue typed. So it moves under the date, which is the row's
+         identity column. Only when there is no Venue column: with one,
+         printing it here would show the same line twice. */
+      const title = (!hasVenueCol && r.title && String(r.title).trim())
+        ? `<div style="font-size:0.7rem;color:#94a3b8;font-style:italic;margin-top:2px;font-weight:400;white-space:normal;">${esc(r.title)}</div>`
+        : '';
+      return `<td style="${_rail}padding:9px 10px;width:1%;min-width:150px;font-size:0.82rem;color:${dateColor};white-space:nowrap;vertical-align:top;font-weight:600;">${lead || ''}${esc(fmtDate(r.date))}${title}</td>`;
+    };
     const _cellVenue = (r, past) => {
       // Uses the ID-scoped .gf-mv-link class defined in the modal's
       // <style> block — beats any global stylesheet on specificity.
@@ -417,9 +488,23 @@
            + `<a href="${href}" target="_blank" rel="noopener noreferrer" title="Open in Google Maps" class="gf-mmap-link">${esc(s)}</a>`
            + `</td>`;
     };
-    // Combined start–end time cell.
-    const _cellTimeRange = (r) =>
-      `<td style="padding:9px 10px;width:1%;min-width:150px;font-size:0.8rem;color:#cbd5e1;white-space:nowrap;vertical-align:top;">${esc(_timeRange(r))}</td>`;
+    /* Combined start–end time cell.
+
+       EMPTY while this date's slots are on screen (2026-12-04, the
+       owner: *"when EXPAND ALL is clicked, don't show the full gig times
+       in the date row, hide it ... then when COLLAPSE is on, show the
+       range again since we don't see the slots anymore"*). The span is a
+       summary of the rows directly beneath it, and once those rows are
+       visible it is the least precise time on screen -- "7:00 PM – 11:00
+       PM" over a 7-9 and a 9-11 reads as a third set.
+
+       Keyed on THIS ROW's own state, not on the Expand All button, so a
+       single arrow behaves the same way as the button that opens them
+       all. A row with no slots keeps its span whatever happens. */
+    const _cellTimeRange = (r) => {
+      const hide = _kids(r).length && _isOpen(r);
+      return `<td style="padding:9px 10px;width:1%;min-width:150px;font-size:0.8rem;color:#cbd5e1;white-space:nowrap;vertical-align:top;">${hide ? '' : esc(_timeRange(r))}</td>`;
+    };
     // Uses the ID-scoped .gf-ma-link class defined in the modal's
     // <style> block. Green contrasts with the purple venue link so
     // both clickable cells are visually distinguishable.
@@ -434,6 +519,14 @@
         inner = r.artist_id
           ? `<a href="/app/artist-profile.html?artist_id=${r.artist_id}" target="_blank" rel="noopener" class="gf-ma-link${past ? ' past' : ''}">${esc(r.artist_name)}</a>`
           : `<span style="color:${past ? '#94a3b8' : '#22c55e'};font-weight:600;">${esc(r.artist_name)}</span>`;
+      } else if (_kids(r).length) {
+        /* BLANK, not an em dash, on a row whose slots are listed right
+           below it (2026-12-04, the owner: *"let's not have anything on
+           this line, just have the artist names if booked when
+           expanded."*). A dash is a statement -- "nobody" -- and it is
+           the wrong one over two named slot rows. A row with no children
+           keeps the dash, because there the cell really is the answer. */
+        inner = '';
       } else {
         inner = `<span style="color:#64748b;">—</span>`;
       }
@@ -457,6 +550,26 @@
         : `<span style="color:#64748b;">—</span>`;
       return `<td style="padding:9px 10px;width:1%;font-size:0.82rem;vertical-align:top;white-space:nowrap;">${inner}</td>`;
     };
+    const _cellPay = (r, past) => {
+      const txt = String(r._pay || '').trim();
+      const inner = txt
+        ? `<span style="color:${past ? '#94a3b8' : '#22c55e'};font-weight:600;">${esc(txt)}</span>`
+        : `<span style="color:#64748b;">\u2014</span>`;
+      return `<td style="padding:9px 10px;width:1%;font-size:0.82rem;vertical-align:top;white-space:nowrap;">${inner}</td>`;
+    };
+    /* One renderer for all three, because they differ only in which key
+       they read -- three near-identical copies is three places for the
+       padding to drift apart on the same row. Blank rather than an em
+       dash on a row whose slots are listed below it, for the reason the
+       Artist cell is: a dash is a statement, and over two named slot
+       rows it is the wrong one. */
+    const _cellAxis = (r, past, key) => {
+      const txt = String(r[key] || '').trim();
+      const inner = txt
+        ? `<span style="color:${past ? '#94a3b8' : '#cbd5e1'};">${esc(txt)}</span>`
+        : (_kids(r).length ? '' : `<span style="color:#64748b;">\u2014</span>`);
+      return `<td style="padding:9px 8px;width:1%;min-width:72px;font-size:0.76rem;vertical-align:top;line-height:1.35;">${inner}</td>`;
+    };
     const _cellTime = (r, key) =>
       `<td style="padding:9px 6px;width:1%;font-size:0.8rem;color:#cbd5e1;white-space:nowrap;vertical-align:top;">${esc(fmtTime(r[key === 'start' ? 'start_time' : 'end_time']))}</td>`;
 
@@ -468,6 +581,10 @@
         case 'address': return _cellAddress(r);
         case 'artist':  return _cellArtist(r, past);
         case 'status':  return _cellStatus(r, past);
+        case 'pay':     return _cellPay(r, past);
+        case 'artist_type': return _cellAxis(r, past, '_artist_type');
+        case 'lineup':      return _cellAxis(r, past, '_lineup');
+        case 'styles':      return _cellAxis(r, past, '_styles');
         case 'start':   return _cellTime(r, 'start');
         case 'end':     return _cellTime(r, 'end');
         case 'time':    return _cellTimeRange(r);
@@ -481,11 +598,29 @@
     // label, the venue cell would print the same venue name again, and only
     // artist and time differ from the row above. Anything else the caller
     // configured gets an empty cell rather than a guess.
-    const _childRow = (c, parent, past) => {
+    const _childRow = (c, parent, past, isLast) => {
       const dim = past ? '#94a3b8' : '#cbd5e1';
       const cellFor = (k) => {
         if (k === 'date') {
-          return `<td style="padding:5px 10px 5px 30px;width:1%;min-width:150px;font-size:0.75rem;color:#94a3b8;white-space:nowrap;vertical-align:top;">`
+          /* A BOOKED slot's label is GREEN, the same green the artist's
+             name is in the next cell but one (2026-12-04, the owner:
+             *"if the slot is booked, make the label 'Slot 1' or 'Slot 2'
+             etc under Date column Green like the artist name is in
+             artist column"*). So the Date column alone says which sets
+             are filled, without reading across.
+
+             Booked ONLY, not every slot that has somebody's name on it:
+             pending paperwork, an offer out and a pick all put a name in
+             the Artist cell, and greening those would make the column
+             mean "somebody is involved" instead of "this set is
+             settled". The Status cell spells each of them out in words,
+             which is what a colour-blind reader goes by -- so the green
+             is the second cue here, never the only one. */
+          const isBooked = String(c._status_state || '') === 'booked';
+          const tone = isBooked
+            ? 'color:#22c55e;font-weight:700;'
+            : 'color:#94a3b8;';
+          return `<td style="${_rail}padding:5px 10px 5px 30px;width:1%;min-width:150px;font-size:0.75rem;${tone}white-space:nowrap;vertical-align:top;">`
                + `\u21b3 Slot ${esc(c.slot_number != null ? c.slot_number : '')}</td>`;
         }
         if (k === 'venue') {
@@ -504,6 +639,21 @@
           const txt = k === 'time' ? _timeRange(c)
                     : fmtTime(k === 'start' ? c.start_time : c.end_time);
           return `<td style="padding:5px 10px;width:1%;font-size:0.75rem;color:${dim};white-space:nowrap;vertical-align:top;">${esc(txt)}</td>`;
+        }
+        if (k === 'artist_type' || k === 'lineup' || k === 'styles') {
+          const key = '_' + k;
+          const txt = String(c[key] || '').trim();
+          const inner = txt
+            ? `<span style="color:${past ? '#94a3b8' : '#94a3b8'};">${esc(txt)}</span>`
+            : '';
+          return `<td style="padding:5px 8px;width:1%;min-width:72px;font-size:0.72rem;vertical-align:top;line-height:1.35;">${inner}</td>`;
+        }
+        if (k === 'pay') {
+          const txt = String(c._pay || '').trim();
+          const inner = txt
+            ? `<span style="color:${past ? '#94a3b8' : '#22c55e'};font-weight:600;">${esc(txt)}</span>`
+            : `<span style="color:#64748b;">\u2014</span>`;
+          return `<td style="padding:5px 10px;width:1%;font-size:0.78rem;vertical-align:top;white-space:nowrap;">${inner}</td>`;
         }
         if (k === 'status') {
           /* THE SLOT'S OWN STATE, which is the whole reason this row
@@ -524,7 +674,12 @@
         }
         return '<td></td>';
       };
-      return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04);background:rgba(255,255,255,0.02);${past ? 'opacity:0.78;' : ''}">`
+      // The LAST slot of a date closes the group; the ones above it keep
+      // the faint hairline that separates one set from the next.
+      const edge = isLast
+        ? `border-bottom:2px solid ${GEDGE};`
+        : 'border-bottom:1px solid rgba(255,255,255,0.04);';
+      return `<tr style="${edge}background:rgba(255,255,255,0.02);${past ? 'opacity:0.78;' : ''}">`
            + cols.map(cellFor).join('') + '</tr>';
     };
 
@@ -574,10 +729,20 @@
              style="background:transparent;border:0;color:#94a3b8;cursor:pointer;font-size:0.72rem;padding:0 6px 0 0;line-height:1;">${openNow ? '\u25be' : '\u25b8'}</button>`
         : (kids.length ? '' : '');
       const childrenHtml = (kids.length && openNow)
-        ? kids.map(c => _childRow(c, r, past)).join('')
+        ? kids.map((c, ci) => _childRow(c, r, past, ci === kids.length - 1))
+              .join('')
         : '';
+      /* The date row opens the group, so its rule goes ABOVE it. Its
+         bottom rule closes the group only when nothing follows it inside
+         the group -- with slots showing, the last slot row closes it
+         instead, and a rule here as well would draw a line between a
+         date and the sets that belong to it. */
+      const gTop = hasGroups ? `border-top:2px solid ${GEDGE};` : '';
+      const gBottom = (hasGroups && !childrenHtml)
+        ? `border-bottom:2px solid ${GEDGE};`
+        : 'border-bottom:1px solid rgba(255,255,255,0.05);';
       return `${splitHeader}
-        <tr style="border-bottom:1px solid rgba(255,255,255,0.05);${cellOpacity}">
+        <tr style="${gTop}${gBottom}${cellOpacity}">
           ${cols.map(k => _cellFor(k, r, past, dateColor, lead)).join('')}
         </tr>${childrenHtml}`;
     }).join('')
@@ -638,8 +803,12 @@
     // Only when the caller supplied one. A Status column of empty cells
     // on the three public lists would be a column that means nothing.
     const withStatus = flat.some(r => r._status);
+    const withPay = flat.some(r => r._pay);
+    const withAxes = flat.some(r => r._artist_type || r._lineup || r._styles);
     const headers = ['Date', 'Venue', 'City', 'State', 'Start', 'End'];
     if (withArtist) headers.push('Artist');
+    if (withPay) headers.push('Pay');
+    if (withAxes) headers.push('Artist Type', 'Lineup', 'Styles');
     if (withStatus) headers.push('Status');
     headers.push('Title', 'Slot');
     const escCsv = (s) => {
@@ -653,6 +822,10 @@
         fmtTime(r.start_time), fmtTime(r.end_time),
       ];
       if (withArtist) row.push(r.artist_name || '');
+      if (withPay) row.push(r._pay || '');
+      if (withAxes) {
+        row.push(r._artist_type || '', r._lineup || '', r._styles || '');
+      }
       if (withStatus) row.push(r._status || '');
       row.push(r.title || '', r.is_multi_slot ? `Slot ${r.slot_number || ''}` : '');
       lines.push(row.map(escCsv).join(','));
@@ -674,13 +847,19 @@
     const flat = _flatRows();
     const withArtist = flat.some(r => r.artist_name);
     const withStatus = flat.some(r => r._status);
+    const withPay = flat.some(r => r._pay);
+    const withAxes = flat.some(r => r._artist_type || r._lineup || r._styles);
     const rowsHtml = flat.map(r => `
       <tr>
         <td>${esc(fmtDate(r.date))}</td>
         <td>${esc(r.venue_name || '')}${r.is_multi_slot ? ` <span class="slot">Slot ${esc(r.slot_number)}</span>` : ''}${withArtist && r.artist_name ? `<div class="artist">🎤 ${esc(r.artist_name)}</div>` : ''}${r.title ? `<div class="title">${esc(r.title)}</div>` : ''}</td>
         <td>${esc(_cityState(r))}</td>
         <td>${esc(fmtTime(r.start_time))}</td>
-        <td>${esc(fmtTime(r.end_time))}</td>${withStatus ? `
+        <td>${esc(fmtTime(r.end_time))}</td>${withPay ? `
+        <td>${esc(r._pay || '')}</td>` : ''}${withAxes ? `
+        <td>${esc(r._artist_type || '')}</td>
+        <td>${esc(r._lineup || '')}</td>
+        <td>${esc(r._styles || '')}</td>` : ''}${withStatus ? `
         <td>${esc(r._status || '')}</td>` : ''}
       </tr>`).join('');
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8">
@@ -710,7 +889,7 @@
   </div>
   <table>
     <thead><tr>
-      <th>Date</th><th>Venue</th><th>City / State</th><th>Start</th><th>End</th>${withStatus ? '<th>Status</th>' : ''}
+      <th>Date</th><th>Venue</th><th>City / State</th><th>Start</th><th>End</th>${withPay ? '<th>Pay</th>' : ''}${withAxes ? '<th>Artist Type</th><th>Lineup</th><th>Styles</th>' : ''}${withStatus ? '<th>Status</th>' : ''}
     </tr></thead>
     <tbody>${rowsHtml}</tbody>
   </table>
@@ -731,9 +910,15 @@
 
   function open(config) {
     STATE.rows = Array.isArray(config.rows) ? config.rows.slice() : [];
-    // Collapsed on opening, every time. A Set left over from the previous
-    // open would expand whichever gig happened to share an id.
-    STATE.expanded = new Set();
+    /* OPEN, every time. 2026-12-04, the owner: *"default this popup as
+       Expand All defaulted on."* -- this list is read as a snapshot of
+       the whole board, and a board that starts folded makes the reader
+       press something once per date to see it.
+       Rebuilt from THIS call's rows rather than kept: a Set left over
+       from the previous open would expand whichever gig happened to
+       share an id, which is why it used to be cleared here. */
+    STATE.expanded = new Set(
+      STATE.rows.filter(r => _kids(r).length && _rowKey(r)).map(_rowKey));
     STATE.title = config.title || '📅 All Gigs';
     STATE.exportBasename = config.exportBasename || 'gigs';
     // Filter caller-supplied columns down to the known set so a typo

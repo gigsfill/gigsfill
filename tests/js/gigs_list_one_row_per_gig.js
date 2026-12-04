@@ -106,22 +106,30 @@ function grouped() {
 
 const COLUMNS = ['date', 'venue', 'artist', 'time'];
 
-// ── collapsed by default ──────────────────────────────────────────────────
+/* EXPANDED BY DEFAULT since 2026-12-04, the owner: *"default this popup
+   as Expand All defaulted on."* This block used to assert the opposite
+   and is repointed, not loosened -- it was pinning the arrangement an
+   owner decision replaced, the same correction `test_review_gate.py`
+   needed when it pinned `date('now')`. What still matters is unchanged:
+   ONE row per gig with its slots attached as children, never one row per
+   slot, so the footer's "N gigs total" counts gigs. */
+// ── expanded by default ───────────────────────────────────────────────────
 {
   const { w } = build();
   w.openPublicGigsListModal({ title: 'All Gigs', rows: grouped(), columns: COLUMNS });
   const rows = rowsText(w);
-  check('one row per gig, not per slot', rows.length === 2,
+  check('one row per gig plus its own slots, never one row per slot',
+        rows.length === 5,
         rows.length + ' rows: ' + JSON.stringify(rows));
   check('the multi-slot night says how many slots it has',
         /3 slots/.test(rows[0]), rows[0]);
   check('and summarises the line-up instead of naming one act',
         /2 of 3 booked/.test(rows[0]), rows[0]);
-  check('no slot is showing yet',
-        !rows.some(r => /Slot 1/.test(r)), JSON.stringify(rows));
+  check('its slots are already showing',
+        /Slot 1/.test(rows[1]) && /Slot 3/.test(rows[3]), JSON.stringify(rows));
   check('the single-slot night still names its act',
-        /Solo Act/.test(rows[1]), rows[1]);
-  check('the footer counts gigs and slots',
+        /Solo Act/.test(rows[4]), rows[4]);
+  check('the footer counts GIGS, not the rows on screen',
         /2 gigs total/.test(w.document.getElementById('publicGigsListBody').textContent)
         && /3 slots/.test(w.document.getElementById('publicGigsListBody').textContent));
 }
@@ -134,12 +142,11 @@ const COLUMNS = ['date', 'venue', 'artist', 'time'];
   const btns = Array.from(w.document.querySelectorAll('#publicGigsListBody tbody button'));
   check('only the multi-slot gig gets an arrow', btns.length === 1,
         btns.length + ' arrows');
-  check('and it reports itself collapsed',
-        btns[0] && btns[0].getAttribute('aria-expanded') === 'false');
+  check('and it reports itself expanded',
+        btns[0] && btns[0].getAttribute('aria-expanded') === 'true');
 
-  w._publicGigsListToggleRow('970');
   let rows = rowsText(w);
-  check('pressing it reveals every slot', rows.length === 5,
+  check('every slot is listed', rows.length === 5,
         rows.length + ' rows: ' + JSON.stringify(rows));
   check('in slot order, under their own gig',
         /Slot 1/.test(rows[1]) && /Slot 2/.test(rows[2]) && /Slot 3/.test(rows[3]),
@@ -149,19 +156,20 @@ const COLUMNS = ['date', 'venue', 'artist', 'time'];
   check('a booked slot names its act', /Headline Act/.test(rows[3]), rows[3]);
   check('the slot rows do not repeat the venue name',
         !/Bobs Bar/.test(rows[1]), rows[1]);
-  check('and the arrow now reports itself expanded',
-        w.document.querySelector('#publicGigsListBody tbody button')
-          .getAttribute('aria-expanded') === 'true');
 
   w._publicGigsListToggleRow('970');
-  check('pressing it again hides them', rowsText(w).length === 2);
+  check('pressing the arrow hides them', rowsText(w).length === 2);
+  check('and it reports itself collapsed',
+        w.document.querySelector('#publicGigsListBody tbody button')
+          .getAttribute('aria-expanded') === 'false');
+  w._publicGigsListToggleRow('970');
+  check('pressing it again brings them back', rowsText(w).length === 5);
 }
 
 // ── sorting must not separate a gig from its slots ───────────────────────
 {
   const { w } = build();
   w.openPublicGigsListModal({ title: 'All Gigs', rows: grouped(), columns: COLUMNS });
-  w._publicGigsListToggleRow('970');
   w._publicGigsListSort('artist');   // any sort that is not the date default
   const rows = rowsText(w);
   const parentAt = rows.findIndex(r => /3 slots/.test(r));
@@ -181,7 +189,10 @@ const COLUMNS = ['date', 'venue', 'artist', 'time'];
   const { w, saved } = build();
   w.openPublicGigsListModal({ title: 'All Gigs', rows: grouped(),
                               columns: COLUMNS, exportBasename: 'x' });
-  // Collapsed on screen -- the export must not inherit that.
+  /* The export reads `_flatRows`, never the screen: one line per SLOT,
+     whatever is open or closed. Collapsing first is the case that used to
+     be the default and is still the one worth proving. */
+  w._publicGigsListToggleRow('970');
   w._publicGigsListExportCsv();
   const csv = saved.join('\n');
   const lines = csv.trim().split('\n');

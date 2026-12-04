@@ -8,6 +8,109 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-04 (the Show All Gigs list, as the owner laid it out):** six
+  instructions over one sitting, on the venue calendar's Show All Gigs
+  popup. *"lose the Venue Column. have columns in this order: Date,
+  Time, Artist, Pay, Status"*, then *"after Pay add column Artist Type,
+  then add Lineup, then add Styles, then Status"*. So eight columns and
+  no venue -- the list is one venue's own calendar and `_no_venue_link`
+  on every row had already said there was nowhere to click to. The gig's
+  TITLE moves under the date, because the Venue cell was carrying it and
+  dropping the column would otherwise lose something the venue typed;
+  only when there is no Venue column, so the three public callers are
+  untouched.
+
+  **PAY needed a resolver that did not exist.** Three JS pay surfaces
+  each start from a different shape: `formatPaySummary` (api-globals)
+  takes one row and knows door deals but nothing about rungs;
+  `gig-modal.js`'s `_ladderPayStr` takes the `pay_ladder` ARRAY that
+  `/api/gigs/{id}/modal-data` composes; `gig-pay-ladder.js`'s
+  `syncRangePill` reads the EDITOR's inputs. None reads
+  `pay_solo..pay_full_band` in cents off a raw row, which is what
+  `/api/venues/{id}/gigs` sends. **`gfSlotPayText(slot, gig)`** in
+  `gig-lineup-text.js` is that one place, and it mirrors the server
+  function for function: `is_door_slot` (a door slot is never priced by
+  a rung), `lineups_apply` (only Live Band splits), `ladder_for` (the
+  slot's own rungs ELSE the gig's, all-or-nothing and never per-rung),
+  `accepted_lineups`, `row_says_booked` (a booked slot HAS settled, so
+  no range), `range_text` (one unpriced ACCEPTED lineup makes the whole
+  range untrue, so it reads TBD) and `ladder_from_row` (NULL is no
+  price, ZERO is a price). The flat and door cases go through
+  `formatPaySummary`, and the slot-then-gig fallback is `gfFirstStated`
+  -- never `a || b || 0`, which turns an unanswered slot into a free one
+  and lets a charity slot on a $200 gig read $200.
+
+  **THE THREE AXES** go through **`gfSlotAxes(slot, gig)`** in the same
+  file. Act type and styles are slot-over-gig (`governing_artist_type`);
+  Lineup is `gfLineupText`, which already owns the one non-obvious rule
+  -- once a slot is BOOKED the lineup has settled and is a term of the
+  agreement, so the cell stops advertising all four. Styles go through
+  `gfCsvText`, which is why they read "Country, Pop" and not the stored
+  "Country,Pop". Repertoire is deliberately NOT a column: it was not
+  asked for, and an eighth axis on a crowded row costs more than it
+  tells. On the DATE line a value appears only when every slot agrees,
+  because a mixed night -- a band at 7, a DJ at 10 -- has no single act
+  type and the gig's umbrella describes neither set; Lineup is the
+  exception and uses `gfGigLineups`, the repo's own gig-level answer,
+  which still has a true answer on a half-booked night.
+
+  **"All 2 open" came off the date line** (*"under artist column we have
+  'All 2 open', which isn't true. so let's not have anything on this
+  line, just have the artist names if booked when expanded."*). The
+  count read `artist_name`, which is NULL until an act ACCEPTS, so a
+  night with an offer out or a pick read "All 2 open" beside a Status
+  column saying Offer Out. The cell is now BLANK on a row whose slots
+  are listed below it -- not an em dash, which is a statement
+  ("nobody") and the wrong one over two named slot rows. A row with no
+  children keeps the dash, because there the cell really is the answer.
+
+  **Expanded by default** (*"default this popup as Expand All defaulted
+  on"*), rebuilt from each call's own rows rather than kept, since a Set
+  left over from the previous open would expand whichever gig happened
+  to share an id. **An expanded date hides its own time span**, keyed on
+  that row's state so a single arrow behaves like the button: the span
+  summarises the rows directly beneath it, and once those are visible it
+  is the least precise time on screen. **A boundary round each date and
+  its slots** -- a 2px rule above the date row, a 2px rule under the
+  last slot, and a 3px rail down the left of both, which in a table is
+  what "a box round these rows" can be, since no element wraps a parent
+  and its children. Only for a caller whose rows have slots; banding
+  every row of the three flat public lists would be a heavier grid than
+  they asked for.
+
+  **A BOOKED slot's label is green** in the Date column, the artist-name
+  green, so that column alone says which sets are filled. Booked only:
+  pending paperwork, an offer out and a pick all put a name in the
+  Artist cell, and greening those would make the column mean "somebody
+  is involved" rather than "this set is settled". **The Picked badge is
+  that same green too**, on the owner's instruction -- it was violet,
+  matching the calendar bubble, and violet is not a cue a colour-blind
+  reader can use. Picked and Booked share the green exactly and the WORD
+  tells them apart; sharing it exactly is the point, since two
+  nearly-matching greens read as a rendering fault where two identical
+  ones under different words do not.
+
+  **Paging** is 20 DATES a page, with slot rows travelling with their
+  parent. The past-gigs divider finds its place inside the slice: where
+  the first past row is when the past is shown, and where those rows
+  would have been when it is hidden -- `sortRows` puts past LAST on an
+  ascending date sort and FIRST on a descending one. A sort or a
+  past-toggle resets to page 1; opening a row never does.
+
+  Two suites were repointed, not loosened, because they pinned the
+  arrangement these instructions replaced:
+  `tests/js/gigs_list_one_row_per_gig.js` asserted collapsed-by-default,
+  and `tests/test_gigs_list_one_row_per_gig.py` asserted the
+  `_artist_summary` count. `tests/js/a_slot_row_says_who_and_what.js` is
+  81 checks over the real hover-card export, the real modal and the
+  launcher's real mapping, including a window where `gfSlotPayText` and
+  `gfSlotState` are absent; mutation-checked on eight behaviours. It says
+  plainly that the border checks read DECLARATIONS -- there is no browser
+  here and jsdom has no layout engine.
+
+  Sections updated: Frontend (venue calendar), Frontend (shared list
+  modal).
+
 - **2026-12-04 (the publish helpers were in the wrong scope):** the
   owner, having un-ticked Draft on the Edit Gig screen and saved:
   *"error '_pubAskRoster is not defined' ... i changed a Draft gig,
