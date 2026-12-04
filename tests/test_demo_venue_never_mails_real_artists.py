@@ -222,3 +222,200 @@ def test_the_email_center_module_has_the_logger_it_uses():
     from pathlib import Path
     src = Path(m.__file__).read_text()
     assert src.count("logger.") >= 1
+
+
+# ── the cancellation blast ────────────────────────────────────────────────
+#
+# THE SENDER THAT ACTUALLY FIRED (2026-12-04).
+#
+# `routes/gigs.fire_cancelled_gig_blast` is the third place a venue mails
+# artists it has not booked, and it was on neither guard. The two that
+# exist cover different files: `tests/test_test_venue_never_blasts.py`
+# keeps a registry called SOLICITING, and every entry in it names
+# `backend/scheduler.py` or `backend/services/open_gig_digest.py`; the
+# redirect above was wired into `services/gig_reminders`, the Email
+# Center and the recipient dialog. A cancellation blast is in neither
+# set, so the rule both files assert in their own docstrings -- *a venue
+# flagged `is_test` must never solicit a real artist* -- was simply not
+# true of it, and a green suite said otherwise.
+#
+# What it cost: 04:16 on 2026-12-04, a cancelled slot on gig 632 at
+# **Venue Demo** (`is_test = 1`) mailed `marctahler@me.com` -- a real
+# musician in Los Angeles -- *"Last-minute gig available near you -
+# Venue Demo on Friday, December 4, 2026"*. The preferred half of the
+# same run was harmless only because the two acts in range happened to
+# be the owner's own.
+#
+# Both tests below drive the real function. The real-venue one is the
+# POSITIVE CONTROL and is not optional: this fixture has to be rich
+# enough for the blast to reach the end, or the demo assertion passes on
+# an early return and tests nothing. That is the failure shape this file
+# already warns about twice.
+
+
+@pytest.fixture
+def blast_stage(db, stage):
+    """Enough for `fire_cancelled_gig_blast` to run to its sends.
+
+    Gig 700 from `stage` is at 2099-01-01, which is thousands of days
+    out and outside every window; this one is three days away, inside
+    `open_gig_1w`.
+    """
+    from datetime import date as _date, timedelta as _td
+    soon = (_date.today() + _td(days=3)).isoformat()
+    db.execute(text("""
+        INSERT INTO gigs (id, venue_id, date, start_time, end_time, pay,
+                          status, artist_type)
+        VALUES (701, 20, :d, '20:00', '23:00', 300, 'open', 'solo')"""),
+               {"d": soon})
+    db.execute(text("""
+        INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time,
+                               pay, status, artist_type)
+        VALUES (701, 1, '20:00', '23:00', 300, 'open', 'solo')"""))
+    # The artist must match on type or the preferred loop skips it.
+    db.execute(text("UPDATE artists SET artist_type = 'solo' WHERE id = 10"))
+    # BOTH HALVES, because the half that leaked was the radius one.
+    #
+    # The first version of this fixture gave the gig's venue no
+    # coordinates, so `fire_cancelled_gig_blast` returned before the
+    # radius loop ever ran -- and a mutation addressing `ra["email"]`
+    # directly, which IS the 2026-12-04 bug, passed every behavioral
+    # test in this section. A venue with coordinates, a nearby artist who
+    # is NOT on the preferred roster, and `cancel_notify_all_enabled` are
+    # what make the second loop execute.
+    db.execute(text("UPDATE venues SET latitude = 36.16, longitude = -86.78 "
+                    " WHERE id = 20"))
+    db.execute(text("UPDATE artists SET artist_type = 'solo', "
+                    "       latitude = 36.17, longitude = -86.79 "
+                    " WHERE id = 11"))
+    # Keyed on the WINDOW. `fire_cancelled_gig_blast` picks the tightest
+    # window covering the gig (3 days out -> `open_gig_1w`) and reads
+    # `cancel_notify_all_enabled` off THAT row; a row with no
+    # `notification_key` matches nothing and the per-window default for
+    # `open_gig_1w` has the radius blast OFF, which is how the first
+    # draft of this fixture ran only the preferred half.
+    db.execute(text("""
+        INSERT INTO venue_email_notifications
+               (venue_id, notification_key, cancel_notify_preferred,
+                cancel_notify_all_enabled, cancel_notify_all_radius)
+        VALUES (20, 'open_gig_1w', 1, 1, 25)"""))
+    db.execute(text("""
+        INSERT INTO email_templates (template_key, subject, body)
+        VALUES ('cancelled_gig_preferred_blast',
+                'Gig opened at {{venue_name}}', '<p>book it</p>'),
+               ('cancelled_gig_radius_blast',
+                'Last-minute gig near you - {{venue_name}}',
+                '<p>nearby</p>')"""))
+    db.execute(text("""
+        INSERT INTO platform_settings (setting_key, setting_value)
+        VALUES ('platform_email', 'booking@gigsfill.com'),
+               ('platform_email_password', 'x'),
+               ('platform_smtp_server', 'smtp.zoho.com'),
+               ('platform_smtp_port', '465')"""))
+    db.commit()
+    return {"gig_id": 701, "venue_id": 20}
+
+
+def _real_addresses(db):
+    """The preferred act's address and the nearby non-preferred one's.
+
+    Returned as a pair so every test in this section asserts against both
+    halves of the blast; a test that knows only about artist 10 cannot
+    see the radius loop at all.
+    """
+    return [db.execute(text(
+        "SELECT u.email FROM artists a JOIN users u ON u.id = a.user_id "
+        "WHERE a.id = :a"), {"a": a}).scalar() for a in (10, 11)]
+
+
+def _capture_blast(monkeypatch):
+    captured = []
+    import backend.email_service as es
+    # **kw: the transport takes template_key/user_id, and a fixed-arity
+    # stub raises TypeError which the blast swallows as a send failure --
+    # which would read as "nothing was sent" and pass the demo test for
+    # the wrong reason.
+    monkeypatch.setattr(es, "_smtp_send",
+                        lambda h, p, u, pw, msg, **kw: captured.append(msg))
+    return captured
+
+
+def test_the_cancellation_blast_reaches_a_real_venues_artist(
+        db, blast_stage, monkeypatch):
+    """POSITIVE CONTROL. Without this the test below proves nothing."""
+    from backend.routes.gigs import fire_cancelled_gig_blast
+    captured = _capture_blast(monkeypatch)
+    db.execute(text("UPDATE venues SET is_test = 0 WHERE id = 20"))
+    db.commit()
+    pref_email, radius_email = _real_addresses(db)
+    fire_cancelled_gig_blast(db, 701, 20, skip_waitlist_check=True)
+    addressed = sorted(m["To"] for m in captured)
+    assert addressed == sorted([pref_email, radius_email]), (
+        "the blast did not reach BOTH a preferred artist and a nearby "
+        "non-preferred one at a REAL venue. Whichever half is missing is a "
+        "half the demo tests below cannot see -- and the radius half is the "
+        f"one that leaked on 2026-12-04. Addressed: {addressed}")
+    assert not any(m["Subject"].startswith("[DEMO") for m in captured)
+
+
+def test_the_cancellation_blast_redirects_for_a_demo_venue(
+        db, blast_stage, monkeypatch):
+    """The leak of 2026-12-04, pinned."""
+    from backend.routes.gigs import fire_cancelled_gig_blast
+    captured = _capture_blast(monkeypatch)
+    reals = _real_addresses(db)
+    assert "admin@gigsfill.com" not in reals, (
+        "the fixture must not give an artist the admin's address, or this "
+        "passes whether or not the redirect fires")
+    fire_cancelled_gig_blast(db, 701, 20, skip_waitlist_check=True)
+    assert len(captured) == 2, (
+        "both halves must still RUN -- recipient resolution stays honest and "
+        "only DELIVERY moves, so the owner can read what would have gone "
+        f"out. Got {len(captured)} message(s)")
+    for msg in captured:
+        assert msg["To"] == "admin@gigsfill.com", msg["To"]
+        assert msg["Subject"].startswith("[DEMO"), msg["Subject"]
+        assert any(r in msg["Subject"] for r in reals), (
+            "a redirected inbox needs the real recipient named, or it is a "
+            "pile of identical messages")
+    # One subject per real act, so neither half is silently dropped.
+    named = sorted(r for r in reals
+                   if any(r in m["Subject"] for m in captured))
+    assert named == sorted(reals), (
+        f"only {named} were named; both halves must be represented")
+
+
+def test_the_demo_venue_with_no_admin_blasts_nobody(
+        db, blast_stage, monkeypatch):
+    """Fails CLOSED. The one direction this may not get wrong."""
+    from backend.routes.gigs import fire_cancelled_gig_blast
+    captured = _capture_blast(monkeypatch)
+    db.execute(text("UPDATE users SET is_admin = 'false'"))
+    db.commit()
+    fire_cancelled_gig_blast(db, 701, 20, skip_waitlist_check=True)
+    assert captured == [], (
+        "a demo venue with no admin address fell through to the real "
+        "recipient list")
+
+
+def test_the_blast_resolves_the_redirect_once():
+    """Both halves read ONE lookup.
+
+    The radius send sits ~200 lines below the preferred one in the same
+    function. A second `redirect_for_venue` call down there is the
+    half-fix this split invites -- and the half that leaked was the
+    radius one.
+    """
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1]
+           / "backend/routes/gigs.py").read_text()
+    i = src.index("def fire_cancelled_gig_blast")
+    j = src.index("\ndef ", i + 10)
+    body = src[i:j]
+    assert body.count("redirect_for_venue") == 1, (
+        "fire_cancelled_gig_blast resolves the demo redirect more than "
+        "once; resolve it at the top and let both loops read it")
+    # Both send sites must consult it. `_blast_to or <row>["email"]` is
+    # the shape; a bare row address is the bug.
+    assert body.count('_blast_to or') == 2, (
+        "one of the two send sites addresses the artist row directly")

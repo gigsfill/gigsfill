@@ -8,6 +8,46 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-04 (a demo venue's cancellation blast mailed a real
+  musician):** the owner asked for `automated_email_mode` to be flipped to
+  `live` and a test sent. It had been `live` since 2026-12-01 02:42 -- the
+  hold was built the same hour as the seventeen-artist incident and then
+  switched off -- so three real recipients had been mailed since, and one
+  of those was a leak. 2026-12-04 04:16, cancelling a slot on gig 632 at
+  **Venue Demo** (`is_test = 1`) mailed `marctahler@me.com`, a real act in
+  Los Angeles, *"Last-minute gig available near you - Venue Demo on
+  Friday, December 4, 2026"*. **A venue flagged `is_test` must never
+  solicit a real artist is asserted twice in this tree and was true of
+  neither sender that fired.** The two guards cover disjoint sets:
+  `tests/test_test_venue_never_blasts.py` keeps a registry, `SOLICITING`,
+  whose every entry names `backend/scheduler.py` or
+  `services/open_gig_digest.py` (SQL `is_test` exclusion), and
+  `services/demo_mail.redirect_for_venue` -- the owner's own rule,
+  *"only admin user gets emails from these sites"* -- was wired into
+  `services/gig_reminders`, the Email Center and the recipient dialog.
+  `routes/gigs.fire_cancelled_gig_blast` is in neither, and it builds its
+  own MIME and calls `_smtp_send` directly, so nothing between it and the
+  transport ever asked whose venue this was. It now resolves the redirect
+  **once**, at the top, read by both loops: the radius send sits two
+  hundred lines below the preferred one and a second lookup down there is
+  the half-fix this split invites -- the radius half is precisely the half
+  that leaked. Deliberately a DELIVERY change and not a recipient filter,
+  which is `demo_mail`'s whole design: the counts and the log still name
+  the artists in range, so the owner can read what would have gone out.
+  Fails CLOSED on a demo venue with no admin address. Two test traps paid
+  for in order: the first fixture gave the venue no coordinates, so the
+  function returned before the radius loop and the mutation that IS this
+  bug passed every behavioral assertion -- the fixture now needs venue
+  lat/lon, a nearby act NOT on the roster, and a
+  `venue_email_notifications` row **keyed on the window**
+  (`notification_key = 'open_gig_1w'`; a row without one matches nothing
+  and the per-window default has the radius blast off). The real-venue
+  test is the POSITIVE CONTROL and asserts BOTH addresses, because a test
+  that knows only the preferred act cannot see the half that failed.
+  Still unguarded and reported to the owner rather than swept:
+  `routes/waitlist.py`'s three artist-facing senders and
+  `gig_hold`'s offer email. Sections: *Email system*, *Booking pipeline*.
+
 - **2026-12-04 (the email answers without a login):** the owner, having
   published a draft from the Edit Gig screen and read the ask email that
   went out: *"The Mark Your Available Dates link took me to the site and

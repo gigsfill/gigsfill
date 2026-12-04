@@ -9387,6 +9387,45 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
         except Exception:
             return False
 
+    # WHERE A DEMO VENUE'S BLAST ACTUALLY GETS DELIVERED (2026-12-04).
+    #
+    # Both halves of this function build their own MIME and call
+    # `_smtp_send` directly, so neither ever passed the one check that
+    # asks whose venue this is. `services/demo_mail` has existed since
+    # 2026-11-12 for exactly this -- the owner's rule, verbatim: *"only
+    # admin user gets emails from these sites"* -- and it was wired into
+    # the venue-fired reminder, the Email Center blast and the recipient
+    # dialog, and into neither blast here.
+    #
+    # The cost was real, not theoretical. 2026-12-04 04:16, a cancel on
+    # gig 632 at Venue Demo (`is_test = 1`): the preferred half happened
+    # to reach only the owner's own two acts, and the radius half mailed
+    # a real musician in Los Angeles a "last-minute gig available near
+    # you" about a venue that does not exist. The two guards that DO
+    # cover this elsewhere are `is_test` exclusion in the scheduler
+    # sweeps and the digest, and this redirect in the three senders
+    # above -- a cancellation blast is on neither list.
+    #
+    # Resolved ONCE, here, and read by both loops: the radius send sits
+    # two hundred lines below the preferred one, and a second lookup
+    # down there is the half-fix this kind of split invites. Deliberately
+    # NOT a recipient filter -- recipient resolution stays honest, so the
+    # counts and the log still name the artists in range and the owner
+    # can read what would have gone out. Delivery is what changes.
+    #
+    # `False` means demo venue with no admin address: send NOTHING rather
+    # than fall through to the real list. That is the one direction this
+    # may not fail.
+    from backend.services import demo_mail as _blast_demo
+    _blast_to = _blast_demo.redirect_for_venue(db, venue_id)
+    if _blast_to is False:
+        logger.error("[BLAST] venue %s is a demo and there is no admin "
+                     "address to redirect to - sending nothing", venue_id)
+        return
+    if _blast_to:
+        logger.info("[BLAST] venue %s is a demo - delivering to %s instead "
+                    "of the artists named", venue_id, _blast_to)
+
     sent_count = 0
     for artist in artists:
         # Match artist type — accepted types include gig-level + any
@@ -9495,8 +9534,13 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
         try:
             msg = MIMEMultipart("alternative")
             msg["From"] = smtp_from
-            msg["To"]   = artist["email"]
-            msg["Subject"] = subject
+            # `_blast_to` is set only for a demo venue; the subject then
+            # names who it was really for, so a redirected inbox reads as
+            # a list rather than a pile of identical messages.
+            msg["To"]   = _blast_to or artist["email"]
+            msg["Subject"] = (
+                _blast_demo.label(artist.get("name"), artist.get("email"))
+                + subject) if _blast_to else subject
             # These are unsolicited notices about a gig the artist never
             # asked about — exactly the class of mail Gmail and Yahoo
             # require an unsubscribe on. The blasts build their own MIME,
@@ -9721,8 +9765,10 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
         try:
             msg = MIMEMultipart("alternative")
             msg["From"]    = smtp_from
-            msg["To"]      = ra["email"]
-            msg["Subject"] = subject
+            msg["To"]      = _blast_to or ra["email"]
+            msg["Subject"] = (
+                _blast_demo.label(ra.get("name"), ra.get("email"))
+                + subject) if _blast_to else subject
             from backend.email_service import decorate_unsubscribe
             body = decorate_unsubscribe(msg, body, ra.get("user_id"),
                                         "cancelled_gig_radius_blast", smtp_from)
