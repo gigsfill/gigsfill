@@ -49,7 +49,7 @@ const GLT = path.join(ROOT, 'app/static/js/gig-lineup-text.js');
 const APIG = path.join(ROOT, 'app/static/js/api-globals.js');
 const PAGE = path.join(ROOT, 'app/venue-create-gigs.html');
 
-const EXPECTED_CHECKS = 81;
+const EXPECTED_CHECKS = 86;
 let failed = 0, checks = 0;
 const ok = (name, cond, extra) => {
   checks++;
@@ -218,15 +218,51 @@ ok('eight columns, in the owner’s order',
    Array.from(head).map(h => h.textContent.trim()).join(' | '));
 ok('Repertoire is NOT one of them -- it was not asked for',
    !Array.from(head).some(h => /Repertoire/i.test(h.textContent)));
+/* LAYOUT, read as declarations -- jsdom has no layout engine, so this
+   pins which column is allowed to absorb the slack, not any measured
+   width. Artist was the flex column and swallowed every spare pixel,
+   pushing Pay and the three axes to the far right of a wide modal
+   (*"move the pay over closer to artist column"*). Styles takes it
+   instead: it is the longest cell on the row anyway and the last thing
+   before Status. And all three axes are `nowrap`, so "Solo, Full Band"
+   stops becoming two lines of six characters. */
+const sty = (i) => head[i].getAttribute('style') || '';
+ok('Styles is the only column with no width -- it absorbs the slack',
+   !/width:1%/.test(sty(6)), sty(6));
+ok('Artist is held tight beside Pay, not stretched',
+   /width:1%/.test(sty(2)), sty(2));
+/* ONE LINE. Asserted as the ABSENCE of `white-space: normal`, not the
+   presence of `nowrap`: `_thBase` already ends in `nowrap`, so these
+   headers were only wrapping because they appended `normal` after it --
+   and a check for `nowrap` in the result passes either way round. That
+   is a vacuous assertion, and a mutation run caught it as one. */
+ok('no axis header re-enables wrapping',
+   [4, 5, 6].every(i => !/white-space:\s*normal/.test(sty(i))),
+   [4, 5, 6].map(sty).join(' || '));
+const _anySlotRow = Array.from(body.querySelectorAll('tbody tr'))
+  .find(tr => /\u21b3/.test(tr.textContent));
+ok('and the axis CELLS say nowrap outright -- they have no base to inherit',
+   !!_anySlotRow
+   && [4, 5, 6].every(i => /white-space:nowrap/
+        .test(_anySlotRow.children[i].getAttribute('style') || '')),
+   _anySlotRow ? [4, 5, 6]
+     .map(i => _anySlotRow.children[i].getAttribute('style')).join(' || ')
+     : 'no row');
 ok('and no Venue column at all',
    !Array.from(head).some(h => /Venue/.test(h.textContent)));
 
 const txt = () => body.textContent.replace(/\s+/g, ' ');
 
-ok('a part-booked night is NOT called Booked -- the slot still needs filling',
-   /Partly Booked/.test(txt()), txt().slice(0, 170));
+/* The ROLL-UPS are asserted on the COLLAPSED row further down, not here:
+   this list opens expanded and an expanded date row is a header, so
+   "Partly Booked" is deliberately not on screen yet. A check for it here
+   would have passed VACUOUSLY -- `txt().indexOf('Partly Booked') <
+   txt().indexOf('Picked')` is true when the first is -1, which is the
+   shape of an assertion that stops testing anything. The single-slot
+   night is never folded away, so its own status is readable from the
+   start. */
 ok('a night whose only slot is merely picked reads Picked',
-   /Picked/.test(txt()));
+   /Picked/.test(txt()), txt().slice(0, 190));
 /* The Picked badge is GREEN, the artist-name green, and shares it with
    Booked exactly -- the owner is colour-blind, so the WORD is the cue
    and two nearly-matching greens would read as a fault where two
@@ -241,8 +277,6 @@ ok('the Picked badge is the artist-name green, not violet',
    pickedBadge ? pickedBadge.getAttribute('style') : 'no badge');
 ok('exactly the same green Booked uses, with the word as the cue',
    !!bookedBadge && /#22c55e/.test(bookedBadge.getAttribute('style')));
-ok('and no night reads Offer Out while an act is already booked on it',
-   txt().indexOf('Partly Booked') < txt().indexOf('Picked'));
 
 /* NOTHING in the Artist cell on the date line. The old summary counted
    `artist_name`, which is NULL until an act ACCEPTS -- so a night with
@@ -285,8 +319,6 @@ ok('the offered act on a slot row is a profile link, id and all',
 ok('a flat slot shows its own figure', /\$150\.00/.test(txt()), txt().slice(0, 400));
 ok('a laddered slot shows the RANGE, not one rung',
    /\$200\.00 – \$400\.00/.test(txt()), txt().slice(0, 460));
-ok('and the night rolls its two slots up to the span across them',
-   /\$150\.00 – \$400\.00/.test(txt()), txt().slice(0, 300));
 ok('an unpriced night reads TBD, never $0.00',
    /TBD/.test(txt()) && !/\$0\.00/.test(txt()), txt().slice(0, 460));
 
@@ -322,12 +354,21 @@ ok('a DJ slot has no lineup at all -- only Live Band splits',
    !!djRow && djRow.children[5].textContent.trim() === '');
 
 // ── 4e. The booked slot's own label, and the profile link ────────────
+/* EVERY slot with an act attached is green in the Date column -- booked,
+   pending paperwork, an offer out or a pick (2026-12-04, the owner: *"yes
+   make those green too"*). So the column means "somebody is on this set"
+   and the Status cell says which of the four, in words. Only an empty
+   slot stays grey. */
 ok('a BOOKED slot label is GREEN in the Date column',
    !!slot1 && /color:#22c55e/.test(slot1.children[0].getAttribute('style')),
    slot1 ? slot1.children[0].getAttribute('style') : 'no row');
-ok('and an OFFERED slot label is not -- green means settled here',
-   !!slot2 && !/#22c55e/.test(slot2.children[0].getAttribute('style')),
+ok('an OFFERED slot label is green too',
+   !!slot2 && /color:#22c55e/.test(slot2.children[0].getAttribute('style')),
    slot2 ? slot2.children[0].getAttribute('style') : 'no row');
+const emptySlot = rowFor('House, Techno');
+ok('but an EMPTY slot label stays grey -- nobody is on it',
+   !!emptySlot && !/#22c55e/.test(emptySlot.children[0].getAttribute('style')),
+   emptySlot ? emptySlot.children[0].getAttribute('style') : 'no row');
 const link = slot1 && slot1.querySelector('a');
 ok('the booked act is a link to its PUBLIC profile',
    !!link && /\/app\/artist-profile\.html\?artist_id=3/.test(link.getAttribute('href')),
@@ -360,17 +401,41 @@ ok('and the rail runs down the left of the date AND its slots',
    !!dateRow && /border-left:3px solid/.test(dateRow.children[0].getAttribute('style'))
    && /border-left:3px solid/.test(slot1.children[0].getAttribute('style')));
 
-ok('an EXPANDED date hides its own time span -- the slots carry the times',
-   !!dateRow && dateRow.children[1].textContent.trim() === '',
-   dateRow ? JSON.stringify(dateRow.children[1].textContent.trim()) : 'no row');
+/* AN EXPANDED DATE ROW IS A HEADER: the date (and its title), and
+   nothing else. Its values are roll-ups of the rows right beneath it,
+   so once those are on screen the roll-up is the least precise thing
+   there. Collapsed, it is the only row and carries all of it. */
+ok('an EXPANDED date shows only the date -- every other cell is empty',
+   !!dateRow && [1, 2, 3, 4, 5, 6, 7]
+     .every(i => dateRow.children[i].textContent.trim() === ''),
+   dateRow ? JSON.stringify(Array.from(dateRow.children)
+     .map(td => td.textContent.trim())) : 'no row');
 ok('while each slot still shows its own hours',
    !!slot1 && /7:00 PM/.test(slot1.children[1].textContent));
+ok('and its own pay, type, lineup, styles and status',
+   !!slot1 && /\$150\.00/.test(slot1.children[3].textContent)
+   && slot1.children[4].textContent.trim() === 'Live Band'
+   && slot1.children[5].textContent.trim() === 'Duo'
+   && /Rock, Blues/.test(slot1.children[6].textContent)
+   && /Booked/.test(slot1.children[7].textContent),
+   slot1 ? JSON.stringify(Array.from(slot1.children)
+     .map(td => td.textContent.trim())) : 'no row');
 
 collapseBtn.dispatchEvent(new win.Event('click', { bubbles: true }));
 const closedDateRow = body.querySelectorAll('tbody tr')[0];
 ok('COLLAPSED, the span comes back -- nothing else is showing the hours',
    /7:00 PM \u2013 11:00 PM/.test(closedDateRow.children[1].textContent),
    JSON.stringify(closedDateRow.children[1].textContent.trim()));
+ok('and so do the roll-ups it is the only row for',
+   /\$150\.00 \u2013 \$400\.00/.test(closedDateRow.children[3].textContent)
+   && /Partly Booked/.test(closedDateRow.children[7].textContent),
+   JSON.stringify(Array.from(closedDateRow.children)
+     .map(td => td.textContent.trim())));
+ok('a COLLAPSED date row\u2019s axis cells sit on one line too',
+   [4, 5, 6].every(i => /white-space:nowrap/
+     .test(closedDateRow.children[i].getAttribute('style') || '')),
+   [4, 5, 6].map(i => closedDateRow.children[i].getAttribute('style'))
+     .join(' || '));
 ok('and a date standing alone closes its own group',
    /border-bottom:2px solid/.test(closedDateRow.getAttribute('style')),
    closedDateRow.getAttribute('style'));

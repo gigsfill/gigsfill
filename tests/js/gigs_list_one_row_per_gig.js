@@ -123,10 +123,19 @@ const COLUMNS = ['date', 'venue', 'artist', 'time'];
         rows.length + ' rows: ' + JSON.stringify(rows));
   check('the multi-slot night says how many slots it has',
         /3 slots/.test(rows[0]), rows[0]);
-  check('and summarises the line-up instead of naming one act',
-        /2 of 3 booked/.test(rows[0]), rows[0]);
   check('its slots are already showing',
         /Slot 1/.test(rows[1]) && /Slot 3/.test(rows[3]), JSON.stringify(rows));
+  /* `_artist_summary` is read COLLAPSED. An expanded date row is a header
+     from 2026-12-04 -- every value cell goes empty while its own slot rows
+     are on screen, because the date line's values are roll-ups of exactly
+     those rows. Date and Venue stay, being identity rather than value,
+     which is why the "3 slots" chip above is still readable. The summary
+     lives in the Artist cell, so it is a value. */
+  w._publicGigsListToggleRow('970');
+  const closed = rowsText(w);
+  check('collapsed, it summarises the line-up instead of naming one act',
+        /2 of 3 booked/.test(closed[0]), closed[0]);
+  w._publicGigsListToggleRow('970');
   check('the single-slot night still names its act',
         /Solo Act/.test(rows[4]), rows[4]);
   check('the footer counts GIGS, not the rows on screen',

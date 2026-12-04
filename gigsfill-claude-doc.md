@@ -8,6 +8,61 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-04 (an expanded date row is a header):** four more on the
+  Show All Gigs list. *"yes make those green too"* -- the Date column's
+  slot label is green for **every** slot with an act attached (booked,
+  pending paperwork, an offer out, a pick), not booked alone, so the
+  column means *"somebody is on this set"* and the Status cell says
+  which of the four, in words. Only an empty or cancelled slot stays
+  grey.
+
+  *"move the pay over closer to artist column, and widen the Artist Type
+  so it fits on one line. Same with Lineup and Styles."* **Artist was
+  the flex column**, so it swallowed every spare pixel of a wide modal
+  and pushed Pay and the three axes to the far right. **Styles absorbs
+  the slack now** -- it is the longest cell on the row anyway and the
+  last thing before Status -- and Artist is held to its content with a
+  120px floor, which puts Pay back beside it. Conditional on a `styles`
+  column existing: the three public callers have none, and un-flexing
+  Artist there would leave them with no absorber and the browser
+  spreading slack across every column, which is the layout this fixes.
+  The wrap fix is worth reading twice: **`_thBase` already ends in
+  `white-space: nowrap`**, so those headers were only wrapping because
+  `_thAxis` appended `white-space: normal` AFTER it. Removing that
+  declaration is the whole change -- and a test asserting `nowrap` is
+  PRESENT passes either way round, which a mutation run caught as a
+  vacuous check. It now asserts `normal` is ABSENT in the headers and
+  `nowrap` is present in the cells, which have no base to inherit. All
+  three sites (header, parent cell, slot cell) are mutation-covered,
+  because the parent's cells are empty while expanded and the first
+  version of that check could not see them.
+
+  *"when EXPAND ALL is clicked, don't show the full gig times in the
+  date row"* then *"same note with the date line, when expanded, don't
+  show the contents of the columns since we see them on the slot rows"*.
+  **So an expanded date row is a header.** Every VALUE cell goes empty
+  while that date's own slots are on screen, because the date line's
+  values are roll-ups of exactly those rows -- a span over a 7-9 and a
+  9-11, a "$150 – $400" over two real figures -- and once the rows are
+  visible the roll-up is the least precise thing on screen. Collapsed,
+  it is the only row and carries all of it. **Date and Venue stay**:
+  they are identity, not value, and a header that stopped saying which
+  row it is would be worse than a stale roll-up -- the Venue cell is
+  also where the "3 slots" chip, the gig title and `_artist_summary`
+  live for a caller that has that column. The venue list has no Venue
+  column, so nothing there is affected. Keyed on THAT ROW's own state,
+  never on the Expand All button, so one arrow behaves exactly like the
+  button that opens them all.
+
+  Two assertions in `a_slot_row_says_who_and_what.js` had to move to the
+  collapsed state, and one of them was **vacuous as written**:
+  `txt().indexOf('Partly Booked') < txt().indexOf('Picked')` is true
+  when the first is -1, which is what a hidden roll-up makes it. The
+  same applies in `gigs_list_one_row_per_gig.js`, whose
+  `_artist_summary` check now collapses the row first.
+
+  Sections updated: Frontend (shared list modal).
+
 - **2026-12-04 (the Show All Gigs list, as the owner laid it out):** six
   instructions over one sitting, on the venue calendar's Show All Gigs
   popup. *"lose the Venue Column. have columns in this order: Date,

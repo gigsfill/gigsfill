@@ -349,21 +349,43 @@
     const _thDate    = _thBase + 'padding:9px 10px;width:1%;min-width:150px;';
     const _thTime    = _thBase + 'padding:9px 10px;width:1%;min-width:150px;';
     const _thAddress = _thBase + 'padding:9px 10px;max-width:220px;';
-    /* The three axes wrap rather than push the table wider: Styles is a
-       comma list and "Country, Pop, Rock, Blues" is longer than any
-       other cell on the row. `white-space: normal` on the HEADER too, or
-       "Artist Type" alone sets a 90px floor the body never needed. */
-    const _thAxis    = _thBase + 'padding:9px 8px;width:1%;min-width:72px;white-space:normal;';
+    /* The three axes each sit on ONE LINE (2026-12-04, the owner:
+       *"widen the ARtist Type so it fits on one line. Same with LIneup
+       and Styles"*). They used to wrap, which kept the table narrow and
+       turned "Solo, Full Band" into two lines of six characters.
+       `nowrap` instead, and the modal body already scrolls sideways if
+       the row genuinely needs more room than the screen has.
+
+       Note HOW that reads: `_thBase` already ends in
+       `white-space: nowrap`, so wrapping was only ever happening because
+       these two appended `white-space: normal` after it. Taking that
+       declaration away is the whole change -- adding another `nowrap`
+       here would be a second copy of what the base already says, and a
+       test grepping for `nowrap` in the result would pass whichever way
+       round it was. */
+    const _thAxis    = _thBase + 'padding:9px 8px;width:1%;';
+    /* STYLES absorbs the slack, so everything to its LEFT stays snug
+       (*"move the pay over closer to artist column"*). The Artist column
+       was the flex one, so it swallowed every spare pixel and pushed Pay
+       and the axes to the far right of a wide modal. Styles is the right
+       absorber because it is the longest cell on the row anyway -- a
+       comma list of genres -- and it is the last thing before Status.
+       Only when there IS a Styles column: the three public callers have
+       none, and un-flexing Artist there would leave them with no
+       absorber at all and the browser spreading the slack over every
+       column, which is the layout this is fixing. */
+    const _thStyles  = _thBase + 'padding:9px 8px;';
+    const _thArtistTight = _thBase + 'padding:9px 10px;width:1%;min-width:120px;';
     const _thCompact = _thBase + 'padding:9px 6px;width:1%;';
     const _thFlex    = _thBase + 'padding:9px 10px;';
     const _thFor = (col) => {
       if (col === 'date')    return _thDate;
       if (col === 'time')    return _thTime;
       if (col === 'address') return _thAddress;
+      if (col === 'styles') return _thStyles;
+      if (col === 'artist' && hasStylesCol) return _thArtistTight;
       if (col === 'venue' || col === 'artist') return _thFlex;
-      if (col === 'artist_type' || col === 'lineup' || col === 'styles') {
-        return _thAxis;
-      }
+      if (col === 'artist_type' || col === 'lineup') return _thAxis;
       return _thCompact;
     };
     /* The Expand All / Collapse All control rides in the DATE header,
@@ -390,6 +412,7 @@
     const cols = STATE.columns.slice();
     const hasArtistCol = cols.includes('artist');
     const hasVenueCol = cols.includes('venue');
+    const hasStylesCol = cols.includes('styles');
     /* A BOUNDARY ROUND EACH DATE and its slots (2026-12-04, the owner:
        *"draw a boundry around each date and slot lines, so each date is
        easy to see, like we have in the banners"*). A rule above the date
@@ -488,23 +511,9 @@
            + `<a href="${href}" target="_blank" rel="noopener noreferrer" title="Open in Google Maps" class="gf-mmap-link">${esc(s)}</a>`
            + `</td>`;
     };
-    /* Combined start–end time cell.
-
-       EMPTY while this date's slots are on screen (2026-12-04, the
-       owner: *"when EXPAND ALL is clicked, don't show the full gig times
-       in the date row, hide it ... then when COLLAPSE is on, show the
-       range again since we don't see the slots anymore"*). The span is a
-       summary of the rows directly beneath it, and once those rows are
-       visible it is the least precise time on screen -- "7:00 PM – 11:00
-       PM" over a 7-9 and a 9-11 reads as a third set.
-
-       Keyed on THIS ROW's own state, not on the Expand All button, so a
-       single arrow behaves the same way as the button that opens them
-       all. A row with no slots keeps its span whatever happens. */
-    const _cellTimeRange = (r) => {
-      const hide = _kids(r).length && _isOpen(r);
-      return `<td style="padding:9px 10px;width:1%;min-width:150px;font-size:0.8rem;color:#cbd5e1;white-space:nowrap;vertical-align:top;">${hide ? '' : esc(_timeRange(r))}</td>`;
-    };
+    // Combined start–end time cell.
+    const _cellTimeRange = (r) =>
+      `<td style="padding:9px 10px;width:1%;min-width:150px;font-size:0.8rem;color:#cbd5e1;white-space:nowrap;vertical-align:top;">${esc(_timeRange(r))}</td>`;
     // Uses the ID-scoped .gf-ma-link class defined in the modal's
     // <style> block. Green contrasts with the purple venue link so
     // both clickable cells are visually distinguishable.
@@ -568,12 +577,45 @@
       const inner = txt
         ? `<span style="color:${past ? '#94a3b8' : '#cbd5e1'};">${esc(txt)}</span>`
         : (_kids(r).length ? '' : `<span style="color:#64748b;">\u2014</span>`);
-      return `<td style="padding:9px 8px;width:1%;min-width:72px;font-size:0.76rem;vertical-align:top;line-height:1.35;">${inner}</td>`;
+      // Styles carries no `width`, because it is the column that absorbs
+      // the slack; the other two shrink to their own content.
+      const w = key === '_styles' ? '' : 'width:1%;';
+      return `<td style="padding:9px 8px;${w}font-size:0.76rem;vertical-align:top;white-space:nowrap;">${inner}</td>`;
     };
     const _cellTime = (r, key) =>
       `<td style="padding:9px 6px;width:1%;font-size:0.8rem;color:#cbd5e1;white-space:nowrap;vertical-align:top;">${esc(fmtTime(r[key === 'start' ? 'start_time' : 'end_time']))}</td>`;
 
     const _cellFor = (key, r, past, dateColor, lead) => {
+      /* AN EXPANDED DATE ROW IS A HEADER, nothing more (2026-12-04, the
+         owner: *"when EXPAND ALL is clicked, don't show the full gig
+         times in the date row, hide it ... then when COLLAPSE is on,
+         show the range again since we don't see the slots anymore"*,
+         then *"same note with the date line, when expanded, don't show
+         the contents of the columns since we see them on the slot
+         rows"*).
+
+         Every VALUE cell goes empty while this date's own slots are on
+         screen. The date line's values are ROLL-UPS of the rows directly
+         beneath it -- a time span over a 7-9 and a 9-11, a "$150 – $400"
+         over two real figures -- so once those rows are visible the
+         roll-up is the least precise thing on the screen and reads as a
+         third set. Collapsed, it is the only row and carries all of it.
+
+         DATE AND VENUE ARE IDENTITY, not values, so they stay: a header
+         that stopped saying which row it is would be worse than a stale
+         roll-up, and the Venue cell is also where the "3 slots" chip and
+         the gig title live for a caller that has that column. The venue
+         list has no Venue column at all, so nothing there is affected
+         either way.
+
+         Keyed on THIS ROW's own state, never on the Expand All button,
+         so one arrow behaves exactly like the button that opens them
+         all. A row with no slots is unaffected -- there is nothing
+         beneath it to defer to. */
+      if (key !== 'date' && key !== 'venue'
+          && _kids(r).length && _isOpen(r)) {
+        return '<td style="padding:9px 10px;"></td>';
+      }
       switch (key) {
         case 'date':    return _cellDate(r, past, dateColor, lead);
         case 'venue':   return _cellVenue(r, past);
@@ -616,8 +658,16 @@
              settled". The Status cell spells each of them out in words,
              which is what a colour-blind reader goes by -- so the green
              is the second cue here, never the only one. */
-          const isBooked = String(c._status_state || '') === 'booked';
-          const tone = isBooked
+          /* Every slot with an ACT ATTACHED is green, not just a booked
+             one (2026-12-04, the owner: *"yes make those green too"*).
+             Booked, pending paperwork, an offer out and a pick all put a
+             name in the Artist cell, so the Date column now means "there
+             is somebody on this set" and the Status cell says which of
+             the four it is -- in words, which is what a colour-blind
+             reader goes by, with the green as the second cue. Only a
+             genuinely empty slot and a cancelled one stay grey. */
+          const ATTACHED = ['booked', 'pending', 'offer', 'picked'];
+          const tone = ATTACHED.indexOf(String(c._status_state || '')) >= 0
             ? 'color:#22c55e;font-weight:700;'
             : 'color:#94a3b8;';
           return `<td style="${_rail}padding:5px 10px 5px 30px;width:1%;min-width:150px;font-size:0.75rem;${tone}white-space:nowrap;vertical-align:top;">`
@@ -644,9 +694,10 @@
           const key = '_' + k;
           const txt = String(c[key] || '').trim();
           const inner = txt
-            ? `<span style="color:${past ? '#94a3b8' : '#94a3b8'};">${esc(txt)}</span>`
+            ? `<span style="color:#94a3b8;">${esc(txt)}</span>`
             : '';
-          return `<td style="padding:5px 8px;width:1%;min-width:72px;font-size:0.72rem;vertical-align:top;line-height:1.35;">${inner}</td>`;
+          const w = k === 'styles' ? '' : 'width:1%;';
+          return `<td style="padding:5px 8px;${w}font-size:0.72rem;vertical-align:top;white-space:nowrap;">${inner}</td>`;
         }
         if (k === 'pay') {
           const txt = String(c._pay || '').trim();
