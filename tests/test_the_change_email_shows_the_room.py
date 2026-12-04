@@ -305,9 +305,10 @@ def test_the_sender_renders_with_no_braces_left(db, seed_users):
 
     captured = {}
     real = GH._dispatch_template
+    # `**k`: a `venue_id=` keyword arrived on 2026-12-04.
     GH._dispatch_template = (
-        lambda db, to_email=None, template_key=None, vars=None:
-        captured.update(key=template_key, vars=vars))
+        lambda db_, **k:
+        captured.update(key=k.get("template_key"), vars=k.get("vars")))
     try:
         vl._tell_act_the_offer_moved(
             db, gig, 900, "Test Act",

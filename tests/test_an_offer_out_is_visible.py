@@ -113,10 +113,12 @@ def sent(monkeypatch):
     """
     out = []
     import backend.services.gig_hold as gh
+    # `**k`: `_dispatch_template` takes a `venue_id=` keyword since
+    # 2026-12-04 and a fixed-arity stub raises TypeError.
     monkeypatch.setattr(gh, "_dispatch_template",
-                        lambda db, to_email, template_key, vars:
-                        out.append({"to": to_email, "key": template_key,
-                                    "vars": vars}))
+                        lambda db_, **k: out.append(
+                            {"to": k["to_email"], "key": k["template_key"],
+                             "vars": k["vars"]}))
     return out
 
 
@@ -707,8 +709,8 @@ def test_a_lapsed_lineup_offer_does_not_get_the_waitlist_email(db, aztec):
 
     mails, declines = [], []
     _tpl, _dec = gh._dispatch_template, gh._notify_venue_decline
-    gh._dispatch_template = (lambda db, to_email, template_key, vars:
-                             mails.append(template_key))
+    gh._dispatch_template = (lambda db_, **k:
+                             mails.append(k["template_key"]))
     gh._notify_venue_decline = (lambda db, gig_id, artist_id, reason:
                                 declines.append((artist_id, reason)))
     try:
@@ -749,8 +751,8 @@ def test_a_staged_hold_still_gets_it(db, aztec):
 
     mails = []
     _tpl = gh._dispatch_template
-    gh._dispatch_template = (lambda db, to_email, template_key, vars:
-                             mails.append(template_key))
+    gh._dispatch_template = (lambda db_, **k:
+                             mails.append(k["template_key"]))
     try:
         db.execute(text("UPDATE gigs SET hold_status = 'active' WHERE id = :g"),
                    {"g": aztec["gig"]})

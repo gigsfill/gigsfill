@@ -1881,6 +1881,10 @@ def _send_sequential_offer(db, gig_id: int, gig, hours_until: float = 999):
                 user_id=_wto["user_id"],
                 notification_type="waitlist_offer",
                 variables=variables,
+                # ARTIST-facing: the demo guard. A demo venue's
+                # cancellation must not offer a real act a slot at a room
+                # that does not exist. See `services/demo_mail`.
+                venue_id=gig.get("venue_id"),
             )
 
         # Preserve token so respond_to_offer still works after row deletion
@@ -2317,6 +2321,7 @@ def _blast_waitlist_and_nearby(db, gig_id: int, gig, hours_until: float):
                     "booking_url": book_url,
                     "slots_html": _build_open_slots_html(db, gig_id, gig),
                 },
+                venue_id=gig.get("venue_id"),
             )
             notified_ids.add(waitlist_entry["artist_id"])
             logger.info(f"Sent urgent waitlist offer to artist {waitlist_entry['artist_id']} for gig {gig_id}")
@@ -2374,6 +2379,7 @@ def _blast_waitlist_and_nearby(db, gig_id: int, gig, hours_until: float):
                         user_id=_ap["user_id"],
                         notification_type="waitlist_gig_available",
                         variables=_wl_vars,
+                        venue_id=gig.get("venue_id"),
                     )
                 db.execute(
                     text("UPDATE gig_waitlist SET notified = 1, notified_at = CURRENT_TIMESTAMP WHERE id = :wid"),

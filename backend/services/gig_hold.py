@@ -2143,7 +2143,9 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
     if not _emails:
         _emails = [artist["email"]]
     for _to in _emails:
-        _dispatch_template(db, to_email=_to, template_key=template_key, vars=vars_dict)
+        # ARTIST-facing: a demo venue's offer must not reach a real act.
+        _dispatch_template(db, to_email=_to, template_key=template_key,
+                           vars=vars_dict, venue_id=gig.get("venue_id"))
     # Activity Center notification — drop a record for every user with
     # artist access so they see "1 pending offer" in their dropdown even
     # when they're not on the book-gigs page. Banner on book-gigs is the
@@ -2584,11 +2586,63 @@ def _create_venue_notification(db, venue_id: int, title: str, body: str, gig_id:
         logger.warning(f"[HOLD] in-app notification failed for venue={venue_id}: {e}")
 
 
-def _dispatch_template(db, to_email: str, template_key: str, vars: dict):
+def _dispatch_template(db, to_email: str, template_key: str, vars: dict,
+                       venue_id=None):
     """Render a template from the email_templates table + send via SMTP.
     Logs failures loudly so the existing log→email alert pipeline can
-    pick them up."""
+    pick them up.
+
+    `venue_id` IS THE DEMO GUARD, and it is passed at the ARTIST-facing
+    call sites only (2026-12-04).
+
+    This function is the single transport for every hold offer, every
+    series offer and all nine of `venue_lineup`'s artist notices, and
+    none of them had ever asked whose venue the gig belonged to. At a
+    venue flagged `is_test` that is an offer, an ask or a date-removed
+    notice landing in a real musician's inbox about a room that does not
+    exist -- the same leak `routes/gigs.fire_cancelled_gig_blast` paid
+    for the same day, and `services/demo_mail` has existed since
+    2026-11-12 to stop it.
+
+    Passed here rather than resolved from `vars`, because a template
+    variable is presentation and this is a delivery decision; and passed
+    per CALL SITE rather than always, because four of the fourteen sites
+    mail the VENUE'S OWN TEAM (`hold_decline_venue`,
+    `hold_exhausted_venue`, `hold_offer_slot_gone_venue`) and a demo
+    venue's own mail belongs to the people running the demo. Omitting it
+    is therefore a real decision and not a default --
+    `tests/test_demo_venue_never_mails_real_artists.py` keeps the
+    registry, so a new site has to declare which it is.
+
+    Recipient resolution is untouched: the caller still fans out to every
+    address on the act and the log still names them. Only DELIVERY moves.
+    """
     from sqlalchemy import text
+    _label_for = None
+    if venue_id:
+        try:
+            from backend.services import demo_mail as _dm
+            _redirect = _dm.redirect_for_venue(db, venue_id)
+        except Exception as _de:
+            # Never fail a send on this check -- but never guess "deliver"
+            # either. A demo venue is the case this exists for, so an
+            # unreadable answer holds the message.
+            logger.error("[HOLD] demo-venue check failed venue=%s for %s -> "
+                         "%s: %s - not sending", venue_id, template_key,
+                         to_email, _de)
+            return
+        if _redirect is False:
+            logger.error("[HOLD] venue %s is a demo and there is no admin "
+                         "address to redirect to - %s to %s not sent",
+                         venue_id, template_key, to_email)
+            return
+        if _redirect:
+            logger.info("[HOLD] venue %s is a demo - %s delivered to %s "
+                        "instead of %s", venue_id, template_key,
+                        _redirect, to_email)
+            _label_for = (_dm.label(vars.get("artist_name"), to_email)
+                          if isinstance(vars, dict) else _dm.label(None, to_email))
+            to_email = _redirect
     try:
         tpl = db.execute(
             text("SELECT subject, body FROM email_templates WHERE template_key = :k"),
@@ -2614,6 +2668,11 @@ def _dispatch_template(db, to_email: str, template_key: str, vars: dict):
         from backend.email_service import strip_dollar_before_tbd as _sdbt
         subject = _render(_sdbt(tpl["subject"], vars), vars)
         body = _render(_sdbt(tpl["body"], vars), vars)
+        if _label_for:
+            # Name who it was really for, so a redirected inbox reads as a
+            # list rather than a pile of identical messages. AFTER the
+            # render, or the prefix goes through the escaper.
+            subject = _label_for + subject
         from backend.scheduler import get_smtp_settings, send_email
         # SMTP settings reader wants a raw cursor. Jul 1 2026 Postgres R1:
         # use get_db_connection so this works on both engines.
@@ -3711,7 +3770,10 @@ def _send_series_hold_offer_email(db, recurring_group_id: str, artist_id: int,
     if not emails:
         emails = [artist["email"]]
     for to in emails:
-        _dispatch_template(db, to_email=to, template_key=template_key, vars=vars_dict)
+        # ARTIST-facing, same as the single-night offer above.
+        _dispatch_template(db, to_email=to, template_key=template_key,
+                           vars=vars_dict,
+                           venue_id=(venue_row or {}).get("id"))
     # Activity Center notification
     if not is_reminder:
         try:

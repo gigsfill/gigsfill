@@ -8,6 +8,36 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-04 (the demo guard moves to the two shared transports):**
+  the owner, on being shown the three unguarded waitlist senders:
+  *"Unguarded, waitlist, fix this!!!"*. Rather than a fourth, fifth and
+  sixth hand-rolled redirect, `venue_id=` was added to the two functions
+  every artist-facing sender already goes through:
+  **`gig_hold._dispatch_template`** (every hold offer, every series offer
+  and all nine of `venue_lineup`'s artist notices -- fourteen call sites)
+  and **`EmailService.send_notification_email`** (the three waitlist
+  offers). Both apply `demo_mail.redirect_for_venue`, hold on an
+  unreadable answer, and fail CLOSED with no admin address. Passed PER
+  CALL SITE and not always, because four of the fourteen dispatch sites
+  mail the venue's own team (`hold_decline_venue`,
+  `hold_exhausted_venue`, `hold_offer_slot_gone_venue`) and a demo
+  venue's own mail belongs to the people running the demo -- so omitting
+  it is a decision, and `DISPATCH_AUDIENCE` in
+  `tests/test_demo_venue_never_mails_real_artists.py` is where a new site
+  declares which it is (brace-matched from the open paren, because a call
+  wrapped over four lines is what a regex gets wrong). The label is
+  prefixed AFTER the render, or it goes through the escaper. **The SMS leg
+  is stopped too**: `_dispatch_sms` reaches `sms_service.notify_entity`,
+  a transport `demo_mail` never sees, so a redirected message would still
+  have texted the real musician's phone -- and texting is off at the
+  platform switch, which is exactly why that would have gone unnoticed.
+  **Ten test stubs had fixed arity** and a new keyword makes them raise
+  TypeError that the sender swallows as a send failure -- so a suite
+  reports "nothing was sent" about working code (CLAUDE.md names this
+  trap; it cost six places once before). Four of them were the same
+  `no_transport` fixture copied across files. All now take `**k`.
+  Sections: *Email system*.
+
 - **2026-12-04 (a demo venue's cancellation blast mailed a real
   musician):** the owner asked for `automated_email_mode` to be flipped to
   `live` and a test sent. It had been `live` since 2026-12-01 02:42 -- the

@@ -99,8 +99,14 @@ def no_transport(monkeypatch):
     import backend.services.gig_hold as gh
     monkeypatch.setattr(
         gh, "_dispatch_template",
-        lambda db, to_email, template_key, vars: calls.append(
-            {"to": to_email, "key": template_key, "vars": vars}))
+        # `**k`, never a fixed signature: `_dispatch_template` grew a
+        # `venue_id=` keyword on 2026-12-04 (the demo-venue delivery
+        # guard), and a positional stub raises TypeError that the sender
+        # swallows as a send failure -- so the test reports "nothing was
+        # sent" about working code. CLAUDE.md names this exact trap.
+        lambda db_, **k: calls.append(
+            {"to": k["to_email"], "key": k["template_key"],
+             "vars": k["vars"], "venue_id": k.get("venue_id")}))
     return calls
 
 
@@ -289,7 +295,9 @@ def test_a_send_failure_does_not_lose_the_others(db, aztec, monkeypatch):
     import backend.services.gig_hold as gh
     seen = []
 
-    def _boom(db_, to_email, template_key, vars):
+    def _boom(db_, **k):
+        # `**k`: `venue_id=` arrived on 2026-12-04 (the demo guard).
+        to_email = k["to_email"]
         if to_email == "head@t.test":
             raise RuntimeError("smtp said no")
         seen.append(to_email)

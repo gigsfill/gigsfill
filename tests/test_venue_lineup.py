@@ -1920,8 +1920,14 @@ def no_transport(monkeypatch):
     import backend.services.gig_hold as gh
     monkeypatch.setattr(
         gh, "_dispatch_template",
-        lambda db, to_email, template_key, vars: calls.append(
-            {"to": to_email, "key": template_key, "vars": vars}))
+        # `**k`, never a fixed signature: `_dispatch_template` grew a
+        # `venue_id=` keyword on 2026-12-04 (the demo-venue delivery
+        # guard), and a positional stub raises TypeError that the sender
+        # swallows as a send failure -- so the test reports "nothing was
+        # sent" about working code. CLAUDE.md names this exact trap.
+        lambda db_, **k: calls.append(
+            {"to": k["to_email"], "key": k["template_key"],
+             "vars": k["vars"], "venue_id": k.get("venue_id")}))
     return calls
 
 
@@ -2117,9 +2123,12 @@ def test_a_send_that_fails_gives_the_cooldown_back(db, aztec, monkeypatch):
 
     # And the venue can try again immediately.
     calls = []
+    # `**k`, not a fixed signature: `_dispatch_template` grew a
+    # `venue_id=` keyword on 2026-12-04 (the demo-venue guard) and a
+    # positional stub raises TypeError the caller swallows as a send
+    # failure. CLAUDE.md names this exact trap.
     monkeypatch.setattr(gh, "_dispatch_template",
-                        lambda db, to_email, template_key, vars:
-                        calls.append(to_email))
+                        lambda db_, **k: calls.append(k["to_email"]))
     vl.send_availability_nudge(db, aztec["venue"], aztec["gig"], aid)
     assert calls, "the retry was refused by a cooldown nobody used"
 

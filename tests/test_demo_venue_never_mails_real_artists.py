@@ -419,3 +419,325 @@ def test_the_blast_resolves_the_redirect_once():
     # the shape; a bare row address is the bug.
     assert body.count('_blast_to or') == 2, (
         "one of the two send sites addresses the artist row directly")
+
+
+# ── the two shared transports ─────────────────────────────────────────────
+#
+# 2026-12-04, the owner, on being shown the three unguarded senders:
+# *"Unguarded, waitlist, fix this!!!"*
+#
+# Rather than a fourth, fifth and sixth hand-rolled redirect, the guard
+# went into the two functions every one of them already goes through:
+#
+#   `gig_hold._dispatch_template`      -- every hold offer, every series
+#                                         offer, and all nine of
+#                                         `venue_lineup`'s artist notices
+#   `EmailService.send_notification_email` -- the three waitlist senders
+#
+# Both take `venue_id=` and apply `demo_mail.redirect_for_venue`. It is
+# passed PER CALL SITE and not always, because four of the fourteen
+# dispatch sites mail the venue's own team and a demo venue's own mail
+# belongs to the people running the demo. The registry below is where a
+# site declares which it is.
+
+
+# template_key -> who it is addressed to. 'artist' sites MUST pass
+# venue_id; 'venue' sites must not.
+DISPATCH_AUDIENCE = {
+    # gig_hold
+    "hold_offer_artist_or_reminder": "artist",   # the template_key is a var
+    "hold_series_offer_artist": "artist",
+    "hold_decline_venue": "venue",
+    "hold_exhausted_venue": "venue",
+    # venue_lineup
+    "venue_availability_nudge": "artist",
+    "venue_availability_multi_ask": "artist",
+    "venue_offer_revoked": "artist",
+    "venue_now_takes_direct_bookings": "artist",
+    "venue_availability_changed": "artist",
+    "venue_offer_night_changed": "artist",
+    "venue_offer_slot_gone": "artist",
+    "venue_offer_date_removed": "artist",
+    "hold_offer_slot_gone_venue": "venue",
+}
+
+
+def _dispatch_calls():
+    """Every `_dispatch_template(` call in the tree, with its own text.
+
+    Brace-matched from the open paren, so a call wrapped over four lines
+    reads the same as a one-liner -- the shape of the whitespace is
+    exactly what a regex gets wrong here.
+    """
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    out = []
+    for rel in ("backend/services/gig_hold.py",
+                "backend/services/venue_lineup.py"):
+        src = (root / rel).read_text()
+        for m in re.finditer(r"_dispatch_template\(", src):
+            if src[:m.start()].rstrip().endswith("def"):
+                continue
+            i = m.end() - 1
+            depth, j = 0, i
+            while j < len(src):
+                if src[j] == "(":
+                    depth += 1
+                elif src[j] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            out.append((rel, src[m.start():j + 1]))
+    return out
+
+
+def test_every_dispatch_site_declares_its_audience():
+    """Fourteen sites, each either artist-facing or venue-facing.
+
+    A new sender that mails artists and forgets `venue_id=` is the leak
+    this whole file exists about, and it is invisible to reading --
+    the call looks complete either way.
+    """
+    calls = _dispatch_calls()
+    assert len(calls) == 14, (
+        f"{len(calls)} _dispatch_template call sites, expected 14. A new one "
+        "needs a line in DISPATCH_AUDIENCE saying who it mails:\n"
+        + "\n---\n".join(f"{r}: {c[:120]}" for r, c in calls))
+    missing, extra = [], []
+    for rel, call in calls:
+        passes = "venue_id=" in call
+        # `template_key=template_key` is the variable form in
+        # `_send_hold_offer_email`, which picks offer-vs-reminder.
+        if "template_key=template_key" in call:
+            audience = "artist"
+        else:
+            keys = [k for k in DISPATCH_AUDIENCE
+                    if f'"{k}"' in call]
+            assert len(keys) == 1, (rel, call[:160])
+            audience = DISPATCH_AUDIENCE[keys[0]]
+        if audience == "artist" and not passes:
+            missing.append((rel, call[:160]))
+        if audience == "venue" and passes:
+            extra.append((rel, call[:160]))
+    assert not missing, (
+        "artist-facing dispatch site(s) with no demo-venue guard -- a demo "
+        "venue's offer or ask would reach a real musician:\n"
+        + "\n---\n".join(f"{r}: {c}" for r, c in missing))
+    assert not extra, (
+        "venue-facing dispatch site(s) passing venue_id -- a demo venue's "
+        "own team would stop getting its own mail:\n"
+        + "\n---\n".join(f"{r}: {c}" for r, c in extra))
+
+
+def test_the_three_waitlist_senders_are_guarded():
+    """`routes/waitlist.py`'s artist-facing sends, by count.
+
+    The venue-facing one in `_send_waitlist_exhausted_email` must stay
+    unguarded, so this is a count and not "all of them".
+    """
+    import re
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1]
+           / "backend/routes/waitlist.py").read_text()
+    sites = []
+    for m in re.finditer(r"send_notification_email\(", src):
+        i = m.end() - 1
+        depth, j = 0, i
+        while j < len(src):
+            if src[j] == "(":
+                depth += 1
+            elif src[j] == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        sites.append(src[m.start():j + 1])
+    guarded = [s for s in sites if "venue_id=" in s]
+    assert len(sites) == 4, (
+        f"{len(sites)} send_notification_email sites in waitlist.py, "
+        "expected 4 (3 artist-facing + the venue's exhausted summary)")
+    assert len(guarded) == 3, (
+        f"{len(guarded)} of the 4 carry venue_id, expected 3. The artist "
+        "offers are:\n" + "\n---\n".join(s[:200] for s in sites))
+
+
+def test_the_dispatcher_redirects_for_a_demo_venue(db, stage, monkeypatch):
+    """Behavioral, on the real function."""
+    import backend.scheduler as sch
+    from backend.services import gig_hold as GH
+    sent = []
+    monkeypatch.setattr(sch, "get_smtp_settings", lambda cur: {"x": 1})
+    monkeypatch.setattr(sch, "send_email",
+                        lambda smtp, to, subj, body, **k:
+                        sent.append((to, subj)) or True)
+
+    class _Conn:
+        def cursor(self): return None
+        def close(self): pass
+    import backend.db as bdb
+    monkeypatch.setattr(bdb, "get_db_connection", lambda *a, **k: _Conn())
+    db.execute(text(
+        "INSERT INTO email_templates (template_key, subject, body) "
+        "VALUES ('venue_offer_revoked', 'Offer withdrawn', '<p>hi</p>')"))
+    db.commit()
+
+    # Venue 20 is the demo (set by `stage`).
+    GH._dispatch_template(db, to_email="band@real.test",
+                          template_key="venue_offer_revoked",
+                          vars={"artist_name": "Alice Band"},
+                          venue_id=20)
+    assert len(sent) == 1, sent
+    to, subj = sent[0]
+    assert to == "admin@gigsfill.com", to
+    assert subj.startswith("[DEMO"), subj
+    assert "band@real.test" in subj, subj
+    assert "Alice Band" in subj, subj
+
+
+def test_the_dispatcher_leaves_a_real_venue_alone(db, stage, monkeypatch):
+    """POSITIVE CONTROL: the guard must not become a blanket redirect."""
+    import backend.scheduler as sch
+    from backend.services import gig_hold as GH
+    sent = []
+    monkeypatch.setattr(sch, "get_smtp_settings", lambda cur: {"x": 1})
+    monkeypatch.setattr(sch, "send_email",
+                        lambda smtp, to, subj, body, **k:
+                        sent.append((to, subj)) or True)
+
+    class _Conn:
+        def cursor(self): return None
+        def close(self): pass
+    import backend.db as bdb
+    monkeypatch.setattr(bdb, "get_db_connection", lambda *a, **k: _Conn())
+    db.execute(text("UPDATE venues SET is_test = 0 WHERE id = 20"))
+    db.execute(text(
+        "INSERT INTO email_templates (template_key, subject, body) "
+        "VALUES ('venue_offer_revoked', 'Offer withdrawn', '<p>hi</p>')"))
+    db.commit()
+    GH._dispatch_template(db, to_email="band@real.test",
+                          template_key="venue_offer_revoked",
+                          vars={"artist_name": "Alice Band"}, venue_id=20)
+    assert [t for t, _ in sent] == ["band@real.test"], sent
+    assert not sent[0][1].startswith("[DEMO")
+
+
+def test_a_dispatch_with_no_venue_id_is_untouched(db, stage, monkeypatch):
+    """The venue-facing sites pass nothing and must deliver normally even
+    though venue 20 IS a demo."""
+    import backend.scheduler as sch
+    from backend.services import gig_hold as GH
+    sent = []
+    monkeypatch.setattr(sch, "get_smtp_settings", lambda cur: {"x": 1})
+    monkeypatch.setattr(sch, "send_email",
+                        lambda smtp, to, subj, body, **k:
+                        sent.append((to, subj)) or True)
+
+    class _Conn:
+        def cursor(self): return None
+        def close(self): pass
+    import backend.db as bdb
+    monkeypatch.setattr(bdb, "get_db_connection", lambda *a, **k: _Conn())
+    db.execute(text(
+        "INSERT INTO email_templates (template_key, subject, body) "
+        "VALUES ('hold_decline_venue', 'They said no', '<p>hi</p>')"))
+    db.commit()
+    GH._dispatch_template(db, to_email="owner@bobsbar.test",
+                          template_key="hold_decline_venue", vars={})
+    assert [t for t, _ in sent] == ["owner@bobsbar.test"], sent
+
+
+def test_the_dispatcher_holds_when_a_demo_has_no_admin(db, stage, monkeypatch):
+    import backend.scheduler as sch
+    from backend.services import gig_hold as GH
+    sent = []
+    monkeypatch.setattr(sch, "get_smtp_settings", lambda cur: {"x": 1})
+    monkeypatch.setattr(sch, "send_email",
+                        lambda smtp, to, subj, body, **k:
+                        sent.append(to) or True)
+
+    class _Conn:
+        def cursor(self): return None
+        def close(self): pass
+    import backend.db as bdb
+    monkeypatch.setattr(bdb, "get_db_connection", lambda *a, **k: _Conn())
+    db.execute(text("UPDATE users SET is_admin = 'false'"))
+    db.execute(text(
+        "INSERT INTO email_templates (template_key, subject, body) "
+        "VALUES ('venue_offer_revoked', 's', 'b')"))
+    db.commit()
+    GH._dispatch_template(db, to_email="band@real.test",
+                          template_key="venue_offer_revoked",
+                          vars={}, venue_id=20)
+    assert sent == [], "a demo venue with no admin address still delivered"
+
+
+def test_the_notification_sender_redirects_and_skips_sms(db, stage,
+                                                         monkeypatch):
+    """The waitlist half, including the SMS the redirect must also stop.
+
+    A text to the real musician's phone about a demo venue's gig is the
+    same leak by a transport `demo_mail` never sees. Texting is off at
+    the platform switch, which is exactly why it would go unnoticed.
+    """
+    import backend.email_service as es
+    db.execute(text("""
+        INSERT INTO platform_settings (setting_key, setting_value)
+        VALUES ('platform_email', 'booking@gigsfill.com'),
+               ('platform_email_password', 'x'),
+               ('platform_smtp_server', 'smtp.zoho.com'),
+               ('platform_smtp_port', '465')"""))
+    db.execute(text(
+        "INSERT INTO email_templates (template_key, subject, body) "
+        "VALUES ('waitlist_offer', 'A slot opened', '<p>book it</p>')"))
+    db.commit()
+    sent, texted = [], []
+    monkeypatch.setattr(es, "_smtp_send",
+                        lambda h, p, u, pw, msg, **kw: sent.append(msg))
+    svc = es.EmailService(db)
+    assert svc.enabled, "the fixture did not enable the service"
+    monkeypatch.setattr(svc, "_dispatch_sms",
+                        lambda uid, t, v: texted.append(uid))
+    monkeypatch.setattr(svc, "user_has_email_enabled", lambda uid, t: True)
+
+    ok = svc.send_notification_email(
+        user_email="band@real.test", user_id=1,
+        notification_type="waitlist_offer",
+        variables={"artist_name": "Alice Band"}, venue_id=20)
+    assert ok is True
+    assert len(sent) == 1
+    assert sent[0]["To"] == "admin@gigsfill.com", sent[0]["To"]
+    assert sent[0]["Subject"].startswith("[DEMO"), sent[0]["Subject"]
+    assert "band@real.test" in sent[0]["Subject"]
+    assert texted == [], (
+        "an SMS went to the real recipient's phone about a demo venue's gig")
+
+
+def test_the_notification_sender_leaves_a_real_venue_alone(db, stage,
+                                                           monkeypatch):
+    """POSITIVE CONTROL for the waitlist half, SMS included."""
+    import backend.email_service as es
+    db.execute(text("UPDATE venues SET is_test = 0 WHERE id = 20"))
+    db.execute(text("""
+        INSERT INTO platform_settings (setting_key, setting_value)
+        VALUES ('platform_email', 'booking@gigsfill.com'),
+               ('platform_email_password', 'x'),
+               ('platform_smtp_server', 'smtp.zoho.com'),
+               ('platform_smtp_port', '465')"""))
+    db.execute(text(
+        "INSERT INTO email_templates (template_key, subject, body) "
+        "VALUES ('waitlist_offer', 'A slot opened', '<p>book it</p>')"))
+    db.commit()
+    sent, texted = [], []
+    monkeypatch.setattr(es, "_smtp_send",
+                        lambda h, p, u, pw, msg, **kw: sent.append(msg))
+    svc = es.EmailService(db)
+    monkeypatch.setattr(svc, "_dispatch_sms",
+                        lambda uid, t, v: texted.append(uid))
+    monkeypatch.setattr(svc, "user_has_email_enabled", lambda uid, t: True)
+    svc.send_notification_email(
+        user_email="band@real.test", user_id=1,
+        notification_type="waitlist_offer", variables={}, venue_id=20)
+    assert [m["To"] for m in sent] == ["band@real.test"], sent
+    assert texted == [1], "the SMS leg was lost for a real venue"

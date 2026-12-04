@@ -2648,7 +2648,8 @@ def test_the_notifier_picks_the_template_from_the_answer(db, artists, monkeypatc
         def __init__(self, _db):
             pass
 
-        def send_notification_email(self, email, uid, key, variables):
+        def send_notification_email(self, email, uid, key, variables,
+                                    **kw):
             used.append((key, email, variables.get("note", "")))
             return True
 

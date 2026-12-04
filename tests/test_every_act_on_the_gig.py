@@ -390,8 +390,10 @@ class _Recorder:
     def __init__(self, db=None):
         pass
 
+    # `**kw`: the real method grew `venue_id=` on 2026-12-04 (the
+    # demo-venue delivery guard). A fixed-arity fake raises TypeError.
     def send_notification_email(self, user_email, user_id, notification_type,
-                                variables=None):
+                                variables=None, **kw):
         _Recorder.sent.append({"to": user_email, "type": notification_type,
                                "vars": dict(variables or {})})
         return True

@@ -1062,9 +1062,11 @@ def send_availability_nudge(db, venue_id, gig_id, artist_id):
         for to, uid in pairs:
             variables = _nudge_vars(db, claim["gig"], claim["artist"],
                                     user_id=uid)
+            # ARTIST-facing: `venue_id` is the demo guard. See
+            # `gig_hold._dispatch_template`.
             _dispatch_template(db, to_email=to,
                                template_key="venue_availability_nudge",
-                               vars=variables)
+                               vars=variables, venue_id=venue_id)
         _nudge_notification(db, claim["gig"], claim["artist"],
                             variables["date"])
     except Exception:
@@ -2552,7 +2554,7 @@ def notify_offer_revoked(db, gig_id, artist_id):
     for to in emails:
         _dispatch_template(db, to_email=to,
                            template_key="venue_offer_revoked",
-                           vars=variables)
+                           vars=variables, venue_id=act["venue_id"])
 
     try:
         from backend.services.notification_service import create_notification
@@ -2783,7 +2785,8 @@ def ask_dates(db, venue_id, gig_ids, artist_ids=None):
                     db, to_email=to,
                     template_key="venue_availability_multi_ask",
                     vars=_multi_ask_vars(db, t["act"], claimed,
-                                         user_id=uid))
+                                         user_id=uid),
+                    venue_id=venue_id)
             emails = [em for em, _u in pairs]
             _multi_ask_notification(db, claimed, t["act"])
             sent.append({"artist_id": aid,
@@ -3233,7 +3236,7 @@ def _notify_mode_flip(db, venue_id):
                 _dispatch_template(
                     db, to_email=to,
                     template_key="venue_now_takes_direct_bookings",
-                    vars=variables)
+                    vars=variables, venue_id=venue_id)
             sent.append({"artist_id": aid,
                          "artist_name": t["artist_name"],
                          "date_count": len(gigs)})
@@ -3545,7 +3548,7 @@ def _notify_availability_of_edit(db, gig_id, before):
         for to in emails:
             _dispatch_template(db, to_email=to,
                                template_key="venue_availability_changed",
-                               vars=variables)
+                               vars=variables, venue_id=gig["venue_id"])
         _edit_notification(db, dict(gig), act, variables["date"], what)
         sent.append(int(act["artist_id"]))
 
@@ -4242,7 +4245,7 @@ def _tell_act_the_offer_moved(db, gig, artist_id, artist_name, what, token,
     for to in _nudge_recipients(db, artist_id):
         _dispatch_template(db, to_email=to,
                            template_key="venue_offer_night_changed",
-                           vars=variables)
+                           vars=variables, venue_id=gig["venue_id"])
     try:
         from backend.services.notification_service import create_notification
         from backend.utils import get_all_entity_users
@@ -4342,7 +4345,7 @@ def _tell_act_the_offer_is_off(db, gig_id, artist_id, reason):
     for to in _nudge_recipients(db, artist_id):
         _dispatch_template(db, to_email=to,
                            template_key="venue_offer_slot_gone",
-                           vars=variables)
+                           vars=variables, venue_id=act["venue_id"])
     try:
         from backend.services.notification_service import create_notification
         from backend.utils import get_all_entity_users
@@ -4549,7 +4552,8 @@ def _notify_offers_date_removed(db, gig_id, cancelled):
             for to in _nudge_recipients(db, aid):
                 _dispatch_template(db, to_email=to,
                                    template_key="venue_offer_date_removed",
-                                   vars=variables)
+                                   vars=variables,
+                                   venue_id=gig["venue_id"])
             _notify_act_date_removed(db, gig, aid, date_display,
                                      variables["why_ended"])
             told.append(aid)

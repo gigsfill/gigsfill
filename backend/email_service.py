@@ -754,9 +754,30 @@ class EmailService:
         user_id: int,
         notification_type: str,
         variables: Dict[str, str],
-        _smtp_server=None
+        _smtp_server=None,
+        venue_id=None
     ) -> bool:
-        """Send notification email to user. Pass _smtp_server to reuse an open connection."""
+        """Send notification email to user. Pass _smtp_server to reuse an open connection.
+
+        `venue_id` IS THE DEMO GUARD, and it is passed at the
+        ARTIST-facing call sites only (2026-12-04).
+
+        At a venue flagged `is_test` the message is delivered to the
+        platform admin with the real recipient named in the subject --
+        `services/demo_mail`, the owner's rule: *"only admin user gets
+        emails from these sites"*. The three waitlist senders had no such
+        guard, so a demo venue's cancellation could offer a real
+        musician a slot at a room that does not exist, which is the leak
+        `fire_cancelled_gig_blast` paid for the same day.
+
+        Omitted means "deliver normally", which is correct for everything
+        addressed to a venue's own team and for the whole
+        transactional side -- a booking confirmation at any venue has to
+        reach the people on the gig. So this is a decision per call site,
+        and the registry in
+        `tests/test_demo_venue_never_mails_real_artists.py` is where a new
+        artist-facing sender declares itself.
+        """
         import sys
         
         
@@ -779,9 +800,45 @@ class EmailService:
             logger.info(f"SKIPPED - no template found for '{notification_type}'")
             return False
         
+        # WHERE A DEMO VENUE'S MAIL ACTUALLY GOES. Resolved before the
+        # message is built, so a held send costs no render and no token.
+        #
+        # The user-preference check above deliberately still runs against
+        # the REAL recipient: if that artist has this email switched off
+        # they would never have received it, so the redirected copy must
+        # not appear either. The redirect changes WHERE a message goes,
+        # never WHETHER one was due.
+        _demo_label = None
+        if venue_id:
+            try:
+                from backend.services import demo_mail as _dm
+                _redirect = _dm.redirect_for_venue(self.db, venue_id)
+            except Exception as _de:
+                # Hold rather than guess: a demo venue is the case this
+                # exists for, so an unreadable answer must not deliver.
+                logger.error("demo-venue check failed venue=%s for '%s' to "
+                             "%s: %s - not sending", venue_id,
+                             notification_type, user_email, _de)
+                return False
+            if _redirect is False:
+                logger.error("venue %s is a demo and there is no admin "
+                             "address to redirect to - '%s' to %s not sent",
+                             venue_id, notification_type, user_email)
+                return False
+            if _redirect:
+                logger.info("venue %s is a demo - '%s' delivered to %s "
+                            "instead of %s", venue_id, notification_type,
+                            _redirect, user_email)
+                _demo_label = _dm.label(
+                    (variables or {}).get("artist_name"), user_email)
+                user_email = _redirect
+
         # Render template
         subject = self.render_template(template['subject'], variables)
         body = self.render_template(template['body'], variables)
+        if _demo_label:
+            # After the render, or the prefix goes through the escaper.
+            subject = _demo_label + subject
         
         # Jul 2026 audit (E-H2): RFC 8058 one-click unsubscribe. Mint a
         # per-(user, notification_type) HMAC-signed token so the header
@@ -877,8 +934,15 @@ class EmailService:
             
             logger.info(f"SUCCESS - sent to {user_email}")
             
-            # Also dispatch SMS if user has it enabled
-            self._dispatch_sms(user_id, notification_type, variables)
+            # Also dispatch SMS if user has it enabled -- but NOT when
+            # this was redirected. A text to the real musician's phone
+            # about a demo venue's gig is the same leak the redirect just
+            # closed, by a transport the redirect does not reach
+            # (`sms_service.notify_entity`). Texting is off at the
+            # platform switch today, which is exactly why this would have
+            # gone unnoticed.
+            if not _demo_label:
+                self._dispatch_sms(user_id, notification_type, variables)
             
             return True
             
@@ -886,8 +950,10 @@ class EmailService:
             logger.error(f"FAILED to send to {user_email}: {e}")
             # Alert admin on SMTP failures so silent failures are noticed
             self._alert_admin_smtp_failure(user_email, notification_type, str(e))
-            # Still try SMS even if email fails
-            self._dispatch_sms(user_id, notification_type, variables)
+            # Still try SMS even if email fails -- unless redirected, for
+            # the reason above.
+            if not _demo_label:
+                self._dispatch_sms(user_id, notification_type, variables)
             return False
     
     def _dispatch_sms(self, user_id: int, notification_type: str, variables: dict):

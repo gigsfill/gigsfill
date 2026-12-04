@@ -115,7 +115,7 @@ def test_the_queued_task_sends_both_sides_and_swallows_failures(seeded,
             pass
 
         def send_notification_email(self, user_email, user_id,
-                                    notification_type, variables):
+                                    notification_type, variables, **kw):
             sent.append((user_email, notification_type))
             return True
 
