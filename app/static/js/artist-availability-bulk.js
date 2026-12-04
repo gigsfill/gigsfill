@@ -362,7 +362,7 @@
        including the ones the act had already said no to -- the same
        conflation of silence and a no that the buttons exist to end,
        printed as a number (2026-12-02). */
-    const openN = rows.filter(r => (r.cls === 'open' || r.cls === 'blast-open')
+    const openN = rows.filter(r => isUntaken(r.cls)
                                    && !isUnavailable(r.g.id)).length;
     if (sub) {
       sub.style.color = '';
@@ -657,6 +657,34 @@
       + esc(text) + '</span>';
   }
 
+  /* AN UNTAKEN NIGHT, whatever the act has said about it.
+   *
+   * 2026-12-04: `getGigClass` gained `unavailable-mine` that morning, and
+   * every arm here asked `r.cls === 'open' || r.cls === 'blast-open'`.
+   * So a night the act had declined stopped matching its own arm and fell
+   * through to the catch-all -- the one for *"the night is taken or
+   * gone"* -- which tinted the row red and badged it **"Filled"** about a
+   * night nobody had booked. The owner, the same afternoon: *"a December
+   * 5 gig from Aztec when I clicked the modal that shows all available
+   * dates to Mark shows December 5 gig as filled and then also shows that
+   * I marked it as unavailable."* Both badges were on the row, and one of
+   * them was a lie.
+   *
+   * `unavailable-mine` belongs here BY CONSTRUCTION: `getGigClass`
+   * returns it only when `!_nightTakenByOthers(gig)` and only when this
+   * act is not on the night itself, so it is an open date the act has
+   * answered -- exactly what `open` was before the class existed.
+   *
+   * This is CLAUDE.md's *"ask the SETS, not the class"* in its other
+   * direction. `marked = r.cls === 'available-mine'` stopped meaning "the
+   * act said yes" the moment a booking came to outrank the act's answer;
+   * here a new class for the answer itself stopped a predicate meaning
+   * "this night is open". A list of class names is a predicate that has
+   * to be revisited every time the paint gains a state, so the list lives
+   * once, named for the QUESTION it answers. */
+  const UNTAKEN = ['open', 'blast-open', 'unavailable-mine'];
+  const isUntaken = (cls) => UNTAKEN.indexOf(cls) >= 0;
+
   function rowHtml(r, clashes) {
     const g = r.g;
     const gid = parseInt(g.id, 10) || 0;
@@ -680,7 +708,7 @@
       tint = 'background:rgba(13,148,136,0.09);box-shadow:inset 3px 0 0 #0d9488;';
       action = stateBtns(gid, { isAvailable: true, full: false });
       badges.push(badge('\u2713 You Said You Are Available', 'yes'));
-    } else if (said && (r.cls === 'open' || r.cls === 'blast-open')) {
+    } else if (said && isUntaken(r.cls)) {
       /* They answered NO. Its own tint and its own badge, because this is
          the state the whole feature exists to make visible: an act
          scanning this list has to see at a glance which nights it has
@@ -688,8 +716,7 @@
       tint = 'background:rgba(239,68,68,0.07);box-shadow:inset 3px 0 0 #ef4444;';
       action = stateBtns(gid, { isUnavailable: true, full: false });
       badges.push(badge("\u2713 You Said You Can't Play", 'no'));
-    } else if ((r.cls === 'open' || r.cls === 'blast-open')
-               && !canAnswer(g)) {
+    } else if (isUntaken(r.cls) && !canAnswer(g)) {
       /* Open, and not this act's to answer: the venue picks from its own
          list. A badge rather than a disabled button, because the thing to
          do about it is not on this screen -- it is "ask them to add you",
@@ -699,7 +726,7 @@
       why = '<span style="color:#94a3b8;">'
             + esc('This venue picks its line-up from its own artists. Ask '
                   + 'them to add you as a preferred artist.') + '</span>';
-    } else if (r.cls === 'open' || r.cls === 'blast-open') {
+    } else if (isUntaken(r.cls)) {
       /* Nothing said, so no badge: the blank slate IS the state, and a
          badge reading "no answer yet" would be a label on every untouched
          night in a year of them. */

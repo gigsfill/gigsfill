@@ -542,6 +542,30 @@ function _revealLineupTab(show) {
      save. Renaming it would have been three edits for no behaviour. */
   const el = _el('lineupSection');
   if (el) el.style.display = show ? '' : 'none';
+  /* EAGER LOAD, from 2026-12-04. The board itself is still lazy -- the
+     section is shut by default and expanding it is what used to trigger
+     the first fetch -- but its unpublished strip now renders into the
+     "Unpublished" panel at the TOP of the page, and the alert row's
+     button reads a count off it. Waiting for an expand would have shown
+     a venue "Unpublished 0" over a calendar full of drafts until it
+     happened to open a section it had no reason to open.
+    
+     Guarded so it runs once and only where the Gig Line-Up exists:
+     `show` IS the `venue_books` answer, from the same call that reveals
+     the section, and `_lineupLoaded` is the same flag the disclosure's
+     own handler sets -- so opening the section afterwards does not fetch
+     a second time. */
+  if (show && window.gfLineup && !_lineupLoaded) {
+    _lineupLoaded = true;
+    try {
+      window.gfLineup.init();
+      window.gfLineup.load();
+    } catch (e) {
+      /* Not fatal. The board still loads when the section is expanded,
+         and the panel stays empty rather than lying about a count. */
+      console.error('[lineup] eager load failed', e);
+    }
+  }
   // Driven off the SAME value, in the same function, for the same reason
   // the tab is: the Settings pane and the tab must never disagree about
   // which mode this venue is in. 2026-11-21.

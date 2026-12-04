@@ -302,6 +302,31 @@
     if (isPicked) {
       return { kind: 'picked', slots: slots, slotNumber: num, slotId: 0 };
     }
+    /* THEY ANSWERED, AND THE ANSWER WAS NO (2026-12-04).
+     *
+     * Below `booked` and `picked` and above everything else. A booking is
+     * a fact and outranks a stale decline -- the two answers are kept
+     * exclusive by `mark_unavailable`, so a row carrying both is history,
+     * and what the venue needs to read is that this act is ON the night.
+     * A PICK outranks it for the same reason: the venue chose this act,
+     * and if that pick is now wrong the fix is to un-pick it, which the
+     * picked arm offers and this one does not.
+     *
+     * Above `noslot` and `choose`, which is the whole point: those two
+     * answer *"could this act play tonight"*, and that is the wrong
+     * question about an act that has already said it will not. `askState`
+     * made exactly this call on 12-02 for the chase list -- *"a cooldown
+     * and a bad fit are both about whether a question would work, and
+     * this one is about a question already answered"* -- and the same
+     * reasoning puts it here.
+     *
+     * No slots ride along, so no caller can draw a pulldown from this
+     * state. The server already sends `matching_slots: []` for these
+     * rows; emptying it here too means a stale payload cannot produce a
+     * Pick button on a refusal. */
+    if (a.said_no) {
+      return { kind: 'saidno', slots: [], slotNumber: null, slotId: 0 };
+    }
     if (!slots.length) {
       /* Order matters: a full night is full whatever this act plays, and
          `blocked_by_offer` cannot be true when nothing is open anyway. */
@@ -612,7 +637,20 @@
        silence is worth chasing and a no is not, and the Ask button is
        gone for the same reason the three automatic senders have skipped
        such an act for months. */
-    saidNoLabel: 'Not Available',
+    /* 2026-12-04, the owner's own words for this: *"we could replace that
+       with 'responded can't play' or something"*. ONE spelling, read by
+       all three surfaces that print it -- the chase list, the Line-up
+       tab's rows and now the gig modal's roster -- because two wordings
+       for one fact on one screen is worse than either. It also matches
+       the artist side, where the button, the badge and the bubble all say
+       "Can't Play" (`gfCantPlayTitle`): the venue now reads back the same
+       phrase the act pressed. */
+    saidNoLabel: 'Responded \u2014 Can\u2019t Play',
+    /* The send dialog's own line for the same state. Lower case and
+       phrased as a reason, like its siblings (`sendRowAvailable`,
+       `sendRowNoReply`), because it is printed after the act's name as
+       an explanation of why there is no tick beside it. */
+    sendRowSaidNo: 'told you it cannot play this date',
     saidNoTitle: 'This act has told you it cannot play this date. Nothing '
       + 'more will be emailed to it about this night \u2014 the automatic '
       + 'reminders skip it too.',
@@ -1199,6 +1237,40 @@
      a surface's dependency on this module cannot be satisfied by a stub
      (the lesson from `gf-party-size.js`). */
   window.gfLineupAxes = axes;
+  /* "This slot is Open" -- and what that means depends on the MODE.
+   *
+   * 2026-12-04, the owner, on the Aztec gig modal: *"i see hover popup
+   * saying 'this slot is open - artist can book it'. this is wrong,
+   * artists can't auto book this venue."*
+   *
+   * He is right, and it is the same falsehood CLAUDE.md records under the
+   * Open-Empty-Slots button: at a `venue_books` venue
+   * `block_direct_booking` 409s all three booking doors on the MODE, so
+   * no artist can take an open slot however it is painted. "Artists can
+   * book it" was a promise the server refuses, on the one line a venue
+   * reads to find out what a green bubble means -- and a venue that
+   * believes artists will fill its calendar does not go and fill it.
+   *
+   * THE BRANCH LIVES HERE, not at the two call sites. Both the slot
+   * bubble and the gig bubble print this, the Line-up panel's own
+   * mode-dependent sentence is already server-side for the same reason,
+   * and a branch written at a call site takes the `artist_books` arm
+   * every time somebody copies the line to a third place.
+   *
+   * It says what WILL fill the night rather than only what cannot: an
+   * act can still mark itself available, and picking from that list is
+   * the venue's actual next move.
+   */
+  function openTitle(venueBooks, isSlot) {
+    var what = isSlot ? 'slot' : 'gig';
+    if (Number(venueBooks) === 1) {
+      return '\uD83D\uDFE2 This ' + what + ' is Open \u2014 artists cannot book '
+        + 'it directly at your venue. Acts can tell you they are available, '
+        + 'and you pick from them in Gig Line-Up.';
+    }
+    return '\uD83D\uDFE2 This ' + what + ' is Open \u2014 artists can book it';
+  }
+
   window.gfLineupPickState = pickState;
   window.gfLineupAskState = askState;
   window.gfOfferedSlot = {
@@ -1219,6 +1291,7 @@
     slotSentence: slotSentence,
     declaredAt: declaredAt,
     pickState: pickState,
+    openTitle: openTitle,
     askState: askState,
     responseOrder: responseOrder,
     orderKey: orderKey,

@@ -149,6 +149,21 @@
   color: rgb(var(--vb-accent));
 }
 
+/* The Finalize Calendar button on the picked panel, right-justified
+   (2026-12-04, the owner: *"move the Finalize Calendar button to the
+   right justified like the other buttons"*).
+
+   `margin-left: auto` is the same mechanism `.vb-head-cta` uses -- the
+   hint text this button replaced sat in exactly that slot, so the
+   button lands where the venue's eye already went. It is also what
+   `_finalizeBar` used inside the section for the same purpose
+   (`justify-content: flex-end`), which is the arrangement he is asking
+   this to match. */
+.vb-card .vpb-finalize {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
 .vb-head-cta {
   margin-left: auto;
   font-size: 0.74rem;

@@ -2922,6 +2922,11 @@ document.addEventListener("DOMContentLoaded", async () => {
     const box = document.getElementById('venueDraftBanner');
     if (!box) return;                       // stale cached page: no banner
     const drafts = (gigs || []).filter(g => Number(g.is_draft) === 1);
+    /* The count `venue-alert-strip.js` reads for this panel's button
+       (2026-12-04). Set BEFORE the early returns, and on every one of
+       them, or a count left over from a calendar that had drafts keeps a
+       button lit over a panel with nothing in it. */
+    box.setAttribute('data-gf-count', String(drafts.length));
     if (drafts.length === 0) { box.hidden = true; return; }
 
     /* NOT AT A HAND-BOOKING VENUE (2026-12-04). The owner, of this
@@ -2949,11 +2954,46 @@ document.addEventListener("DOMContentLoaded", async () => {
        `_revealLineupTab` on page load while this runs from
        `renderCalendar` after the gigs land, and reading it would be a
        race whose losing side flashes a duplicate banner. */
+    /* IT STANDS DOWN AT A HAND-BOOKING VENUE, and this is the third
+       state of that decision in one day -- worth spelling out, because
+       each turn was right about a different arrangement.
+    
+       Suppressed in the morning: the Gig Line-Up SECTION drew its own
+       unpublished strip, so two cards said the same thing a few hundred
+       pixels apart (*"we don't need this banner now since we moved the
+       Gig Line-Up section"*).
+    
+       Un-suppressed when the three summaries became collapsed buttons:
+       the strip was still inside the section, so suppressing here would
+       have made "Unpublished" read 0 at every venue that hand-books.
+    
+       Suppressed again now, because the owner moved that strip OUT of
+       the section and into the Unpublished panel itself: *"unpublished
+       button, when clicked show the banner we have already under Gig
+       Line-Up ... then, we can lose the banners under Gig Line-Up all
+       together."* So at a `venue_books` venue `#venueUnpublishedPanel`
+       carries the summary and this element would be a second one.
+    
+       IT STAYS FOR EVERY OTHER VENUE: `venue-lineup.js` only loads
+       where `booking_mode` is `venue_books`, so at an `artist_books`
+       venue this is still the only thing that knows about drafts, and
+       `venue-alert-strip.js` falls back to it for that reason. Dropping
+       it outright would leave those venues with no unpublished summary
+       and no Publish All Gigs anywhere -- the owner's own correction
+       when that was pointed out: *"you'r eright about banner for other
+       venues so they see banner when the gig linup section isn't
+       present."*
+    
+       The mode comes off the gig ROWS this function was handed, never
+       from `#lineupSection`'s visibility: that is set by
+       `_revealLineupTab` on page load while this runs from
+       `renderCalendar` after the gigs land, and reading it would be a
+       race whose losing side flashes a duplicate. */
     if ((gigs || []).some(g => Number(g.venue_books) === 1)) {
       box.hidden = true;
+      box.setAttribute('data-gf-count', '0');
       return;
     }
-
     // Local calendar dates, compared as date-only strings. `gigs.date` is
     // venue-local naive text (CLAUDE.md: three clocks, and a gig date is
     // on none of the obvious ones), and the venue user's browser is in the
@@ -4343,7 +4383,17 @@ async function renderCalendar() {
                   this.style.animationPlayState = 'running';
                 };
               } else if (slotCls === 'open') {
-                slotDiv.title = '🟢 This slot is Open — artists can book it';
+                /* Mode-dependent, from `gf-lineup-row.openTitle` -- at a
+                   hand-booking venue "artists can book it" is a promise
+                   `block_direct_booking` refuses (2026-12-04). Guarded,
+                   with the old sentence as the fallback arm, because a
+                   stale copy of that file would otherwise leave the
+                   bubble with no hover text at all; the `?v=` is bumped
+                   on both pages that load it. */
+                slotDiv.title = (window.gfLineupRow
+                                 && window.gfLineupRow.openTitle)
+                  ? window.gfLineupRow.openTitle(g.venue_books, true)
+                  : '🟢 This slot is Open — artists can book it';
               } else if (slotCls === 'started') {
                 slotDiv.title = '⏱️ This slot has already started';
               } else if (slotCls === 'pending-venue-approval') {
@@ -4491,7 +4541,9 @@ async function renderCalendar() {
             } else if (gigCls === 'booked') {
               div.title = g.artist_name ? `🎤 Booked: ${g.artist_name}` : '🎤 This gig is booked';
             } else if (gigCls === 'open') {
-              div.title = '🟢 This gig is Open — artists can book it';
+              div.title = (window.gfLineupRow && window.gfLineupRow.openTitle)
+                ? window.gfLineupRow.openTitle(g.venue_books, false)
+                : '🟢 This gig is Open — artists can book it';
             } else if (gigCls === 'started') {
               div.title = '⏱️ This gig has already started';
             } else if (gigCls === 'pending-venue-approval') {

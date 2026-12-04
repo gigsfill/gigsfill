@@ -289,8 +289,137 @@ def roster_for_gig(db, gig_id):
                 "end_time": sl["end_time"] if "end_time" in sl.keys() else sl.get("end_time"),
             } for sl in (offerable or [])],
         })
+    # Declines FIRST, then the committed pass -- which marks
+    # `already_on_this_gig` on any row it finds, including one this just
+    # added, and then does the single sort that covers all three
+    # contributors. Reversing the order would sort before the last rows
+    # arrived.
+    _add_declined_acts(db, gig_id, out)
     _add_committed_acts(db, gig_id, out)
     return out
+
+
+def _add_declined_acts(db, gig_id, out):
+    """Fold the acts that answered NO into the same list.
+
+    2026-12-04, the owner: *"on the venue page calendar when we click a gig
+    at the top we show all of the artists that have responded with their
+    availability and the user can assign slots. But we don't show the user
+    all of the artists that said they cannot play ... instead of the slot
+    assign button we could replace that with 'responded can't play' or
+    something, so then you can easily see that, and then have those sort
+    to the bottom of the list."*
+
+    The same correction `awaiting_reply` got on 2026-12-02, one surface
+    along. That list LISTS a declined act with `said_no` and
+    `can_nudge: false` rather than dropping it, for the reason CLAUDE.md
+    states: *"a chase list that silently shrinks makes a venue wonder where
+    somebody went"*. This list never had the pass, so it answered a
+    narrower question -- who said YES -- while reading as who had
+    responded.
+
+    THE THREE CONTRIBUTORS ARE NOW: `gig_waitlist` (said yes), `gig_slots`
+    (booked, via `_add_committed_acts`), and this (said no). A UNION into
+    one list rather than a second panel, for the same reason the committed
+    pass is: the venue is reading one night's responses, and splitting them
+    by which table they live in is a fact about the schema.
+
+    EVERYONE WHO ANSWERED, not every preferred artist. The owner's first
+    framing was *"always list all of the preferred artists"*; asked, he
+    chose the narrower set -- an approved roster of forty would put forty
+    rows above the slot pulldown on a night two people answered, and the
+    never-responded ones are already behind the *"Show the N you could
+    ask"* disclosure, which is where a chase list belongs.
+
+    `declared_at` STAYS NONE. It means "declared available" and drives the
+    response ordinal, so filling it here would print "#1 responded" beside
+    a refusal and push the act that really answered first down to #2 --
+    the same trap `_add_committed_acts` documents, where an empty
+    timestamp sorts first and steals the ordinal. The decline's own time
+    rides on `said_no_at` and is used only for sorting these rows among
+    themselves.
+
+    `matching_slots` is EMPTY whatever this act could have played. The
+    controls are drawn from it, and a Pick on an act that has said no is a
+    button whose only effect is to put a refusal in the line-up.
+    """
+    try:
+        rows = db.execute(
+            text("""
+                SELECT d.artist_id, d.created_at AS said_no_at,
+                       a.name AS artist_name, a.artist_type, a.band_formats,
+                       a.repertoire, a.styles, a.tribute_to, a.city, a.state,
+                       EXISTS (SELECT 1 FROM preferred_artists pa
+                                WHERE pa.venue_id = g.venue_id
+                                  AND pa.artist_id = d.artist_id
+                                  AND pa.status = 'approved') AS is_preferred
+                  FROM gig_artist_declines d
+                  JOIN artists a ON a.id = d.artist_id
+                  JOIN gigs g ON g.id = d.gig_id
+                 WHERE d.gig_id = :gid
+                   AND a.deleted_at IS NULL
+                 ORDER BY d.created_at ASC
+            """),
+            {"gid": gig_id}
+        ).mappings().all()
+    except Exception as e:
+        # An empty result costs the venue a row it would like to see; a
+        # raise here would empty the WHOLE roster, which the venue reads
+        # as "nobody answered" -- the failure this panel exists to end.
+        logger.warning("_add_declined_acts: unreadable for gig %s: %s",
+                       gig_id, e)
+        return
+
+    by_artist = {int(r["artist_id"]): r for r in out}
+    for r in rows:
+        aid = int(r["artist_id"])
+        existing = by_artist.get(aid)
+        if existing is not None:
+            # The two answers are kept exclusive by `mark_unavailable`
+            # (it withdraws the availability first), so this is a stale
+            # pair rather than a state the UI can produce. Flag it and
+            # keep the row it already has: `pickState` puts `booked`
+            # above `saidno`, so an act the venue went on to book still
+            # reads as booked.
+            existing["said_no"] = True
+            existing["said_no_at"] = (str(r["said_no_at"])
+                                      if r["said_no_at"] else None)
+            existing["matching_slots"] = []
+            continue
+        out.append({
+            "waitlist_id": None,
+            "artist_id": aid,
+            "artist_name": r["artist_name"] or "Artist",
+            "artist_type": r["artist_type"] or "",
+            "band_formats": r["band_formats"] or "",
+            "repertoire": r["repertoire"] or "",
+            "styles": r["styles"] or "",
+            "tribute_to": r["tribute_to"] or "",
+            "city": r["city"] or "", "state": r["state"] or "",
+            "is_preferred": bool(r["is_preferred"]),
+            "already_on_this_gig": False,
+            "said_no": True,
+            "said_no_at": (str(r["said_no_at"])
+                           if r["said_no_at"] else None),
+            # Both spellings, None in both: see the docstring. This act
+            # answered, but it did not DECLARE, and the ordinal counts
+            # declarations.
+            "declared_at": None,
+            "marked_at": None,
+            "picked": False,
+            "needs_reaffirm": False,
+            "reaffirmed_at": None,
+            "picked_slot_id": None,
+            "picked_slot_number": None,
+            "picked_slot_start": None,
+            "picked_slot_end": None,
+            "blocked_by_offer": False,
+            "matching_slots": [],
+            # `can_nudge` false for the same reason `awaiting_reply` sets
+            # it: the three automatic senders have skipped a declined act
+            # for months, and Ask would be the one door that did not.
+            "can_nudge": False,
+        })
 
 
 def _add_committed_acts(db, gig_id, out):
@@ -411,10 +540,22 @@ def _add_committed_acts(db, gig_id, out):
     # this, and `gf-lineup-row.declaredAt` already normalizes the pair on
     # the way out. Reading only one of them here would leave the board
     # sorted by whatever the SQL happened to return.
+    # FOUR TIERS since 2026-12-04: what is settled, what is pencilled in,
+    # who is available, and -- last -- who has said no. The owner asked for
+    # *"those sort to the bottom of the list"*, and the reason is the same
+    # one that puts bookings at the top: the venue is working down this
+    # list looking for somebody to put on the night, and an answer it
+    # cannot use belongs after every answer it can.
+    #
+    # `said_no` is read with `.get`, so the OTHER feed that calls this
+    # (`get_venue_availability`, which does not add declines) is unchanged:
+    # absent reads as tier 0 exactly as before.
     out.sort(key=lambda r: (0 if r.get("already_on_this_gig") else 1,
                             0 if r.get("picked") else 1,
+                            1 if r.get("said_no") else 0,
                             str(r.get("declared_at")
-                                or r.get("marked_at") or "")))
+                                or r.get("marked_at")
+                                or r.get("said_no_at") or "")))
 
 
 # How long an offer stays open, when the venue says.

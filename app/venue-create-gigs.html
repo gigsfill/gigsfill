@@ -2874,7 +2874,7 @@
 <link href="/app/static/css/gigsfill.css?v=26" rel="stylesheet"/>
 <!-- The two banners above the calendar share one column grid and take
      their accents from the Gig Line-Up tab. See venue-banners.css. -->
-<link href="/app/static/css/venue-banners.css?v=6" rel="stylesheet"/>
+<link href="/app/static/css/venue-banners.css?v=7" rel="stylesheet"/>
 
 <link href="/app/static/css/gig-hover-card.css?v=13" rel="stylesheet"/>
   <link href="/app/static/css/mobile.css?v=7" rel="stylesheet"/>
@@ -3017,6 +3017,46 @@
      halves of one question -- what is waiting on ME, then what is
      waiting on an ARTIST -- so the one the venue can act on comes
      first. -->
+<!-- ── THE THREE SUMMARIES, COLLAPSED (2026-12-04) ──────────────────────
+     The owner, after the Gig Line-Up tab became a section at the top of
+     this page and he picked an artist: *"part of me is thinking we are
+     making this too confusing, too much information. these banners are
+     summaries of Unpublished gigs and Gigs not Finalized so Artists can
+     accept booking. maybe we hide these under two sortable buttons at the
+     top where these banners are ... clicking one opens up the list of all
+     that pertain. so they are always showing but are hidden until the
+     user opens them ... we can make them halo blink too drawing attention
+     to them if something is under there that's new."*
+
+     THREE, not two: asked what became of Pending Offers -- the one
+     waiting on an ARTIST rather than on the venue -- he chose to give it
+     the same treatment. So the old vertical stack of three cards becomes
+     one row of three disclosures, and the information is identical; only
+     its default state changed, from always-open to always-visible.
+
+     THE BUTTON IS NOT CALLED "Finalize Calendar". He asked for a Finalize
+     Calendar ACTION inside the first list, and a disclosure sharing that
+     name would be two controls with one label on one screen -- so the
+     disclosure reads "Ready To Finalize" and the irreversible thing keeps
+     the strong name. His choice when the collision was put to him.
+
+     The panels below are the SAME elements the three scripts already
+     render into, unmoved and unrenamed: `#venuePickedBanner`,
+     `#venueHoldOffersBanner` and the drafts panel. `venue-alert-strip.js`
+     owns only the buttons, the counts and the open/shut state -- a
+     coordinator, so none of the three renderers had to learn about the
+     other two. -->
+<div id="venueAlertStrip" class="vas-strip" hidden></div>
+
+<!-- Unpublished dates, at a hand-booking venue. Written by
+     venue-lineup.js's `_draftStrip` -- the one the owner chose over the
+     older banner on 2026-12-04: *"i like this, it has each date listed on
+     a row, etc ... plus it has the Publish This Gig and Publish All Gigs
+     buttons."* At an `artist_books` venue that module never loads and
+     `#venueDraftBanner` further down serves this button instead; the
+     strip tries both. -->
+<div id="venueUnpublishedPanel"></div>
+
 <div id="venuePickedBanner"></div>
 
 <!-- Venue-side Pending Offers banner (the element id keeps the old
@@ -5176,8 +5216,8 @@
 <script src="/app/static/js/review-modal.js?v=3"></script>
 <script src="/app/static/js/artist-reviews.js?v=2"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=4"></script>
-<script src="/app/static/js/gf-lineup-row.js?v=29"></script>
-<script src="/app/static/js/gig-modal.js?v=109"></script>
+<script src="/app/static/js/gf-lineup-row.js?v=30"></script>
+<script src="/app/static/js/gig-modal.js?v=112"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/gf-modals.js?v=15"></script>
 <script src="/app/static/js/hold-mgmt.js?v=17"></script>
@@ -5191,8 +5231,8 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=340"></script>
-<script src="/app/static/js/venue-lineup.js?v=38"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=343"></script>
+<script src="/app/static/js/venue-lineup.js?v=43"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=11" defer></script>
 <script src="/app/static/js/flyer-editor.js?v=43" defer></script>
@@ -5212,7 +5252,7 @@
 </footer>
 
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
-<script src="/app/static/js/venue-create-gigs-init.js?v=37"></script>
+<script src="/app/static/js/venue-create-gigs-init.js?v=38"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
 <script src="/app/static/js/gig-hover-card.js?v=30"></script>
@@ -5312,8 +5352,15 @@
     });
   };
 </script>
-<script src="/app/static/js/venue-picked-banner.js?v=5" defer></script>
-<script src="/app/static/js/venue-hold-offers-banner.js?v=27" defer></script>
+<script src="/app/static/js/venue-picked-banner.js?v=7" defer></script>
+<!-- The three summaries' buttons (2026-12-04). `defer` like its siblings,
+     and it owns no markup beyond the strip itself: it reads each panel's
+     `data-gf-count` and re-reads on a short interval, because none of the
+     three renderers knows it is there. Load order does not matter for
+     correctness -- an absent count reads as "not rendered yet", not as
+     zero -- but it sits here so the four are read together. -->
+<script src="/app/static/js/venue-alert-strip.js?v=4" defer></script>
+<script src="/app/static/js/venue-hold-offers-banner.js?v=28" defer></script>
 <script src="/app/static/js/sw-register.js?v=1"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>
 <script>

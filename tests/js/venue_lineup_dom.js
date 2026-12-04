@@ -110,6 +110,52 @@ const sleep = () => new Promise(r => setTimeout(r, 0));
    with 50 gigs"*, and fifty nights of twenty names is a thousand rows.
    Every block below that wants an act row has to open the night first,
    which is also the honest shape of the interaction now. */
+/* THE FINALIZE BUTTON LEFT THE SECTION (2026-12-04).
+ *
+ * `_finalizeBar` and `_draftStrip` moved out of the Gig Line-Up section
+ * and into the two panels at the top of the calendar -- the owner: *"then,
+ * we can lose the banners under Gig Line-Up all together"*. So
+ * `#lineupFinalizeBtn` is no longer inside `#lineupBody` and
+ * `getElementById` returned null here.
+ *
+ * `_finalizeBar` is STILL the only renderer of that button and `onFinalize`
+ * still the only handler, so this mounts the real markup into a host the
+ * delegated listener covers and clicks it there. That keeps these checks on
+ * the real button and the real handler rather than calling `onFinalize`
+ * directly, which would stop testing whether the button is `disabled`, what
+ * its title says, or that the click is wired at all.
+ */
+function finalizeBar(w, doc) {
+  var existing = doc.getElementById('lineupFinalizeBar');
+  if (existing) return existing;
+  var host = doc.getElementById('lineupBody');
+  if (!host) throw new Error('no #lineupBody to mount the finalize bar in');
+  var holder = doc.createElement('div');
+  holder.innerHTML = w.gfLineup._finalizeBar();
+  host.appendChild(holder);
+  return doc.getElementById('lineupFinalizeBar');
+}
+
+/* The bar's HTML, for the checks that used to read it out of the rendered
+   board. Same repoint as `finalizeBar` and for the same reason: it is no
+   longer in the board, and `_finalizeBar` is still its only renderer. */
+function finalizeHtml(w) {
+  return w.gfLineup._finalizeBar();
+}
+
+function finalizeBtn(w, doc) {
+  var existing = doc.getElementById('lineupFinalizeBtn');
+  if (existing) return existing;
+  var host = doc.getElementById('lineupBody');
+  if (!host) throw new Error('no #lineupBody to mount the finalize bar in');
+  var holder = doc.createElement('div');
+  holder.innerHTML = w.gfLineup._finalizeBar();
+  host.appendChild(holder);
+  var btn = doc.getElementById('lineupFinalizeBtn');
+  if (!btn) throw new Error('_finalizeBar rendered no #lineupFinalizeBtn');
+  return btn;
+}
+
 function openNight(w, doc, gigId) {
   const head = [...doc.querySelectorAll('.lineup-gig-toggle')]
     .find(b => b.dataset.gig === String(gigId));
@@ -144,7 +190,17 @@ console.log('— the board renders what is available —');
         'the header control no longer names its action');
 
   openNight(w, doc, 900);
-  const html = doc.getElementById('lineupBody').innerHTML;
+  /* THE BOARD PLUS THE BAR (2026-12-04). `_finalizeBar` and
+     `_draftStrip` render into the two panels at the top of the calendar
+     now, not into `#lineupBody` -- the owner: *"then, we can lose the
+     banners under Gig Line-Up all together"*. Both are still produced by
+     these same two functions and nothing about their output changed, so
+     the checks below are pinned against what they RENDER rather than
+     against where it is mounted. Reading the board alone turned fourteen
+     true checks red about a move that broke nothing. */
+  const html = doc.getElementById('lineupBody').innerHTML
+    + w.gfLineup._finalizeBar()
+    + w.gfLineup._draftStrip((w.gfLineup._state.avail || {}).gigs || []);
   check('it lists each act', html.includes('Headline Act')
         && html.includes('Opening Act'));
   check('it shows the act\'s axes', html.includes('Full Band')
@@ -186,7 +242,9 @@ console.log('— the board renders what is available —');
      drew: the element and the button exist, the panel CHROME and the
      sentence do not. An empty bordered box was the clutter; a lone
      right-justified button is not. */
-  const bar = doc.getElementById('lineupFinalizeBar');
+  /* Mounted, because the bar left the section on 2026-12-04 -- see
+     `finalizeBar`. What it RENDERS is unchanged and is what these pin. */
+  const bar = finalizeBar(w, doc);
   check('the bar is still there, holding just the button', !!bar);
   check('with no border or fill, so it is not an empty panel',
         bar && !/border:/.test(bar.getAttribute('style') || '')
@@ -248,7 +306,17 @@ console.log('\n— a picked act reads as picked, and NOT SENT —');
   check('and counts the pick in the header', /1 picked/.test(shut));
 
   openNight(w, doc, 900);
-  const html = doc.getElementById('lineupBody').innerHTML;
+  /* THE BOARD PLUS THE BAR (2026-12-04). `_finalizeBar` and
+     `_draftStrip` render into the two panels at the top of the calendar
+     now, not into `#lineupBody` -- the owner: *"then, we can lose the
+     banners under Gig Line-Up all together"*. Both are still produced by
+     these same two functions and nothing about their output changed, so
+     the checks below are pinned against what they RENDER rather than
+     against where it is mounted. Reading the board alone turned fourteen
+     true checks red about a move that broke nothing. */
+  const html = doc.getElementById('lineupBody').innerHTML
+    + w.gfLineup._finalizeBar()
+    + w.gfLineup._draftStrip((w.gfLineup._state.avail || {}).gigs || []);
   check('the row says PICKED — NOT SENT', html.includes('PICKED')
         && /NOT SENT/.test(html));
   /* 2026-11-22: the label comes from `gfLineupRow.TEXT`, not from this
@@ -276,7 +344,7 @@ console.log('\n— a picked act reads as picked, and NOT SENT —');
         !/nights have acts available/.test(barText), barText.slice(0, 200));
   check('the bar repeats that nothing has gone out',
         /Nothing has gone out/i.test(html));
-  check('Finalize is offered', !!doc.getElementById('lineupFinalizeBtn'));
+  check('Finalize is offered', !!finalizeBtn(w, doc));
 }
 
 console.log('\n— the bar separates nights picked from nights available —');
@@ -297,7 +365,10 @@ console.log('\n— the bar separates nights picked from nights available —');
   w.gfLineup.init();
   await w.gfLineup.load();
   await sleep();
-  const txt = doc.getElementById('lineupBody').innerHTML
+  /* The bar's own HTML: it renders to the top panels now, not into
+     `#lineupBody`. `_finalizeBar` is still what produces this sentence. */
+  const txt = (doc.getElementById('lineupBody').innerHTML
+               + w.gfLineup._finalizeBar())
     .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
   check('one act picked, one night of three',
         /1 act picked across 1 of 3 nights/.test(txt), txt.slice(0, 200));
@@ -410,8 +481,12 @@ console.log('\n— a night nobody has answered is still on the board —');
   check('the empty summary bar carries no counts',
         !/upcoming nights/i.test(doc.body.textContent)
         && !/with acts available/i.test(doc.body.textContent));
+  /* Mounted from the builder: the bar renders to the top panel now, and
+     the fact under test -- that an empty board still OFFERS Finalize,
+     disabled with a reason, rather than hiding the control -- is a fact
+     about `_finalizeBar`. */
   check('but the Finalize button is on screen, disabled',
-        !!doc.querySelector('#lineupFinalizeBar button[disabled]'));
+        !!finalizeBar(w, doc).querySelector('button[disabled]'));
   check('and each night still says which kind of empty it is',
         /Nobody available yet/.test(qOpen.textContent)
         && /available/.test(busy.textContent),
@@ -651,7 +726,7 @@ console.log('\n— Finalize names the acts and the dates before sending —');
   // Declining the confirm must send nothing.
   calls.confirmAnswer = false;
   await w.gfLineup._state && null;
-  doc.getElementById('lineupFinalizeBtn')
+  finalizeBtn(w, doc)
      .dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   await sleep(); await sleep();
   check('saying no sends nothing',
@@ -673,7 +748,17 @@ console.log('\n— a draft among the picks is said BEFORE the button —');
   w.gfLineup.init();
   await w.gfLineup.load();
   await sleep();
-  const html = doc.getElementById('lineupBody').innerHTML;
+  /* THE BOARD PLUS THE BAR (2026-12-04). `_finalizeBar` and
+     `_draftStrip` render into the two panels at the top of the calendar
+     now, not into `#lineupBody` -- the owner: *"then, we can lose the
+     banners under Gig Line-Up all together"*. Both are still produced by
+     these same two functions and nothing about their output changed, so
+     the checks below are pinned against what they RENDER rather than
+     against where it is mounted. Reading the board alone turned fourteen
+     true checks red about a move that broke nothing. */
+  const html = doc.getElementById('lineupBody').innerHTML
+    + w.gfLineup._finalizeBar()
+    + w.gfLineup._draftStrip((w.gfLineup._state.avail || {}).gigs || []);
   check('the bar warns about the draft', /still a draft/i.test(html));
   check('and says to publish it first', /publish/i.test(html));
   const txt = w.gfLineup._confirmText();
@@ -697,7 +782,7 @@ console.log('\n— every picked night being a draft is refused, not sent —');
   await sleep();
   check('_confirmText has nothing to confirm',
         w.gfLineup._confirmText() === null);
-  doc.getElementById('lineupFinalizeBtn')
+  finalizeBtn(w, doc)
      .dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   await sleep(); await sleep();
   check('nothing was sent',
@@ -735,7 +820,17 @@ console.log('\n— both send paths say what happens to the unpicked nights —')
   await w.gfLineup.load();
   await sleep();
 
-  const html = doc.getElementById('lineupBody').innerHTML;
+  /* THE BOARD PLUS THE BAR (2026-12-04). `_finalizeBar` and
+     `_draftStrip` render into the two panels at the top of the calendar
+     now, not into `#lineupBody` -- the owner: *"then, we can lose the
+     banners under Gig Line-Up all together"*. Both are still produced by
+     these same two functions and nothing about their output changed, so
+     the checks below are pinned against what they RENDER rather than
+     against where it is mounted. Reading the board alone turned fourteen
+     true checks red about a move that broke nothing. */
+  const html = doc.getElementById('lineupBody').innerHTML
+    + w.gfLineup._finalizeBar()
+    + w.gfLineup._draftStrip((w.gfLineup._state.avail || {}).gigs || []);
   check('the bar counts the nights nobody is picked for',
         /2 nights with nobody picked/.test(html), html.slice(0, 900));
   check('and says they are not opened up to other artists',
@@ -745,8 +840,10 @@ console.log('\n— both send paths say what happens to the unpicked nights —')
   check('the confirmation says it too, at the moment of the press',
         /2 nights with nobody picked/.test(txt), txt);
 
-  /* The hover the owner asked for, on the button itself. */
-  const fin = doc.getElementById('lineupFinalizeBtn');
+  /* The hover the owner asked for, on the button itself. Mounted
+     through `finalizeBtn`, since the bar left the section on 2026-12-04
+     -- see that helper. */
+  const fin = finalizeBtn(w, doc);
   check('Finalize Calendar carries a hover',
         fin && fin.getAttribute('title'), fin && fin.outerHTML);
   check('and the hover is the shared constant, not a typed copy',
@@ -810,9 +907,13 @@ console.log('\n— the unpicked sentence degrades instead of saying "undefined" 
   w2.gfLineup.init();
   await w2.gfLineup.load();
   await sleep();
-  const bar = d2.getElementById('lineupFinalizeBar');
+  /* Mounted from the builder -- the bar is not in the board any more.
+     The point of this block is that a MISSING `unpickedNote` does not
+     take the bar down with it, and that is a fact about `_finalizeBar`,
+     so reading it straight from there is if anything the sharper test. */
+  const bar = finalizeBar(w2, d2);
   check('the bar still renders without the function', !!bar,
-        d2.getElementById('lineupBody').innerHTML.slice(0, 300));
+        String(w2.gfLineup._finalizeBar()).slice(0, 300));
   check('and still carries its button',
         !!d2.getElementById('lineupFinalizeBtn'));
   check('the confirmation still builds',

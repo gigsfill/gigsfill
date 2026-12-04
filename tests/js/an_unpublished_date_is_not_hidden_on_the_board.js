@@ -49,7 +49,7 @@ const VL_SRC = path.join(ROOT, 'app/static/js/venue-lineup.js');
 const PAGE = path.join(ROOT, 'app/venue-create-gigs.html');
 const CG_SRC = path.join(ROOT, 'app/static/js/venue.create-gigs.js');
 
-const EXPECTED_CHECKS = 95;
+const EXPECTED_CHECKS = 99;
 let failed = 0, checks = 0;
 const ok = (name, cond, extra) => {
   checks++;
@@ -73,7 +73,13 @@ process.on('exit', () => {
 });
 
 const dom = new JSDOM(
-  '<!doctype html><html><body><div id="lineup-tab">'
+  /* `#venueUnpublishedPanel` is where the strip renders from 2026-12-04:
+     the owner moved it out of the section and into the Unpublished Gigs
+     button's panel at the top of the calendar. The element lives on the
+     PAGE, not inside the section, which is why it is a sibling here. */
+  '<!doctype html><html><body>'
+  + '<div id="venueUnpublishedPanel"></div>'
+  + '<div id="lineup-tab">'
   + '<div id="lineupBody"></div></div></body></html>',
   { url: 'https://g.test/app/venue-create-gigs.html?venue_id=21',
     runScripts: 'outside-only' });
@@ -151,13 +157,20 @@ const flat = (el) => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
   ok('[strip] one draft among three published nights draws it', !!el);
   ok('[strip] and counts ONE, not the whole board',
      /\b1 Unpublished Date\b/.test(flat(el)), flat(el).slice(0, 120));
-  /* No trailing `\b`: `textContent` runs the heading straight into the
-     next line ("...Answer ItYou can pick for it"), and t-to-Y is not a
-     word boundary -- so the obvious assertion fails against correct
-     output. Anchored on what follows instead. */
-  ok('[strip] singular reads "It", not "Them"',
-     /Cannot Answer It[^a-z]/.test(flat(el))
-     && !/Cannot Answer Them/.test(flat(el)), flat(el).slice(0, 160));
+  /* "CANNOT SEE ... YET" since 2026-12-04, the owner: *"change text '1
+     Unpublished Date On This Board — Artists Cannot Answer It' to
+     '...Artists Cannot See These Yet'"*. His wording is the stronger
+     fact and the earlier one in the chain -- `block_if_draft` gates all
+     four artist doors, so a draft is absent from every artist calendar
+     rather than merely unanswerable.
+
+     No trailing `\b`: `textContent` runs the heading straight into the
+     next line and letter-to-letter is not a word boundary, so the
+     obvious assertion fails against correct output. Anchored on what
+     follows instead. */
+  ok('[strip] singular reads "It", not "These"',
+     /Cannot See It Yet[^a-z]/.test(flat(el))
+     && !/Cannot See These/.test(flat(el)), flat(el).slice(0, 160));
 }
 
 /* ── 3. the count is the thing that falls through the cracks ─────────── */
@@ -169,10 +182,21 @@ const flat = (el) => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
   ]);
   const txt = flat(el);
   ok('[strip] two drafts count two', /\b2 Unpublished Dates\b/.test(txt), txt.slice(0, 120));
-  ok('[strip] plural reads "Them"', /Cannot Answer Them/.test(txt)
-     && !/Cannot Answer It[^a-z]/.test(txt), txt.slice(0, 160));
-  ok('[strip] it says Finalize SKIPS them -- the actual trap',
-     /Finalize Calendar skips drafts/i.test(txt), txt.slice(0, 300));
+  ok('[strip] plural reads "These"', /Cannot See These Yet/.test(txt)
+     && !/Cannot See It Yet[^a-z]/.test(txt), txt.slice(0, 160));
+  /* IT SAYS THE WORD DRAFT, which the old sentence never did (2026-12-04,
+     the owner: *"this text is wrong ... they are still Drafts, right?
+     make this say DRAFT so the user knows these are draft gigs and they
+     need to publish them so artists will add availability."*). */
+  ok('[strip] it says the word DRAFT',
+     /\bDRAFTS?\b/.test(txt), txt.slice(0, 300));
+  ok('[strip] and that nobody can mark availability until published',
+     /nobody can mark themselves available/i.test(txt)
+     && /start adding availability/i.test(txt), txt.slice(0, 300));
+  /* Kept, as the LAST clause rather than the first: it is still the
+     thing that bites at send time, it just no longer leads. */
+  ok('[strip] it still says Finalize SKIPS them -- the actual trap',
+     /Finalize Calendar skips them/i.test(txt), txt.slice(0, 400));
   /* It used to say "publish on the Calendar tab first"; since the strip
      grew its own buttons the fix is HERE, so the sentence says so. */
   ok('[strip] and that the fix is on this screen',
@@ -255,17 +279,29 @@ const flat = (el) => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
   VL._state.picks = { gigs: [], pick_count: 0 };
   VL.render();
   const host = w.document.getElementById('lineupBody');
-  ok('[render] the strip is in the board', /Unpublished Date/.test(host.textContent));
-  const stripAt = host.innerHTML.indexOf('Unpublished Date');
-  const cardAt = host.innerHTML.indexOf('lineup-gig');
-  ok('[render] and above the night cards',
-     stripAt >= 0 && cardAt >= 0 && stripAt < cardAt,
-     'strip=' + stripAt + ' cards=' + cardAt);
+  const panel = w.document.getElementById('venueUnpublishedPanel');
+  /* IN THE PANEL, NOT THE BOARD (2026-12-04): *"unpublished button, when
+     clicked show the banner we have already under Gig Line-Up ... then,
+     we can lose the banners under Gig Line-Up all together."* Same
+     renderer, same markup, different mount -- so what this pins is that
+     `render()` writes it to the panel and that it is NOT left in the
+     board as well, which would be the duplication the move removed. */
+  ok('[render] the strip is in the top panel',
+     /Unpublished Date/.test(panel.textContent), panel.textContent.slice(0, 120));
+  ok('[render] and no longer duplicated in the board',
+     !/Unpublished Date/.test(host.textContent));
+  /* The count the alert strip's button reads, published by the same
+     pass. Without it the button says 0 over a full panel. */
+  ok('[render] and the panel publishes its count',
+     panel.getAttribute('data-gf-count') === '1',
+     panel.getAttribute('data-gf-count'));
 
   VL._state.avail = { gigs: [night(), night({ gig_id: 802 })] };
   VL.render();
   ok('[render] and absent when nothing is a draft',
      !/Unpublished Date/.test(
+       w.document.getElementById('venueUnpublishedPanel').textContent)
+     && !/Unpublished Date/.test(
        w.document.getElementById('lineupBody').textContent));
 }
 
@@ -615,7 +651,18 @@ const flat = (el) => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
   VL._state.picks = { gigs: [], pick_count: 0 };
   VL.render();
   const host = w.document.getElementById('lineupBody');
-  const btn = host.querySelector('#lineupFinalizeBtn');
+  /* THE BAR LEFT THE BOARD TOO (2026-12-04): *"then, we can lose the
+     banners under Gig Line-Up all together."* `_finalizeBar` is still
+     its only renderer, and every fact below -- drawn, disabled, the
+     reason in the tooltip, right-justified, no counts line -- is a fact
+     about what that function produces. So they are read off the builder,
+     the same way this suite already reads `_sendNightBar`. Reading the
+     board instead turned seven true checks red about a move that changed
+     none of them. */
+  const barHost = w.document.createElement('div');
+  barHost.innerHTML = VL._finalizeBar();
+  const bar = barHost.querySelector('#lineupFinalizeBar');
+  const btn = barHost.querySelector('#lineupFinalizeBtn');
   ok('[finalize] the button is on screen with nothing picked', !!btn);
   ok('[finalize] disabled, not live-and-sending-nothing',
      btn && btn.disabled === true);
@@ -623,23 +670,26 @@ const flat = (el) => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
      btn && /pick an act/i.test(btn.getAttribute('title') || ''),
      btn && btn.getAttribute('title'));
   ok('[finalize] no counts line came back with it',
-     !/acts? picked across/i.test(flat(host)),
+     !/acts? picked across/i.test(barHost.textContent),
      'the 12-03 decision stands: the sentence stays gone');
-  ok('[finalize] it is the FIRST thing on the board, so it sits top-right',
-     host.firstElementChild
-     && host.firstElementChild.id === 'lineupFinalizeBar',
-     host.firstElementChild && host.firstElementChild.id);
+  ok('[finalize] the bar is all the builder emits, so it sits top-right',
+     barHost.children.length === 1 && bar
+     && bar.id === 'lineupFinalizeBar',
+     barHost.innerHTML.slice(0, 120));
+  ok('[finalize] and the board does not carry it any more',
+     !host.querySelector('#lineupFinalizeBar'));
   ok('[finalize] right-justified with nothing beside it',
-     /justify-content:flex-end/.test(
-       host.firstElementChild.getAttribute('style') || ''),
-     host.firstElementChild.getAttribute('style'));
+     /justify-content:flex-end/.test(bar.getAttribute('style') || ''),
+     bar.getAttribute('style'));
 
   VL._state.picks = { gigs: [{ gig_id: 801, picks: [{ artist_name: 'A' }] }],
                       pick_count: 1, gig_count: 1 };
   VL.render();
-  const btn2 = w.document.getElementById('lineupFinalizeBtn');
+  const barHost2 = w.document.createElement('div');
+  barHost2.innerHTML = VL._finalizeBar();
+  const btn2 = barHost2.querySelector('#lineupFinalizeBtn');
   ok('[finalize] a pick enables it', btn2 && btn2.disabled === false);
   ok('[finalize] and the panel and its sentence come back with the pick',
-     /acts? picked across|act picked across/i.test(
-       flat(w.document.getElementById('lineupBody'))));
+     /acts? picked across|act picked across/i.test(barHost2.textContent),
+     barHost2.textContent.slice(0, 160));
 }

@@ -49,6 +49,29 @@ PAGE = ROOT / "app" / "venue-create-gigs.html"
 
 BANNERS = {"picked": PICKED, "hold": HOLD}
 
+#: The banners that still use the SHARED `.vb-*` grid.
+#:
+#: 2026-12-04: the picked panel left it. The owner, of what is now the
+#: "Ready To Finalize" panel: *"make it look exactly like the Unpublished
+#: Gigs banner, the text, colors, dashed outline, etc."* That panel is
+#: `venue-lineup.js`'s `_draftStrip`, which is not a `.vb-*` card at all --
+#: it is a dashed box with a flex row per date -- so matching it meant
+#: dropping the three-column grid this file was written to protect.
+#:
+#: The grid's own reason has not been repealed and the hold banner keeps
+#: it: *"these three columns of info should vertically align"*, between
+#: TWO banners that sat one above the other. There is now only one card in
+#: that family above the calendar, and the other summary is a different
+#: shape by instruction, so there is nothing left for its columns to line
+#: up with.
+#:
+#: Kept as a named list rather than deleting the three checks, because the
+#: hold banner is still a `.vb-*` card and the drift those checks catch --
+#: a width pasted inline, a title column moved before the info one -- is
+#: still possible in it. `test_the_picked_panel_matches_the_drafts_panel`
+#: below pins what replaced them.
+GRID_BANNERS = {"hold": HOLD}
+
 
 def _css():
     """The stylesheet with CSS comments blanked, newlines kept.
@@ -124,9 +147,9 @@ def test_not_spread_across_the_page():
             "%s banner still spreads a row with space-between" % name)
 
 
-@pytest.mark.parametrize("name", sorted(BANNERS))
+@pytest.mark.parametrize("name", sorted(GRID_BANNERS))
 def test_each_banner_uses_the_shared_classes(name):
-    code = _code(BANNERS[name])
+    code = _code(GRID_BANNERS[name])
     for cls in ("vb-row", "vb-grid", "vb-date", "vb-info", "vb-title"):
         # As a WHOLE class token. `"vb-row" in code` is satisfied by
         # `class="vb-rows"`, the wrapper around the rows -- so a mutant
@@ -145,7 +168,7 @@ def test_each_banner_uses_the_shared_classes(name):
             "columns cannot line up with the other banner's" % (name, cls))
 
 
-@pytest.mark.parametrize("name", sorted(BANNERS))
+@pytest.mark.parametrize("name", sorted(GRID_BANNERS))
 def test_neither_banner_declares_its_own_column_widths(name):
     """The whole point. Two copies of a width align once and then drift.
 
@@ -154,7 +177,7 @@ def test_neither_banner_declares_its_own_column_widths(name):
     What must not appear is a width/flex-basis/grid-template on the row
     itself.
     """
-    code = _code(BANNERS[name])
+    code = _code(GRID_BANNERS[name])
     rows = re.findall(r"vb-grid[^`']*", code)
     assert rows, "no vb-grid markup found in the %s banner" % name
     for chunk in rows:
@@ -167,11 +190,11 @@ def test_neither_banner_declares_its_own_column_widths(name):
             "them" % (name, bad))
 
 
-@pytest.mark.parametrize("name", sorted(BANNERS))
+@pytest.mark.parametrize("name", sorted(GRID_BANNERS))
 def test_the_title_column_comes_last(name):
     """The owner's own correction: the title is the longest column, so it
     goes after the info bubbles where nothing has to line up after it."""
-    code = _code(BANNERS[name])
+    code = _code(GRID_BANNERS[name])
     chunk = re.search(r"vb-grid[\s\S]{0,900}", code)
     assert chunk, "no vb-grid markup in the %s banner" % name
     body = chunk.group(0)
@@ -555,3 +578,59 @@ def test_both_banner_assets_were_redeployed():
             "%s is still on ?v=%s (needs >= %d), so this change is not "
             "being served to anyone with the old file cached"
             % (name, m.group(1), floor))
+
+
+def test_the_picked_panel_matches_the_drafts_panel():
+    """What replaced the shared grid, and why it is worth pinning.
+
+    2026-12-04, the owner: *"Ready To Finalize button, the banner that
+    shows, make it look exactly like the Unpublished Gigs banner, the
+    text, colors, dashed outline, etc."*
+
+    So the picked panel is now `venue-lineup.js:_draftStrip`'s shape --
+    the dashed tinted card, a headline of a big number plus words with the
+    action button right-justified beside it, one explanatory line, then a
+    dashed rule over a scrolling list of rows. GREEN where that one is
+    amber, the one deliberate difference: the words and the button tell
+    the two states apart, and a venue with both open needs to know which
+    list it has scrolled to.
+
+    Pinned as a RELATIONSHIP between the two files, not as literal
+    numbers. The thing that breaks here is one panel being restyled and
+    the other not, which is exactly how the "make them match" instruction
+    gets quietly undone.
+    """
+    picked = _code(PICKED)
+    strip = _code(ROOT / "app" / "static" / "js" / "venue-lineup.js")
+
+    assert "1px dashed" in picked, (
+        "the picked panel lost its dashed outline, which is the shape the "
+        "owner asked it to share with the Unpublished Gigs panel")
+    assert "1px dashed" in strip, (
+        "the drafts strip lost its dashed outline -- the picked panel was "
+        "made to match THIS, so the pair has drifted")
+
+    # The same structural numbers, read out of each file rather than typed.
+    for token in ("border-radius:10px", "padding:10px 12px",
+                  "font-size:1.02rem", "margin-right:4px",
+                  "max-height:220px"):
+        assert token in picked.replace(" ", " "), (
+            "the picked panel does not use `%s`, which the drafts panel "
+            "does -- the two no longer have the same shape" % token)
+        assert token in strip, (
+            "the drafts panel no longer uses `%s`; it is the original and "
+            "the picked panel was matched to it" % token)
+
+    # The accent is the ONE thing that differs, on purpose.
+    assert "34, 197, 94" in picked or "34,197,94" in picked, (
+        "the picked panel is not green")
+    assert "251,191,36" in strip or "251, 191, 36" in strip, (
+        "the drafts panel is not amber; if both are one colour, a venue "
+        "with both open cannot tell which list it is reading")
+
+    # And it no longer claims the shared grid it left.
+    for cls in ("vb-grid", "vb-date", "vb-info", "vb-title"):
+        assert not re.search(r"\b" + re.escape(cls) + r"(?![-\w])", picked), (
+            "the picked panel still carries `%s`; `venue-banners.css` "
+            "would lay it out as a three-column table again and undo the "
+            "match with the drafts panel" % cls)

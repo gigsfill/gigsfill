@@ -54,7 +54,12 @@ const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const JS = read('app/static/js/venue-picked-banner.js');
 const PAGE = read('app/venue-create-gigs.html');
 
-const EXPECTED_CHECKS = 21;   /* 5 page + 9 populated + 4 edge */
+const EXPECTED_CHECKS = 23;   /* 5 page + 11 populated + 4 edge.
+   Two more since 2026-12-04: the panel took the drafts panel's shape, so
+   the whole-card click became a per-row open plus a Finalize button, and
+   both doors are pinned separately -- a row that opens a tab instead of
+   its gig, or a Finalize that sends without `onFinalize`'s confirmation,
+   are two different faults. */
 let failed = 0;
 let checks = 0;
 const ok = (name, cond, extra) => {
@@ -138,6 +143,16 @@ function makeDom(picks, search) {
   };
   const switched = [];
   w.switchTab = (name, btn) => switched.push({ name: name, btn: !!btn });
+  /* The two doors the panel uses since 2026-12-04. `openGigById` is the
+     shared one every surface on this page opens a night through -- the
+     draft strip's rows, the act rows and the Pending Offers banner all
+     call it -- and `gfLineup.onFinalize` is the ONE handler that owns
+     the send confirmation, exported so this panel's button can reach it
+     rather than describing the same irreversible gesture twice. Stubbed
+     here so the suite can prove which door was used, not merely that
+     something happened. */
+  w.openGigById = (id) => { w.__openedGig = id; };
+  w.gfLineup = { onFinalize: () => { w.__finalized = true; } };
   w.scrollTo = () => {};
   w.eval(JS);
   WINDOWS.push(w);
@@ -183,10 +198,26 @@ const PICKS = envelope(GIGS);
     ok('it asks the endpoint Finalize reads, scoped to the venue in the URL',
        t.calls.some((u) => u.indexOf('/api/venues/21/lineup/picks') >= 0),
        t.calls.join(' '));
-    ok('it counts the nights AND the acts, not just rows',
-       /2 nights with 3 artists picked/.test(html),
-       (html.match(/\d+ nights? with \d+ artists? picked[^<]*/) || ['-'])[0]);
-    ok('it says nobody has been told yet', /no offer sent yet/.test(html));
+    /* THE HEADLINE IS THE DRAFTS PANEL'S (2026-12-04, the owner:
+       *"Ready To Finalize button, the banner that shows, make it look
+       exactly like the Unpublished Gigs banner, the text, colors, dashed
+       outline, etc."*). So it is a big number plus words -- "2 Dates
+       Ready To Finalize" -- and the artist count moved into the
+       explanatory line under it, where "you have picked acts for these
+       dates" says it in a sentence. Both numbers are still on screen;
+       only the arrangement changed. */
+    /* Read off `textContent`, not the raw HTML: the number is inside
+       its own `<span>` (a size and a weight above the words beside it),
+       so a regex over the markup has a closing tag in the middle of the
+       phrase. `textContent` is also what a screen reader speaks, which
+       is the thing worth pinning. */
+    const flat = t.banner().textContent.replace(/\s+/g, ' ');
+    ok('it counts the DATES in the headline',
+       /2 Dates Ready To Finalize/.test(flat), flat.slice(0, 120));
+    ok('it says nobody has been told yet',
+       /nobody has been told/.test(html), html.slice(0, 200));
+    ok('and that the dates are not booked',
+       /not booked/.test(html));
     ok('it names every act picked, because one user owns several',
        html.indexOf('Test Artist New') > 0
        && html.indexOf('Fifty Proof') > 0
@@ -195,9 +226,17 @@ const PICKS = envelope(GIGS);
        wrong about that one night. Flagged rather than filtered: dropping
        it would leave a pick with nothing on screen to explain it. */
     ok('a DRAFT night says it has to be published first',
-       /DRAFT &mdash; publish it first|DRAFT — publish it first/.test(html));
-    ok('and it points at the tab by its new name',
-       /Gig Line-Up/.test(html), 'renamed 2026-12-01');
+       /DRAFT \u2014 publish first|DRAFT — publish first/.test(html),
+       html.slice(0, 200));
+    /* IT NO LONGER POINTS AT A TAB. The old "Finalize in Gig Line-Up →"
+       hint was navigation to a tab that became a section on this same
+       page, and the owner asked for the real control instead: *"just
+       need to add the Finalize Calendar button."* So the panel carries
+       the button, and the name of a destination is no longer part of the
+       copy. */
+    ok('it carries the Finalize Calendar button itself',
+       /Finalize Calendar/.test(html)
+       && !!t.banner().querySelector('.vpb-finalize'));
     /* 2026-12-02, the owner: *"i like the banner above calendar, but
        remove the pencil icons."* Both of them -- the section heading's
        and one per row. The tick on each act chip is a different mark and
@@ -210,20 +249,33 @@ const PICKS = envelope(GIGS);
     ok('but each act still carries its tick',
        html.indexOf('\u2713') > 0);
 
-    /* The whole section is the control, which is what was asked for. */
+    /* THE CARD IS NO LONGER CLICKABLE AS A WHOLE (2026-12-04). That
+       click was navigation to the Gig Line-Up TAB, and the tab became a
+       collapsible section on this same page -- so the gesture was
+       carrying the venue to something three lines below the banner. The
+       panel now matches the Unpublished Gigs panel, which is not wholly
+       clickable either, and two identical-looking panels behaving
+       differently is worse than losing a shortcut.
+    
+       What replaced it is sharper: the ROWS open their gig and the
+       BUTTON finalizes. Both are pinned below. */
     const card = t.banner().querySelector('.vpb-card');
-    ok('the whole section is one clickable control', !!card
-       && card.getAttribute('role') === 'button'
-       && card.getAttribute('tabindex') === '0');
-    card.dispatchEvent(new t.w.MouseEvent('click', { bubbles: true }));
-    ok('clicking it opens the Line-up tab',
-       t.switched.length === 1 && t.switched[0].name === 'lineup',
-       JSON.stringify(t.switched));
-    /* `role="button"` promises the keyboard works. */
-    card.dispatchEvent(new t.w.KeyboardEvent('keydown',
-                                             { key: 'Enter', bubbles: true }));
-    ok('and so does Enter, which role="button" promises',
-       t.switched.length === 2);
+    ok('the card is a plain panel, not one big button', !!card
+       && !card.getAttribute('role') && !card.getAttribute('tabindex'),
+       card && card.getAttribute('role'));
+    const row = t.banner().querySelector('.vpb-row');
+    ok('each date is its own control', !!row && !!row.dataset.gig);
+    row.dispatchEvent(new t.w.MouseEvent('click', { bubbles: true }));
+    ok('and clicking one opens that gig, not a tab',
+       t.w.__openedGig === parseInt(row.dataset.gig, 10)
+       && t.switched.length === 0,
+       String(t.w.__openedGig) + ' switched=' + JSON.stringify(t.switched));
+    /* The one irreversible gesture, through the one handler that owns
+       its confirmation. */
+    t.banner().querySelector('.vpb-finalize')
+     .dispatchEvent(new t.w.MouseEvent('click', { bubbles: true }));
+    ok('and Finalize Calendar calls gfLineup.onFinalize, not a copy',
+       t.w.__finalized === true);
   }
 
   /* ── empty, and unscoped ── */
@@ -263,9 +315,9 @@ const PICKS = envelope(GIGS);
     const t = makeDom(GIGS);
     await t.w.GfVenuePickedBanner.reload();
     ok('a bare array still renders, counting the rows itself',
-       /2 nights with 3 artists picked/.test(t.banner().innerHTML),
-       (t.banner().innerHTML.match(/\d+ nights? with \d+ artists? picked/)
-        || ['-'])[0]);
+       /2 Dates Ready To Finalize/.test(
+         t.banner().textContent.replace(/\s+/g, ' ')),
+       t.banner().textContent.replace(/\s+/g, ' ').slice(0, 120));
   }
   {
     /* Dates are venue-local naive strings. `new Date('2026-12-05')` is

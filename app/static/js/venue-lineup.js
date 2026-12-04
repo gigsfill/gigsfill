@@ -544,6 +544,27 @@
         + 'data-action="unpick" '
         + 'style="flex-shrink:0;' + BTN + '">'
         + _esc(T.unpickLabel) + '</button>';
+    } else if (st.kind === 'saidno') {
+      /* Hollow, like every other status in this column and unlike every
+         button in it (CLAUDE.md: filled means pressable). Same label and
+         same sentence as the gig modal's roster row and this tab's own
+         chase list, from the one constant.
+
+         THIS FEED CANNOT PRODUCE THE STATE TODAY: declines are folded in
+         by `roster_for_gig`, and this tab reads
+         `get_venue_availability`, which does not call
+         `_add_declined_acts`. The arm is here because the terminal
+         `else` below draws the PICK DROPDOWN -- so the day declines do
+         reach this feed, a refusal would render as a slot selector with
+         no options and a live Pick button beside it. A branch that costs
+         three lines and removes a silent wrong control is worth more
+         than the symmetry of leaving it out. */
+      action = '<span style="flex-shrink:0;font-size:0.72rem;'
+        + 'font-weight:700;color:#f87171;'
+        + 'border:1px solid rgba(248,113,113,0.5);background:transparent;'
+        + 'border-radius:999px;padding:2px 9px;white-space:nowrap;" '
+        + 'title="' + _esc(T.saidNoTitle) + '">'
+        + _esc(T.saidNoLabel) + '</span>';
     } else if (st.kind === 'noslot') {
       /* Say so instead of a Pick button the server would refuse -- the act
          may have answered before the slots were re-typed. Same sentence as
@@ -1684,7 +1705,18 @@
       + 'margin-right:4px;">'
       + n + '</span> Unpublished '
       + (n === 1 ? 'Date' : 'Dates') + ' On This Board &mdash; '
-      + (n === 1 ? 'Artists Cannot Answer It' : 'Artists Cannot Answer Them')
+      /* "CANNOT SEE", not "cannot answer" (2026-12-04, the owner:
+         *"change text '1 Unpublished Date On This Board — Artists Cannot
+         Answer It' to '...Artists Cannot See These Yet'"*).
+      
+         His wording is the stronger fact and the earlier one in the
+         chain. `block_if_draft` gates all four artist doors, so a draft
+         is not merely unanswerable -- it is absent from every artist
+         calendar, which is why nothing happens on it at all. "Cannot
+         answer" invites the reading that the date is up and the button
+         is missing. */
+      + 'Artists Cannot See '
+      + (n === 1 ? 'It' : 'These') + ' Yet'
       + '</div>'
       + '<button type="button" id="lineupPublishAllBtn"'
       + ' title="' + _esc(R().TEXT.publishAllTitle || '') + '"'
@@ -1703,14 +1735,40 @@
          Calendar tab (2026-12-03, the owner: *"the user can do
          everything in all places so they don't have to click around
          everywhere."*). */
+      /* IT SAYS DRAFT (2026-12-04, the owner: *"this text is wrong ...
+         Unpublished Gigs the artists can't see it, they are still
+         Drafts, right? make this say DRAFT so the user knows these are
+         draft gigs and they need to publish them so artists will add
+         availability."*)
+      
+         He is right that the old sentence was wrong, and wrong in the
+         expensive direction. It led with *"You can pick for it, but
+         Finalize Calendar skips a draft"* -- a true but third-order
+         detail about the send step -- while never saying the word DRAFT
+         or the first-order fact that no artist can see the date at all.
+         A venue reading it would reasonably conclude the night was live
+         and only the sending was blocked.
+      
+         So: what these ARE (drafts), what that costs (invisible, so no
+         availability), and what to do (publish, right here). In that
+         order, because the order is the venue's own reasoning. The
+         Finalize-skips-drafts detail is kept as the last clause rather
+         than dropped -- it is the thing that bites at send time -- but
+         it no longer leads. */
       + '<div style="font-size:0.76rem;color:var(--text-gray,#94a3b8);'
-      + 'margin-top:3px;line-height:1.5;">You can pick for '
-      + (n === 1 ? 'it' : 'them') + ', but '
-      + '<strong style="color:#fbbf24;">Finalize Calendar skips '
-      + (n === 1 ? 'a draft' : 'drafts') + '</strong> &mdash; publish '
+      + 'margin-top:3px;line-height:1.5;">'
+      + (n === 1 ? 'This date is a ' : 'These dates are still ')
+      + '<strong style="color:#fbbf24;">DRAFT'
+      + (n === 1 ? '' : 'S') + '</strong>'
+      + (n === 1 ? ' and is' : ' and are')
+      + ' hidden from every artist, so nobody can mark themselves '
+      + 'available for '
+      + (n === 1 ? 'it' : 'them') + '. Publish '
       + (n === 1 ? 'it' : 'them')
-      + ' <span style="color:#86efac;">right here</span> and your '
-      + 'artists can start answering. Click a date to open the gig.</div>'
+      + ' <span style="color:#86efac;">right here</span> and artists can '
+      + 'start adding availability. Until then '
+      + (n === 1 ? 'Finalize Calendar skips it' : 'Finalize Calendar skips them')
+      + '. Click a date to open the gig.</div>'
       + '<div style="margin-top:8px;max-height:220px;overflow-y:auto;'
       + 'border-top:1px dashed rgba(251,191,36,0.3);padding-top:4px;">'
       + list + '</div>'
@@ -1718,9 +1776,25 @@
   }
 
   function render() {
+    var gigs = (state.avail && state.avail.gigs) || [];
+    /* THE TOP PANELS FIRST, and outside every early return below.
+    
+       They live at the top of the CALENDAR, not inside this section, so
+       their content does not depend on the board having anything to
+       draw. The first version called this at the end of `render` and the
+       `!gigs.length` arm returns before it -- so a venue with four
+       drafts and nobody available got "Unpublished 1" over a panel that
+       opened to nothing, which is the owner's report: *"Unpublished
+       button when clicked doesn't open up below ... Ready to Finalize
+       does."* The picked panel has its own renderer and was unaffected,
+       which is exactly why only one of the two misbehaved.
+    
+       Also before the `#lineupBody` guard: that element belongs to the
+       collapsible section, and the panels must still fill when the
+       section is absent or not yet in the DOM. */
+    _renderTop(gigs);
     var host = _el('lineupBody');
     if (!host) return;
-    var gigs = (state.avail && state.avail.gigs) || [];
     if (!gigs.length) {
       host.innerHTML = _emptyState();
       return;
@@ -1755,8 +1829,65 @@
        that what cannot be sent should precede the button that sends;
        his instruction outranks that, and the strip still sits directly
        underneath where it is read before any date is pressed. */
-    host.innerHTML = _finalizeBar() + draftStrip + _askPanel() + hint
+    /* NEITHER BANNER IS IN THE SECTION ANY MORE (2026-12-04, the owner:
+       *"then, we can lose the banners under Gig Line-Up all together"*).
+    
+       Both moved to the three-button strip at the top of the calendar,
+       which is where he had just asked for every summary to live. The
+       unpublished strip goes there whole -- *"i like this, it has each
+       date listed on a row, etc ... plus it has the Publish This Gig and
+       Publish All Gigs buttons"* -- and the Finalize Calendar button is
+       on the Ready-To-Finalize panel beside the nights it would send.
+    
+       The FUNCTIONS stay and are still the only renderers of either
+       thing; only where their output is written changed. `_renderTop`
+       below does that, and the delegated click handler now covers both
+       places, which is the part that would otherwise have killed every
+       Publish button silently. */
+    host.innerHTML = _askPanel() + hint
       + gigs.map(function (g) { return _gigCard(g, ix); }).join('');
+  }
+
+  /* The two summaries, written to their panels at the top of the page.
+   *
+   * `data-gf-count` is what `venue-alert-strip.js` reads for the button
+   * above each one. Published here rather than recomputed there because
+   * both numbers are predicates this module owns: the drafts count is
+   * `_draftStrip`'s own, and the picked count is `picks_for_venue`'s,
+   * which `finalize` re-reads -- CLAUDE.md's rule for that feature is
+   * that no surface may disagree with the button it points at.
+   *
+   * Written on EVERY render, including when the count is zero, or a
+   * count left over from a busy board keeps a button lit over an empty
+   * panel. The panel elements may be absent on an older cached page;
+   * that is not an error, there is simply nowhere to put this.
+   */
+  function _renderTop(gigs) {
+    var up = _el('venueUnpublishedPanel');
+    if (!up) return;
+    gigs = gigs || (state.avail && state.avail.gigs) || [];
+    /* `_draftStrip` TAKES THE GIGS. Calling it bare returned '' -- it
+       filters its argument, and `undefined || []` is empty -- so the
+       panel was blank while the count beside it said 1, and the button
+       opened onto nothing. One missing argument, and the only visible
+       symptom was a button that looked dead.
+    
+       The count is read off the SAME list the rows are built from, and
+       `_draftStrip`'s own filter is reused rather than restated, so the
+       number on the button and the number of rows under it cannot
+       disagree. Not `state.picks.draft_gig_count`, which counts drafts
+       among PICKED nights only -- a draft nobody is picked for is still
+       unpublished and still has to be published before anyone can
+       answer it. */
+    var drafts = (gigs || []).filter(function (g) { return !!g.is_draft; });
+    var html = _draftStrip(gigs);
+    up.innerHTML = html;
+    /* The count follows what was actually RENDERED. If `_draftStrip`
+       ever declines to draw something this filter counted, the button
+       must follow the panel -- a lit button over an empty box is the
+       failure being fixed here, and it is better to under-report than
+       to point at nothing. */
+    up.setAttribute('data-gf-count', html ? String(drafts.length) : '0');
   }
 
   // ── acting ────────────────────────────────────────────────────────
@@ -2731,22 +2862,46 @@
         || null;
   }
 
+  /* EVERY container this module's controls can be rendered into.
+   *
+   * The unpublished strip moved OUT of the section and up to the alert
+   * row on 2026-12-04, and its Publish This Gig / Publish All Gigs
+   * buttons are handled by the one delegated listener below. A listener
+   * on the section alone would have left every one of those buttons
+   * dead -- the exact failure this file already carries a loud
+   * `console.error` for, from the morning the section replaced the tab
+   * and `#lineup-tab` stopped existing. The user reported THAT as one
+   * button not working; a guarded container lookup fails quietly, which
+   * is what makes it worth listing the hosts explicitly.
+   */
+  function _clickHosts() {
+    return [_clickHost(), _el('venueUnpublishedPanel')]
+      .filter(function (h) { return !!h; });
+  }
+
   function init(venueId) {
     state.venueId = venueId
       || window.venueId
       || new URLSearchParams(window.location.search).get('venue_id');
     if (!state.venueId) return;
-    var host = _clickHost();
-    if (!host) {
+    var hosts = _clickHosts();
+    if (!hosts.length) {
       console.error('[lineup] no container to delegate clicks from '
-                    + '(looked for #lineupSection, #lineup-tab) — every '
-                    + 'control on the board will do nothing');
+                    + '(looked for #lineupSection, #lineup-tab, '
+                    + '#venueUnpublishedPanel) — every control on the '
+                    + 'board will do nothing');
       return;
     }
-    if (!host._gfLineupWired) {
-      host.addEventListener('click', _onClick);
-      host._gfLineupWired = true;
-    }
+    /* One flag PER HOST, so a second call wires a host that appeared
+       later without double-wiring the one already done -- `init` is
+       called from three places (page load, the disclosure's first open,
+       and a `?tab=lineup` deep link). */
+    hosts.forEach(function (host) {
+      if (!host._gfLineupWired) {
+        host.addEventListener('click', _onClick);
+        host._gfLineupWired = true;
+      }
+    });
   }
 
   window.gfLineup = {
@@ -2772,6 +2927,20 @@
     onAsk: onAsk,
     onOffer: onOffer,
     onSendNight: onSendNight,
+    /* EXPORTED 2026-12-04, for the "Ready To Finalize" panel's own
+       Finalize Calendar button at the top of the calendar. The owner
+       asked for that button on the summary: *"i like how the one outside
+       the gig line-up has the dates listed and artist name, etc ... just
+       need to add the Finalize Calendar button."*
+
+       Exported rather than reimplemented, and that is the whole point.
+       `onFinalize` owns the confirmation that names every night, reads
+       the offer-window selector BEFORE the dialog is torn down (a bug
+       fixed by one line's ordering), and skips drafts with its own
+       sentence. A second sender on a banner would be a second
+       description of one irreversible gesture -- the thing CLAUDE.md
+       records three separate entries about. */
+    onFinalize: onFinalize,
     onFindArtists: onFindArtists,
     onAskDates: onAskDates,
     toggleAskPanel: toggleAskPanel,

@@ -947,6 +947,53 @@ async function renderGigModal(data, callbacks = {}) {
          confirm it. You'll hear from us then.`);
     }
 
+    /* THE OTHER ANSWER, which had no banner at all until 2026-12-04.
+     *
+     * The owner, having just watched the striped bubble work: *"clicking
+     * the December 5 gig bubble, which shows the dashed striped gig
+     * bubble, which is good. It doesn't show that I marked it as
+     * unavailable so we're not quite there yet."*
+     *
+     * `_availabilityBtn`'s own comment asserted this banner existed --
+     * *"the state you are in is said in words by the banner in the body
+     * and by the row note in the bulk list"* -- and that was true of the
+     * YES and false of the NO for two days. The footer's rule is **only
+     * the answer NOT given** (2026-12-02, so the five buttons fit), which
+     * means a declined night shows a lone *"I'm Available"*: the act sees
+     * the same single green button as somebody who has answered nothing,
+     * and the one thing that tells the two apart is a sentence that was
+     * never written. A comment claiming a fix exists is worse than no
+     * fix, because it stops the next reader looking.
+     *
+     * NOT gated on `venue_books`, unlike the yes above. The decline has
+     * been writable from the venue-fired reminder's *"Can't play this
+     * one"* link at EVERY venue since long before the modal had a button,
+     * so an `artist_books` night can carry one too -- and that is exactly
+     * where no footer control explains it, since `_availabilityBtn` is
+     * only called when `venue_books` is set. The closing sentence
+     * therefore follows the MODE, because it names the way out and the
+     * two modes have different ways out: at a hand-booking venue it is
+     * the footer's button, and at an artist-booking one the act can still
+     * take the date itself while a slot is open.
+     *
+     * Red because that is the act's own no everywhere on this site
+     * (`#ef4444`, paired with `#10b981`) and the bulk list already tints
+     * this row with it. The risk is that red here also means *"Booking
+     * Not Permitted"* and *"Booking Locked"* -- a refusal BY the system,
+     * not by the act -- so the title leads with **You**, and the owner is
+     * colour-blind in any case, which makes the words the first cue and
+     * the hue the second. */
+    if (_declinedHere(data)) {
+      html += _banner('red', "\u2715 You said you can't play this date",
+        `This venue can see that you are not available, so they will not put
+         you in the line-up for it.`
+        + (data.venue_books
+            ? ` Changed your plans? Press <strong>I'm Available</strong>
+                below — that replaces this answer.`
+            : ` If that changes, you can still book this date yourself while
+                a slot is open.`));
+    }
+
     // Waitlist LOCKED banner — only show if there are still open bookable slots
     const _hasBookableSlots = (data.slots || []).some(s => s.relationship === 'open_bookable');
     // "all taken" = no open slot this artist could book — wrong-type
@@ -2111,6 +2158,25 @@ window.gfAvailabilityTitle = function (full, multi) {
     + 'yet.';
 };
 
+/* Has THIS viewer told the venue it cannot play this night?
+ *
+ * Read from the calendar's own set rather than from `modal-data`, which
+ * does not carry it, and declared ONCE because two readers of the same
+ * global drift: the footer decides which button to draw from it and the
+ * body decides whether to say so, and a modal showing a lone "I'm
+ * Available" with no sentence above it is indistinguishable from a blank
+ * slate -- which is the bug this helper was extracted to close.
+ *
+ * Absent (the venue page, or a modal opened before the feed landed) it
+ * reads FALSE, which is the honest degradation in both directions: the
+ * footer offers both buttons and the body says nothing, rather than
+ * announcing an answer the act may not have given. Pressing either is
+ * idempotent. */
+function _declinedHere(data) {
+  return !!(window._myUnavailableGigIds
+            && window._myUnavailableGigIds.has(parseInt(data.id, 10)));
+}
+
 function _availabilityBtn(data) {
   const openBookable = (data.slots || []).filter(
     s => s.relationship === 'open_bookable');
@@ -2128,15 +2194,10 @@ function _availabilityBtn(data) {
    * a cached older modal-data payload. */
   const _av = data.availability_status || {};
   const already = !!(_av.declared || (data.waitlist_status || {}).on_waitlist);
-  /* The THIRD state, read from the calendar's own set rather than from
-     this payload: `modal-data` does not carry it, and one source means the
-     footer and the bulk list cannot disagree about the same night. Absent
-     (the venue page, or a modal opened before the feed landed) it reads
-     false, which shows the button unlit -- the honest degradation, since
-     pressing it is idempotent. */
-  const _declined = !!(window._myUnavailableGigIds
-                       && window._myUnavailableGigIds.has(
-                            parseInt(data.id, 10)));
+  /* The THIRD state. `_declinedHere` is the one reader -- the banner in
+     the body asks it too, and the footer drawing a lone "I'm Available"
+     while the body says nothing was the whole of the 12-04 report. */
+  const _declined = _declinedHere(data);
   /* The venue changed this night after the act answered, so the answer
    * on file is about a different night (2026-11-23). Until they answer
    * again `finalize` refuses the pick, so the modal has to ASK -- a
@@ -2816,6 +2877,31 @@ function _availabilityRoster(data, vType) {
          Line-up board reddens a filled night with. */
       action = `<span style="font-size:0.72rem;font-weight:700;color:#fca5a5;"
         title="${_esc(T.bookedTitle + T.bookedFixBelow)}">${_esc(_R().bookedLabelFor(st))}</span>`;
+    } else if (st.kind === 'saidno') {
+      /* HOLLOW, and that is load-bearing. CLAUDE.md's rule from the
+         2026-12-03 report: *"the notification on the left 'You Said You
+         Can't Play' looks exactly like the 'Can't Play', so user will
+         think they are all buttons to push"* -- filled means pressable,
+         hollow means "this is what is true". Every control in this column
+         is a real button, so a solid chip here would read as one.
+         Outlined with a transparent ground and the tint carried by the
+         border and the text.
+
+         NOT the artist side's `#ef4444`: that solid red is the ACT's own
+         answer on the act's own screen. Here it is a fact about somebody
+         else, so it takes the tinted treatment a "Booked --" badge takes,
+         a step down from the `#fca5a5` the booked arm above uses.
+
+         No Ask and no Offer Slot beside it. The three automatic senders
+         have skipped a declined act for months and `can_nudge` is false
+         from the server; a button here would be the one door that did
+         not respect the answer. The words say so -- `saidNoTitle`
+         explains that nothing more is emailed about this night. */
+      action = `<span style="font-size:0.72rem;font-weight:700;
+        color:#f87171;border:1px solid rgba(248,113,113,0.5);
+        background:transparent;border-radius:999px;padding:2px 9px;
+        white-space:nowrap;"
+        title="${_esc(T.saidNoTitle)}">${_esc(T.saidNoLabel)}</span>`;
     } else if (st.kind === 'picked') {
       const slotTxt = st.slotNumber ? ` (slot ${st.slotNumber})` : '';
       action = `<div style="display:flex;align-items:center;gap:8px;">
@@ -3459,6 +3545,16 @@ function _sendRowState(r, kind) {
                  slot_number: ps.slotNumber,
                  start_time: r.picked_slot_start }) };
     }
+    /* BEFORE the available fallthrough (2026-12-04). With declines folded
+       into `availability_roster`, a refusal reaching this dialog fell
+       through to `sendRowAvailable` -- "available, not picked" -- which
+       is the one sentence in this file that is the opposite of the truth
+       about that act. The send dialog is where the venue decides who gets
+       an email, so a row mislabelled here is a wrong recipient one tick
+       away. */
+    if (ps.kind === 'saidno') {
+      return { can: false, why: T.sendRowSaidNo };
+    }
     return { can: false, why: T.sendRowAvailable };
   }
   /* Awaiting an answer. `askState` owns the no-fit test, so this reads
@@ -3478,10 +3574,15 @@ function _sendOffersDialog(data) {
     /* The whole night: who answered, then who has not. Each row keeps
        which feed it came from, because the same artist shape means two
        different things in the two lists. */
+    /* The awaiting half de-duplicated against the roster, same as the
+       panel. Without it a declined act appeared twice in this dialog --
+       once from the roster with "told you it cannot play this date" and
+       again from the chase list -- and this is the screen that decides
+       who gets an email, so a row listed twice reads as two acts. */
     const everyone = []
       .concat((data.availability_roster || []).map(
         (r) => ({ a: r, kind: 'roster' })))
-      .concat((data.availability_awaiting || []).map(
+      .concat(_awaitingNotShownAbove(data).map(
         (r) => ({ a: r, kind: 'awaiting' })));
     const scored = everyone.map((e) => {
       const st = _sendRowState(e.a, e.kind);
@@ -3859,8 +3960,59 @@ window._gmFindArtists = function (gigId) {
  * styles may simply be stale, which is worth seeing, while offering a nudge
  * would promise something `vl.pick` would refuse.
  */
+/* The chase rows that are NOT already shown in the roster above.
+ *
+ * TWO surfaces put these lists side by side -- the panel and the Send
+ * Offers dialog -- and both were showing a declined act twice the moment
+ * declines were folded into the roster (2026-12-04). One helper, because
+ * the de-dup rule is the same in both and two copies of it is how one
+ * gets fixed and the other does not.
+ *
+ * See `_awaitingBlock` for why this is filtered on the client and not in
+ * `awaiting_reply`, which is right to keep returning these rows.
+ */
+function _awaitingNotShownAbove(data) {
+  const shown = new Set(
+    (data.availability_roster || [])
+      .map(r => parseInt(r && r.artist_id, 10))
+      .filter(id => !!id));
+  return (data.availability_awaiting || []).filter(
+    a => !shown.has(parseInt(a && a.artist_id, 10)));
+}
+
 function _awaitingBlock(data) {
-  const list = data.availability_awaiting || [];
+  /* NOBODY APPEARS TWICE IN ONE MODAL (2026-12-04).
+   *
+   * The owner, of the chase list directly after declines were folded into
+   * the roster above it: *"in the pulldown below we have a duplicate"* --
+   * Fifty Proof listed as "Responded — Can't Play" in both places, and
+   * counted in *"Show The 1 You Could Ask"*, which is the opposite of
+   * true about an act that has already said no.
+   *
+   * `awaiting_reply` is RIGHT to keep returning it, and that is why this
+   * is filtered here rather than there. Its 2026-12-02 decision was
+   * deliberate -- it lists a declined act with `said_no` and
+   * `can_nudge: false` instead of dropping it, because *"a chase list
+   * that silently shrinks makes a venue wonder where somebody went"* --
+   * and that reasoning held while the roster showed only the acts that
+   * said YES: dropping a refusal there would have left it on no list at
+   * all. The Line-up tab still depends on exactly that, since its own
+   * roster comes from `get_venue_availability`, which does not fold in
+   * declines. Changing the service would reintroduce the 12-02 bug on
+   * that surface while fixing this one.
+   *
+   * So the rule is about THIS PAIR OF LISTS, and it is the general one:
+   * an act shown above is served better there -- sorted into the four
+   * tiers, with its badge and its own sentence -- so the chase list
+   * carries whoever is NOT shown above. Filtered on the whole roster and
+   * not only on `said_no`, because every roster row is booked, picked,
+   * available or refused, and *"you could ask"* is false of all four.
+   *
+   * Done FIRST, so the count, the disclosure label and the two empty
+   * states all read the filtered list. Filtering further down would have
+   * left "Show The 1 You Could Ask" naming a list with nothing in it --
+   * one duplicate traded for one lie. */
+  const list = _awaitingNotShownAbove(data);
   /* No draft arm here. `_availabilityRoster` returns '' for a draft
      before it ever calls this, so a branch for one would be a second
      answer to a question already settled one level up -- and an

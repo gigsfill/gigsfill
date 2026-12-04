@@ -79,8 +79,12 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>', {
 const w = dom.window;
 new Function('window', 'document', ROW)(w, w.document);
 
+/* `_awaitingNotShownAbove` comes WITH `_awaitingBlock` -- see the
+   sibling suite's note. The chase list is de-duplicated against the
+   roster through a shared helper as of 2026-12-04. */
 const PARTS = ['_esc', '_R', '_offersBlock', '_pickOpts',
-               '_availabilityRoster', '_awaitingBlock', '_askArtistsRow',
+               '_availabilityRoster', '_awaitingNotShownAbove',
+               '_awaitingBlock', '_askArtistsRow',
                '_fmtT'];
 let code = '';
 for (const p of PARTS) {

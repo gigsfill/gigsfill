@@ -176,8 +176,16 @@ const NO_STATE = {};
   /* The panel's two renderers out of the 4000-line module, plus the
      helpers they call. Sliced by braces; `_esc` and `jsAttr` are the
      module's own. */
+  /* `_awaitingNotShownAbove` comes WITH `_awaitingBlock` (2026-12-04):
+     the panel's chase list is now de-duplicated against the roster above
+     it, through a helper the two surfaces share. A slice of one without
+     the other throws `ReferenceError` on the first case that renders the
+     panel -- which the harness reports as an exception rather than as a
+     failure, so it reads like a broken suite instead of a missing
+     dependency. */
   const parts = ['_esc', '_R', '_committedBlock', '_offersBlock',
                  '_pickOpts', '_availabilityRoster',
+                 '_awaitingNotShownAbove',
                  '_awaitingBlock', '_askArtistsRow', '_chaseRow', '_fmtT'];
   let code = '';
   for (const p of parts) {

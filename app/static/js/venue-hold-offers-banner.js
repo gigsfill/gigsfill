@@ -101,9 +101,21 @@
     if (!offers.length) {
       banner.innerHTML = '';
       banner.style.marginBottom = '';
+      /* The count `venue-alert-strip.js` reads for this panel's button
+         (2026-12-04). Set on BOTH paths, or a count left over from a
+         busy day keeps a button lit over an empty panel. */
+      banner.setAttribute('data-gf-count', '0');
       return;
     }
     banner.style.marginBottom = '20px';
+    /* OFFERS OUT, not `needs_action`. The button says how many things
+       are under it, and every offer is one of them -- an exhausted one
+       needs a decision and a live one is a clock the venue wants to
+       see. `needs_action` is the stronger state and it is already in
+       the panel's own heading (*"N need your call"*), where it belongs:
+       the number on the button has to match what opening it shows, or
+       the venue counts the rows and finds a different answer. */
+    banner.setAttribute('data-gf-count', String(offers.length));
     const needsActionCount = offers.filter(o => o.needs_action).length;
 
     // Group by recurring_group_id so a 26-week series collapses to a

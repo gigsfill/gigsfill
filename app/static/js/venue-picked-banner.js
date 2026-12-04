@@ -60,6 +60,25 @@
     });
   }
 
+  /* 12-hour times, the same shape `venue-lineup.js:_fmtTime` prints, so
+     a row here and the same night's row in the Unpublished Gigs panel
+     cannot read two different ways. Kept local rather than imported: the
+     two modules share no namespace, and a two-line formatter copied is a
+     smaller risk than a cross-module dependency for it -- but if this
+     ever disagrees with that one, that one is the authority. */
+  function _fmtTime(t) {
+    var str = String(t == null ? '' : t).trim();
+    if (!str) return '';
+    var parts = str.split(':');
+    var h = parseInt(parts[0], 10);
+    if (!Number.isFinite(h)) return str;
+    var m = parts.length > 1 ? parts[1].slice(0, 2) : '00';
+    var ap = h >= 12 ? 'PM' : 'AM';
+    var h12 = h % 12;
+    if (h12 === 0) h12 = 12;
+    return h12 + ':' + m + ' ' + ap;
+  }
+
   function _currentVenueId() {
     try {
       var v = parseInt(new URLSearchParams(window.location.search)
@@ -140,14 +159,46 @@
        would leave a pick with nothing on screen to explain it. */
     var draft = g.is_draft
       ? '<span style="font-size:0.68rem;font-weight:700;color:#fbbf24;'
-        + 'white-space:nowrap;">DRAFT &mdash; publish it first</span>'
+        + 'border:1px dashed rgba(251,191,36,0.6);border-radius:10px;'
+        + 'padding:1px 7px;white-space:nowrap;">DRAFT \u2014 publish '
+        + 'first</span>'
       : '';
-    return '<div class="vb-row"><div class="vb-grid">'
-      + '<span class="vb-date">' + _esc(_fmtDate(g.date)) + '</span>'
-      + '<span class="vb-info">' + names + draft + '</span>'
-      + '<span class="vb-title">'
-      + (g.title ? _esc(g.title) : '') + '</span>'
-      + '</div></div>';
+    /* THE DRAFT STRIP'S ROW, value for value (2026-12-04). The `.vb-*`
+       grid this used to be aligned these rows with the Pending Offers
+       banner below, three columns at shared widths; matching the
+       Unpublished Gigs panel instead means matching ITS rows, which are
+       a flex line with a 132px date column and a 1px bottom rule in the
+       accent at 0.18.
+
+       A BUTTON, not a div: these rows open their gig, and the draft
+       strip's rows are buttons for the keyboard and the announced role
+       that gives for free. The whole row is the button and the chips sit
+       inside it -- there is no second control on a picked row, so
+       nothing has to be hoisted out the way Publish This Gig is over
+       there. */
+    var gid = parseInt(g.gig_id || g.id, 10) || 0;
+    var when = g.start_time ? _fmtTime(g.start_time) : '';
+    if (when && g.end_time) when += ' \u2013 ' + _fmtTime(g.end_time);
+    return '<div style="display:flex;gap:10px;align-items:center;'
+      + 'border-bottom:1px solid rgba(34,197,94,0.18);">'
+      + '<button type="button" class="vpb-row" data-gig="' + gid + '"'
+      + ' title="Open this gig"'
+      + ' style="display:flex;gap:10px;align-items:baseline;flex:1;'
+      + 'min-width:0;flex-wrap:wrap;padding:5px 0;background:none;'
+      + 'border:0;text-align:left;font:inherit;cursor:pointer;'
+      + 'color:inherit;">'
+      + '<span style="min-width:132px;color:var(--text,#e2e8f0);'
+      + 'font-size:0.78rem;font-weight:600;">'
+      + _esc(_fmtDate(g.date)) + '</span>'
+      + (when ? '<span style="color:#22d3ee;font-weight:600;'
+          + 'font-size:0.7rem;">' + _esc(when) + '</span>' : '')
+      + names
+      + draft
+      + (g.title ? '<span style="color:var(--text-gray,#94a3b8);'
+          + 'font-size:0.7rem;overflow:hidden;text-overflow:ellipsis;'
+          + 'white-space:nowrap;">' + _esc(g.title) + '</span>' : '')
+      + '</button>'
+      + '</div>';
   }
 
   function _goToLineup() {
@@ -210,6 +261,14 @@
          digests follow. */
       banner.innerHTML = '';
       banner.style.marginBottom = '';
+      /* The count `venue-alert-strip.js` reads for this panel's button.
+         Published here rather than recomputed there, because this number
+         is `picks_for_venue`'s and `finalize` re-reads the same rows -- a
+         second place working it out is how a surface comes to disagree
+         with the button it points at, the one failure that feature
+         cannot have. Set on BOTH paths, or a count left over from a busy
+         night keeps a button lit over an empty panel. */
+      banner.setAttribute('data-gf-count', '0');
       return;
     }
     _installStyles();
@@ -222,31 +281,126 @@
       : gigs.reduce(function (n, g) {
           return n + ((g.picks || []).length);
         }, 0);
-    var label = nights + ' night' + (nights === 1 ? '' : 's')
-      + ' with ' + acts + ' artist' + (acts === 1 ? '' : 's')
-      + ' picked · no offer sent yet';
+    banner.setAttribute('data-gf-count', String(nights));
+
+    /* ── THE SAME SHAPE AS THE UNPUBLISHED GIGS PANEL ──────────────
+       2026-12-04, the owner: *"Ready To Finalize button, the banner that
+       shows, make it look exactly like the Unpublished Gigs banner, the
+       text, colors, dashed outline, etc."*
+
+       So this is `venue-lineup.js:_draftStrip`'s structure, value for
+       value: the dashed tinted card, the headline as a big number plus
+       words with the action button right-justified beside it, one
+       explanatory line, then a dashed rule and a scrolling list of rows
+       each of which opens its gig.
+
+       GREEN WHERE THAT ONE IS AMBER, the one deliberate difference. The
+       dash, the radius, the paddings, the type sizes and the layout are
+       identical; only the accent changes, because the words and the
+       button are what tell the two states apart and a venue with both
+       open needs to know which list it has scrolled to. `#4ade80` is
+       `pickedBadge`'s own green, already the colour of the PICKED chips
+       in these rows.
+
+       The `.vb-*` classes are GONE from the card, so `venue-banners.css`
+       no longer styles it -- that sheet's grid is what made this a
+       three-column table aligned with the Pending Offers banner, and
+       matching the drafts panel instead means matching its plain rows.
+       `.vpb-card` stays as the handle this file's own code queries.
+
+       Rows open their gig through `window.openGigById`, the same door the
+       draft strip's rows, the act rows and the Pending Offers banner use,
+       so a night opens one way from every surface here. The card is no
+       longer clickable as a whole: that was navigation to a tab that no
+       longer exists, and a wholly-clickable card beside an identical one
+       that is not would be two panels behaving differently while looking
+       the same. */
+    var A = '34, 197, 94';
+    var rows = gigs.slice().sort(function (x, y) {
+      return String(x.date || '').localeCompare(String(y.date || ''));
+    }).map(_rowHtml).join('');
 
     banner.innerHTML =
-      '<div class="vb-card vpb-card" role="button" tabindex="0"'
-      + ' aria-label="' + _esc(label)
-      + '. Opens the Gig Line-Up tab to finalize."'
-      + ' title="Nobody has been told yet. Click to open the Gig Line-Up'
-      + ' tab and send these offers." style="cursor:pointer;">'
-      + '<div class="vb-head">'
-      + '<span class="vb-head-label">' + _esc(label) + '</span>'
-      + '<span class="vb-head-cta">Finalize in Gig Line-Up \u2192</span>'
+      '<div class="vpb-card" style="margin:0 0 12px;border-radius:10px;'
+      + 'background:rgba(' + A + ',0.07);'
+      + 'border:1px dashed rgba(' + A + ',0.55);padding:10px 12px;">'
+      + '<div style="display:flex;gap:12px;align-items:center;'
+      + 'flex-wrap:wrap;">'
+      + '<div style="flex:1;min-width:220px;font-size:0.85rem;'
+      + 'font-weight:700;line-height:1.5;color:var(--text,#e2e8f0);">'
+      /* `margin-right` AND the space, exactly as the drafts headline
+         does it: the number is a size and a weight above the words, so
+         one word-space reads as none -- and dropping the space makes
+         `textContent` say "1Dates", which is what a screen reader
+         speaks and what every test here matches on. */
+      + '<span style="color:#4ade80;font-size:1.02rem;font-weight:800;'
+      + 'margin-right:4px;">'
+      + nights + '</span> '
+      + (nights === 1 ? 'Date' : 'Dates')
+      + ' Ready To Finalize &mdash; Nothing Has Gone Out Yet'
       + '</div>'
-      + '<div class="vb-rows">' + gigs.map(_rowHtml).join('') + '</div>'
+      + '<button type="button" class="vpb-finalize"'
+      + ' title="Send these offers. You will see every date listed'
+      + ' before anything goes out."'
+      + ' style="padding:6px 12px;font-size:0.78rem;flex-shrink:0;'
+      + 'font-weight:700;color:#000000;background:#10b981;'
+      + 'border:none;border-radius:7px;cursor:pointer;'
+      + 'white-space:nowrap;">Finalize Calendar</button>'
+      + '</div>'
+      /* What has happened, what has not, and what the button does -- the
+         same three-part shape the drafts line uses, in the venue's own
+         order of reasoning. */
+      + '<div style="font-size:0.76rem;color:var(--text-gray,#94a3b8);'
+      + 'margin-top:3px;line-height:1.5;">'
+      + (acts === 1 ? 'You have picked an act for '
+                    : 'You have picked acts for ')
+      + (nights === 1 ? 'this date' : 'these dates') + ', and '
+      + '<strong style="color:#4ade80;">nobody has been told</strong>'
+      + ' \u2014 no email has gone out and '
+      + (nights === 1 ? 'the date is' : 'the dates are') + ' not booked. '
+      + '<span style="color:#86efac;">Finalize Calendar</span> sends '
+      + (acts === 1 ? 'the offer' : 'the offers')
+      + ', and lists every date before anything goes. '
+      + 'Click a date to open the gig.</div>'
+      + '<div style="margin-top:8px;max-height:220px;overflow-y:auto;'
+      + 'border-top:1px dashed rgba(' + A + ',0.3);padding-top:4px;">'
+      + rows + '</div>'
       + '</div>';
-    var card = banner.querySelector('.vpb-card');
-    if (!card) return;
-    card.addEventListener('click', _goToLineup);
-    /* `role="button"` promises the keyboard works, so it has to. */
-    card.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+    var fin = banner.querySelector('.vpb-finalize');
+    if (fin) {
+      fin.addEventListener('click', function (e) {
         e.preventDefault();
+        /* `gfLineup.onFinalize`, the SAME handler the Gig Line-Up
+           section's own button calls -- never a second sender. That
+           function owns the confirmation naming every date, reads the
+           offer-window selector BEFORE the dialog is torn down (a bug
+           once caused by one line's ordering), and skips drafts with its
+           own sentence.
+
+           Guarded: `venue-lineup.js` may not have loaded, or may be a
+           stale cached copy from before this was exported. Falling back
+           to opening the section lands the venue on the one other button
+           that finalizes, rather than on a control that does nothing. */
+        if (window.gfLineup && typeof window.gfLineup.onFinalize === 'function') {
+          window.gfLineup.onFinalize(fin);
+          return;
+        }
         _goToLineup();
+      });
+    }
+    /* Delegated on the panel, because the rows are rebuilt on every
+       poll and a listener per row would be lost on the first rebuild. */
+    banner.addEventListener('click', function (e) {
+      var row = e.target && e.target.closest
+        ? e.target.closest('.vpb-row') : null;
+      if (!row || !row.dataset.gig) return;
+      e.preventDefault();
+      if (typeof window.openGigById !== 'function') {
+        console.warn('openGigById missing; picked row cannot open');
+        return;
       }
+      try { window.openGigById(parseInt(row.dataset.gig, 10)); }
+      catch (err) { console.error('openGigById failed from picked row:', err); }
     });
   }
 
