@@ -3302,6 +3302,40 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
     }
 
+    const btn = document.getElementById('venueDraftPublishBtn');
+    if (btn && !btn.dataset.wired) {
+      btn.dataset.wired = '1';
+      btn.addEventListener('click', async () => {
+        await window.gfPublishAllDrafts(btn);
+      });
+    }
+  }
+
+  /* THE THREE `_pub*` HELPERS BELOW SAT INSIDE `_renderDraftBanner` UNTIL
+     2026-12-04, and a function declared inside another function is
+     invisible to that function's SIBLINGS. `publishAllDrafts` and
+     `publishOneGig` are siblings, and both call these -- so every press
+     of Publish All Gigs threw `_pubLoadRoster is not defined` before it
+     published anything, and publishing one gig threw
+     `_pubAskRoster is not defined` the moment the venue picked anybody
+     to email (the owner, publishing gig 790 off the Edit Gig screen:
+     *"error '_pubAskRoster is not defined' ... Saved Gig, sent email to
+     my list of preferred artists"* -- the publish landed, the emails
+     never went).
+
+     It came from the 2026-12-03 lift-out, when `publishAllDrafts` was
+     moved out of `#venueDraftPublishBtn`'s click handler so the Line-Up
+     strip could share it: the body went out and these three did not,
+     and `_renderDraftBanner`'s closing brace landed after them. The
+     8-space indentation still visible inside `publishAllDrafts` is the
+     fingerprint of that move. Nothing failed at load -- the file parses,
+     and `_renderDraftBanner` re-declared all three on every calendar
+     render, harmlessly, for eleven days.
+
+     `tests/js/the_publish_helpers_are_in_scope.js` fails if any of them
+     is nested again: it reads brace DEPTH, because both arrangements
+     contain exactly the same lines and every "is it defined?" check
+     passes against the bug. */
   /* Publishing at a hand-booking venue tells nobody, so the dialog asks.
    *
    * 2026-11-23, the owner, on the old `window.confirm`: *"how do artists
@@ -3453,14 +3487,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
 
-    const btn = document.getElementById('venueDraftPublishBtn');
-    if (btn && !btn.dataset.wired) {
-      btn.dataset.wired = '1';
-      btn.addEventListener('click', async () => {
-        await window.gfPublishAllDrafts(btn);
-      });
-    }
-  }
 
   /* PUBLISH ALL GIGS, from either banner.
    *
@@ -3483,69 +3509,69 @@ document.addEventListener("DOMContentLoaded", async () => {
    */
   async function publishAllDrafts(btn) {
     const box = document.getElementById('venueDraftBanner');
-        // Confirm, because this is what makes a year of dates solicit
-        // artists -- and because `confirm()` does not exist inside an
-        // artifact but this is an ordinary page, where it does.
-        const drafts = (venueGigsCache || [])
-          .filter(g => Number(g.is_draft) === 1);
-        const ids = drafts.map(g => g.id);
-        if (!ids.length) { if (box) box.hidden = true; return; }
-        // The mode comes off the gig rows themselves (`venue_books_sql`
-        // in `list_venue_gigs`), the same flag the blast banner above
-        // already branches on -- no second fetch and no second rule.
-        const _vbooks = (venueGigsCache || [])
-          .some(g => Number(g.venue_books) === 1);
-        const roster = _vbooks ? await _pubLoadRoster() : [];
-        const picked = await _pubConfirm(ids.length, _vbooks, roster);
-        if (!picked) return;                 // cancelled
-        const _was = btn ? btn.textContent : '';
-        if (btn) { btn.disabled = true; btn.textContent = 'Publishing...'; }
-        try {
-          // Explicit ids, not the "publish everything" form: the venue is
-          // confirming the number it was just shown, and a draft created
-          // in another tab meanwhile should not be swept in silently.
-          const res = await fetch(`/api/venues/${venueId}/gigs/publish`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ gig_ids: ids })
-          });
-          const body = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(body.detail || 'Could not publish.');
-          invalidateGigs();
-          await renderCalendar();
-          /* The Line-Up board too -- its unpublished-dates strip reads a
-             separate feed and would keep counting what was just
-             published. Guarded for a stale cached copy of one file
-             beside a fresh copy of another. */
-          try {
-            if (window.gfLineup
-                && typeof window.gfLineup.load === 'function') {
-              await window.gfLineup.load();
-            }
-          } catch (e) { /* the publish stands */ }
-          // 2026-11-23, the owner: *"how do artists know this gig is now
-          // wanting their availability?"* -- at a hand-booking venue
-          // publishing is silent by design (every blast is gated off),
-          // so the dates became visible and nobody was told. The ask
-          // runs AFTER the publish, because `ask_dates` refuses a draft:
-          // an artist cannot open an unpublished date, so the email
-          // would link them to a gig that does not exist for anybody.
-          let askNote = '';
-          if (_vbooks && picked.artist_ids && picked.artist_ids.length) {
-            askNote = await _pubAskRoster(ids, picked.artist_ids);
-          }
-          if (window.showSuccessModal) {
-            window.showSuccessModal('Calendar Published',
-              `${body.published || 0} gig(s) are now visible to artists.`
-              + askNote);
-          }
-        } catch (e) {
-          if (window.showErrorModal) window.showErrorModal(String(e.message || e));
-          else showAlert(String(e.message || e));
-        } finally {
-          if (btn) { btn.disabled = false; btn.textContent = _was; }
+    // Confirm, because this is what makes a year of dates solicit
+    // artists -- and because `confirm()` does not exist inside an
+    // artifact but this is an ordinary page, where it does.
+    const drafts = (venueGigsCache || [])
+      .filter(g => Number(g.is_draft) === 1);
+    const ids = drafts.map(g => g.id);
+    if (!ids.length) { if (box) box.hidden = true; return; }
+    // The mode comes off the gig rows themselves (`venue_books_sql`
+    // in `list_venue_gigs`), the same flag the blast banner above
+    // already branches on -- no second fetch and no second rule.
+    const _vbooks = (venueGigsCache || [])
+      .some(g => Number(g.venue_books) === 1);
+    const roster = _vbooks ? await _pubLoadRoster() : [];
+    const picked = await _pubConfirm(ids.length, _vbooks, roster);
+    if (!picked) return;                 // cancelled
+    const _was = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Publishing...'; }
+    try {
+      // Explicit ids, not the "publish everything" form: the venue is
+      // confirming the number it was just shown, and a draft created
+      // in another tab meanwhile should not be swept in silently.
+      const res = await fetch(`/api/venues/${venueId}/gigs/publish`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ gig_ids: ids })
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.detail || 'Could not publish.');
+      invalidateGigs();
+      await renderCalendar();
+      /* The Line-Up board too -- its unpublished-dates strip reads a
+         separate feed and would keep counting what was just
+         published. Guarded for a stale cached copy of one file
+         beside a fresh copy of another. */
+      try {
+        if (window.gfLineup
+            && typeof window.gfLineup.load === 'function') {
+          await window.gfLineup.load();
         }
+      } catch (e) { /* the publish stands */ }
+      // 2026-11-23, the owner: *"how do artists know this gig is now
+      // wanting their availability?"* -- at a hand-booking venue
+      // publishing is silent by design (every blast is gated off),
+      // so the dates became visible and nobody was told. The ask
+      // runs AFTER the publish, because `ask_dates` refuses a draft:
+      // an artist cannot open an unpublished date, so the email
+      // would link them to a gig that does not exist for anybody.
+      let askNote = '';
+      if (_vbooks && picked.artist_ids && picked.artist_ids.length) {
+        askNote = await _pubAskRoster(ids, picked.artist_ids);
+      }
+      if (window.showSuccessModal) {
+        window.showSuccessModal('Calendar Published',
+          `${body.published || 0} gig(s) are now visible to artists.`
+          + askNote);
+      }
+    } catch (e) {
+      if (window.showErrorModal) window.showErrorModal(String(e.message || e));
+      else showAlert(String(e.message || e));
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = _was; }
+    }
   }
   window.gfPublishAllDrafts = publishAllDrafts;
 
