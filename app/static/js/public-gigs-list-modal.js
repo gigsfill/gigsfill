@@ -845,41 +845,66 @@
       </div>`;
   }
 
+  /* ONE ORDERED SPEC FOR BOTH EXPORTS (2026-12-04, the owner: *"Export
+     to Excel and Export to PDF, make these columns in this order: Venue,
+     Date, Title, Slot, Start, End, Status, Pay, Artist, Artist Type,
+     Lineup, Styles"*).
+
+     One spec rather than two hand-written lists, which is what the CSV
+     and the PDF were: they already disagreed -- the CSV carried Artist,
+     Title and Slot and the PDF carried none of them -- and a column
+     added to one would have gone on disagreeing silently. The screen's
+     own column order is a SEPARATE question and deliberately different:
+     a venue scanning dates wants Date first, while a downloaded file has
+     to say which venue it is about before anything else.
+
+     `when` keeps a column out when no row has anything for it, so the
+     three public callers still export what they always did rather than
+     six empty columns of a feature they do not have. City and State are
+     the mirror of that: they are a public list's useful pair and are
+     meaningless on a venue's own calendar, so they ride along only for a
+     caller that shows a location column.
+     The order is the owner's, with City/State inserted where they used
+     to sit. */
+  function _exportSpec(flat) {
+    const any = (fn) => flat.some(fn);
+    const hasLoc = STATE.columns.includes('city')
+                   || STATE.columns.includes('address');
+    const spec = [
+      { label: 'Venue', when: true, get: (r) => r.venue_name || '' },
+      { label: 'City', when: hasLoc, get: (r) => r.city || '' },
+      { label: 'State', when: hasLoc, get: (r) => r.state || '' },
+      { label: 'Date', when: true, get: (r) => fmtDate(r.date) },
+      { label: 'Title', when: true, get: (r) => r.title || '' },
+      { label: 'Slot', when: true,
+        get: (r) => (r.is_multi_slot ? `Slot ${r.slot_number || ''}` : '') },
+      { label: 'Start', when: true, get: (r) => fmtTime(r.start_time) },
+      { label: 'End', when: true, get: (r) => fmtTime(r.end_time) },
+      { label: 'Status', when: any(r => r._status), get: (r) => r._status || '' },
+      { label: 'Pay', when: any(r => r._pay), get: (r) => r._pay || '' },
+      { label: 'Artist', when: any(r => r.artist_name),
+        get: (r) => r.artist_name || '' },
+      { label: 'Artist Type', when: any(r => r._artist_type),
+        get: (r) => r._artist_type || '' },
+      { label: 'Lineup', when: any(r => r._lineup), get: (r) => r._lineup || '' },
+      { label: 'Styles', when: any(r => r._styles), get: (r) => r._styles || '' },
+    ];
+    return spec.filter(c => c.when);
+  }
+
   // ---------- Export: CSV ----------
   function exportCsv() {
     if (!STATE.rows.length) return;
     sortRows();
     const flat = _flatRows();
-    const withArtist = flat.some(r => r.artist_name);
-    // Only when the caller supplied one. A Status column of empty cells
-    // on the three public lists would be a column that means nothing.
-    const withStatus = flat.some(r => r._status);
-    const withPay = flat.some(r => r._pay);
-    const withAxes = flat.some(r => r._artist_type || r._lineup || r._styles);
-    const headers = ['Date', 'Venue', 'City', 'State', 'Start', 'End'];
-    if (withArtist) headers.push('Artist');
-    if (withPay) headers.push('Pay');
-    if (withAxes) headers.push('Artist Type', 'Lineup', 'Styles');
-    if (withStatus) headers.push('Status');
-    headers.push('Title', 'Slot');
+    const spec = _exportSpec(flat);
     const escCsv = (s) => {
       const v = String(s == null ? '' : s);
       return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
     };
-    const lines = [headers.join(',')];
+    const lines = [spec.map(c => c.label).join(',')];
     flat.forEach(r => {
-      const row = [
-        fmtDate(r.date), r.venue_name || '', r.city || '', r.state || '',
-        fmtTime(r.start_time), fmtTime(r.end_time),
-      ];
-      if (withArtist) row.push(r.artist_name || '');
-      if (withPay) row.push(r._pay || '');
-      if (withAxes) {
-        row.push(r._artist_type || '', r._lineup || '', r._styles || '');
-      }
-      if (withStatus) row.push(r._status || '');
-      row.push(r.title || '', r.is_multi_slot ? `Slot ${r.slot_number || ''}` : '');
-      lines.push(row.map(escCsv).join(','));
+      lines.push(spec.map(c => escCsv(c.get(r))).join(','));
     });
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a');
@@ -896,23 +921,16 @@
     sortRows();
     const today = (new Date()).toLocaleDateString();
     const flat = _flatRows();
-    const withArtist = flat.some(r => r.artist_name);
-    const withStatus = flat.some(r => r._status);
-    const withPay = flat.some(r => r._pay);
-    const withAxes = flat.some(r => r._artist_type || r._lineup || r._styles);
-    const rowsHtml = flat.map(r => `
-      <tr>
-        <td>${esc(fmtDate(r.date))}</td>
-        <td>${esc(r.venue_name || '')}${r.is_multi_slot ? ` <span class="slot">Slot ${esc(r.slot_number)}</span>` : ''}${withArtist && r.artist_name ? `<div class="artist">🎤 ${esc(r.artist_name)}</div>` : ''}${r.title ? `<div class="title">${esc(r.title)}</div>` : ''}</td>
-        <td>${esc(_cityState(r))}</td>
-        <td>${esc(fmtTime(r.start_time))}</td>
-        <td>${esc(fmtTime(r.end_time))}</td>${withPay ? `
-        <td>${esc(r._pay || '')}</td>` : ''}${withAxes ? `
-        <td>${esc(r._artist_type || '')}</td>
-        <td>${esc(r._lineup || '')}</td>
-        <td>${esc(r._styles || '')}</td>` : ''}${withStatus ? `
-        <td>${esc(r._status || '')}</td>` : ''}
-      </tr>`).join('');
+    /* THE SAME SPEC THE CSV USES, so the two files cannot disagree about
+       what is in them -- they already did: the CSV carried Artist, Title
+       and Slot and this one carried none of the three, each in its own
+       hand-written list. One cell per column now, rather than the old
+       composite Venue cell that stacked the artist and title inside it,
+       because a column the owner named has to BE a column. */
+    const spec = _exportSpec(flat);
+    const rowsHtml = flat.map(r => '<tr>'
+      + spec.map(c => `<td>${esc(c.get(r))}</td>`).join('')
+      + '</tr>').join('');
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8">
 <title>${esc(STATE.title)} — GigsFill</title>
 <style>
@@ -939,9 +957,7 @@
     <div class="meta">Generated ${esc(today)} · ${STATE.rows.length} ${STATE.rows.length === 1 ? 'gig' : 'gigs'}${_slotTotal() ? ' · ' + flat.length + ' slots' : ''}</div>
   </div>
   <table>
-    <thead><tr>
-      <th>Date</th><th>Venue</th><th>City / State</th><th>Start</th><th>End</th>${withPay ? '<th>Pay</th>' : ''}${withAxes ? '<th>Artist Type</th><th>Lineup</th><th>Styles</th>' : ''}${withStatus ? '<th>Status</th>' : ''}
-    </tr></thead>
+    <thead><tr>${spec.map(c => '<th>' + esc(c.label) + '</th>').join('')}</tr></thead>
     <tbody>${rowsHtml}</tbody>
   </table>
   <script>window.addEventListener('load', function(){ setTimeout(function(){ window.print(); }, 300); });</` + `script>

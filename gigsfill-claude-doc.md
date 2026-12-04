@@ -8,6 +8,112 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-04 (the email answers without a login):** the owner, having
+  published a draft from the Edit Gig screen and read the ask email that
+  went out: *"The Mark Your Available Dates link took me to the site and
+  i was already logged in. it opened up the popup that wasn't showing
+  the correct current responses"*, and *"we have a button 'I can play
+  this date', but not a 'Can't Play' button. Make these two buttons the
+  same as the website 'I'm Available' and 'Can't Play', I'm assuming
+  these buttons record the response without making user login to site?
+  have a splash page that shows their response was registered."*
+
+  **THE DEEP LINK WAITED FOR THE WRONG FETCH.** `?avail_venue=` opened
+  the bulk list as soon as `_abgAllGigs` held a gig for that venue -- but
+  every ANSWER on that screen comes from somewhere else:
+  `_myAvailabilityGigIds` and `_myUnavailableGigIds` from
+  `loadArtistAvailability`, and `isMyGig` from `myGigs`, which is
+  `loadMyGigs`. Open between those fetches and every row reads "nothing
+  said" about a night the act had already answered, which is worse than a
+  slow screen: the act then presses the answer it already gave.
+  `window._abgAnswersReady` is the one signal, set after the third await,
+  and the opener's existing bounded retry is unchanged so a failed fetch
+  still ends in a list rather than a link that does nothing. **A FLAG,
+  not "are the sets non-empty"**: an act with no answers yet has two
+  legitimately empty sets, and waiting for content would hang on the
+  commonest case.
+
+  **THE MISSING HALF WAS THE NO.** Each date row carried one link, so an
+  act that could not play had no way to say so from the inbox -- and
+  "has not answered" and "answered no" are two states the venue reads
+  differently (`gig_artist_declines`). Both asks now carry both answers:
+  `venue_lineup.answer_buttons_html` builds them, the labels are the
+  website's own (`I'm Available` / `Can't Play`, pinned against
+  `artist-availability-bulk.js`) and so are the colours -- `#10b981` with
+  BLACK text and `#ef4444` with WHITE, the calendar's pair, because black
+  on a dark red is unreadable and light text on this green washes out.
+
+  **WHY IT IS TWO REQUESTS.** Mail clients and security scanners fetch
+  every URL in a message before the recipient reads it, so a GET that
+  recorded would answer for people who never clicked -- and the NO is the
+  expensive one to get wrong, because the venue stops asking.
+  `/api/gig-response/{token}` made that decision first and
+  `routes/waitlist.py` before it, so the buttons land on
+  `GET /api/availability-response/{token}`, a page that SHOWS the answer
+  it is about to give and takes one press to give it. That page is the
+  splash too: after the POST it says what was recorded and offers the
+  other answer, which is the only way back for somebody who pressed the
+  wrong button in an inbox.
+
+  **ONE SET OF GATES.** Neither branch writes anything itself: `yes`
+  calls `join_waitlist` and `no` calls `mark_unavailable`, the same two
+  route functions the website's buttons call, so the draft check, the
+  suspended venue, the ban, the roster rule, the past-date and
+  booked-slot refusals and the mutual exclusion between the two answers
+  all apply with no second copy to drift. A REAL `users` row is loaded
+  for the token's `u` and handed in as `user` -- a fabricated object with
+  just an `.id` would satisfy both handlers today and stop being a check
+  the moment either reads another field, and loading the row also means a
+  deleted user's old link stops working, which is what a session cookie
+  does.
+
+  **The token is the one the reminder already uses**
+  (`gig_reminders.sign_response_token`), so there is one token type and
+  one max-age for answering a gig from an inbox. It is signed **per
+  recipient**: `_nudge_recipient_pairs` returns each address WITH its
+  user id and both senders build their vars inside the loop, which is the
+  same correction `waitlist._artist_addresses` made on 2026-11-30 -- an
+  address and an id from two different places is how a bandmate's mail
+  got silenced. On the single ask the variable is
+  `answer_buttons_html`, and the `_html` suffix is what makes it a
+  composed-HTML key: `email_html_safe.is_safe_key()` reads the suffix, so
+  there is nothing to add to the named set and nothing to drift.
+
+  Two traps in the tests. `@pytest.mark.asyncio` does NOTHING here --
+  pytest-asyncio is not installed, so an `async def test_` is collected
+  and never executed, which was ten tests reading as coverage while
+  saying nothing; they run under `asyncio.run` instead. And the POST
+  carries `@limiter.limit`, which refuses anything that is not a real
+  starlette `Request`, so the suite builds one with a urlencoded body
+  rather than a stand-in with a `.form()` method. Four mutations checked:
+  a recording GET, a fabricated user, a `no` branch writing its own
+  decline, and a one-button email.
+
+  Two assertions in `test_venue_lineup.py` counted `open_gig=` to count
+  the DATE ROWS in the email. They count `<tr>` now -- the thing actually
+  being asked -- since the per-date link became two signed buttons.
+
+  Sections updated: Email system, Frontend (artist calendar).
+
+- **2026-12-04 (the exports, in one order):** *"Show All Gigs popup,
+  Export to Excel and Export to PDF, make these columns in this order:
+  Venue, Date, Title, Slot, Start, End, Status, Pay, Artist, Artist Type,
+  Lineup, Styles"*. They were two hand-written lists and **already
+  disagreed** -- the CSV carried Artist, Title and Slot and the PDF
+  carried none of them, and the PDF stacked the artist and the title
+  inside its Venue cell rather than giving either a column. One ordered
+  spec drives both now, with a `when` per column so the three public
+  callers still export what they always did rather than six empty columns
+  of a feature they do not have; City and State are the mirror of that
+  and ride along only for a caller that shows a location column. The
+  screen's own order is a separate question and deliberately different: a
+  venue scanning dates wants Date first, while a downloaded file has to
+  say which venue it is about before anything else. The test reads the
+  order off the CSV and asserts the PDF matches it header for header,
+  which is the only check that keeps them together.
+
+  Sections updated: Frontend (shared list modal).
+
 - **2026-12-04 (an expanded date row is a header):** four more on the
   Show All Gigs list. *"yes make those green too"* -- the Date column's
   slot label is green for **every** slot with an act attached (booked,

@@ -49,7 +49,7 @@ const GLT = path.join(ROOT, 'app/static/js/gig-lineup-text.js');
 const APIG = path.join(ROOT, 'app/static/js/api-globals.js');
 const PAGE = path.join(ROOT, 'app/venue-create-gigs.html');
 
-const EXPECTED_CHECKS = 86;
+const EXPECTED_CHECKS = 92;
 let failed = 0, checks = 0;
 const ok = (name, cond, extra) => {
   checks++;
@@ -517,6 +517,82 @@ ok('with the speller missing the modal still renders',
 ok('and the Status cells are EMPTY rather than a confident wrong "Open"',
    !/Pending Offer|Partly Booked|Picked/.test(b4.textContent),
    b4.textContent.replace(/\s+/g, ' ').slice(0, 140));
+
+// ── 6b. The exports, in the owner's order ────────────────────────────
+/* 2026-12-04: *"Export to Excel and Export to PDF, make these columns in
+   this order: Venue, Date, Title, Slot, Start, End, Status, Pay, Artist,
+   Artist Type, Lineup, Styles"*. ONE spec drives both files now -- they
+   were two hand-written lists and already disagreed, the CSV carrying
+   Artist, Title and Slot and the PDF carrying none of them. So the order
+   is read off the CSV and the PDF is asserted to match it header for
+   header, which is the only check that keeps them from drifting apart
+   again. */
+const EXPORT_ORDER = ['Venue', 'Date', 'Title', 'Slot', 'Start', 'End',
+                      'Status', 'Pay', 'Artist', 'Artist Type', 'Lineup',
+                      'Styles'];
+let csvText = '';
+let pdfHtml = '';
+{
+  const dom3 = new JSDOM('<!doctype html><html><body></body></html>',
+                         { runScripts: 'dangerously' });
+  const w3 = dom3.window;
+  w3.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {} });
+  /* `Blob` and `URL` go in as PARAMETERS, not as properties of `window`.
+     The loader is `new Function(...)`, whose body runs in Node's global
+     scope, so a bare `new Blob(...)` inside the module reaches NODE's
+     Blob and never the one set on this jsdom window -- the first version
+     of this block stubbed `w3.Blob` and captured an empty string, which
+     is the same shape of mistake as a fix that cannot observe the state
+     it was written for. */
+  const FakeBlob = function (parts) { this._text = (parts || []).join(''); };
+  const FakeURL = {
+    createObjectURL: (b) => { csvText = (b && b._text) || ''; return 'blob:x'; },
+    revokeObjectURL: () => {},
+  };
+  const ld = (f) => new Function('window', 'document', 'Blob', 'URL',
+    fs.readFileSync(f, 'utf8'))(w3, w3.document, FakeBlob, FakeURL);
+  ld(HOVER); ld(MODAL); ld(GLT); ld(APIG);
+  const realCreate = w3.document.createElement.bind(w3.document);
+  w3.document.createElement = (tag) => {
+    const el = realCreate(tag);
+    if (String(tag).toLowerCase() === 'a') el.click = () => {};
+    return el;
+  };
+  // The PDF opens a window and writes into it.
+  w3.open = () => ({
+    document: {
+      open() {}, close() {},
+      write(h) { pdfHtml += h; },
+    },
+  });
+  w3._vcgGigsCache = () => GIGS;
+  w3._vcgVenueName = 'Aztec';
+  new Function('window', 'document', 'Blob', 'URL',
+               launcher)(w3, w3.document, FakeBlob, FakeURL);
+  w3.openVenueCreateGigsList();
+  w3._publicGigsListExportCsv();
+  w3._publicGigsListExportPdf();
+}
+
+const csvHeader = (csvText.split('\n')[0] || '').trim();
+ok('the CSV header is exactly the owner’s order',
+   csvHeader === EXPORT_ORDER.join(','), JSON.stringify(csvHeader));
+ok('no City or State on a venue’s own list -- it knows where it is',
+   !/City|State/.test(csvHeader), csvHeader);
+const pdfHeads = (pdfHtml.match(/<th>([^<]*)<\/th>/g) || [])
+  .map(h => h.replace(/<\/?th>/g, ''));
+ok('and the PDF carries the SAME columns, header for header',
+   pdfHeads.join(',') === EXPORT_ORDER.join(','), JSON.stringify(pdfHeads));
+/* ONE LINE PER SLOT in both, whatever is open or closed on screen: a
+   schedule somebody downloads has to name every set. */
+const csvLines = csvText.trim().split('\n');
+ok('one CSV line per SLOT, not per date -- five slots plus the header',
+   csvLines.length === 6, csvLines.length + ' lines');
+ok('each slot line carries its own slot number',
+   /Slot 1/.test(csvText) && /Slot 2/.test(csvText), csvLines[1]);
+ok('and its own pay and status, not the night’s roll-up',
+   /\$150\.00/.test(csvText) && /Pending Offer/.test(csvText),
+   csvLines.slice(1, 3).join(' || '));
 
 // ── 7. The shared module stays data-agnostic ──────────────────────────
 const modalSrc = fs.readFileSync(MODAL, 'utf8');

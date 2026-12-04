@@ -251,7 +251,23 @@ document.addEventListener('DOMContentLoaded', () => {
       const mine = gigs.filter(function (g) {
         return parseInt(g.venue_id, 10) === _availVenue;
       });
-      if (!mine.length && _tries < 40) {
+      /* IT HAS TO WAIT FOR THE ANSWERS, not just the gigs (2026-12-04,
+         the owner, arriving from the ask-dates email: *"it opened up the
+         popup that wasn't showing the correct current responses"*).
+         `_abgAllGigs` is one fetch; every answer on that screen comes
+         from two others -- `_myAvailabilityGigIds` /
+         `_myUnavailableGigIds` from `loadArtistAvailability`, and
+         `isMyGig` from `myGigs` -- and `artist.book-gigs.js` awaits all
+         three in order, so `_abgAnswersReady` is the single signal that
+         the first pass is through. Without it the list opened in the
+         window between them and showed "nothing said" about nights the
+         act had already answered, which is worse than a slow screen: the
+         act presses the answer it had already given.
+
+         Still BOUNDED by the same `_tries` budget, so a failed fetch
+         ends in a list that opens with whatever is known rather than a
+         link that silently does nothing. */
+      if ((!mine.length || !window._abgAnswersReady) && _tries < 40) {
         setTimeout(_openAvail, 250);   // up to ~10s, then give up quietly
         return;
       }

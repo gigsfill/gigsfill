@@ -1048,14 +1048,20 @@ def send_availability_nudge(db, venue_id, gig_id, artist_id):
     claim = nudge_for_availability(db, venue_id, gig_id, artist_id)
     db.commit()
     try:
-        emails = _nudge_recipients(db, artist_id)
-        if not emails:
+        pairs = _nudge_recipient_pairs(db, artist_id)
+        if not pairs:
             raise LineupError(
                 409, "That act has no email address on file, so there is "
                      "nothing to send.")
-        variables = _nudge_vars(db, claim["gig"], claim["artist"])
+        emails = [em for em, _u in pairs]
+        # PER RECIPIENT, because the two answer buttons are signed FOR a
+        # user and `check_artist_access` is what the token path leans on.
+        # Same reason `ask_dates` builds its vars inside the loop.
         from backend.services.gig_hold import _dispatch_template
-        for to in emails:
+        variables = None
+        for to, uid in pairs:
+            variables = _nudge_vars(db, claim["gig"], claim["artist"],
+                                    user_id=uid)
             _dispatch_template(db, to_email=to,
                                template_key="venue_availability_nudge",
                                vars=variables)
@@ -1074,31 +1080,51 @@ def send_availability_nudge(db, venue_id, gig_id, artist_id):
             "cooldown_hours": NUDGE_COOLDOWN_HOURS}
 
 
-def _nudge_recipients(db, artist_id):
-    """Every inbox with access to this act, the primary one as a fallback.
+def _nudge_recipient_pairs(db, artist_id):
+    """Every inbox with access to this act, each WITH its own user id.
 
-    Same rule as the hold offer: a band whose secondary booker handles
-    dates would otherwise never see the question.
+    The id is not decoration. An email that carries answer links has to
+    sign them for somebody -- the recipient is not logged in when they
+    click -- and `check_artist_access` is what the token path then passes
+    through, so the id has to belong to a user who really has access to
+    this act. Pairing them here is the same correction
+    `waitlist._artist_addresses` made on 2026-11-30, where an address and
+    an id that came from two different places silenced a bandmate's mail.
+
+    Sorted by address so the order is stable across sends; the primary
+    owner is the fallback when the entity lookup gives nothing.
     """
     out = []
     try:
         from backend.utils import get_all_entity_users
-        out = sorted({u["email"] for u in (get_all_entity_users(
-            db, "artist", artist_id) or []) if u.get("email")})
+        seen = {}
+        for u in (get_all_entity_users(db, "artist", artist_id) or []):
+            em = (u.get("email") or "").strip()
+            uid = u.get("user_id")
+            if em and uid and em.lower() not in seen:
+                seen[em.lower()] = (em, int(uid))
+        out = [seen[k] for k in sorted(seen)]
     except Exception as e:
         logger.warning("nudge entity-user lookup failed artist=%s: %s",
                        artist_id, e)
     if out:
         return out
     row = db.execute(
-        text("""SELECT u.email FROM artists a
+        text("""SELECT u.id AS uid, u.email FROM artists a
                   JOIN users u ON u.id = a.user_id
                  WHERE a.id = :aid"""),
         {"aid": artist_id}).mappings().first()
-    return [row["email"]] if row and row["email"] else []
+    if row and row["email"]:
+        return [(row["email"], int(row["uid"]))]
+    return []
 
 
-def _nudge_vars(db, gig, act):
+def _nudge_recipients(db, artist_id):
+    """Just the addresses, for the seven senders that need no token."""
+    return [em for em, _uid in _nudge_recipient_pairs(db, artist_id)]
+
+
+def _nudge_vars(db, gig, act, user_id=None):
     """What the `venue_availability_nudge` body declares, and only that.
 
     Every variable here is named by the template, and every variable the
@@ -1142,6 +1168,15 @@ def _nudge_vars(db, gig, act):
         "slots_table_rows": rows,
         "artist_id": int(act["artist_id"]),
         "gig_id": int(gig["id"]),
+        # The two answers, signed for this recipient. The `_html` suffix
+        # is what makes it a composed-HTML key -- `email_html_safe`'s
+        # `is_safe_key()` reads the suffix, so there is nothing to add to
+        # the named set and nothing to drift (CLAUDE.md: that set drifted
+        # three times before the suffixes existed). Empty with no
+        # `user_id`, which the template renders as nothing rather than a
+        # literal tag.
+        "answer_buttons_html": answer_buttons_html(
+            int(gig["id"]), int(act["artist_id"]), user_id),
     }
     # The four axes on every gig email (CLAUDE.md): no `artist_id`, because
     # nobody is booked -- the answer is what the NIGHT accepts, not what
@@ -2733,16 +2768,23 @@ def ask_dates(db, venue_id, gig_ids, artist_ids=None):
                                       f"{NUDGE_COOLDOWN_HOURS} hours"})
             continue
         try:
-            emails = _nudge_recipients(db, aid)
-            if not emails:
+            pairs = _nudge_recipient_pairs(db, aid)
+            if not pairs:
                 raise LineupError(409, "no email address on file")
-            variables = _multi_ask_vars(db, t["act"], claimed)
+            # PER RECIPIENT, because the answer links are signed FOR a
+            # user and `check_artist_access` is what the token path leans
+            # on. One body shared across a band would attribute every
+            # answer to whoever happened to sort first, and a member
+            # removed from the act since the send would hold links that
+            # no longer pass.
             from backend.services.gig_hold import _dispatch_template
-            for to in emails:
+            for to, uid in pairs:
                 _dispatch_template(
                     db, to_email=to,
                     template_key="venue_availability_multi_ask",
-                    vars=variables)
+                    vars=_multi_ask_vars(db, t["act"], claimed,
+                                         user_id=uid))
+            emails = [em for em, _u in pairs]
             _multi_ask_notification(db, claimed, t["act"])
             sent.append({"artist_id": aid,
                          "artist_name": t["act"]["artist_name"],
@@ -2792,7 +2834,77 @@ def ask_dates(db, venue_id, gig_ids, artist_ids=None):
     }
 
 
-def _multi_ask_vars(db, act, claimed):
+# The artist's two answers, in the colours the website uses for them.
+# CLAUDE.md: `#10b981` with BLACK text and `#ef4444` with WHITE -- the
+# calendar's own pair, copied rather than picked again, because black on
+# a dark red is unreadable and light text on this green is washed out.
+# An email cannot ask a stylesheet, so the values are inline here and
+# `tests/test_the_email_answers_without_a_login.py` pins them against
+# the page that owns them.
+ANSWER_YES = "#10b981"
+ANSWER_NO = "#ef4444"
+ON_YES = "#000000"
+ON_NO = "#ffffff"
+
+# The labels, which must be the ones on the website. 2026-12-04, the
+# owner: *"we have a button 'I can play this date', but not a 'Can't
+# Play' button. Make these two buttons the same as the website 'I'm
+# Available' and 'Can't Play'"*. A third wording for the same gesture is
+# how an artist ends up unsure whether the email and the site are asking
+# the same question.
+ANSWER_YES_LABEL = "I\u2019m Available"
+ANSWER_NO_LABEL = "Can\u2019t Play"
+
+
+def answer_buttons_html(gig_id, artist_id, user_id=None):
+    """The two answer buttons for one date, as an email can render them.
+
+    BOTH answers, because one was the whole of the owner's report: the
+    row offered *"I can play this date"* and nothing else, so an act that
+    could NOT play had no way to say so from the email -- and "has not
+    answered" and "answered no" are two different states the venue reads
+    differently (`gig_artist_declines`, CLAUDE.md).
+
+    No login. The links are signed with `gig_reminders.sign_response_token`,
+    the same token the venue-fired reminder's *"Can't play this one"* link
+    has used for months, so there is one token type and one max-age for
+    answering a gig from an inbox. With no `user_id` to sign for there are
+    NO buttons rather than dead ones: an unsigned link cannot pass
+    `check_artist_access`, and a button that 400s is worse than a button
+    that is not there -- the *"Mark Your Available Dates"* link below
+    still works, because that one goes through the login.
+
+    The href lands on a CONFIRM page, never on a write. Mail clients and
+    link scanners fetch every URL in a message before the recipient sees
+    it, so a GET that recorded would answer for people who never clicked.
+    `/api/gig-response/{token}` made that decision first and says so.
+    """
+    if not user_id:
+        return ""
+    try:
+        from backend.services import gig_reminders as _gr
+        tok = _gr.sign_response_token(int(gig_id), int(artist_id),
+                                      int(user_id))
+    except Exception as e:                      # pragma: no cover
+        logger.warning("answer token failed gig=%s artist=%s: %s",
+                       gig_id, artist_id, e)
+        return ""
+    base = f"https://gigsfill.com/api/availability-response/{tok}"
+    btn = ("display:inline-block;margin-top:8px;margin-right:8px;"
+           "padding:9px 16px;border-radius:6px;font-size:13px;"
+           "font-weight:700;text-decoration:none;font-family:"
+           "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,"
+           "'Helvetica Neue',Arial,sans-serif;")
+    return (
+        f'<a href="{base}?a=yes" style="{btn}background-color:{ANSWER_YES};'
+        f'border:1px solid {ANSWER_YES};color:{ON_YES};">'
+        f'{ANSWER_YES_LABEL}</a>'
+        f'<a href="{base}?a=no" style="{btn}background-color:{ANSWER_NO};'
+        f'border:1px solid {ANSWER_NO};color:{ON_NO};">'
+        f'{ANSWER_NO_LABEL}</a>')
+
+
+def _multi_ask_vars(db, act, claimed, user_id=None):
     """What `venue_availability_multi_ask` declares, and only that.
 
     Every variable the template names is here and every variable here is
@@ -2842,11 +2954,6 @@ def _multi_ask_vars(db, act, claimed):
                     f"{_fmt_time(gig.get('end_time'))}").strip(" –")
             bits = [span or "Time to be confirmed"]
 
-        # Per-date link through `open_gig`, the door the single ask
-        # already uses -- so there is one way in from an email and no new
-        # token to expire. The button below goes to the whole list.
-        href = ("https://gigsfill.com/app/artist-book-gigs.html?artist_id="
-                f"{int(act['artist_id'])}&amp;open_gig={int(gig['id'])}")
         title = gig.get("title")
         rows.append(
             '<tr><td style="padding: 10px 0; border-bottom: 1px solid '
@@ -2858,10 +2965,9 @@ def _multi_ask_vars(db, act, claimed):
             + '</div>'
             '<div style="font-size: 13px; color: #4b5563; margin-top: 2px;">'
             + _html.escape("  |  ".join(bits)) + '</div>'
-            '<a href="' + href + '" style="display:inline-block;'
-            'margin-top:6px;font-size:13px;font-weight:600;color:#06b6d4;'
-            'text-decoration:none;">I can play this date &rarr;</a>'
-            '</td></tr>')
+            + answer_buttons_html(int(gig["id"]), int(act["artist_id"]),
+                                  user_id)
+            + '</td></tr>')
 
     n = len(claimed)
     return {

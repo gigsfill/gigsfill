@@ -15,6 +15,13 @@ Three endpoints:
         only POST records anything, because mail clients fetch every link
         in a message before a human sees it — the waitlist decline learnt
         this the hard way (routes/waitlist.py).
+
+  GET|POST /api/availability-response/{token}
+        The ask-dates email's two answers — "I'm Available" and "Can't
+        Play" — with no login, same split for the same reason. Neither
+        branch writes anything itself: `yes` calls `join_waitlist` and
+        `no` calls `mark_unavailable`, so every gate those doors apply
+        applies here too.
 """
 
 import html
@@ -522,3 +529,245 @@ async def gig_response_submit(token: str, request: Request, db=Depends(get_db)):
         f'<p style="margin:0;color:#6b7280;font-size:15px;line-height:1.6;">'
         f'{html.escape(msg[1])}</p>'
     ))
+
+
+# ── answering a venue's ask from the email, with no login ──────────────
+#
+# 2026-12-04, the owner, reading the ask-dates email: *"we have a button
+# 'I can play this date', but not a 'Can't Play' button. Make these two
+# buttons the same as the website 'I'm Available' and 'Can't Play', I'm
+# assuming these buttons record the response without making user login to
+# site? have a splash page that shows their response was registered."*
+#
+# WHY IT IS TWO REQUESTS, not one. A GET that recorded would answer for
+# every artist whose mail client or security scanner fetched the links
+# before they read the message -- and the *no* answer is the expensive one
+# to get wrong, because the venue reads it as "this act cannot play" and
+# stops asking. `/api/gig-response/{token}` above made exactly this
+# decision for exactly this reason, and `routes/waitlist.py` made it
+# first. So the email's two buttons land on a page that SHOWS the answer
+# it is about to give and takes one press to give it. That page is also
+# the splash the owner asked for: after the POST it says what was
+# recorded, and offers the other answer.
+#
+# ONE SET OF GATES. Neither branch re-implements anything: `yes` calls
+# `join_waitlist` and `no` calls `mark_unavailable`, the same two route
+# functions the website's buttons call, so the draft check, the suspended
+# venue, the ban, the roster rule, the past-date refusal, the booked-slot
+# refusal and the mutual exclusion between the two answers all apply here
+# without a second copy that could drift. A real `users` row is loaded for
+# the token's `u` and handed in as `user`, which is what makes
+# `check_artist_access` the real gate rather than a bypassed one.
+
+_ANSWER_YES = "yes"
+_ANSWER_NO = "no"
+
+
+def _answer_user(db, user_id: int):
+    """The real account the token was signed for, or None.
+
+    A fabricated object with just an `.id` would satisfy both handlers
+    today, and would quietly stop being a check the moment either of them
+    reads another field. Loading the row also means a deleted user's old
+    link stops working, which is the behaviour a session cookie has.
+    """
+    from backend.models import User
+    try:
+        return db.query(User).filter(User.id == int(user_id)).first()
+    except Exception:
+        return None
+
+
+def _answer_context(db, token: str):
+    """(payload, gig, venue, when) for the token, or None if unreadable."""
+    payload = GR.read_response_token(token)
+    gig = db.execute(text("""
+        SELECT g.id, g.date, g.title, g.venue_id, v.venue_name
+          FROM gigs g JOIN venues v ON v.id = g.venue_id
+         WHERE g.id = :g
+    """), {"g": payload["g"]}).mappings().first()
+    when = ""
+    if gig:
+        try:
+            from backend.services.email_dispatch import format_email_date
+            when = format_email_date(gig["date"]) or str(gig["date"])
+        except Exception:
+            when = str(gig["date"])
+    return payload, gig, (gig["venue_name"] if gig else "the venue"), when
+
+
+def _answer_shell(body: str, status: int = 200) -> HTMLResponse:
+    return HTMLResponse(_PAGE % body, status_code=status)
+
+
+def _expired_page():
+    return _answer_shell(
+        '<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">'
+        'Link expired</h2>'
+        '<p style="margin:0;color:#6b7280;font-size:15px;line-height:1.6;">'
+        'This link is no longer valid. You can still answer from your '
+        'calendar after signing in.</p>', status=400)
+
+
+# The website's own two colours for these answers, and the text colour
+# each one takes. CLAUDE.md: `#10b981` carries BLACK and `#ef4444` carries
+# WHITE -- the calendar's pair, copied rather than chosen again, because
+# black on a dark red is unreadable and light text on this green washes
+# out. `venue_lineup` holds the same four for the email, and
+# `tests/test_the_email_answers_without_a_login.py` pins the two together.
+_BTN = ("display:inline-block;padding:12px 22px;border-radius:6px;"
+        "font-size:15px;font-weight:700;border:0;cursor:pointer;")
+
+
+def _answer_form(token: str, answer: str, label: str,
+                 bg: str, fg: str) -> str:
+    return (
+        f'<form method="post" style="display:inline-block;margin:0 8px 0 0;" '
+        f'action="/api/availability-response/{html.escape(token)}">'
+        f'<input type="hidden" name="a" value="{html.escape(answer)}">'
+        f'<button type="submit" style="{_BTN}background:{bg};color:{fg};">'
+        f'{label}</button></form>')
+
+
+@router.get("/api/availability-response/{token}", response_class=HTMLResponse)
+def availability_response_page(token: str, a: str = "", db=Depends(get_db)):
+    """Confirm. Records NOTHING -- see the note above this block."""
+    try:
+        payload, gig, venue, when = _answer_context(db, token)
+    except Exception:
+        return _expired_page()
+    if not gig:
+        return _expired_page()
+
+    from backend.services import venue_lineup as VL
+    want = (a or "").strip().lower()
+    vname = html.escape(str(venue))
+    swhen = html.escape(str(when))
+    title = (' &middot; ' + html.escape(str(gig["title"]))) if gig["title"] else ''
+
+    # What the act has already said, so the page is not a blank question
+    # about a night it answered yesterday.
+    said_no = GR.has_declined(db, payload["g"], payload["a"])
+    said_yes = bool(db.execute(text("""
+        SELECT 1 FROM gig_waitlist
+         WHERE gig_id = :g AND artist_id = :a
+           AND (offer_declined = 0 OR offer_declined IS NULL)
+    """), {"g": payload["g"], "a": payload["a"]}).fetchone())
+
+    standing = ''
+    if said_yes:
+        standing = ('<p style="margin:0 0 18px;color:#059669;font-size:14px;'
+                    'font-weight:600;">You have told them you are available '
+                    'for this date.</p>')
+    elif said_no:
+        standing = ('<p style="margin:0 0 18px;color:#b91c1c;font-size:14px;'
+                    'font-weight:600;">You have told them you cannot play '
+                    'this date.</p>')
+
+    # Both buttons, always -- changing the answer is the point of coming
+    # back, and the one the act already gave is the one they are most
+    # likely to be here to undo. The button matching `?a=` is simply the
+    # one the email pressed; it gets no special treatment beyond order.
+    yes_btn = _answer_form(token, _ANSWER_YES, VL.ANSWER_YES_LABEL,
+                           VL.ANSWER_YES, VL.ON_YES)
+    no_btn = _answer_form(token, _ANSWER_NO, VL.ANSWER_NO_LABEL,
+                          VL.ANSWER_NO, VL.ON_NO)
+    buttons = (no_btn + yes_btn) if want == _ANSWER_NO else (yes_btn + no_btn)
+
+    return _answer_shell(
+        f'<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">'
+        f'{vname}</h2>'
+        f'<p style="margin:0 0 4px;color:#111827;font-size:16px;'
+        f'font-weight:600;">{swhen}{title}</p>'
+        f'<p style="margin:0 0 20px;color:#6b7280;font-size:14px;'
+        f'line-height:1.6;">Nothing is recorded until you press one of '
+        f'these. Saying you are available holds nothing and commits you '
+        f'to nothing — the venue picks who plays each night.</p>'
+        + standing + buttons)
+
+
+@router.post("/api/availability-response/{token}", response_class=HTMLResponse)
+@limiter.limit("20/minute")
+async def availability_response_submit(token: str, request: Request,
+                                       db=Depends(get_db)):
+    try:
+        payload, gig, venue, when = _answer_context(db, token)
+    except Exception:
+        return _expired_page()
+    if not gig:
+        return _expired_page()
+
+    form = await request.form()
+    want = (form.get("a") or "").strip().lower()
+    if want not in (_ANSWER_YES, _ANSWER_NO):
+        return _expired_page()
+
+    user = _answer_user(db, payload.get("u"))
+    if user is None:
+        return _answer_shell(
+            '<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">'
+            'Please sign in</h2>'
+            '<p style="margin:0;color:#6b7280;font-size:15px;line-height:1.6;">'
+            'We could not match this link to your account. Open your '
+            'calendar and mark the date there.</p>', status=400)
+
+    vname = html.escape(str(venue))
+    swhen = html.escape(str(when))
+
+    try:
+        if want == _ANSWER_YES:
+            from backend.routes.waitlist import join_waitlist
+            join_waitlist(gig_id=int(payload["g"]),
+                          artist_id=int(payload["a"]), user=user, db=db)
+            head = "You’re down as available"
+            msg = (f"{vname} can see that you can play {swhen}. They pick "
+                   f"who plays each night, so nothing is booked yet — "
+                   f"you will hear from us if they offer you the night.")
+        else:
+            from backend.routes.waitlist import mark_unavailable
+            mark_unavailable(gig_id=int(payload["g"]),
+                             artist_id=int(payload["a"]), user=user, db=db)
+            head = "Thanks — noted"
+            msg = (f"{vname} can see that you cannot play {swhen}. Every "
+                   f"other date carries on as normal.")
+    except HTTPException as he:
+        # The refusal an artist can actually hit here is a real one -- the
+        # night filled, the date passed, the venue was suspended -- and it
+        # is worth printing, because "nothing happened" on a page reached
+        # from an email reads as a broken link.
+        return _answer_shell(
+            '<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">'
+            'We could not record that</h2>'
+            '<p style="margin:0;color:#6b7280;font-size:15px;line-height:1.6;">'
+            + html.escape(str(getattr(he, "detail", he) or "")) + '</p>',
+            status=409)
+    except Exception as e:                       # pragma: no cover
+        logger.warning("availability-response failed token gig=%s artist=%s: %s",
+                       payload.get("g"), payload.get("a"), e)
+        return _answer_shell(
+            '<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">'
+            'Something went wrong</h2>'
+            '<p style="margin:0;color:#6b7280;font-size:15px;line-height:1.6;">'
+            'Please open your calendar and mark the date there.</p>',
+            status=500)
+
+    logger.info("[AVAIL] email answer %s gig=%s artist=%s user=%s",
+                want, payload["g"], payload["a"], user.id)
+
+    # The other answer stays on the page. An act that pressed the wrong
+    # button in an inbox has no other way back without signing in, and the
+    # two answers are mutually exclusive on the server, so offering it is
+    # one press rather than a trip to the site.
+    from backend.services import venue_lineup as VL
+    other = (_answer_form(token, _ANSWER_NO, VL.ANSWER_NO_LABEL,
+                          VL.ANSWER_NO, VL.ON_NO)
+             if want == _ANSWER_YES
+             else _answer_form(token, _ANSWER_YES, VL.ANSWER_YES_LABEL,
+                               VL.ANSWER_YES, VL.ON_YES))
+    return _answer_shell(
+        f'<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">'
+        f'{head}</h2>'
+        f'<p style="margin:0 0 22px;color:#6b7280;font-size:15px;'
+        f'line-height:1.6;">{msg}</p>'
+        f'<p style="margin:0 0 10px;color:#9ca3af;font-size:13px;">'
+        f'Changed your mind?</p>' + other)

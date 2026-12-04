@@ -3547,6 +3547,27 @@ document.addEventListener("DOMContentLoaded", async () => {
   await loadGigs();
   await loadMyGigs();
   await loadArtistAvailability();   // 2026-11-21: colours the bubbles
+  /* THE ANSWERS HAVE LANDED, which is a different fact from "the gigs
+     have landed" and the one a deep link has to wait for (2026-12-04,
+     the owner, following the ask-dates email's button: *"it opened up
+     the popup that wasn't showing the correct current responses"*).
+
+     `?avail_venue=` opened the bulk list as soon as `_abgAllGigs` held a
+     gig for that venue -- but every ANSWER on that screen comes from
+     somewhere else: `_myAvailabilityGigIds` and `_myUnavailableGigIds`
+     from `loadArtistAvailability`, and `isMyGig` from `myGigs`, which is
+     `loadMyGigs`. Open between those fetches and every row reads
+     "nothing said" about a night the act had already answered -- which
+     is worse than a slow screen, because the act then presses the answer
+     it already gave.
+
+     A FLAG, not "are the sets non-empty": an act with no answers yet has
+     two legitimately empty sets, and waiting for content would hang on
+     the commonest case. It is set whether the fetch succeeded or not --
+     it means "the first pass is done", and `loadArtistAvailability`
+     swallows its own failure by design (an empty set costs a colour;
+     guessing would tell an act it had answered something it had not). */
+  window._abgAnswersReady = true;
   await loadVenueFrequencies();
   await loadPreferredVenues();
   await loadArtistData(); // v94: Load artist data for type matching

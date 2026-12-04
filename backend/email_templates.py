@@ -1309,9 +1309,16 @@ TEMPLATES = {
     # reason. `dates_table_rows` is built in Python because the number of
     # nights is the venue's choice and a repeating block cannot be
     # expressed in the template language (one re.sub pass, no nesting).
-    # Each row carries its own "I can play this date" link through
-    # `open_gig`, the door the single ask already uses; the button goes to
-    # the whole list via `avail_venue`.
+    # 2026-12-04. Each row carries BOTH answers -- "I'm Available" and
+    # "Can't Play" -- as signed links that need no login, built by
+    # `venue_lineup.answer_buttons_html`. It offered only the yes until
+    # then, so an act that could not play had no way to say so from the
+    # inbox, and "has not answered" is a different state from "answered
+    # no" (`gig_artist_declines`). The links land on a CONFIRM page and
+    # the page writes on POST, because mail scanners fetch every URL in a
+    # message -- `/api/availability-response/{token}`, same split and
+    # same reason as the reminder's Can't-play link. The big button still
+    # goes to the whole list via `avail_venue`, through the login.
     "venue_availability_multi_ask": {
         "subject": "{{venue_name}} asked about {{date_count}} {{date_word}}",
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
@@ -1334,7 +1341,7 @@ TEMPLATES = {
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #6b7280;">{{venue_name}} books its own line-up, so there is nothing to claim &mdash; tell them which nights you can play and they pick who plays each one. Saying yes holds nothing and commits you to nothing.</p>
 <a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;tab=calendar&amp;avail_venue={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Helvetica Neue\',Arial,sans-serif;">Mark Your Available Dates</a>
-<p style="margin: 20px 0 0 0; font-size: 13px; color: #9ca3af;">If none of these work, you can ignore this &mdash; nothing happens either way.</p>
+<p style="margin: 20px 0 0 0; font-size: 13px; color: #9ca3af;">Can&#39;t play one of them? Press <strong>Can&#39;t Play</strong> on that date &mdash; it tells them not to count on you for that night, and saves them chasing you about it.</p>
 </td>
 </tr>
 <tr>
@@ -1416,7 +1423,9 @@ TEMPLATES = {
 </tbody>
 </table>
 <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #6b7280;">{{venue_name}} books its own line-up, so there is nothing to claim here &mdash; say you can play and you go on their list for this date, and they choose who plays. Nothing is held for you, no date is reserved, and you are committed to nothing. They may be asking several acts about this night, and some may already be further along, so treat it as a question rather than a hold. If they do pick you, you get a separate offer email with the set time and the pay, and <strong>that</strong> is the one you accept or decline.</p>
-<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Mark Yourself Available</a>
+<div style="margin: 0 0 18px 0;">{{answer_buttons_html}}</div>
+<p style="margin: 0 0 10px 0; font-size: 13px; color: #9ca3af;">Or open your calendar to see the whole picture:</p>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}&amp;open_gig={{gig_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Open My Calendar</a>
 <p style="margin: 20px 0 0 0; font-size: 13px; color: #9ca3af;">If you cannot make it, you can ignore this &mdash; there is nothing to decline, and it counts against you nowhere.</p></td>
 </tr>
 <tr>

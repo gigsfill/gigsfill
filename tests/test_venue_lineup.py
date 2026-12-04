@@ -2627,7 +2627,12 @@ def test_every_night_appears_in_the_one_email(db, aztec, no_transport):
     assert "Jun 01" in rows or "June 1" in rows, rows[:400]
     assert "Jun 08" in rows or "June 8" in rows, rows[:400]
     # And a per-date link for each, through the door the single ask uses.
-    assert rows.count("open_gig=") == 2, rows.count("open_gig=")
+    # Count the ROWS, not the links. Each date carried one `open_gig=`
+    # link until 2026-12-04, when it gained the two signed answer buttons
+    # instead -- so counting links counted the wrong thing twice over.
+    # `<tr>` is the question being asked: how many nights are in this one
+    # email.
+    assert rows.count("<tr>") == 2, rows
     assert no_transport[0]["vars"]["date_count"] == "2", no_transport[0]["vars"]
 
 
@@ -2644,8 +2649,9 @@ def test_a_draft_is_refused_and_named(db, aztec, no_transport):
     assert rep["asked_count"] == 1, rep
     reasons = [s["reason"] for s in rep["skipped"]]
     assert any("draft" in r for r in reasons), rep["skipped"]
-    # The draft's dates must not be in the email.
-    assert no_transport[0]["vars"]["dates_table_rows"].count("open_gig=") == 1
+    # The draft's dates must not be in the email. Counted as ROWS -- the
+    # per-date link became two signed answer buttons on 2026-12-04.
+    assert no_transport[0]["vars"]["dates_table_rows"].count("<tr>") == 1
     assert no_transport[0]["vars"]["date_count"] == "1"
 
 
