@@ -8,6 +8,129 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-04 (the publish helpers were in the wrong scope):** the
+  owner, having un-ticked Draft on the Edit Gig screen and saved:
+  *"error '_pubAskRoster is not defined' ... i changed a Draft gig,
+  unclicked Draft button on Edit Gig. Saved Gig, sent email to my list
+  of preferred artists...got this error."*
+
+  `_pubLoadRoster`, `_pubConfirm` and `_pubAskRoster` were declared
+  INSIDE `_renderDraftBanner`, and **a function declared inside another
+  function is invisible to that function's siblings**. `publishAllDrafts`
+  and `publishOneGig` are siblings and both call all three, so
+  **Publish All Gigs threw before publishing anything** (on
+  `_pubLoadRoster`, the first of them) and publishing one gig threw on
+  `_pubAskRoster` the moment the venue chose anybody to email. The
+  journal has the exact shape: `PUT /gigs/790` 200, `POST
+  /api/gigs/790/publish` 200, then **no `ask-dates` request at all** --
+  the gig published and the emails the venue had just picked recipients
+  for never went.
+
+  It came out of the 2026-12-03 lift-out, when `publishAllDrafts` was
+  moved out of `#venueDraftPublishBtn`'s click handler so the Line-Up
+  strip could share one publish sequence: the body went out, these three
+  did not, and `_renderDraftBanner`'s closing brace landed after them.
+  The 8-space indentation left inside `publishAllDrafts` was the
+  fingerprint and has been dedented, because it is what made the nesting
+  look deliberate. **Nothing failed at load** -- the file parses either
+  way, and `_renderDraftBanner` re-declared all three on every calendar
+  render, harmlessly, for eleven days. `artist_books` venues never saw
+  it: there is no roster picker there, so `askIds` stays empty and the
+  line is skipped.
+
+  `tests/js/the_publish_helpers_are_in_scope.js` reads brace **DEPTH**,
+  and that is the whole point: both arrangements contain exactly the same
+  lines in the same order, so every *is it declared / is it called / is
+  it spelled right* check passes against the bug -- which is why eleven
+  days of a green suite said nothing. It also asserts the scanner
+  balances the file, since a drifting brace count would make every depth
+  meaningless, and that `_renderDraftBanner` closes before the first
+  helper. Mutation-checked against the real pre-fix file: 6 of 19 red.
+
+  Sections updated: Frontend (venue calendar).
+
+- **2026-12-04 (a slot row says who and what):** the owner: *"venue
+  page, 'Show All Gigs' button on Calendar page. expanding a date, shows
+  Slots on separate rows. it should also show the Artist and status of
+  gig, Booked, Offer Out, etc. And, at the top above Date column, add a
+  button, Expand All/Collapse All, so user can easily see all dates with
+  slots listed as a snapshot....assuming popup has paging navigation if
+  lots of dates...display 20, etc"*
+
+  The slot rows carried a number, two times and a name, and **the name
+  alone cannot say whether anybody is on that set**: `artist_name` is
+  NULL until an act ACCEPTS, so a slot with an offer out and a slot
+  nobody had touched rendered identically. A `status` column now takes
+  the state, on the gig row and on each slot row, and the Artist cell on
+  a slot row names whoever the slot is ABOUT -- booked, pending, offered
+  or picked.
+
+  **One speller, not a sixth copy.** A slot with an offer out is
+  `status='open'` with a `source='hold'` waitlist row pointing at it, so
+  any branch written fresh reads it as Open -- the `source='hold'`
+  blindness this repo has now paid for on five surfaces.
+  `gig-hover-card.js` has owned that chain since 12-02 and now exports
+  it as **`window.gfSlotState(slot)`** -> `{who, tag, state, tagClass,
+  artistId, offerMine}`. Two details are load-bearing. The export sits
+  **ABOVE the hover card's touch early-return**, because below it
+  `gfSlotState` would be undefined on every phone and tablet and this
+  column would be silently blank there. And the caller keeps **no local
+  fallback**: with the speller missing the Status cell is EMPTY, never a
+  confident wrong "Open". `state` is the machine token beside the words
+  so a second surface can tone its own row without matching on the
+  LABEL; `tagClass` is the hover card's own CSS and means nothing
+  elsewhere.
+
+  **The modal stays data-agnostic.** `public-gigs-list-modal.js` does not
+  fetch and is shared with the artist profile, the venue profile and the
+  public city feed, so it renders `_status` / `_status_state` and knows
+  nothing about `offered_artist_name` -- the venue's own business, absent
+  from all three public feeds. The venue launcher in
+  `app/venue-create-gigs.html` does the mapping, resolving each slot
+  ONCE and rolling the night up from those same answers (two passes over
+  the same slots is two answers that can disagree). The roll-up follows
+  the Gig Line-Up board's rule: a part-booked night is **Partly Booked**,
+  never Booked, because reddening it tells a venue the date is done while
+  a slot still needs filling. A legacy single-slot gig with no
+  `gig_slots` row reads its state off the gig, or every such night would
+  say "Open" with a name beside it.
+
+  **Expand All / Collapse All** rides in the Date header, where the
+  per-row arrows are, and `event.stopPropagation()` is required there --
+  without it every press would also re-sort the list it just expanded. It
+  spans **every page**, not the page on screen: "a snapshot" is the whole
+  board, and a button that expanded twenty of a hundred reads as
+  half-broken the moment you turn the page.
+
+  **Paging** is 20 DATES a page; slot rows always travel with their
+  parent, since a page break between a date and its slots would read as a
+  date with no slots on it. The pager draws only when there is a second
+  page, and the past-gigs divider has to find its place inside the slice:
+  with the past shown it sits where the first past row really is, and
+  hidden it goes where those rows would have been -- `sortRows` puts past
+  LAST on an ascending date sort and FIRST on a descending one. A sort or
+  a past-toggle resets to page 1; opening a row never does, because page
+  3 collapsing under your own click is the surprise.
+
+  Status badges are **hollow**: filled means pressable in this codebase,
+  hollow means "this is what is true", and these are facts about a night
+  rather than controls. `pending` and `partial` deliberately share one
+  amber -- both mean "under way", the label says which, and two
+  near-identical ambers side by side read as a rendering fault. The CSV
+  and PDF exports carry Status only when the caller supplied one, per
+  SLOT rather than the night's roll-up.
+
+  `tests/js/a_slot_row_says_who_and_what.js` drives the real hover-card
+  export, the real modal and the launcher's real mapping in jsdom (47
+  checks), including the window where `gfSlotState` is absent. Note its
+  loader: `new Function('window', 'document', src)`, the repo's
+  convention -- jsdom's own `window.eval` gives the evaluated code no
+  `window` binding, so a module ending in `window.x = x` throws inside
+  it, which looks exactly like the export being missing.
+
+  Sections updated: Frontend (venue calendar), Frontend (shared list
+  modal).
+
 - **2026-12-04 (three summaries, collapsed):** the owner, after the Gig Line-Up tab became a section at the top of the venue calendar and a third card appeared above it: *"part of me is thinking we are making this too confusing, too much information. these banners are summaries of Unpublished gigs and Gigs not Finalized ... maybe we hide these under two sortable buttons at the top where these banners are ... so they are always showing but are hidden until the user opens them ... we can make them halo blink too drawing attention to them if something is under there that's new."*
 
   THREE, not two -- asked what became of Pending Offers, the summary waiting on an ARTIST rather than on the venue, he gave it the same treatment. `venue-alert-strip.js` is a COORDINATOR and renders none of the three panels: each is still written by the script that owns it (`venue-picked-banner.js`, `venue-hold-offers-banner.js`, `venue-lineup.js`'s `_draftStrip`), each publishes its own count as `data-gf-count`, and the strip reads that rather than recomputing. The picked count in particular is `picks_for_venue`'s, which `finalize` re-reads, and no surface may disagree with the button it points at.

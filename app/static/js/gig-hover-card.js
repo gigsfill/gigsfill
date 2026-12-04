@@ -27,6 +27,107 @@
 (function () {
   'use strict';
 
+  /* `slotState` is defined ABOVE the touch early-return below, and that
+     ordering is the whole point: it is pure logic, not hover UI, and the
+     Show All Gigs list on the venue calendar reads it through
+     `window.gfSlotState`. Define it after the return and the status
+     column goes silently EMPTY on every phone and tablet -- a fix that
+     cannot observe the state it was written for, which is the failure
+     class this repo keeps re-learning. */
+  // Status categorization — a slot with artist_id is NOT necessarily
+  // "Booked". It might be in pending_contract (artist hasn't signed),
+  // awaiting_venue_contract (artist signed, venue must countersign),
+  // or pending_venue_approval (same-day request). Every header and tag
+  // here reflects ACTUAL slot status, not just slot ownership.
+  const PENDING_STATUSES = new Set([
+    'pending_contract',         // artist needs to sign
+    'awaiting_venue_contract',  // venue needs to countersign
+    'pending_venue_approval',   // same-day approval pending
+  ]);
+
+  /* ONE SPELLER FOR "WHAT IS THIS SLOT", exported as `window.gfSlotState`
+     (2026-12-04). It was inline in `payloadFromGig` until the Show All
+     Gigs list needed the same answer per slot row, and a second copy of
+     this chain is exactly the drift this repo keeps paying for: a slot
+     with an offer out is `status='open'` with a `source='hold'` waitlist
+     row pointing at it, so EVERY naive branch reads it as Open. That is
+     the `source='hold'` blindness of 2026-11-24, and this card was its
+     last unfixed surface until 2026-12-02 -- "Open" being an accurate
+     column saying the opposite of the truth.
+
+     2026-12-02, the owner, on the hover card: *"at the top says 'Open -
+     2 slots'. Let's show each slot as it's own line ... Slot 2: Pending
+     Offer - Test Artist New"*.
+
+     TWO FEEDS, ONE SHAPE, DIFFERENT PRIVACY. The venue's
+     `/venues/{id}/gigs` selects `offered_artist_name` and this names the
+     act, because it is that venue's own business. The artist-facing
+     `/gigs` deliberately answers only `offer_out` / `offer_is_mine` --
+     another act's private invitation is not this viewer's to read -- so
+     the same line reads "Pending Offer" with no name there, and names
+     the viewer's OWN act when the offer is theirs. This function renders
+     whichever the feed gave it and invents nothing.
+
+     `state` is the machine token beside the words, so a second surface
+     can tone its own row without matching on the LABEL -- `tagClass` is
+     the hover card's own CSS and means nothing anywhere else. */
+  function slotState(s) {
+    s = s || {};
+    let who = '', tag = '', tagClass = '', state = '';
+    const st = s.status || '';
+    const _offerName = s.offered_artist_name || '';
+    const _offerOut = !!(_offerName || Number(s.offer_out));
+    const _offerMine = !!Number(s.offer_is_mine);
+    if (st === 'booked') {
+      who = s.artist_name || 'Booked';
+      tag = 'Booked'; tagClass = 'gf-ghc-slot-tag-booked'; state = 'booked';
+    } else if (PENDING_STATUSES.has(st)) {
+      who = s.artist_name || 'Pending';
+      tag = st === 'pending_venue_approval' ? 'Pending Approval' : 'Pending Countersign';
+      tagClass = 'gf-ghc-slot-tag-pending'; state = 'pending';
+    } else if (st === 'open' && _offerOut) {
+      /* TBD, not a blank, for somebody else's offer. 2026-12-02,
+         the owner: *"if a gig bubble has a pending offer to another
+         artist, not you, it should just show 'Pending Offer - TBD',
+         so artists can't see other pending offers to other
+         artists"*. A bare tag leaves the viewer wondering whether
+         the name failed to load; TBD says the answer is withheld,
+         not missing. The venue's own card still names the act,
+         because its feed is the one that carries the name. */
+      who = _offerName || (_offerMine ? 'You' : 'TBD');
+      tag = 'Pending Offer'; tagClass = 'gf-ghc-slot-tag-offer';
+      state = 'offer';
+    } else if (st === 'open' && s.picked_artist_name) {
+      /* Pencilled in, nothing sent. The sibling silence: the venue
+         calendar already paints this slot violet, so a hover card
+         reading "Open" over a violet bubble contradicted the thing
+         it was anchored to. Venue-only -- the artist feed has no
+         such column, and a pick is not an offer to anybody yet. */
+      who = s.picked_artist_name;
+      tag = 'Picked'; tagClass = 'gf-ghc-slot-tag-picked'; state = 'picked';
+    } else if (st === 'open') {
+      who = 'Open'; tag = ''; tagClass = ''; state = 'open';
+    } else {
+      // Cancelled / unknown — show whatever artist info we have plus the raw status.
+      who = s.artist_name || st || '—';
+      tag = st; tagClass = ''; state = st === 'cancelled' ? 'cancelled' : 'other';
+    }
+    /* WHOSE id this row links to. `artist_id` is NULL on a slot
+       nobody has booked, so an offered act's name rendered as plain
+       text while every other name on the card was a profile link --
+       and the venue reading "who is this again?" is exactly the
+       moment the link is wanted. `offered_artist_id` comes from the
+       venue feed only; the artist feed has none, by design, so that
+       side gets a name-less tag and no link to resolve. A PICKED
+       act has no id column anywhere, so it stays plain text rather
+       than getting an invented one. */
+    const linkId = s.artist_id || (_offerName ? s.offered_artist_id : null)
+                   || null;
+    return { who: who, tag: tag, tagClass: tagClass, state: state,
+             artistId: linkId, offerMine: _offerMine };
+  }
+  window.gfSlotState = slotState;
+
   // Coarse-pointer = touch primary (phone/tablet). Skip hover UI; the
   // bubble's existing click handler will still open the detail modal.
   if (window.matchMedia &&
@@ -130,16 +231,6 @@
     let isOpenHere = false;
     let openSlots = 0;
     let totalSlots = 0;
-    // Status categorization — a slot with artist_id is NOT necessarily
-    // "Booked". It might be in pending_contract (artist hasn't signed),
-    // awaiting_venue_contract (artist signed, venue must countersign),
-    // or pending_venue_approval (same-day request). The header now
-    // reflects ACTUAL slot status, not just slot ownership.
-    const PENDING_STATUSES = new Set([
-      'pending_contract',         // artist needs to sign
-      'awaiting_venue_contract',  // venue needs to countersign
-      'pending_venue_approval',   // same-day approval pending
-    ]);
     if (Array.isArray(g.slots) && g.slots.length > 1) {
       totalSlots = g.slots.length;
       const takenSlots = g.slots.filter(s => s.artist_id || s.artist_name);
@@ -316,86 +407,15 @@
         const time   = tEnd ? `${tStart} – ${tEnd}` : tStart;
         const slotType = (s.artist_type && String(s.artist_type).trim()) || g.artist_type || '';
         const typeIcon = _slotIconMap[slotType] || '🎵';
-        let who = '', tag = '', tagClass = '';
-        const st = s.status || '';
-        /* AN OFFER OUT IS NOT AN OPEN SLOT, and until 2026-12-02 this
-           card could not tell them apart. 2026-12-02, the owner:
-           *"venue calendar, hovering on gig bubble that has an offer out
-           to artist, at the top says 'Open - 2 slots'. Let's show each
-           slot as it's own line ... Slot 2: Pending Offer - Test Artist
-           New"*.
-
-           A slot with an offer out is `status='open'` with a
-           `source='hold'` waitlist row pointing at it, so every branch
-           below read it as Open -- the `source='hold'` blindness of
-           2026-11-24 in its last unfixed surface. Nobody can book that
-           slot while the offer stands, so "Open" was an accurate column
-           saying the opposite of the truth.
-
-           TWO FEEDS, ONE SHAPE, DIFFERENT PRIVACY. The venue's
-           `/venues/{id}/gigs` selects `offered_artist_name` and this
-           names the act, because it is that venue's own business. The
-           artist-facing `/gigs` deliberately answers only `offer_out` /
-           `offer_is_mine` -- another act's private invitation is not
-           this viewer's to read -- so the same line reads "Pending
-           Offer" with no name there, and names the viewer's OWN act
-           when the offer is theirs. The card renders whichever the feed
-           gave it and invents nothing. */
-        const _offerName = s.offered_artist_name || '';
-        const _offerOut = !!(_offerName || Number(s.offer_out));
-        const _offerMine = !!Number(s.offer_is_mine);
-        if (st === 'booked') {
-          who = s.artist_name || 'Booked';
-          tag = 'Booked'; tagClass = 'gf-ghc-slot-tag-booked';
-        } else if (PENDING_STATUSES.has(st)) {
-          who = s.artist_name || 'Pending';
-          tag = st === 'pending_venue_approval' ? 'Pending Approval' : 'Pending Countersign';
-          tagClass = 'gf-ghc-slot-tag-pending';
-        } else if (st === 'open' && _offerOut) {
-          /* TBD, not a blank, for somebody else's offer. 2026-12-02,
-             the owner: *"if a gig bubble has a pending offer to another
-             artist, not you, it should just show 'Pending Offer - TBD',
-             so artists can't see other pending offers to other
-             artists"*. A bare tag leaves the viewer wondering whether
-             the name failed to load; TBD says the answer is withheld,
-             not missing. The venue's own card still names the act,
-             because its feed is the one that carries the name. */
-          who = _offerName || (_offerMine ? 'You' : 'TBD');
-          tag = 'Pending Offer'; tagClass = 'gf-ghc-slot-tag-offer';
-        } else if (st === 'open' && s.picked_artist_name) {
-          /* Pencilled in, nothing sent. The sibling silence: the venue
-             calendar already paints this slot violet, so a hover card
-             reading "Open" over a violet bubble contradicted the thing
-             it was anchored to. Venue-only -- the artist feed has no
-             such column, and a pick is not an offer to anybody yet. */
-          who = s.picked_artist_name;
-          tag = 'Picked'; tagClass = 'gf-ghc-slot-tag-picked';
-        } else if (st === 'open') {
-          who = 'Open'; tag = ''; tagClass = '';
-        } else {
-          // Cancelled / unknown — show whatever artist info we have plus the raw status.
-          who = s.artist_name || st || '—';
-          tag = st; tagClass = '';
-        }
         /* The slot NUMBER, which the owner's own wording leads with.
            `slot_number` is the stable handle across a rebuild (every
            save re-INSERTs the rows), and it is what every other surface
            calls this slot -- the offer email, the picker, the modal. */
         const slotNumber = s.slot_number || null;
-        /* WHOSE id this row links to. `artist_id` is NULL on a slot
-           nobody has booked, so an offered act's name rendered as plain
-           text while every other name on the card was a profile link --
-           and the venue reading "who is this again?" is exactly the
-           moment the link is wanted. `offered_artist_id` comes from the
-           venue feed only; the artist feed has none, by design, so that
-           side gets a name-less tag and no link to resolve. A PICKED
-           act has no id column anywhere, so it stays plain text rather
-           than getting an invented one. */
-        const linkId = s.artist_id || (_offerName ? s.offered_artist_id : null)
-                       || null;
-        return { time, who, tag, tagClass, slotNumber,
-                 artistId: linkId, typeIcon, slotType,
-                 offerMine: _offerMine };
+        const _st = slotState(s);
+        return { time, who: _st.who, tag: _st.tag, tagClass: _st.tagClass,
+                 slotNumber, artistId: _st.artistId, typeIcon, slotType,
+                 offerMine: _st.offerMine };
       });
     }
 

@@ -5231,7 +5231,7 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=343"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=344"></script>
 <script src="/app/static/js/venue-lineup.js?v=43"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=11" defer></script>
@@ -5255,8 +5255,8 @@
 <script src="/app/static/js/venue-create-gigs-init.js?v=38"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
-<script src="/app/static/js/gig-hover-card.js?v=30"></script>
-<script src="/app/static/js/public-gigs-list-modal.js?v=13"></script>
+<script src="/app/static/js/gig-hover-card.js?v=31"></script>
+<script src="/app/static/js/public-gigs-list-modal.js?v=14"></script>
 <script>
   // "Show All Gigs" launcher for the venue create-gigs page. Reads
   // window._vcgGigsCache() (venue.create-gigs.js exposes this). Same
@@ -5282,6 +5282,65 @@
      */
     const source = (typeof window._vcgGigsCache === 'function')
       ? window._vcgGigsCache() : [];
+
+    /* WHAT IS THIS SLOT -- through `window.gfSlotState`, the one speller,
+     * which `gig-hover-card.js` exports (2026-12-04) and that card has
+     * used since 12-02. 2026-12-04, the owner: *"expanding a date, shows
+     * Slots on separate rows. it should also show the Artist and status
+     * of gig, Booked, Offer Out, etc."*
+     *
+     * NOT a second copy of that chain. A slot with an offer out is
+     * `status='open'` with a `source='hold'` waitlist row pointing at
+     * it, so any branch written fresh here would read it as Open -- the
+     * `source='hold'` blindness this repo has now paid for on five
+     * surfaces. No local fallback either: if the speller is missing the
+     * cell stays EMPTY, which reads as "not answered" rather than as a
+     * confident wrong answer.
+     */
+    const _slotStatus = (s) => {
+      if (typeof window.gfSlotState !== 'function') {
+        return { label: '', state: '', who: '', artistId: null };
+      }
+      try {
+        const st = window.gfSlotState(s) || {};
+        /* `who` is the NAME and belongs in the Artist column; `tag` is
+         * the state. An OPEN slot has no tag at all on the hover card,
+         * because "Open" is its `who` -- here the Status column is the
+         * only place that can say so, so it is spelled out, and the
+         * Artist cell is left for the modal's own "Open". */
+        const open = st.state === 'open';
+        return {
+          label: open ? 'Open' : String(st.tag || ''),
+          state: String(st.state || ''),
+          who: open ? '' : String(st.who || ''),
+          artistId: st.artistId || null,
+        };
+      } catch (e) { return { label: '', state: '', who: '', artistId: null }; }
+    };
+
+    /* THE NIGHT'S OWN STATE, rolled up from its slots, and `Partly
+     * Booked` is the one word the slots cannot say for themselves. The
+     * Gig Line-Up board's rule, same reasoning: a booking is a fact and
+     * outranks a pick or an offer, but a part-booked night must NOT read
+     * as finished -- reddening it tells a venue the date is done while a
+     * slot still needs filling. A cancelled slot counts as neither done
+     * nor outstanding, matching the board's slot strip.
+     */
+    const _gigStatus = (states) => {
+      const live = states.filter(k => k && k !== 'cancelled');
+      if (!live.length) return { label: '', state: '' };
+      const taken = live.filter(k => k === 'booked' || k === 'pending').length;
+      if (taken && taken === live.length) {
+        return live.every(k => k === 'booked')
+          ? { label: 'Booked', state: 'booked' }
+          : { label: 'Pending', state: 'pending' };
+      }
+      if (taken) return { label: 'Partly Booked', state: 'partial' };
+      if (live.indexOf('offer') >= 0) return { label: 'Offer Out', state: 'offer' };
+      if (live.indexOf('picked') >= 0) return { label: 'Picked', state: 'picked' };
+      return { label: 'Open', state: 'open' };
+    };
+
     const rows = [];
     (source || []).forEach(g => {
       const slots = Array.isArray(g.slots) ? g.slots.slice() : [];
@@ -5300,6 +5359,11 @@
         const starts = slots.map(s => s.start_time).filter(Boolean).sort();
         const ends   = slots.map(s => s.end_time).filter(Boolean).sort();
         const booked = slots.filter(s => s.artist_name).length;
+        // Resolved ONCE, in slot order, and used for both the slot rows
+        // and the night's roll-up -- two passes over the same slots is
+        // two answers that can disagree.
+        const _states = slots.map(_slotStatus);
+        const _rolled = _gigStatus(_states.map(st => st.state));
         rows.push(Object.assign({}, base, {
           start_time: starts[0] || g.start_time,
           end_time: ends[ends.length - 1] || g.end_time,
@@ -5315,26 +5379,57 @@
             : 'All ' + slots.length + ' open',
           artist_name: '',
           artist_id: null,
-          _children: slots.map(s => ({
-            slot_number: s.slot_number,
-            start_time: s.start_time || '',
-            end_time: s.end_time || '',
-            artist_name: s.artist_name || '',
-            artist_id: s.artist_id || null,
-            title: s.title || '',
+          _status: _rolled.label,
+          _status_state: _rolled.state,
+          /* The ARTIST cell on a slot row names whoever the slot is
+           * ABOUT -- booked, pending, offered or picked -- which
+           * `gfSlotState` has already resolved, with an id only where
+           * one really exists (`artist_id` is NULL on a slot nobody has
+           * booked, and a picked act has no id column anywhere). */
+          _children: _states.map((st, i) => ({
+            slot_number: slots[i].slot_number,
+            start_time: slots[i].start_time || '',
+            end_time: slots[i].end_time || '',
+            artist_name: st.who,
+            artist_id: st.artistId,
+            title: slots[i].title || '',
+            _status: st.label,
+            _status_state: st.state,
           })),
         }));
       } else {
         /* A one-slot gig keeps its slot's own times -- the single slot is
            the gig -- but gets no arrow, because there is nothing to open. */
         const only = slots[0] || null;
+        /* A legacy single-slot gig may have NO `gig_slots` row at all and
+         * keep its act on `gigs.artist_id`, so the state is read off the
+         * slot when there is one and off the gig when there is not --
+         * `gigs.status` carries the same vocabulary. Without that
+         * fallback every such night would read "Open" with a name beside
+         * it, which is the contradiction this column exists to end. */
+        const st = only
+          ? _slotStatus(only)
+          : _slotStatus({ status: g.status,
+                          artist_name: g.artist_name,
+                          artist_id: g.artist_id,
+                          offered_artist_name: g.offer_artist_name || '' });
         rows.push(Object.assign({}, base, {
           start_time: (only && only.start_time) || g.start_time,
           end_time: (only && only.end_time) || g.end_time,
           is_multi_slot: false,
           slot_number: null,
-          artist_name: (only && only.artist_name) || g.artist_name || '',
-          artist_id: (only && only.artist_id) || g.artist_id || null,
+          /* `st.who` FIRST, because it is the only one that names an
+           * OFFERED or PICKED act -- `artist_name` is NULL until
+           * somebody accepts, so a night with an offer out used to read
+           * as a nameless row beside a status that said an act was
+           * waiting on it. Falls back to the raw columns, which is what
+           * answers a legacy gig with no slot row. */
+          artist_name: st.who || (only && only.artist_name)
+                       || g.artist_name || '',
+          artist_id: st.artistId || (only && only.artist_id)
+                     || g.artist_id || null,
+          _status: st.label,
+          _status_state: st.state,
         }));
       }
     });
@@ -5347,8 +5442,11 @@
       // Venue owner already knows where the venue is — no address /
       // city column. Artist gets flex space; Time is one combined
       // column ("7:00 PM – 10:00 PM"). `date` stays FIRST: it is the
-      // cell the slot-disclosure arrow is rendered into.
-      columns: ['date', 'venue', 'artist', 'time'],
+      // cell the slot-disclosure arrow and the Expand All button are
+      // rendered into. `status` LAST, after the time, because the venue
+      // scans down the dates and reads across only on the row it
+      // stopped at.
+      columns: ['date', 'venue', 'artist', 'time', 'status'],
     });
   };
 </script>

@@ -49,7 +49,37 @@
     address: 'Address',
     artist: 'Artist', start: 'Start', end: 'End',
     time: 'Time',
+    // 2026-12-04: the state of the night, or of one slot on it. The
+    // WORDS come from the caller (`_status`), never from this module --
+    // it does not fetch and must not learn one feed's columns. The token
+    // (`_status_state`) picks the tone.
+    status: 'Status',
   };
+
+  /* Hollow badges, every one of them. FILLED means pressable in this
+     codebase and HOLLOW means "this is what is true" -- these are facts
+     about a night, not controls, and the owner is colour-blind, so the
+     WORD is the signal and the tint is the second cue. `pending` and
+     `partial` deliberately share one amber: both mean "under way", the
+     label says which, and two near-identical ambers side by side read as
+     a rendering fault. */
+  const _STATUS_TONES = {
+    booked:    '#22c55e',
+    partial:   '#fbbf24',
+    pending:   '#fbbf24',
+    offer:     '#22d3ee',
+    picked:    '#c4b5fd',
+    open:      '#64748b',
+    cancelled: '#f87171',
+  };
+  const _statusTone = (k) => _STATUS_TONES[String(k || '')] || '#94a3b8';
+
+  // One page of DATES. 2026-12-04, the owner: *"assuming popup has paging
+  // navigation if lots of dates...display 20, etc"*. It pages the gig
+  // rows; a gig's own slot rows always travel with their parent, because
+  // a page break between a date and its slots would read as a date with
+  // no slots on it.
+  const PAGE_SIZE = 20;
 
   const STATE = {
     rows: [],
@@ -70,6 +100,11 @@
     // This way `sortRows` needs no changes at all, and "N gigs total" in the
     // footer starts being the truth -- it counted slots before.
     expanded: new Set(),
+    // Which page of dates is on screen (0-based). Reset by anything that
+    // changes WHICH rows are listed -- a new sort, or showing the past --
+    // but never by opening a row, because page 3 collapsing to page 1
+    // under your own click is the surprise.
+    page: 0,
     // Past gigs collapse behind an expandable divider by default —
     // most viewers care about upcoming shows, past gigs are context.
     showPast: false,
@@ -134,6 +169,7 @@
       if (sortCol === 'start')   return r.start_time || '';
       if (sortCol === 'end')     return r.end_time   || '';
       if (sortCol === 'time')    return r.start_time || '';
+      if (sortCol === 'status')  return String(r._status || '').toLowerCase();
       return '';
     };
     STATE.rows.sort((a, b) => {
@@ -200,6 +236,10 @@
         title: c.title || r.title || '',
         is_multi_slot: true, slot_number: c.slot_number,
         _artist_summary: '', _slot_count: 0, _children: null,
+        // The SLOT's own state, not the night's roll-up. A download of a
+        // schedule that said "Partly Booked" on every line of a gig would
+        // be useless for the one question it is for.
+        _status: c._status || '', _status_state: c._status_state || '',
       })));
     });
     return out;
@@ -213,9 +253,38 @@
     render();
   }
 
+  // Every expandable row, or none of them. 2026-12-04, the owner: *"add a
+  // button, Expand All/Collapse All, so user can easily see all dates with
+  // slots listed as a snapshot"*. It spans ALL pages, not the page on
+  // screen: "a snapshot" is the whole board, and a button that expanded
+  // twenty of a hundred would read as half-broken when you turned the
+  // page. The label follows the same whole-list reading.
+  function _expandableKeys() {
+    return STATE.rows.filter(r => _kids(r).length && _rowKey(r)).map(_rowKey);
+  }
+  function _allExpanded() {
+    const keys = _expandableKeys();
+    return !!keys.length && keys.every(k => STATE.expanded.has(k));
+  }
+  function expandAll() {
+    const keys = _expandableKeys();
+    if (!keys.length) return;
+    if (_allExpanded()) STATE.expanded = new Set();
+    else STATE.expanded = new Set(keys);
+    render();
+  }
+
   function setSort(col) {
     if (STATE.sortCol === col) STATE.sortDir *= -1;
     else { STATE.sortCol = col; STATE.sortDir = 1; }
+    STATE.page = 0;
+    render();
+  }
+
+  function goPage(n) {
+    const want = parseInt(n, 10);
+    if (!isFinite(want)) return;
+    STATE.page = Math.max(0, want);
     render();
   }
 
@@ -252,7 +321,26 @@
       if (col === 'venue' || col === 'artist') return _thFlex;
       return _thCompact;
     };
-    const th = (col, label) => `<th onclick="window._publicGigsListSort('${col}')" style="${_thFor(col)}">${label}${arrow(col)}</th>`;
+    /* The Expand All / Collapse All control rides in the DATE header,
+       because the date cell is where each row's own disclosure arrow is
+       and this is the same gesture for every row at once. It is a real
+       <button> inside a sortable <th>, so it stops the click from
+       reaching the header's sort handler -- without that, every press
+       would also re-sort the list it just expanded. */
+    const _expandable = _expandableKeys().length;
+    const _allOpen = _allExpanded();
+    const expandBtn = _expandable
+      ? `<button type="button"
+           onclick="event.stopPropagation();window._publicGigsListExpandAll()"
+           aria-expanded="${_allOpen ? 'true' : 'false'}"
+           title="${_allOpen ? 'Collapse the slots under every date' : 'Show the slots under every date, on every page'}"
+           style="margin-left:8px;padding:2px 7px;font-size:0.63rem;font-weight:700;
+                  text-transform:uppercase;letter-spacing:0.03em;cursor:pointer;
+                  color:#cbd5e1;background:rgba(255,255,255,0.06);
+                  border:1px solid rgba(255,255,255,0.18);border-radius:5px;
+                  white-space:nowrap;">${_allOpen ? 'Collapse All' : 'Expand All'}</button>`
+      : '';
+    const th = (col, label) => `<th onclick="window._publicGigsListSort('${col}')" style="${_thFor(col)}">${label}${arrow(col)}${col === 'date' ? expandBtn : ''}</th>`;
 
     const cols = STATE.columns.slice();
     const hasArtistCol = cols.includes('artist');
@@ -351,6 +439,24 @@
       }
       return `<td style="padding:9px 10px;font-size:0.82rem;vertical-align:top;white-space:nowrap;">${inner}</td>`;
     };
+    /* The night's own state. The caller hands over the words AND the
+       token: this module has never fetched anything and must not start
+       knowing one feed's column names (`offered_artist_name` is the
+       venue's business and is absent from all three public feeds). A row
+       with no `_status` gets an em dash, not a guess -- an invented
+       "Open" over a night with an offer out is the mistake the hover
+       card made for eight days. */
+    const _cellStatus = (r, past) => {
+      const txt = String(r._status || '').trim();
+      const inner = txt
+        ? `<span style="display:inline-block;padding:2px 8px;border-radius:999px;
+             font-size:0.68rem;font-weight:700;white-space:nowrap;
+             color:${_statusTone(r._status_state)};
+             border:1px solid ${_statusTone(r._status_state)};
+             background:transparent;${past ? 'opacity:0.72;' : ''}">${esc(txt)}</span>`
+        : `<span style="color:#64748b;">—</span>`;
+      return `<td style="padding:9px 10px;width:1%;font-size:0.82rem;vertical-align:top;white-space:nowrap;">${inner}</td>`;
+    };
     const _cellTime = (r, key) =>
       `<td style="padding:9px 6px;width:1%;font-size:0.8rem;color:#cbd5e1;white-space:nowrap;vertical-align:top;">${esc(fmtTime(r[key === 'start' ? 'start_time' : 'end_time']))}</td>`;
 
@@ -361,6 +467,7 @@
         case 'city':    return _cellCity(r);
         case 'address': return _cellAddress(r);
         case 'artist':  return _cellArtist(r, past);
+        case 'status':  return _cellStatus(r, past);
         case 'start':   return _cellTime(r, 'start');
         case 'end':     return _cellTime(r, 'end');
         case 'time':    return _cellTimeRange(r);
@@ -398,21 +505,59 @@
                     : fmtTime(k === 'start' ? c.start_time : c.end_time);
           return `<td style="padding:5px 10px;width:1%;font-size:0.75rem;color:${dim};white-space:nowrap;vertical-align:top;">${esc(txt)}</td>`;
         }
+        if (k === 'status') {
+          /* THE SLOT'S OWN STATE, which is the whole reason this row
+             exists. 2026-12-04, the owner: *"expanding a date, shows
+             Slots on separate rows. it should also show the Artist and
+             status of gig, Booked, Offer Out, etc."* -- the slot rows
+             carried a name and two times and nothing that said whether
+             anybody was actually on that set. */
+          const txt = String(c._status || '').trim();
+          const inner = txt
+            ? `<span style="display:inline-block;padding:1px 7px;border-radius:999px;
+                 font-size:0.64rem;font-weight:700;white-space:nowrap;
+                 color:${_statusTone(c._status_state)};
+                 border:1px solid ${_statusTone(c._status_state)};
+                 background:transparent;${past ? 'opacity:0.72;' : ''}">${esc(txt)}</span>`
+            : `<span style="color:#64748b;">—</span>`;
+          return `<td style="padding:5px 10px;width:1%;vertical-align:top;white-space:nowrap;">${inner}</td>`;
+        }
         return '<td></td>';
       };
       return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04);background:rgba(255,255,255,0.02);${past ? 'opacity:0.78;' : ''}">`
            + cols.map(cellFor).join('') + '</tr>';
     };
 
-    let sawPast = false;
-    const rowsHtml = STATE.rows.map(r => {
+    /* ─── Paging ────────────────────────────────────────────────────
+       `visible` is what would actually render as a DATE row, so the page
+       maths never counts a past row that is hidden -- a "Page 1 of 6"
+       over three visible dates is the kind of arithmetic that makes a
+       screen look broken. Slot rows are not paged: they travel with
+       their parent, always.
+
+       The past divider has to find its place inside the slice. With the
+       past SHOWN it sits where the first past row really is. With it
+       HIDDEN there is no such row, so it goes where those rows would
+       have been: `sortRows` puts past LAST on an ascending date sort and
+       FIRST on a descending one, and the divider follows. It only
+       renders at all when the list is sorted by date (`showSplitHeader`),
+       which is what makes that the only case to reason about. */
+    const visible = STATE.rows.filter(r => STATE.showPast || !isPast(r));
+    const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+    if (STATE.page > pageCount - 1) STATE.page = pageCount - 1;
+    const from = STATE.page * PAGE_SIZE;
+    const to = Math.min(visible.length, from + PAGE_SIZE);
+    const pageRows = visible.slice(from, to);
+
+    let dividerAt = -1;
+    if (showSplitHeader && pastCount > 0) {
+      if (STATE.showPast) dividerAt = visible.findIndex(isPast);
+      else dividerAt = STATE.sortDir === 1 ? visible.length : 0;
+    }
+
+    const rowsHtml = pageRows.map((r, i) => {
       const past = isPast(r);
-      let splitHeader = '';
-      if (past && !sawPast) {
-        sawPast = true;
-        splitHeader = pastDividerHtml;
-      }
-      if (past && !STATE.showPast) return splitHeader;
+      const splitHeader = (dividerAt === from + i) ? pastDividerHtml : '';
       const dateColor = past ? '#94a3b8' : '#e2e8f0';
       const cellOpacity = past ? 'opacity:0.78;' : '';
       const kids = _kids(r);
@@ -435,9 +580,15 @@
         <tr style="border-bottom:1px solid rgba(255,255,255,0.05);${cellOpacity}">
           ${cols.map(k => _cellFor(k, r, past, dateColor, lead)).join('')}
         </tr>${childrenHtml}`;
-    }).join('');
+    }).join('')
+      // `dividerAt === visible.length` is the past-hidden ascending case:
+      // the divider belongs after the last row, an index the map never
+      // visits. Only on the final page, or it would print on every one.
+      + ((dividerAt >= 0 && dividerAt === to && to === visible.length)
+          ? pastDividerHtml : '');
 
     const theadHtml = cols.map(k => th(k, _COLUMN_LABELS[k] || k)).join('');
+    const pagerHtml = (pageCount > 1) ? _pagerHtml(pageCount, from, to, visible.length) : '';
 
     body.innerHTML = `
       <div style="overflow:auto;max-height:calc(88vh - 140px);border:1px solid #2a3040;border-radius:8px;">
@@ -446,8 +597,35 @@
           <tbody>${rowsHtml}</tbody>
         </table>
       </div>
+      ${pagerHtml}
       <div style="margin-top:12px;font-size:0.75rem;color:#64748b;text-align:right;">
         ${STATE.rows.length} ${STATE.rows.length === 1 ? 'gig' : 'gigs'} total${_slotTotal() ? ` · ${_slotTotal()} slots` : ''}${pastCount > 0 && !STATE.showPast ? ` · ${pastCount} past hidden` : ''}
+      </div>`;
+  }
+
+  /* Prev / Next with the range spelled out, drawn only when there IS a
+     second page -- a pager over eleven rows is furniture. The range is
+     words and numbers rather than page dots: "Dates 21-40 of 137" says
+     where you are without counting, and the owner reads these lists to
+     find a night, not to admire the navigation. */
+  function _pagerHtml(pageCount, from, to, total) {
+    const btn = (target, label, on) => on
+      ? `<button type="button" onclick="window._publicGigsListPage(${target})"
+           style="padding:4px 11px;font-size:0.74rem;font-weight:700;cursor:pointer;
+                  color:#cbd5e1;background:rgba(255,255,255,0.06);
+                  border:1px solid rgba(255,255,255,0.18);border-radius:6px;">${label}</button>`
+      : `<span style="padding:4px 11px;font-size:0.74rem;font-weight:700;
+             color:#475569;border:1px solid rgba(255,255,255,0.07);
+             border-radius:6px;">${label}</span>`;
+    return `<div style="margin-top:12px;display:flex;align-items:center;
+              justify-content:center;gap:10px;flex-wrap:wrap;">
+        ${btn(STATE.page - 1, '\u2039 Prev', STATE.page > 0)}
+        <span style="font-size:0.74rem;color:#94a3b8;font-weight:600;">
+          Dates ${from + 1}\u2013${to} of ${total}
+          <span style="color:#64748b;font-weight:500;">
+            \u00b7 page ${STATE.page + 1} of ${pageCount}</span>
+        </span>
+        ${btn(STATE.page + 1, 'Next \u203a', STATE.page < pageCount - 1)}
       </div>`;
   }
 
@@ -457,8 +635,12 @@
     sortRows();
     const flat = _flatRows();
     const withArtist = flat.some(r => r.artist_name);
+    // Only when the caller supplied one. A Status column of empty cells
+    // on the three public lists would be a column that means nothing.
+    const withStatus = flat.some(r => r._status);
     const headers = ['Date', 'Venue', 'City', 'State', 'Start', 'End'];
     if (withArtist) headers.push('Artist');
+    if (withStatus) headers.push('Status');
     headers.push('Title', 'Slot');
     const escCsv = (s) => {
       const v = String(s == null ? '' : s);
@@ -471,6 +653,7 @@
         fmtTime(r.start_time), fmtTime(r.end_time),
       ];
       if (withArtist) row.push(r.artist_name || '');
+      if (withStatus) row.push(r._status || '');
       row.push(r.title || '', r.is_multi_slot ? `Slot ${r.slot_number || ''}` : '');
       lines.push(row.map(escCsv).join(','));
     });
@@ -490,13 +673,15 @@
     const today = (new Date()).toLocaleDateString();
     const flat = _flatRows();
     const withArtist = flat.some(r => r.artist_name);
+    const withStatus = flat.some(r => r._status);
     const rowsHtml = flat.map(r => `
       <tr>
         <td>${esc(fmtDate(r.date))}</td>
         <td>${esc(r.venue_name || '')}${r.is_multi_slot ? ` <span class="slot">Slot ${esc(r.slot_number)}</span>` : ''}${withArtist && r.artist_name ? `<div class="artist">🎤 ${esc(r.artist_name)}</div>` : ''}${r.title ? `<div class="title">${esc(r.title)}</div>` : ''}</td>
         <td>${esc(_cityState(r))}</td>
         <td>${esc(fmtTime(r.start_time))}</td>
-        <td>${esc(fmtTime(r.end_time))}</td>
+        <td>${esc(fmtTime(r.end_time))}</td>${withStatus ? `
+        <td>${esc(r._status || '')}</td>` : ''}
       </tr>`).join('');
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8">
 <title>${esc(STATE.title)} — GigsFill</title>
@@ -525,7 +710,7 @@
   </div>
   <table>
     <thead><tr>
-      <th>Date</th><th>Venue</th><th>City / State</th><th>Start</th><th>End</th>
+      <th>Date</th><th>Venue</th><th>City / State</th><th>Start</th><th>End</th>${withStatus ? '<th>Status</th>' : ''}
     </tr></thead>
     <tbody>${rowsHtml}</tbody>
   </table>
@@ -562,6 +747,7 @@
     STATE.sortCol = 'date';
     STATE.sortDir = 1;
     STATE.showPast = false;  // collapsed by default on each open
+    STATE.page = 0;
 
     let overlay = document.getElementById('publicGigsListOverlay');
     if (overlay) overlay.remove();
@@ -643,6 +829,7 @@
 
   function togglePast() {
     STATE.showPast = !STATE.showPast;
+    STATE.page = 0;
     render();
   }
 
@@ -653,4 +840,6 @@
   window._publicGigsListExportPdf = exportPdf;
   window._publicGigsListTogglePast = togglePast;
   window._publicGigsListToggleRow  = toggleRow;
+  window._publicGigsListExpandAll  = expandAll;
+  window._publicGigsListPage       = goPage;
 })();
