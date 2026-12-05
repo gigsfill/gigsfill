@@ -521,7 +521,15 @@ def notify_artists_of_change(db, venue_id, new_mode):
             "date_label": _fmt_date(r["date"]),
             "time_label": f'{_fmt_time(r["start_time"])} – {_fmt_time(r["end_time"])}',
             "pay_label": f'${float(r["pay"] or 0):,.2f}',
-            "gig_url": f'https://gigsfill.com/app/artist-book-gigs.html?gig_id={r["gig_id"]}',
+            # `?artist_id=...&open_gig=...`. `gig_id` is not a parameter
+            # the artist calendar reads (the one that opens a date is
+            # `open_gig`), and without `artist_id` the page refuses to
+            # guess the act and bounces the reader to the login screen --
+            # so this was a dead link both ways until 2026-12-05.
+            "gig_url": (
+                'https://gigsfill.com/app/artist-book-gigs.html'
+                f'?artist_id={int(r["artist_id"])}&open_gig={int(r["gig_id"])}'
+            ),
             "self_pay": "1" if new_mode == SELF_PAY else "",
             "full_service": "1" if new_mode != SELF_PAY else "",
         }

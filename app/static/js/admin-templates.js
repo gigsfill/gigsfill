@@ -80,7 +80,7 @@
     // admin following it would have mailed literal `{{gig_date}}`.
     // The real set is `payout_scheduler`'s `variables` dict.
     venue_payment_charged:             '{{venue_name}}, {{artist_name}}, {{date}}, {{pay}}, {{venue_fee}}, {{total_charged}}, {{slot_times}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{artists_block}}, {{artists_notified}}, {{payment_sentence}}, {{venue_id}}, {{gig_id}}',
-    artist_payout_pending_settlement:  '{{artist_name}}, {{venue_name}}, {{date}}, {{payout}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{review_buttons}}',
+    artist_payout_pending_settlement:  '{{artist_name}}, {{venue_name}}, {{date}}, {{payout}}, {{artist_id}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{review_buttons}}',
     transfer_failed_venue:             '{{venue_name}}, {{artist_name}}, {{gig_date}}, {{amount}}',
     venue_gig_confirmation_reminder:   '{{venue_name}}, {{artist_name}}, {{gig_date}}, {{gig_time}}',
     venue_open_gig_4w:                 '{{venue_name}}, {{gig_date}}, {{gig_time}}, {{gig_pay}}',

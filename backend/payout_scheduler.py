@@ -2978,6 +2978,11 @@ def _notify_artists_payout_pending(conn, parent_txn_id):
                 logger.warning(
                     f"artist review ask failed for pending payout {child['id']}: {_pae}")
             variables["review_buttons"] = _pa_buttons
+            # The body's "View Calendar" button carries the act: the
+            # artist calendar reads `artist_id` off the query string and,
+            # finding none, alerts "No artist selected" and aborts before
+            # painting (2026-12-05). A bare link there was a dead end.
+            variables["artist_id"] = int(child["artist_id"])
 
             subject, body = _render_template(
                 conn, "artist_payout_pending_settlement", variables,

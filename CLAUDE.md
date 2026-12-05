@@ -85,6 +85,43 @@ dates relative to the real UTC date, so SQLite's `date('now')` — which no
 Python patch can reach — gives the wrong answer at any hour, and the suite
 tells the fix from the bug at noon as well as at midnight.
 
+**A night that runs past midnight is on neither side of the browser's
+clock, and the fix is `gfGigRunsOvernight()`.** `isGigStartedToday` (one
+copy per calendar page) required the gig's date to be exactly TODAY, so a
+night booked 11pm–1am answered **started NO, ended NO** from midnight
+until it finished — neither under way nor over, for the hour the band was
+actually on stage. Everything keyed on `started && !ended` stood down:
+the whole Gig In Progress lock came back live, the modal lost its title,
+the Delete button reappeared, and on the artist calendar the bubble
+stopped saying the night had begun. The widening is **one day wide and
+only for a gig that really wraps** — a future date, a past date, and an
+overnight night that has finished all answer NO as before — and it uses
+`Math.round` on the day difference, never a bare division, because the
+two midnights are 23 or 25 hours apart on the two DST nights a year
+(`/86400000` gives 0.958 or 1.042, so "is it yesterday" comes out NO on
+exactly those nights). `gfGigRunsOvernight` in
+`app/static/js/timezone-utils.js` is the one spelling of "an end at or
+before the start lands on the next day": it had been written out in
+**three** places and was absent from the fourth, the one that needed it.
+Both pages' `isGigStartedToday` AND `isGigEndPassed` consult it behind a
+`typeof` guard, so `timezone-utils.js` is **`?v=4` on all nine pages** —
+a `typeof` guard with a stale cache-buster is an inert fix, which is
+exactly how `gfToday` shipped dead. Not swept into it:
+`venue.create-gigs.js`'s slot validator, which compares one SLOT's end
+against its own start to decide whether two slots overlap — different
+rows, a different question, reached from the capture-phase save guard
+this file is warned about, and the shared helper answers differently for
+an empty string (`"" <= ""` is true; a falsy-guarded helper is false).
+`tests/js/a_night_that_runs_past_midnight_is_still_on.js` FAKES the clock
+per case, because the hole is open for about an hour a day and a suite on
+the real clock passes against the bug twenty-three hours in twenty-four;
+it runs every case against both pages' copies and requires them to
+**agree** rather than merely to pass, and it carries both no-end shapes
+(`null` and `""`) because the comparison is on strings and
+`"null" <= "23:00"` is false by character code — a suite with only the
+null row cannot see the falsy guard being dropped, and a mutation of
+exactly that survived its first draft.
+
 **The browser has its own copy of the clock bug, and its fix is
 `gfToday()`.** `new Date().toISOString().slice(0, 10)` meant "today" in
 four places, and `toISOString` is always UTC — from about 4pm Pacific it
@@ -551,6 +588,48 @@ and `#lineup-tab` are unchanged, and `gig-modal.js`'s "Nobody In Your
 Line-Up Is Free" is the BAND's line-up, not this tab.
 
 **The two calendar pages each have their own copy of `switchTab`, and a deep link needs it button-optional.** `venue-create-gigs-init.js` and `artist-book-gigs-init.js` both define one; a fix to either has to be applied to the sibling (the blank-page deref was fixed on the artist page 11-17 and on the venue page 11-18, by which time it had been live and latent for a day). Both now resolve the panel first, bail on an unknown tab name, and only then move `active`. Deep-link into a tab with **`?tab=<name>`** — the convention on both pages; there is no hash handling anywhere, so `#payments` is an inert fragment. Carry `venue_id`/`artist_id` through, or the page errors out.
+
+**And "or the page errors out" is the whole of a six-month dead end: a
+calendar link that does not name the act is not degraded, it is DEAD.**
+`artist.book-gigs.js` reads `artist_id` off `location.search` as its
+THIRD statement and, with none, alerts *"No artist selected"* and
+`return`s — aborting the module before anything paints, which reads to
+the user as a broken login (2026-12-05: *"I sign in to the site, but get
+No Artist Selected error, then just back to sign in page"*). The page
+cannot guess, deliberately — one account owns several acts, and guessing
+is the `_artist_for_user` trap. **Eight server-built links were missing
+it at once**, in five modules, and only one had ever been clicked:
+`_hold_redirect_to_contract_landing`, whose docstring ASSERTED the fix
+(*"artist_id is left out — the in-app page derives it from the artist's
+session"*; it does not and never has); the series-hold redirect, which
+SELECTs `wl.artist_id` two lines up *"so the redirect can target the
+right calendar"* and then omitted it; **every date in the artist weekly
+digest**, twice; the billing-mode and payout-pending emails; and the
+three ERROR-PAGE footers, the one way back from a page somebody reached
+because something already failed. The parameters that page reads are
+**`artist_id`, `open_gig`, `tab`, `avail_venue`, `blast_token`,
+`declined_gig`** and nothing else — three of the eight also named the gig
+with `?gig=`/`?gig_id=`, so they would have landed on the bare calendar
+even with the act fixed, and `switchTab` returns **silently** on an
+unknown name, which hid `tab=reviews` (no such tab on either calendar)
+and `tab=tax` (the panel is `#taxes-tab`). `lineup` is the one
+legitimate non-panel name, an alias `switchTab` translates for itself.
+A fragment alongside the query is fine and is read by real code
+(`#hold_book=`, `#series-hold=`), and `auth.guard.js` carries
+`pathname + search + hash` through the login bounce — but the query must
+come FIRST, since `params.get` never sees inside a hash. Where the act
+genuinely cannot be known (a token that did not resolve), **drop the
+link** rather than point it somewhere that bounces; the "Log in" line
+beside it already works.
+`tests/test_the_calendar_link_names_the_act.py` sweeps for this, and
+**five of seven mutations survived its first version**: a URL is usually
+two adjacent string literals with the query on the next source line, so
+implicit concatenations must be joined or every bare link reads as a
+harmless base, and an escape hatch for *"no query, so probably a base"*
+waved through every bare link — which IS the bug. Real bases are named by
+variable and a sibling test holds the exemption to its promise;
+resolving an interpolated placeholder needs `artist_id=` **with the
+equals sign**, or `{token}` borrows one from a neighbouring line.
 
 **`payment_failed` is terminal — nothing retries it.** The sweep reads `status IN ('scheduled','charge_retry')` only. So **`venue_suspension.lift_suspension` is the only thing that may set a venue back to `payment_status = 'active'`**: it lifts the flag *and* re-queues the charges, because lifting alone gives the venue its site back and leaves the artist unpaid forever. Three doors into it — `reinstate_for_payment_method` (a thin wrapper, used by `save_venue_payment_method` for a card and the `setup_intent.succeeded` webhook for ACH microdeposits, two paths that are easy to half-fix) and the admin `POST /api/admin/venues/{id}/lift-suspension` behind the Lift button in Venue Flags. It deliberately does **not** reset `charge_attempts` (same dead card ⇒ suspended again on the first failure, and the idempotency key is attempt-scoped) and does **not** notify the artists, because the re-queued charge has not cleared yet and "all sorted" is a promise it cannot keep — the settlement email closes that loop.
 

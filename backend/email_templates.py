@@ -3621,7 +3621,7 @@ TEMPLATES = {
      already logged, so whichever email goes first carries it. Renders as
      nothing when there is nothing left to ask. -->
 {{review_buttons}}
-<a href="https://gigsfill.com/app/artist-book-gigs.html" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
+<a href="https://gigsfill.com/app/artist-book-gigs.html?artist_id={{artist_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td>
 </tr>
 <tr>

@@ -1362,7 +1362,24 @@ def respond_to_offer(request: Request, token: str, action: str, db=Depends(get_d
     """
     from fastapi.responses import HTMLResponse, RedirectResponse
 
-    def _splash(icon: str, heading: str, message: str, base_url: str = "https://gigsfill.com") -> HTMLResponse:
+    def _splash(icon: str, heading: str, message: str, base_url: str = "https://gigsfill.com",
+                artist_id=None) -> HTMLResponse:
+        """`artist_id` decides whether the primary button exists at all.
+
+        The artist calendar reads `artist_id` off the query string as its
+        third statement and, finding none, alerts "No artist selected"
+        and `return`s, aborting the page before it paints -- so a bare
+        "View My Calendar" was a dead end, on precisely the pages an
+        artist only reaches when something has already gone wrong
+        (2026-12-05). Where the token resolved we know the act; where it
+        did not we cannot know it, and then the button is DROPPED rather
+        than pointed somewhere that bounces -- the "Log in" line below it
+        already works and is the honest way on.
+        """
+        _cal_btn = (
+            f'<a href="{base_url}/app/artist-book-gigs.html'
+            f'?artist_id={int(artist_id)}" class="btn">View My Calendar</a>'
+        ) if artist_id else ""
         html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1393,7 +1410,7 @@ def respond_to_offer(request: Request, token: str, action: str, db=Depends(get_d
     <div class="icon">{icon}</div>
     <h1>{heading}</h1>
     <p>{message}</p>
-    <a href="{base_url}/app/artist-book-gigs.html" class="btn">View My Calendar</a>
+    {_cal_btn}
     <p style="margin-top:16px;font-size:0.82rem;color:#64748b;">
       <a href="{base_url}/login" style="color:#06b6d4;">Log in</a> to manage your gigs and waitlists.
     </p>
@@ -1442,7 +1459,8 @@ def respond_to_offer(request: Request, token: str, action: str, db=Depends(get_d
             if not str(row["offer_expires_at"]).endswith("+00:00") and "+" not in str(row["offer_expires_at"]) \
             else datetime.fromisoformat(str(row["offer_expires_at"]))
         if now_utc > expires.replace(tzinfo=timezone.utc) if expires.tzinfo is None else now_utc > expires:
-            return _splash("⏰", "Offer Expired", "Sorry, this offer has expired. The next artist on the waitlist has been contacted.", base_url)
+            return _splash("⏰", "Offer Expired", "Sorry, this offer has expired. The next artist on the waitlist has been contacted.", base_url,
+                          artist_id=row["artist_id"])
 
     gig = db.execute(
         text("SELECT * FROM gigs WHERE id = :gid"),
@@ -1450,7 +1468,8 @@ def respond_to_offer(request: Request, token: str, action: str, db=Depends(get_d
     ).mappings().first()
 
     if not gig or gig["status"] not in ("open",):
-        return _splash("🎸", "Gig No Longer Available", "Sorry, this gig has already been filled. Keep an eye out for future openings!", base_url)
+        return _splash("🎸", "Gig No Longer Available", "Sorry, this gig has already been filled. Keep an eye out for future openings!", base_url,
+                      artist_id=row["artist_id"])
 
     if action == "decline":
         # If the request is a GET, show a confirmation page that POSTs
@@ -1484,7 +1503,7 @@ def respond_to_offer(request: Request, token: str, action: str, db=Depends(get_d
     <p>Clicking <strong>Decline</strong> will remove you from this waitlist and let the next artist on the list know.</p>
     <form method="POST" action="/api/waitlist/respond?token={token}&action=decline" style="margin-top: 18px;">
       <button class="btn btn-decline" type="submit">Yes, decline</button>
-      <a class="btn btn-back" href="{base_url}/app/artist-book-gigs.html">Cancel</a>
+      <a class="btn btn-back" href="{base_url}/app/artist-book-gigs.html?artist_id={row['artist_id']}">Cancel</a>
     </form>
   </div>
 </body>
@@ -1529,7 +1548,7 @@ def respond_to_offer(request: Request, token: str, action: str, db=Depends(get_d
         return _splash(
             "👋", "No Problem!",
             "You've been removed from this waitlist. We'll keep you in mind for future gigs at this venue.",
-            base_url
+            base_url, artist_id=row["artist_id"]
         )
 
     if action == "book":
@@ -1546,7 +1565,8 @@ def respond_to_offer(request: Request, token: str, action: str, db=Depends(get_d
         url = f"{base_url}/app/artist-book-gigs.html?artist_id={artist_id}&open_gig={row['gig_id']}&waitlist_token={token}"
         return RedirectResponse(url=url, status_code=302)
 
-    return _splash("❓", "Unknown Action", "Something went wrong. Please return to your calendar.", base_url)
+    return _splash("❓", "Unknown Action", "Something went wrong. Please return to your calendar.", base_url,
+                   artist_id=row["artist_id"])
 
 
 # ─── NOTIFY WAITLIST (called internally when gig re-opens) ───────────────────

@@ -1273,14 +1273,26 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
         # broken calendar/venue links. Pay column is also skipped in the
         # slot lines below since external gigs don't carry pay.
         is_external = bool(g.get("_is_external"))
-        if is_external or not g.get("gig_id"):
+        # `?artist_id=...&open_gig=...`, and BOTH halves were wrong until
+        # 2026-12-05. `gig` is not a parameter this page reads -- the one
+        # that opens a date is `open_gig` -- and without `artist_id` the
+        # calendar refuses to guess the act, alerts "No artist selected"
+        # and aborts before painting, so every date in this digest was a
+        # dead link. The act comes off the ROW, never from the user: this
+        # list is merged across every act on the account, which is the
+        # whole reason `_render_digest_email` partitions by `artist_id`.
+        # A row with no act falls back to plain text rather than to a
+        # link that lands nowhere.
+        _aid = int(g.get("artist_id") or 0)
+        if is_external or not g.get("gig_id") or not _aid:
             date_html = (
                 f"<span style='color:#111827;font-weight:600;'>"
                 f"{_esc(_fmt_date(g['date']))}</span>"
             )
         else:
             date_html = (
-                f"<a href='https://gigsfill.com/app/artist-book-gigs.html?gig={int(g['gig_id'])}' "
+                f"<a href='https://gigsfill.com/app/artist-book-gigs.html"
+                f"?artist_id={_aid}&amp;open_gig={int(g['gig_id'])}' "
                 f"style='color:#111827;text-decoration:none;font-weight:600;'>"
                 f"{_esc(_fmt_date(g['date']))}</a>"
             )
@@ -1825,18 +1837,31 @@ def _render_digest_email(*, artist_name: str, rows: list[dict],
                 + " <span style='color:#9ca3af;'>·</span> ".join(right_parts)
                 + "</span>"
             ) if right_parts else ""
+            # Same correction as `_render_digest_email_live`'s: `open_gig`
+            # is the parameter that opens a date, and the act has to ride
+            # along or the calendar bounces the reader to the login
+            # screen. This renderer has already grouped by act, so the
+            # row's own `artist_id` is the right one for a multi-act
+            # account.
+            _aid_l = int(g.get("artist_id") or 0)
             link_open = (
-                f"<a href='https://gigsfill.com/app/artist-book-gigs.html?gig={g['gig_id']}' "
-                f"style='color:#111827;text-decoration:none;'>"
+                (f"<a href='https://gigsfill.com/app/artist-book-gigs.html"
+                 f"?artist_id={_aid_l}&amp;open_gig={int(g['gig_id'])}' "
+                 f"style='color:#111827;text-decoration:none;'>")
+                if _aid_l and g.get("gig_id") else "<span>"
             )
+            # Paired, like `venue_link_open` / `venue_link_close` above:
+            # the three cells below close the tag themselves, so an
+            # `<a>`-to-`</span>` mismatch would be built into the mail.
+            link_close = "</a>" if (_aid_l and g.get("gig_id")) else "</span>"
             time_str = _fmt_time(g["start_time"])
             if g.get("end_time"):
                 time_str += f" – {_fmt_time(g['end_time'])}"
             gig_rows.append(
                 "<tr>"
-                f"<td style='padding:5px 14px 5px 0;font-size:14px;color:#111827;white-space:nowrap;'>{link_open}{_esc(_fmt_date(g['date']))}</a></td>"
-                f"<td style='padding:5px 14px 5px 0;font-size:14px;color:#374151;white-space:nowrap;'>{link_open}{_esc(time_str)}</a></td>"
-                f"<td style='padding:5px 14px 5px 0;font-size:14px;color:#374151;white-space:nowrap;'>{link_open}{_esc(_fmt_pay(g['pay']))}</a></td>"
+                f"<td style='padding:5px 14px 5px 0;font-size:14px;color:#111827;white-space:nowrap;'>{link_open}{_esc(_fmt_date(g['date']))}{link_close}</td>"
+                f"<td style='padding:5px 14px 5px 0;font-size:14px;color:#374151;white-space:nowrap;'>{link_open}{_esc(time_str)}{link_close}</td>"
+                f"<td style='padding:5px 14px 5px 0;font-size:14px;color:#374151;white-space:nowrap;'>{link_open}{_esc(_fmt_pay(g['pay']))}{link_close}</td>"
                 f"<td style='padding:5px 0;white-space:nowrap;'>{right_html}</td>"
                 "</tr>"
             )

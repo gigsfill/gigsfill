@@ -122,7 +122,12 @@ def readiness(db, venue_id):
     out.append({
         "key": "tax_settings", "done": tax_ok, "title": "Tax Settings",
         "why": "Say whether you need a W-9 from the acts you book.",
-        "url": "/app/venue-create-gigs.html?venue_id=%d&tab=tax" % venue_id,
+        # `taxes`, not `tax`: the panel is `#taxes-tab` and `switchTab`
+        # returns silently on a name it cannot resolve, so this readiness
+        # link left the venue on whatever tab was already open
+        # (2026-12-05). `lineup` is the one name that is an alias rather
+        # than a panel id, and it is translated inside `switchTab`.
+        "url": "/app/venue-create-gigs.html?venue_id=%d&tab=taxes" % venue_id,
     })
 
     # 3. Live. Not a formality: nothing about a hidden venue reaches an

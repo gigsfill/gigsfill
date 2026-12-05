@@ -11383,24 +11383,49 @@ def _venue_requires_contract_for_booking(db, venue_id: int, artist_id: int) -> b
 
 
 def _hold_redirect_to_contract_landing(token: str, gig_id: int, slot_id, venue_name: str,
-                                        gig_date: str) -> str:
+                                        gig_date: str, artist_id=None) -> str:
     """Render an HTML landing page that points the artist to the in-app
     contract signing flow. Used when the email-link path would have
     booked directly but the venue requires a contract.
 
     The deep link includes `hold_book=<token>:<slot_id>` so the artist
     calendar page can auto-trigger the in-app Book flow (which already
-    handles contract signing). artist_id is left out — the in-app page
-    derives it from the artist's session + the calendar selector.
+    handles contract signing).
+
+    IT MUST ALSO CARRY `artist_id`, and for six months it did not
+    (2026-12-05, the owner: *"I sign in to the site, but get No Artist
+    Selected error, then just back to sign in page"*). This docstring
+    used to claim the page derived the act from the session and the
+    calendar selector; it does not and never has --
+    `artist.book-gigs.js` reads `artist_id` off `location.search` as its
+    THIRD statement and, finding none, alerts "No artist selected" and
+    `return`s, which aborts the whole module before anything paints. So
+    the one link out of the contract wall was a dead end for every
+    offer at a venue that requires a contract on booking.
+
+    The hash is not the problem and is left alone: `hold-offers-banner.
+    js` really does read `#hold_book=`, and `auth.guard.js` carries
+    `pathname + search + hash` through the login bounce, so the act
+    survives the sign-in this page tells the artist to do. The query
+    goes BEFORE the fragment, and `_autoTriggerHoldBookFromHash`
+    rewrites only the hash (`pathname + search`), so `artist_id`
+    survives that too.
+
+    `artist_id` is optional in the signature only so a future caller
+    without one still renders a page; every live caller passes it, and
+    `tests/test_an_offer_out_is_visible.py` fails if the act goes
+    missing from the link again.
     """
     sid_part = f":{int(slot_id)}" if slot_id else ""
+    aid_part = f"?artist_id={int(artist_id)}" if artist_id else ""
     # Audit fix (Jul 1 2026 regression sweep): venue_name is venue-controlled
     # input and was previously interpolated raw — same XSS class the Jul 1
     # frontend batch closed. gig_date is a canonical YYYY-MM-DD string but
     # escape defensively.
     safe_venue = _h_esc(venue_name or 'The venue')
     safe_date = _h_esc(str(gig_date or '')[:10])
-    safe_link = _h_esc(f"/app/artist-book-gigs.html#hold_book={token}{sid_part}")
+    safe_link = _h_esc(
+        f"/app/artist-book-gigs.html{aid_part}#hold_book={token}{sid_part}")
     inner = f"""<h1 style="color:#a78bfa;">Sign your contract to confirm</h1>
 <p style="margin:0 0 16px 0;color:#cbd5e1;font-size:0.95rem;">
   <b>{safe_venue}</b> requires a contract on booking for the gig on <b>{safe_date}</b>.
@@ -11519,7 +11544,8 @@ def hold_respond_landing(token: str, db=Depends(get_db)):
         slot_for_link = int(open_slots[0]["id"]) if len(open_slots) == 1 else None
         return HTMLResponse(_hold_redirect_to_contract_landing(
             token, row["gig_id"], slot_for_link,
-            row["venue_name"], str(row["date"])
+            row["venue_name"], str(row["date"]),
+            artist_id=row["artist_id"]
         ))
 
     # Single-slot path: book + confirm in one shot.
@@ -11758,7 +11784,8 @@ def hold_accept_slot(token: str, request: Request,
             )
         return HTMLResponse(_hold_redirect_to_contract_landing(
             token, ctx_row["gig_id"], int(slot_id),
-            ctx_row["venue_name"], str(ctx_row["date"])
+            ctx_row["venue_name"], str(ctx_row["date"]),
+            artist_id=ctx_row["artist_id"]
         ))
 
     result = respond_to_hold_offer(db, token=token, action="accept", slot_id=int(slot_id))
@@ -12721,8 +12748,15 @@ def series_hold_landing(token: str, request: Request, db=Depends(get_db)):
             status_code=410
         )
     from fastapi.responses import RedirectResponse
+    # `artist_id` as well as the hash, for the same reason as the
+    # contract landing above: the calendar page refuses to guess the act
+    # and bounces a visitor who arrives without one. This handler had
+    # already SELECTed it -- "so the redirect can target the right
+    # calendar" -- and then left it out of the URL (2026-12-05).
+    _aid = int(row["artist_id"] or 0)
+    _aid_q = f"?artist_id={_aid}" if _aid else ""
     return RedirectResponse(
-        f"/app/artist-book-gigs.html#series-hold={token}",
+        f"/app/artist-book-gigs.html{_aid_q}#series-hold={token}",
         status_code=302
     )
 
@@ -12734,14 +12768,28 @@ def _h_esc(s) -> str:
     return _html.escape("" if s is None else str(s), quote=True)
 
 
-def _series_hold_landing_html(title: str, body_html: str, color: str = "#111", status: int = 200):
+def _series_hold_landing_html(title: str, body_html: str, color: str = "#111", status: int = 200,
+                              artist_id=None):
+    """`artist_id` decides whether "Back to your calendar" is offered.
+
+    The artist calendar reads `artist_id` off the query string and, with
+    none, alerts "No artist selected" and aborts before painting
+    (2026-12-05) -- so a bare link here sent the artist nowhere from the
+    one page they see after answering. Every caller that resolved the
+    token knows the act; the "Offer not found" arm cannot, and there the
+    link is DROPPED rather than pointed somewhere that bounces.
+    """
     from fastapi.responses import HTMLResponse
+    _back = (
+        f"<p style='margin-top:24px;'><a href='/app/artist-book-gigs.html"
+        f"?artist_id={int(artist_id)}' style='color:#7c6bff;'>Back to your calendar</a></p>"
+    ) if artist_id else ""
     return HTMLResponse(
         f"<html><body style='font-family:-apple-system,sans-serif;max-width:560px;"
         f"margin:60px auto;padding:24px;text-align:center;color:{color};'>"
         f"<h2 style='color:{color};margin-bottom:8px;'>{title}</h2>"
         f"{body_html}"
-        f"<p style='margin-top:24px;'><a href='/app/artist-book-gigs.html' style='color:#7c6bff;'>Back to your calendar</a></p>"
+        f"{_back}"
         f"</body></html>",
         status_code=status,
     )
@@ -12797,7 +12845,7 @@ def series_hold_decline_landing(token: str, request: Request,
         return _series_hold_landing_html(
             "Already responded",
             "<p>This series offer has already been handled.</p>",
-            color="#94a3b8", status=410,
+            color="#94a3b8", status=410, artist_id=info["artist_id"],
         )
 
     artist_owns_caller = bool(user) and int(user.id) == int(info["artist_user_id"] or 0)
@@ -12820,12 +12868,12 @@ def series_hold_decline_landing(token: str, request: Request,
             return _series_hold_landing_html(
                 "Declined — thanks for letting the venue know",
                 "<p>The venue has been notified and the next artist on their hold list will be offered the series.</p>",
-                color="#22c55e",
+                color="#22c55e", artist_id=info["artist_id"],
             )
         return _series_hold_landing_html(
             "Couldn't process",
             f"<p>{result.get('message', 'The offer may have expired or already been responded to.')}</p>",
-            color="#ef4444", status=410,
+            color="#ef4444", status=410, artist_id=info["artist_id"],
         )
 
     # Un-auth'd (or wrong-artist) caller → show a confirmation form.
@@ -12851,7 +12899,7 @@ def series_hold_decline_landing(token: str, request: Request,
     return _series_hold_landing_html(
         "Confirm: decline this series offer?",
         body,
-        color="#111",
+        color="#111", artist_id=info["artist_id"],
     )
 
 
@@ -12861,6 +12909,12 @@ def series_hold_decline_submit(token: str, db=Depends(get_db)):
     actual decline only after the user explicitly clicks the button —
     GET prefetchers can't reach this path."""
     from backend.services.gig_hold import respond_to_series_hold_offer
+    # Resolved BEFORE the decline and only for the link back: the row
+    # survives a decline (it flips `offer_declined`, it does not vanish),
+    # but reading it first means a cleanup between the two cannot cost
+    # the artist their way out of this page.
+    _si = _resolve_series_hold_token(db, token)
+    _said = _si["artist_id"] if _si else None
     try:
         result = respond_to_series_hold_offer(db, token=token, action="decline")
     except Exception as e:
@@ -12870,12 +12924,12 @@ def series_hold_decline_submit(token: str, db=Depends(get_db)):
         return _series_hold_landing_html(
             "Declined — thanks for letting the venue know",
             "<p>The venue has been notified and the next artist on their hold list will be offered the series.</p>",
-            color="#22c55e",
+            color="#22c55e", artist_id=_said,
         )
     return _series_hold_landing_html(
         "Couldn't process",
         f"<p>{result.get('message', 'The offer may have expired or already been responded to.')}</p>",
-        color="#ef4444", status=410,
+        color="#ef4444", status=410, artist_id=_said,
     )
 
 

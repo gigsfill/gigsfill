@@ -272,3 +272,32 @@ function gfToday() {
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
 }
 window.gfToday = gfToday;
+
+
+/**
+ * Does this gig run past midnight into the next calendar day?
+ *
+ * Added 2026-12-05. `gigs.date`, `start_time` and `end_time` are
+ * venue-local naive, and an end at or before the start means the night
+ * finishes on the FOLLOWING date -- an 11pm set that ends at 1am. Three
+ * places spelled this comparison out for themselves (both calendars'
+ * `isGigEndPassed` and the venue page's per-slot `isSlotStartedToday`),
+ * and the one place that needed it most never asked at all:
+ * `isGigStartedToday` required the gig's date to be TODAY, so from
+ * midnight until the set finished an overnight gig read as neither
+ * started nor ended. On the venue calendar that left every button in the
+ * Gig In Progress modal live for the hours the gig was really on stage;
+ * on the artist calendar the bubble stopped saying the night had begun.
+ *
+ * A gig with NO end time is deliberately not overnight here:
+ * `isGigEndPassed` falls back to the start time for such a row, and
+ * wrapping it would hold a timeless gig "in progress" for a whole extra
+ * day. The comparison is on the stored strings, as all three copies did
+ * -- "01:00" <= "23:00" -- so the behaviour of every existing caller is
+ * unchanged.
+ */
+function gfGigRunsOvernight(gig) {
+  if (!gig || !gig.start_time || !gig.end_time) return false;
+  return String(gig.end_time) <= String(gig.start_time);
+}
+window.gfGigRunsOvernight = gfGigRunsOvernight;

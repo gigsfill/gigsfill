@@ -2894,7 +2894,7 @@
      amount on the venue calendar's gig modal. -->
 <script src="/app/static/js/api-globals.js?v=19"></script>
 <script src="/app/static/js/event-delegate.js?v=1"></script>
-<script src="/app/static/js/timezone-utils.js?v=3"></script>
+<script src="/app/static/js/timezone-utils.js?v=4"></script>
 <script src="/app/static/js/auth.guard.js?v=5"></script>
 <script src="/app/static/js/time-format.js?v=1"></script>
 <link href="/app/static/css/gigsfill.css?v=26" rel="stylesheet"/>
@@ -5155,7 +5155,13 @@
            function name in their onclick, but this one's handler is
            bound in JS and has no onclick to read. -->
       <button class="btn ghost" id="msgArtistGigBtn" data-ip-keep="1" style="display:none; color:#06b6d4; border-color:rgba(6,182,212,0.3);">💬 Message Artist</button>
-      <button class="btn ghost" id="flyerGigBtn" style="display:none; color:#c4b5fd; border-color:rgba(139,92,246,0.3);" onclick="window.flyerEditor && window.flyerEditor.open(window.venueId, window._currentGigIdForFlyer)">🎨 Flyer</button>
+      <!-- Kept live too (2026-12-05, the owner): a flyer is the night's
+           poster, not a term of the booking, and tonight's show is
+           exactly when a venue wants to look at it or put it on a
+           screen. The editor appends its own overlay to `body`, so
+           nothing it draws sits inside `#gigModal` for the guard to
+           reach. -->
+      <button class="btn ghost" id="flyerGigBtn" data-ip-keep="1" style="display:none; color:#c4b5fd; border-color:rgba(139,92,246,0.3);" onclick="window.flyerEditor && window.flyerEditor.open(window.venueId, window._currentGigIdForFlyer)">🎨 Flyer</button>
       <!-- 2026-11-20, the owner: *"maybe we have a new button at the bottom
            that says publish this gig ... so the venue user can publish one
            gig at a time if they don't wanna publish the entire gig string
@@ -5274,7 +5280,7 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=346"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=347"></script>
 <script src="/app/static/js/venue-lineup.js?v=46"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=11" defer></script>

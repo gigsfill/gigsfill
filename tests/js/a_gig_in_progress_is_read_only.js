@@ -40,7 +40,7 @@ const { JSDOM } = require('jsdom');
 const ROOT = path.resolve(__dirname, '..', '..');
 const CG = path.join(ROOT, 'app/static/js/venue.create-gigs.js');
 const PAGE = path.join(ROOT, 'app/venue-create-gigs.html');
-const EXPECTED_CHECKS = 33;
+const EXPECTED_CHECKS = 34;
 
 let pass = 0, fail = 0;
 function ok(label, cond, got) {
@@ -81,7 +81,7 @@ function boot() {
     + '<div class="modal-actions">'
     + '<button id="msgArtistGigBtn" data-ip-keep="1">Message Artist</button>'
     + '<button id="publishGigBtn">Publish This Gig</button>'
-    + '<button id="flyerGigBtn">Flyer</button>'
+    + '<button id="flyerGigBtn" data-ip-keep="1">Flyer</button>'
     + '<button id="saveGig">Save</button>'
     + '<button id="cancelGig">Close</button>'
     + '</div></div>',
@@ -132,7 +132,11 @@ function press(w, id) {
   ok('[off] Rate Artist too -- the review gate wants a PAST gig, so it '
      + 'could only ever 403 tonight', off(w, 'rate'));
   ok('[off] Publish This Gig', off(w, 'publishGigBtn'));
-  ok('[off] the Flyer editor', off(w, 'flyerGigBtn'));
+  /* 2026-12-05, the owner: keep the Flyer. A flyer is the night's
+     poster, not a term of the booking, and tonight is exactly when a
+     venue wants it on a screen. */
+  ok('[live] the Flyer editor, kept by data-ip-keep in the markup',
+     !off(w, 'flyerGigBtn'));
   /* A sweep, not a list: a control this file has not met yet is locked
      by default, which is the whole reason it is a sweep. */
   ok('[off] and a button added tomorrow, with no handler to recognise',
@@ -188,8 +192,8 @@ function press(w, id) {
      three live controls have to be NAMED or the sentence reads as "you
      can do nothing" while three things still work. */
   ok('[press] naming what still works',
-     /message the artist/i.test(r.alert.m) && /door receipts/i.test(r.alert.m),
-     r.alert.m);
+     /message the artist/i.test(r.alert.m) && /door receipts/i.test(r.alert.m)
+     && /flyer/i.test(r.alert.m), r.alert.m);
 
   r = press(w, 'msgSlot');
   ok('[press] a keeper is not intercepted', !r.prevented && !r.alerted);
@@ -265,6 +269,12 @@ function press(w, id) {
      && /cursor:\s*not-allowed/.test(rule), rule.replace(/\s+/g, ' '));
   ok('[wire] and the modal-level Message Artist is marked a keeper in '
      + 'the markup', /id="msgArtistGigBtn"[^>]*data-ip-keep="1"/.test(page));
+  /* The Flyer's handler IS a function name in an onclick, but not one on
+     `_IP_LIVE_FNS` -- it opens `window.flyerEditor`, not a named page
+     function -- so the attribute is the only thing keeping it live, and
+     the fixture above would go on passing with it gone from the page. */
+  ok('[wire] and so is the Flyer',
+     /id="flyerGigBtn"[^>]*data-ip-keep="1"/.test(page));
 }
 
 console.log('');

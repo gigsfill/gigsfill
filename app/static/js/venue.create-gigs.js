@@ -3869,6 +3869,25 @@ document.addEventListener("DOMContentLoaded", async () => {
     return `${hour}:${m.toString().padStart(2, "0")} ${ampm}`;
   }
 
+  /* "Has this gig's start moment passed, and is the night still its
+     own?" -- true on the gig's own date once the set time is reached,
+     and ALSO on the morning after a gig that runs past midnight, for as
+     long as it has not ended (2026-12-05).
+
+     The old version required the date to be exactly today, which is the
+     right question for 23 hours of every gig and the wrong one for the
+     last few: a night booked 11pm-1am answered NO from midnight onwards,
+     while `isGigEndPassed` also answered no, so for that hour the gig
+     was neither under way nor over. Everything keyed on this -- the Gig
+     In Progress title, the hidden Delete, the read-only lock, the
+     calendar's black bubble -- stood down while the band was on stage.
+
+     The widening is exactly one day wide and only for a gig that really
+     wraps: a future date, a past date, and an overnight night that has
+     finished all answer NO as before. `gfGigRunsOvernight` is the shared
+     spelling of "wraps past midnight" (`timezone-utils.js`); behind a
+     `typeof` guard it falls back to the old answer rather than throwing
+     mid-render, which is why that file's `?v=` has to move with it. */
   function isGigStartedToday(gig) {
     if (!gig.date || !gig.start_time) return false;
     const now = new Date();
@@ -3877,7 +3896,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     gigDay.setHours(0, 0, 0, 0);
     const todayMid = new Date();
     todayMid.setHours(0, 0, 0, 0);
-    if (gigDay.getTime() !== todayMid.getTime()) return false;
+    /* Rounded, not divided: a DST boundary between the two midnights
+       makes the gap 23 or 25 hours, and a bare division would read the
+       day before as 1.04 days back. */
+    const dayDiff = Math.round((todayMid - gigDay) / 86400000);
+    if (dayDiff !== 0) {
+      if (dayDiff !== 1) return false;
+      if (typeof gfGigRunsOvernight !== 'function') return false;
+      if (!gfGigRunsOvernight(gig)) return false;
+      return !isGigEndPassed(gig);
+    }
     const [h, min] = gig.start_time.split(':').map(Number);
     const startTime = new Date(y, mo - 1, d, h, min, 0);
     return now >= startTime;
@@ -3918,11 +3946,11 @@ document.addEventListener("DOMContentLoaded", async () => {
     const [y, mo, d] = gig.date.split('-').map(Number);
     const endTimeStr = gig.end_time || gig.start_time || '23:59';
     const [h, min] = endTimeStr.split(':').map(Number);
-    let endDate = new Date(y, mo - 1, d, h, min, 0);
-    // Handle overnight slots: if end_time < start_time, end is next day
-    if (gig.start_time && gig.end_time && gig.end_time <= gig.start_time) {
-      endDate = new Date(y, mo - 1, d + 1, h, min, 0);
-    }
+    // An end at or before the start lands on the NEXT day. One spelling,
+    // shared with `isGigStartedToday` and the artist calendar's pair.
+    const dayOffset = (typeof gfGigRunsOvernight === 'function'
+                       && gfGigRunsOvernight(gig)) ? 1 : 0;
+    const endDate = new Date(y, mo - 1, d + dayOffset, h, min, 0);
     return new Date() > endDate;
   }
 
@@ -3981,7 +4009,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                         'openWaitlistModal', 'updateBookedGigNotes'];
   const _IP_LOCK_MSG = 'This gig has started, so changes to it are '
     + 'turned off while it is running. You can still message the '
-    + 'artist, add door receipts and update your notes.';
+    + 'artist, add door receipts, open the flyer and update your notes.';
 
   function _gigIsUnderway(gig) {
     try {

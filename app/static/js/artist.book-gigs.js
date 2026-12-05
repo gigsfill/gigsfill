@@ -615,6 +615,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     return false;
   }
 
+  /* The sibling of `venue.create-gigs.js`'s predicate, and it has to
+     move with it: a gig that runs past midnight is still under way on
+     the morning after its date, so `getGigClass` reads it as started
+     rather than letting it fall through to a bookable green bubble for
+     the hour it is actually on stage (2026-12-05). The widening is one
+     day wide, only for a gig that wraps, and only until it ends.
+     `gfGigRunsOvernight` lives in `timezone-utils.js`. */
   function isGigStartedToday(gig) {
     if (!gig.date || !gig.start_time) return false;
     const now = new Date();
@@ -623,7 +630,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     gigDay.setHours(0, 0, 0, 0);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    if (gigDay.getTime() !== today.getTime()) return false;
+    /* Rounded, not divided: a DST boundary between the two midnights
+       makes the gap 23 or 25 hours. */
+    const dayDiff = Math.round((today - gigDay) / 86400000);
+    if (dayDiff !== 0) {
+      if (dayDiff !== 1) return false;
+      if (typeof gfGigRunsOvernight !== 'function') return false;
+      if (!gfGigRunsOvernight(gig)) return false;
+      return !isGigEndPassed(gig);
+    }
     const [h, min] = gig.start_time.split(':').map(Number);
     const startTime = new Date(y, m - 1, d, h, min, 0);
     return now >= startTime;
@@ -700,10 +715,11 @@ document.addEventListener("DOMContentLoaded", async () => {
     const [y, mo, d] = gig.date.split('-').map(Number);
     const endTimeStr = gig.end_time || gig.start_time || '23:59';
     const [h, min] = endTimeStr.split(':').map(Number);
-    let endDate = new Date(y, mo - 1, d, h, min, 0);
-    if (gig.start_time && gig.end_time && gig.end_time <= gig.start_time) {
-      endDate = new Date(y, mo - 1, d + 1, h, min, 0);
-    }
+    // An end at or before the start lands on the NEXT day. One spelling,
+    // shared with `isGigStartedToday` and the venue calendar's pair.
+    const dayOffset = (typeof gfGigRunsOvernight === 'function'
+                       && gfGigRunsOvernight(gig)) ? 1 : 0;
+    const endDate = new Date(y, mo - 1, d + dayOffset, h, min, 0);
     return new Date() > endDate;
   }
 

@@ -335,11 +335,17 @@ def _url(base_url, direction, gig_id, venue_id, artist_id, user_id, conn=None):
                                         user_id=user_id, conn=conn))
     except Exception as e:
         logger.warning(f"review token failed (gig {gig_id}, artist {artist_id}): {e}")
+        # The fallback when minting a token throws. It used to add
+        # `&tab=reviews&review_gig=<id>`, and NEITHER page has a
+        # `reviews` tab -- `switchTab` bails on a name it cannot resolve
+        # -- while `review_gig` is read by nothing at all (2026-12-05).
+        # So both halves were decoration on a link that always landed on
+        # the default tab. What makes the link work is the entity id, and
+        # that is all it claims now: you are signed in, on your own
+        # calendar. The real ask is the token link above.
         if direction == "venue_rates_artist":
-            return (f"{base_url}/app/venue-create-gigs.html?venue_id={venue_id}"
-                    f"&tab=reviews&review_gig={gig_id}")
-        return (f"{base_url}/app/artist-book-gigs.html?artist_id={artist_id}"
-                f"&tab=reviews&review_gig={gig_id}")
+            return f"{base_url}/app/venue-create-gigs.html?venue_id={venue_id}"
+        return f"{base_url}/app/artist-book-gigs.html?artist_id={artist_id}"
 
 
 def record_asked(conn, gig_id, venue_id, keys):

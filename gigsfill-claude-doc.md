@@ -8,6 +8,140 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-05 (a calendar link that does not name the act is a dead
+  end, and a night past midnight is still on):** two more reports, and
+  the first one turned out to be eight links.
+
+  **"No Artist Selected", after accepting an offer by email.** The
+  owner: *"aztec sent offer to Test Artist New, clicking email, Accept,
+  takes me to page, says contract in play, need to sign in, click gig,
+  etc....I sign in to the site, but get No Artist Selected error, then
+  just back to sign in page."* The symptom is exact and the mechanism is
+  one line: `artist.book-gigs.js` reads the act off the QUERY STRING as
+  its third statement and, finding none, `alert`s *"No artist
+  selected"* and `return`s -- aborting the whole module before anything
+  paints, which reads as a broken login rather than a missing
+  parameter. `_hold_redirect_to_contract_landing` built its one way out
+  as `/app/artist-book-gigs.html#hold_book=<token>:<slot>`, and its own
+  docstring asserted that *"artist_id is left out -- the in-app page
+  derives it from the artist's session + the calendar selector"*. It
+  does not and never has: the page cannot guess, deliberately, because
+  one account owns several acts. Verified against the live row -- gig
+  787, artist 38, `source='hold'`, `picked_slot_id` 1141, venue 21 with
+  `is_active = 1, require_for_booking = 1`, which is exactly the branch.
+
+  **The hash was never the problem**, and is left alone:
+  `hold-offers-banner.js` really does read `#hold_book=`,
+  `auth.guard.js` carries `pathname + search + hash` through the login
+  bounce, and `_autoTriggerHoldBookFromHash` rewrites only the hash. The
+  query goes BEFORE the fragment, or the act lands somewhere
+  `params.get` cannot see it.
+
+  **Seven more links had the same dead end**, in five modules, each a
+  place nobody had clicked yet: the series-hold redirect (which
+  **SELECTs `wl.artist_id` two lines up**, with the comment *"so the
+  redirect can target the right calendar"*, then left it out of the
+  URL); **every date in the artist weekly digest**, twice over, which
+  also named the gig with `?gig=` -- a parameter that page does not read
+  (`open_gig` is the one that opens a date); the billing-mode-change
+  email, with `?gig_id=`, the same two faults; the payout-pending
+  email's *View Calendar* button; and the three ERROR-PAGE footers,
+  which are the one way back from a page an artist only reaches when
+  something has already gone wrong. Those three cannot always know the
+  act -- `_splash`'s "Link No Longer Valid" arm is the case where the
+  token did not resolve -- so the button is **DROPPED** there rather
+  than pointed somewhere that bounces; the "Log in" line beside it
+  already works.
+
+  **Two findings came out of the sweep rather than the report.** The
+  review-ask fallback (`review_links.py`, used when minting a token
+  throws) added `&tab=reviews&review_gig=<id>` on BOTH calendars, and
+  **neither page has ever had a `reviews` tab** while `review_gig` is
+  read by nothing -- `switchTab` returns silently on a name it cannot
+  resolve, so both halves were decoration. And the venue readiness
+  checklist's *Tax Settings* link said `?tab=tax` against a panel named
+  `#taxes-tab`, so pressing it left the venue on whatever tab was open.
+  `lineup` is the one name that is legitimately not a panel id: it is an
+  alias `switchTab` translates for itself, kept because links naming it
+  are already in sent mail.
+
+  `tests/test_the_calendar_link_names_the_act.py` is the sweep, and its
+  first version was **weaker than it looked -- five of seven mutations
+  survived it.** Two reasons worth keeping. A URL is usually written as
+  two adjacent literals (`'...html' f'?artist_id=...'`), so the query is
+  on the next source LINE and an extractor that stops at the closing
+  quote sees a bare link; implicit concatenations are joined first. And
+  the test had an escape hatch -- *"no query and no fragment, so
+  probably a base"* -- which waved through every bare link, which is the
+  bug. The real bases are named by variable in `BASES`, and
+  `test_the_one_bare_base_really_is_stamped` holds that exemption to its
+  promise. Also: resolving an interpolated placeholder needs
+  `artist_id=` **with the equals sign**, or `{token}` borrows an
+  `artist_id` from a neighbouring line; and the series test first read a
+  400-character window that still contained the `_aid = ...` line, so
+  removing the act from the URL passed. A window test next to code that
+  mentions the thing it looks for cannot fail.
+
+  **A night that runs past midnight is still on.** Reported in the same
+  breath as the Gig In Progress lock: `isGigStartedToday` required the
+  gig's date to be exactly TODAY, so a night booked 11pm-1am answered
+  *started NO, ended NO* from midnight until it finished -- neither
+  under way nor over, for the hour the band was actually on stage. Every
+  control the new lock turns off came back live, the modal lost its
+  title, and on the artist calendar the bubble stopped saying the night
+  had begun. The widening is one day wide and only for a gig that really
+  wraps: a future date, a past date, and an overnight night that has
+  finished all answer NO as before. `Math.round` and not a bare
+  division, because the two midnights are 23 or 25 hours apart on the
+  two DST nights a year.
+
+  **`gfGigRunsOvernight` (`timezone-utils.js`) is the one spelling** of
+  "wraps past midnight", consulted by both predicates on both pages --
+  the comparison had been written out in three places and was absent
+  from the fourth, which was the whole bug. Not swept into it:
+  `venue.create-gigs.js`'s slot validator, which compares a SLOT's end
+  against its own start to decide whether two slots overlap. Different
+  rows, different question, reached from the capture-phase save guard
+  CLAUDE.md warns about for this file -- and the shared helper would
+  answer differently for an empty time string, where `"" <= ""` is true
+  and a falsy-guarded helper is false. `timezone-utils.js` is **`?v=4`
+  on all nine pages**: the predicates consult it behind a `typeof`
+  guard, and a `typeof` guard with a stale cache-buster is an inert fix,
+  which is exactly how `gfToday` shipped dead.
+  `tests/js/a_night_that_runs_past_midnight_is_still_on.js` fakes the
+  clock per row (the hole is open for about an hour a day, so a suite on
+  the real clock would pass against the bug most of the time), runs every
+  case against BOTH pages' copies and requires them to agree, and
+  carries BOTH no-end shapes -- `null` and `""` -- because the
+  comparison is on strings and `"null" <= "23:00"` is false by character
+  code while `"" <= "23:00"` is true. A suite with only the null row
+  could not see the falsy guard being dropped, and a mutation of exactly
+  that survived the first version.
+
+  **The Flyer button stays live during a gig** (the owner: *"yes keep
+  flyer button"*). A flyer is the night's poster, not a term of the
+  booking, and tonight is when a venue wants it on a screen. Kept by
+  `data-ip-keep="1"` in the markup rather than by `_IP_LIVE_FNS`,
+  because its onclick names `window.flyerEditor` and not a page
+  function; the editor appends its overlay to `body`, so nothing it
+  draws sits inside `#gigModal` for the guard to reach. The refusal
+  sentence names it, since that sentence enumerates what still works.
+
+  Touched: `backend/routes/gigs.py`, `backend/routes/waitlist.py`,
+  `backend/routes/review_links.py`,
+  `backend/services/open_gig_digest.py`,
+  `backend/services/billing_mode.py`,
+  `backend/services/showcase_booking.py`,
+  `backend/payout_scheduler.py`, `backend/email_templates.py`,
+  `app/static/js/admin-templates.js`,
+  `app/static/js/timezone-utils.js`,
+  `app/static/js/venue.create-gigs.js`,
+  `app/static/js/artist.book-gigs.js`, `app/venue-create-gigs.html`
+  plus the other eight pages' `timezone-utils.js?v=`,
+  `tests/test_the_calendar_link_names_the_act.py` (new),
+  `tests/js/a_night_that_runs_past_midnight_is_still_on.js` (new),
+  `tests/js/a_gig_in_progress_is_read_only.js`.
+
 - **2026-12-05 (a column needs a track; a promise needs the branch it
   predicts; a gig under way needs its buttons off):** three reports from
   the owner, one after the other.
@@ -11540,6 +11674,57 @@ The `CONTRACT_NOTIFICATION_TYPES` constant lists the notification types tied to 
 ---
 
 ## 11. Email system
+
+### Every link to the artist calendar must name the act
+
+`app/static/js/artist.book-gigs.js` reads the act off the QUERY STRING as
+its third statement:
+
+```js
+const artistId = params.get("artist_id");
+if (!artistId) { alert("No artist selected"); return; }
+```
+
+That `return` aborts the whole module before anything paints, so a link
+without `artist_id` is not a degraded page -- it is a dead end that reads
+to the user as a broken login. The page cannot guess, **deliberately**:
+one account owns several acts, and guessing is the `_artist_for_user`
+trap (it picks the lowest id, so a three-band account gets another band's
+calendar).
+
+Eight server-built links were missing it at once (2026-12-05) across five
+modules, and only one was reported. The parameters that page really reads
+are **`artist_id`, `open_gig`, `tab`, `avail_venue`, `blast_token`,
+`declined_gig`** -- and nothing else, which is the second half of the
+rule: three of the eight also named the gig with `?gig=` or `?gig_id=`,
+neither of which exists, so they would have landed on the bare calendar
+even with the act fixed. `?tab=<name>` is the deep-link convention
+(there is no hash handling, so `#payments` is inert) and `switchTab`
+returns **silently** on a name it cannot resolve, which is how
+`tab=reviews` and `tab=tax` survived against pages that have neither.
+`lineup` is the one legitimate non-panel name: an alias `switchTab`
+translates for itself, kept because links naming it are in sent mail.
+
+A fragment is fine ALONGSIDE the query and is read by real code
+(`#hold_book=`, `#series-hold=`); it just cannot carry the act, since
+`params.get` never sees it. `auth.guard.js` preserves `pathname + search
++ hash` through the login bounce, so both survive the sign-in these
+landing pages ask for.
+
+Where the act genuinely cannot be known -- an error page whose token did
+not resolve -- **drop the link** rather than point it somewhere that
+bounces; `_splash` and `_series_hold_landing_html` both do, and each
+already offers a working "Log in" line.
+
+`tests/test_the_calendar_link_names_the_act.py` sweeps the whole backend
+for this. Two things it had to learn the hard way (five of seven
+mutations survived its first version): a URL is usually **two adjacent
+string literals** with the query on the next source line, so implicit
+concatenations are joined before the scan or every bare link reads as a
+harmless base; and an escape hatch for "no query, so probably a base"
+waved through every bare link, which is the bug -- real bases are named
+by variable in `BASES` and a sibling test holds that exemption to its
+promise.
 
 ### Architecture
 - Templates defined in code (`backend/email_templates.py` — 2,577 lines, ~80+ templates) as `TEMPLATES = {key: {subject, body}, ...}`.
