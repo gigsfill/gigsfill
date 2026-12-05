@@ -5324,7 +5324,16 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
     },
 
     "hold_decline_venue": {
-        "subject": "{{artist_name}} declined your hold — moving on",
+        # 2026-12-05: BOTH HALVES OF THE OLD SUBJECT COULD BE FALSE.
+        # "declined" was fixed text on an email whose body already has
+        # `decline_reason_phrase` precisely because an offer that LAPSED
+        # was not declined; and "moving on" is the same promise the body's
+        # `next_step_note` had to stop making -- at a hand-booking venue
+        # nothing moves on, because the offer went to one artist the venue
+        # picked. The phrase and the date are both already supplied by
+        # `gig_hold._notify_venue_decline`, and the date is what tells a
+        # venue with several open nights which one this is about.
+        "subject": "{{artist_name}} {{decline_reason_phrase}} your offer for {{date}}",
         "body": '''<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
@@ -5336,7 +5345,7 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height:40px;width:160px;max-width:160px;display:block;border:0;outline:none;"></a>
 </td></tr>
 <tr><td style="padding: 32px 40px;">
-<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #6b7280;">Offer Declined</h1>
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #6b7280;">Offer Not Accepted</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>{{artist_name}}</strong> {{decline_reason_phrase}} the private offer for the gig on <strong>{{date}}</strong>.</p>
 <p style="margin: 0 0 16px 0; font-size: 14px; color: #6b7280; line-height: 1.6;">{{#artist_type}}{{artist_type}}{{/artist_type}}{{#band_formats}} &middot; {{band_formats}}{{/band_formats}}{{#repertoire}} &middot; {{repertoire}}{{/repertoire}}</p>
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{next_step_note}}</p>

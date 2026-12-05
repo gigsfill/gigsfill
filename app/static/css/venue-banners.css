@@ -57,6 +57,26 @@
      picked banner's act chips are shorter and wrap inside the same
      width, which is what makes the two banners agree. */
   --vb-col-info: 24rem;
+  /* THE OPEN GIGS ROW'S OWN CELLS, inside the third track.
+     2026-12-05, the owner: *"make sure each column in these buttons line
+     up vertically. now i see in the Open Gigs button, that 0 Can't Play
+     column is not quite right veritcally, same with 2 of 2 Slot Still
+     Open, just give them each a little more room to always stay
+     veritcally aligned."*
+
+     WHY THE FLEX CELL COULD NOT DO IT. `.vb-rest` is a flex row with a
+     20px gap, so every item is content-sized: "4 Available" is wider
+     than "0 Available", which moved the refusal count, which moved the
+     slot count, which moved the title. One row looked fine and no two
+     rows agreed -- the same defect as the time column before it became a
+     track, one level further in. Tracks, not gaps, are what makes a
+     column a column.
+
+     Wide enough for the longest real content at this size: "10 Available"
+     / "10 Can't Play" (0.7rem bold) and "1 of 10 Slots Still Open"
+     (0.74rem bold), plus the gap. */
+  --vb-col-avail: 7rem;
+  --vb-col-open: 11.5rem;
   --vb-gap: 12px;
   /* ONE ACCENT FOR ALL FOUR SUMMARY PANELS (2026-12-05, the owner: *"I
      prefer the soothing blue color pallette we have for 'Open Gigs'
@@ -355,6 +375,36 @@
   gap: 4px 20px;
 }
 
+/* OPEN GIGS' FOUR CELLS GET TRACKS OF THEIR OWN.
+   AVAILABLE | CAN'T PLAY | WHAT IS STILL OPEN | TITLE, read in that
+   order, each at a fixed width so the column reads straight down
+   however long the row above it was. The gap is the same
+   `--vb-gap` every other boundary on these rows uses.
+
+   TWO TRACK COUNTS, because the availability pair exists only at a
+   hand-booking venue: `_availChips` prints nothing at an
+   `artist_books` venue, where `declare_availability` is not the
+   gesture, and two empty tracks there would indent the slot count and
+   the title by 14rem for no reason. The narrow variant drops exactly
+   those two. */
+.vb-rest.vb-rest-open {
+  display: grid;
+  grid-template-columns:
+    var(--vb-col-avail) var(--vb-col-avail)
+    var(--vb-col-open) minmax(0, 1fr);
+  gap: 4px var(--vb-gap);
+  align-items: baseline;
+}
+.vb-rest.vb-rest-open.vb-rest-noavail {
+  grid-template-columns: var(--vb-col-open) minmax(0, 1fr);
+}
+/* Every cell in it, for the reason `.vb-date` and friends have it: an
+   unbreakable name in a track that refuses to shrink scrolls the page
+   sideways. */
+.vb-rest.vb-rest-open > * {
+  min-width: 0;
+}
+
 /* THE SPAN, in the cyan all four panels already print a time in. Weight
    and size are RTF's own (`venue-picked-banner.js` before this moved
    here), which is the guide the owner named. */
@@ -380,6 +430,14 @@
   .vb-grid.vb-grid-3 {
     grid-template-columns: 1fr;
     gap: 2px;
+  }
+  /* The Open Gigs cell stacks with everything else; its tracks are
+     wider than a phone on their own. */
+  .vb-rest.vb-rest-open,
+  .vb-rest.vb-rest-open.vb-rest-noavail {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 14px;
   }
   .vb-title {
     white-space: normal;

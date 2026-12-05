@@ -8,6 +8,109 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-05 (a column needs a track; a promise needs the branch it
+  predicts; a gig under way needs its buttons off):** three reports from
+  the owner, one after the other.
+
+  **The Open Gigs cells became COLUMNS.** *"make sure each column in
+  these buttons line up vertically. now i see in the Open Gigs button,
+  that 0 Can't Play column is not quite right veritcally, same with 2 of
+  2 Slot Still Open, just give them each a little more room."*
+  `.vb-rest` was a flex row with a gap, so every item was
+  content-sized: "4 Available" is wider than "0 Available", which moved
+  the refusal count, which moved the slot count, which moved the title.
+  One row looked right and no two rows agreed — **the same defect the
+  time column had before it became a track, one level further in**. The
+  cell is now a grid: `--vb-col-avail` twice, `--vb-col-open`, then the
+  title, in `venue-banners.css` beside the date and time widths the
+  other three panels read. TWO track counts, because `_availChips`
+  prints nothing at an `artist_books` venue and two empty tracks there
+  would indent everything after them for no reason; and the title cell
+  is rendered EMPTY rather than omitted on an untitled night, since a
+  row with three children where its neighbours have four is how a grid
+  stops being a grid. Pinned in `tests/js/a_night_nothing_happened_to.js`
+  (86 checks), whose source assertion strips comments first — the
+  script names both variables in a comment on purpose, and
+  `"x" not in source` catching PROSE is the trap CLAUDE.md records
+  biting four times.
+
+  **A sentence that promises a follow-up must read the branch that
+  sends it.** The owner, reading his own Activity Center after an offer
+  lapsed at Aztec: *"Fifty Proof didn't respond in time to the hold /
+  That was the last artist on your list. We'll let you know when the
+  offer cycle finishes."...But the comment "We'll let you know when the
+  offer cycle finishes."...this venue doesn't have this feature, that we
+  go to the next artist automatically on the list.* Right twice over:
+  there was no cycle left to finish, and **no email coming** —
+  `_mark_exhausted_and_notify` reads the line-up marker and
+  deliberately sends nothing, because "open it up to all artists" is the
+  one thing `venue_books` exists to prevent. One function promised a
+  follow-up another had already decided to suppress, and the night sat
+  there with nobody being asked. **`gig_hold._hold_is_from_lineup` is
+  now the single answer**, read by the sentence and by the sender it
+  predicts (the duplicate `finalized_at` count is gone); it falls CLOSED
+  — the rotation's answer, which is what both callers did before. The
+  line-up arm says nobody else is being asked and points at the Gig
+  Line-Up; the rotation arm may still promise a follow-up, because the
+  wrap-up really does follow, and no longer calls it a "cycle". **Two
+  more falsehoods in the same notice.** The Activity Center title read
+  *"... to the hold"* — `hold` is the internal word (`hold_status`,
+  `gig_waitlist`, `/hold/respond`), the same correction the Pending
+  Offers heading got on 12-02 — and the row named **no night at all**,
+  which on a venue with several open dates is unanswerable without
+  opening it; it is *"... your offer — Sat, Dec 5"* now, through
+  `_fmt_short_date`, which spells the date the way `gfLineupRow.fmtDay`
+  spells it on the screen the row links to. And the email's SUBJECT was
+  *"declined your hold — moving on"*: fixed text asserting a decline
+  on an email whose body carries `decline_reason_phrase` precisely
+  because a LAPSED offer was not declined, plus the same "moving on"
+  promise (its `<h1>` said "Offer Declined" for the same reason).
+  **One behaviour change found on the way in**: the "we've moved on to
+  X" arm asked a looser question than the rotation does —
+  `send_next_hold_offer` offers per artist_type BUCKET, so a queue whose
+  only remaining act was a DJ on a Live-Band night named them and then
+  nobody was asked. Six tests in
+  `tests/test_an_offer_out_is_visible.py`, including the consistency
+  pin: the note and `_mark_exhausted_and_notify` must agree, in both
+  shapes, on the same gig.
+
+  **A gig under way is read-only, and the half-fixed state was the
+  worst one.** *"'Gig In Progress' modal, the buttons still work, we
+  should either blacken them once the gig starts, or have a popup saying
+  'this gig has started, all functionality is turned off', or
+  something."* Save Changes, Edit Gig and Cancel/Delete each had their
+  own branch (and the server refuses an edit with 409 GIG_IN_PROGRESS
+  behind them); **nothing covered the rest of the modal** — the
+  per-slot cancel, Rate Artist, Publish This Gig, Remind Artists, the
+  Flyer editor. Three missing buttons read as "this is locked", and then
+  one still fires. So it is a **SWEEP with an allowlist**, not a fourth
+  branch: a per-button list is a list the next button added to this
+  modal is not on. `_lockGigModalIfUnderway` paints `.gig-ip-off` and a
+  capture-phase guard on `#gigModal` prints the reason on a press —
+  both halves of *"blacken them ... or have a popup"*, and **not a
+  `disabled` attribute**, which fires no click and so can explain
+  nothing. What stays live, each for a reason: **Close** (a modal whose
+  dismiss is greyed is a trap, recognised by id AND by word — several
+  paths relabel `#cancelGig`, and the hand-built dialogs carry an
+  unnamed × with no id); **Message Artist** (mid-set is when a venue
+  needs the act, and it is the only channel — the modal-level button
+  carries `data-ip-keep="1"` because its handler is bound in JS and has
+  no onclick to read); **Add Door Receipts** (it APPEARS because the
+  slot started, and locking it would break door settlement);
+  **View Waitlist**, read-only; and **Update Notes**, which posts to its
+  own ungated endpoint. **It keeps no state**, re-reading `selectedGig`
+  at every paint and every click: CLAUDE.md's standing warning about
+  this file is a capture-phase handler in it that preventDefaulted more
+  than it meant to, and a lock left on is the inverse of the bug — the
+  venue cannot cancel a night NEXT MONTH and nothing explains it. It
+  falls OPEN on an unreadable gig. `tests/js/a_gig_in_progress_is_read_only.js`
+  (33 checks) isolates the block, opens a second night to prove the grey
+  came off, and **measures where each call site SITS**: the first draft
+  of one landed one brace too late, at the top of the page's
+  DOMContentLoaded body, where it runs once at load and never again —
+  both orderings contain the same line, so a "is it called?" check
+  passes against the bug.
+
 - **2026-12-05 (one date, one span, one palette — and Pending Offers
   joins the other three):** the second pass of the morning, all four
   summary panels above the venue calendar.
@@ -10314,6 +10417,25 @@ waitlist_offered                      ← persists offer tokens after the
 ```
 
 The waitlist is **sequential**: when a slot reopens, the #1 waitlist artist gets a 24h offer (or 2h if 36h–1wk to gig, or 30min if <36h to gig). If they decline or the offer expires, the next artist in line gets the offer. Within 36h of the gig, if the venue has blast notifications enabled, the system blasts to all preferred artists in radius instead of waiting on a sequential offer.
+
+**Whether anything happens NEXT is `gig_hold._hold_is_from_lineup`,
+and it is read in two places that have to agree** (2026-12-05). A
+rotation hold leaves `gig_waitlist.finalized_at` NULL and queues acts
+behind each other; `venue_lineup.finalize` stamps it on every row it
+sends, so all-rows-finalized means the venue picked an act and sent ONE
+offer, and when it lapses nothing happens unless the venue acts. Both
+`_mark_exhausted_and_notify` (which suppresses the *"your hold ran out
+of artists -- open it up to all artists"* email, the one thing
+`venue_books` exists to prevent) and `_notify_venue_decline` (whose
+next-step sentence may only PROMISE that email when it will be sent)
+call the one helper; they used to decide it separately, which is how a
+hand-booking venue was told *"We'll let you know when the offer cycle
+finishes"* about a cycle that had finished and an email nothing would
+send. It falls CLOSED -- the rotation's answer. The prediction of WHO
+is next also asks the rotation's own question, per artist_type bucket
+against the open slots: `send_next_hold_offer` offers per bucket, so a
+queue whose only remaining act is a DJ on a Live-Band night is a queue
+with nobody in it.
 
 ### Contracts
 

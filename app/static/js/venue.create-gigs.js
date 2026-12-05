@@ -3926,6 +3926,151 @@ document.addEventListener("DOMContentLoaded", async () => {
     return new Date() > endDate;
   }
 
+  /* ──────────────────────────────────────────────────────────────────
+     A GIG THAT HAS STARTED IS READ-ONLY, AND THE SCREEN HAS TO SAY SO.
+
+     2026-12-05, the owner: *"Venue Page, 'Gig In Progress' modal, the
+     buttons still work, we should either blacken them once the gig
+     starts, or have a popup saying 'this gig has started, all
+     functionality is turned off', or something..."*
+
+     Three buttons were already dealt with one at a time -- Save Changes,
+     Edit Gig and Cancel/Delete are each hidden by their own branch, and
+     the server refuses an edit with 409 GIG_IN_PROGRESS behind them. What
+     nothing covered was EVERYTHING ELSE the modal draws: the per-slot
+     cancel, Rate Artist, the hold panel, the pulldowns. A button that
+     looks live and does nothing is this codebase's most-reported shape of
+     bug, and the half-fixed version is worse than either end -- the
+     venue reads three missing buttons as "this is locked" and then finds
+     one that still fires.
+
+     SO IT IS A SWEEP AND NOT A FOURTH BRANCH. A per-button list is a list
+     that the next button added to this modal is not on; the guard asks
+     the opposite question, and the only names in it are the ones that
+     deliberately STAY live.
+
+     WHAT STAYS LIVE, and each for a reason:
+       * Close, because it is the way out. A modal whose own dismiss is
+         greyed is a trap.
+       * Message Artist -- mid-set is exactly when a venue needs the act
+         ("come to the office after this one"). Turning this off would
+         take away the only channel at the only moment it matters.
+       * Add Door Receipts -- it APPEARS because the slot started
+         (`_slotHasStarted`), and it is how the night settles. Locking it
+         would break door settlement on every door gig.
+       * View Waitlist, a read-only list.
+       * Update Notes, which posts to `/api/gigs/{id}/notes` and not to
+         the gated PUT: the venue's own private note about a night in
+         progress is the note most worth writing.
+
+     NOT A `disabled` ATTRIBUTE. A disabled button fires no click, so it
+     can explain nothing, and the owner asked for the sentence as well as
+     the grey. `aria-disabled` + the `.gig-ip-off` class paint it off, and
+     the capture-phase guard below says why when it is pressed -- which is
+     both halves of *"blacken them ... or have a popup"*.
+
+     AND IT CANNOT LATCH. CLAUDE.md's standing warning about this file is
+     a capture-phase handler in it that `preventDefault`ed more than it
+     meant to. So this one keeps NO state of its own: it re-reads
+     `selectedGig`, which `openGigModal` assigns on every path before any
+     branch, so opening another night clears the lock by construction and
+     there is no flag to leave set. A missing or unreadable gig falls
+     OPEN -- the server still refuses the edit, and a dead modal is worse
+     than a button that 409s. */
+  const _IP_LIVE_FNS = ['openMessageModal', '_openDoorSettleModal',
+                        'openWaitlistModal', 'updateBookedGigNotes'];
+  const _IP_LOCK_MSG = 'This gig has started, so changes to it are '
+    + 'turned off while it is running. You can still message the '
+    + 'artist, add door receipts and update your notes.';
+
+  function _gigIsUnderway(gig) {
+    try {
+      return !!gig && isGigStartedToday(gig) && !isGigEndPassed(gig);
+    } catch (_) { return false; }
+  }
+
+  /* Does this control stay live? Asked of the element, so a button
+     rendered by some path this file has not met yet is locked by
+     default and only an explicit keeper escapes. */
+  function _ipStaysLive(el) {
+    if (!el) return true;
+    try {
+      if (el.closest('[data-ip-keep="1"]')) return true;
+      const oc = el.getAttribute('onclick') || '';
+      for (let i = 0; i < _IP_LIVE_FNS.length; i++) {
+        if (oc.indexOf(_IP_LIVE_FNS[i]) !== -1) return true;
+      }
+      /* The way out, by id and by word: `#cancelGig` is relabelled
+         "Close" on every booked path, and the modals this file builds by
+         hand carry an unnamed ×. */
+      if (el.id === 'cancelGig' || el.id === 'closeGigModal') return true;
+      const t = (el.textContent || '').trim().toLowerCase();
+      if (t === 'close' || t === '×' || t === 'x') return true;
+    } catch (_) { return true; }
+    return false;
+  }
+
+  function _paintGigModalLocks() {
+    const modal = document.getElementById('gigModal');
+    if (!modal) return;
+    const off = _gigIsUnderway(selectedGig);
+    let nodes;
+    try {
+      nodes = modal.querySelectorAll('button, a[onclick]');
+    } catch (_) { return; }
+    nodes.forEach(function (el) {
+      /* Cleared as well as set: the same `#gigModal` element is reused
+         for every night, and a leftover grey button on the next gig
+         would be the inverse of the bug being fixed. */
+      if (!off || _ipStaysLive(el)) {
+        el.classList.remove('gig-ip-off');
+        el.removeAttribute('aria-disabled');
+        if (el.getAttribute('title') === _IP_LOCK_MSG) {
+          el.removeAttribute('title');
+        }
+        return;
+      }
+      el.classList.add('gig-ip-off');
+      el.setAttribute('aria-disabled', 'true');
+      if (!el.getAttribute('title')) el.setAttribute('title', _IP_LOCK_MSG);
+    });
+  }
+
+  let _ipGuardArmed = false;
+  function _armGigModalInProgressGuard() {
+    const modal = document.getElementById('gigModal');
+    if (!modal || _ipGuardArmed) return;
+    _ipGuardArmed = true;
+    modal.addEventListener('click', function (e) {
+      /* The state is read HERE, at click time, from the gig the modal is
+         currently showing -- never captured when the guard was armed. */
+      if (!_gigIsUnderway(selectedGig)) return;
+      let hit = null;
+      try { hit = e.target.closest('button, a[onclick]'); } catch (_) { return; }
+      if (!hit || !modal.contains(hit) || _ipStaysLive(hit)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof showAlert === 'function') {
+        showAlert(_IP_LOCK_MSG, 'Gig In Progress');
+      }
+    }, true);
+  }
+
+  /* Called by every path that renders this modal for a booked or open
+     night. Safe to call for a gig that has NOT started -- it clears. The
+     deferred second paint is for the panels that finish rendering after
+     their own fetches (the hold panel, the Rate Artist eligibility
+     pass); the click guard needs no such help, since it asks at the
+     moment of the press. */
+  function _lockGigModalIfUnderway() {
+    _armGigModalInProgressGuard();
+    _paintGigModalLocks();
+    setTimeout(_paintGigModalLocks, 0);
+    setTimeout(_paintGigModalLocks, 400);
+  }
+  window._gfLockGigModalIfUnderway = _lockGigModalIfUnderway;
+  window._gfGigIsUnderway = _gigIsUnderway;
+
   // Jul 2026: door-receipt settlement cutoff. Payout scheduler fires txns at
   // gig_date + 1 day at 5 PM in the venue's local timezone (see routes/gigs.py
   // payout_date computation). Once the txn moves past 'scheduled', backend at
@@ -6137,6 +6282,10 @@ async function renderCalendar() {
         if (cancelGigBtn) {
           cancelGigBtn.textContent = "Close";
         }
+        // Everything else in the modal, swept (see
+        // `_lockGigModalIfUnderway`). The three branches above hide the
+        // buttons they own; this covers the ones nobody owns.
+        _lockGigModalIfUnderway();
       }
 
     } else {
@@ -6477,6 +6626,7 @@ async function renderCalendar() {
       gigArtistInfo.style.display = 'block';
       gigArtistInfo.innerHTML = '<div style="margin-top:12px;padding:12px 14px;background:rgba(75,85,99,0.2);border:1px solid rgba(75,85,99,0.4);border-radius:8px;"><p style="color:#9ca3af;margin:0;font-size:0.9rem;"><strong>⏰ This gig is in progress.</strong> Edit actions are unavailable while the gig is running.</p></div>';
     }
+    _lockGigModalIfUnderway();
   }
 
   // ─── WAITLIST VIEWER FOR VENUE ────────────────────────────────────────────────
@@ -6949,6 +7099,12 @@ async function _showBookedGigModal(gig, isPastGig, modalTitle, gigArtistInfo, de
     }
     if (cancelGigBtn) cancelGigBtn.textContent = "Close";
     // Note: Message/Rate buttons are per-slot for multi-slot gigs (rendered inline above)
+    // Last, and after BOTH shapes: the single-slot and multi-slot
+    // branches draw different controls and only one of them had an
+    // in-progress branch at all. The closing brace below is the end of
+    // this function, so this is the last thing it does -- anything
+    // outside it would run once at page load instead of once per render.
+    _lockGigModalIfUnderway();
   }
   
   // Global: Cancel/delete a single slot from venue view

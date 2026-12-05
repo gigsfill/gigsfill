@@ -49,7 +49,7 @@ const PAGE = path.join(ROOT, 'app/venue-create-gigs.html');
 const CG_SRC = path.join(ROOT, 'app/static/js/venue.create-gigs.js');
 const INIT_SRC = path.join(ROOT, 'app/static/js/venue-create-gigs-init.js');
 
-const EXPECTED_CHECKS = 74;
+const EXPECTED_CHECKS = 86;
 let failed = 0, checks = 0;
 const ok = (name, cond, extra) => {
   checks++;
@@ -379,6 +379,113 @@ W.gfToday = function () { return '2026-12-10'; };
      r.textContent);
   ok('[avail] but still says what is open',
      /2 of 2 Slots Still Open/.test(r.textContent), r.textContent);
+}
+
+/* ── 4c. the four cells are COLUMNS, not a flex row ──────────── */
+/* 2026-12-05, the owner: *"make sure each column in these buttons line up
+   vertically. now i see in the Open Gigs button, that 0 Can't Play column
+   is not quite right veritcally, same with 2 of 2 Slot Still Open, just
+   give them each a little more room to always stay veritcally aligned."*
+
+   `.vb-rest` was a flex row with a gap, so every item was content-sized:
+   "4 Available" is wider than "0 Available", which moved the refusal
+   count, which moved the slot count, which moved the title. One row looks
+   right and no two rows agree -- the same defect the time column had
+   before it became a track, one level further in.
+
+   jsdom has no layout engine, so this cannot measure alignment. What it
+   CAN pin is the mechanism: tracks declared once in the stylesheet, the
+   right number of them for the mode, and no width typed into the script.
+   The arithmetic that would actually move a column is in the CSS. */
+{
+  const w = win();
+  w.gfToday = function () { return '2026-12-10'; };
+  const panel = w.document.getElementById('venueOpenGigsPanel');
+  const row = (over) => {
+    w.GfVenueOpenGigs.render([gig(over)]);
+    return panel.querySelector('.vog-row');
+  };
+
+  let r = row({ available_count: 4, said_no_count: 3 });
+  let cell = r.querySelector('.vb-rest');
+  ok('[cols] the info cell asks for tracks',
+     !!cell && cell.classList.contains('vb-rest-open'),
+     cell ? cell.className : 'no .vb-rest');
+  /* FOUR CELLS, in reading order, so each one lands in its own track.
+     A fifth child, or a wrapper around two of them, would put two
+     things in one track and the column would stop reading down. */
+  ok('[cols] four cells at a hand-booking venue',
+     cell.children.length === 4, String(cell.children.length));
+  ok('[cols] in the owner\'s order',
+     /^4 Available$/.test(cell.children[0].textContent)
+     && /^3 Can.t Play$/.test(cell.children[1].textContent)
+     && /^2 of 2 Slots Still Open$/.test(cell.children[2].textContent)
+     && cell.children[3].classList.contains('vb-title'),
+     [].map.call(cell.children, (c) => c.textContent).join(' | '));
+
+  /* THE TITLE CELL EXISTS EVEN WITH NO TITLE. An absent fourth child is
+     fine on its own row and wrong in a column: nothing else moves, but
+     the row above it had four and this one has three, which is how a
+     grid stops being a grid. */
+  r = row({ title: '', available_count: 1, said_no_count: 0 });
+  cell = r.querySelector('.vb-rest');
+  ok('[cols] an untitled night keeps its fourth cell',
+     cell.children.length === 4
+     && cell.children[3].textContent === '',
+     String(cell.children.length));
+
+  /* TWO TRACK COUNTS. At an `artist_books` venue `_availChips` prints
+     nothing, and two empty tracks there would indent the slot count and
+     the title by the width of both for no reason. */
+  r = row({ venue_books: 0 });
+  cell = r.querySelector('.vb-rest');
+  ok('[cols] the narrow variant at an artist_books venue',
+     cell.classList.contains('vb-rest-noavail'),
+     cell.className);
+  ok('[cols] and only two cells there',
+     cell.children.length === 2, String(cell.children.length));
+  ok('[cols] while a hand-booking night does NOT take the narrow variant',
+     !row({ venue_books: 1 }).querySelector('.vb-rest')
+        .classList.contains('vb-rest-noavail'));
+
+  /* THE WIDTHS LIVE IN ONE FILE, with the date and time tracks the other
+     three panels read. A number typed into this script would align on the
+     day it was written and drift the first time either file was touched,
+     with nothing failing. */
+  const css = fs.readFileSync(path.join(ROOT, 'app/static/css/venue-banners.css'), 'utf8');
+  ok('[cols] the stylesheet declares both widths',
+     /--vb-col-avail:\s*[\d.]+rem/.test(css)
+     && /--vb-col-open:\s*[\d.]+rem/.test(css), 'missing a variable');
+  const wide = css.match(/\.vb-rest\.vb-rest-open\s*\{[^}]*\}/);
+  const narrow = css.match(
+    /\.vb-rest\.vb-rest-open\.vb-rest-noavail\s*\{[^}]*\}/);
+  ok('[cols] the wide variant is a grid of four tracks',
+     !!wide && /display:\s*grid/.test(wide[0])
+     && (wide[0].match(/var\(--vb-col-avail\)/g) || []).length === 2
+     && /var\(--vb-col-open\)/.test(wide[0]),
+     wide ? wide[0].replace(/\s+/g, ' ') : 'no rule');
+  ok('[cols] and the narrow one drops exactly the availability pair',
+     !!narrow && !/--vb-col-avail/.test(narrow[0])
+     && /var\(--vb-col-open\)/.test(narrow[0]),
+     narrow ? narrow[0].replace(/\s+/g, ' ') : 'no rule');
+  /* A row of tracks this wide cannot hold on a phone, and the
+     alternative to stacking is a sideways scroll -- which the page
+     contract forbids outright. */
+  const phone = css.slice(css.indexOf('@media (max-width: 760px)'));
+  ok('[cols] and it flattens on a phone',
+     /vb-rest-open[\s\S]{0,160}display:\s*flex/.test(phone),
+     phone.slice(0, 40));
+  /* COMMENTS STRIPPED FIRST. The script names both variables in a
+     comment, on purpose -- the comment is where the next reader is told
+     the widths are not here. CLAUDE.md records this trap biting four
+     times: an assertion of the form `"x" not in source` is about CODE
+     and keeps catching PROSE. */
+  const ogCode = fs.readFileSync(OG_SRC, 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+  ok('[cols] with no width typed into the script',
+     !/--vb-col-|grid-template-columns/.test(ogCode),
+     'the panel declares its own widths');
 }
 
 /* ── 5. the row of buttons ───────────────────────────────────────────── */

@@ -1665,6 +1665,49 @@ def _offer_is_series(row) -> bool:
             return False
 
 
+def _hold_is_from_lineup(db, gig_id: int) -> bool:
+    """Are this gig's hold rows a VENUE-SENT LINE-UP OFFER rather than the
+    platform's cancellation rotation?
+
+    `venue_lineup.finalize` stamps `finalized_at` on every row it sends;
+    the rotation leaves it NULL. All rows finalized means nobody is
+    queued behind anybody -- the venue picked the act and sent one offer,
+    and when it lapses NOTHING happens next unless the venue acts.
+
+    WHY THIS IS ONE FUNCTION AND NOT TWO QUERIES (2026-12-05). It decides
+    two things that have to agree: whether `_mark_exhausted_and_notify`
+    sends the "your hold ran out of artists -- open it up to all artists"
+    email, and whether `_notify_venue_decline` is allowed to PROMISE that
+    follow-up. They were decided separately, so the decline notice told a
+    hand-booking venue *"We'll let you know when the offer cycle
+    finishes"* about a cycle that had already finished and an email that
+    the other function had just suppressed (the owner, reading his own
+    Activity Center: *"this venue doesn't have this feature, that we go
+    to the next artist automatically on the list"*). A sentence
+    predicting another function's branch must read that branch, not a
+    second copy of its reasoning.
+
+    Falls CLOSED on a read failure -- i.e. "not a line-up offer", the
+    rotation's answer, which is the behavior both callers had before this
+    existed: an email that reads oddly beats a venue told nothing.
+    """
+    from sqlalchemy import text
+    try:
+        row = db.execute(
+            text("""SELECT COUNT(*) AS n,
+                           SUM(CASE WHEN finalized_at IS NOT NULL
+                                    THEN 1 ELSE 0 END) AS fin
+                      FROM gig_waitlist
+                     WHERE gig_id = :gid AND source = 'hold'"""),
+            {"gid": gig_id}
+        ).mappings().first() or {}
+        n = int(row.get("n") or 0)
+        return bool(n and n == int(row.get("fin") or 0))
+    except Exception as e:
+        logger.warning(f"[HOLD] line-up check failed gig={gig_id}: {e}")
+        return False
+
+
 def _mark_exhausted_and_notify(db, gig_id: int):
     from sqlalchemy import text
     db.execute(
@@ -1681,29 +1724,17 @@ def _mark_exhausted_and_notify(db, gig_id: int):
     # the platform works through. At a venue that books its own line-up
     # there IS no list: `venue_lineup.finalize` sent ONE act ONE slot, the
     # venue has already had the accurate notice naming them
-    # (`_notify_venue_decline`, with `reason='expired'` on a lapse), and
+    # (`_notify_venue_decline`, with `reason='expired'` on a lapse -- and
+    # since 2026-12-05 that notice reads the SAME `_hold_is_from_lineup`
+    # answer, so it no longer promises the email this branch suppresses),
+    # and
     # "open it up to all artists" is the single thing that mode exists to
     # prevent -- the same defect as `hold-mgmt.js`'s Release Hold button,
     # which now stands down for the same reason and on the same test.
     #
     # The STATUS still flips: `finalize` lifts `'exhausted'` back to
     # `'active'` when the venue sends again, and that path is tested.
-    _from_lineup = False
-    try:
-        _hl = db.execute(
-            text("""SELECT COUNT(*) AS n,
-                           SUM(CASE WHEN finalized_at IS NOT NULL
-                                    THEN 1 ELSE 0 END) AS fin
-                      FROM gig_waitlist
-                     WHERE gig_id = :gid AND source = 'hold'"""),
-            {"gid": gig_id}
-        ).mappings().first() or {}
-        _n = int(_hl.get("n") or 0)
-        _from_lineup = bool(_n and _n == int(_hl.get("fin") or 0))
-    except Exception as e:
-        # Falls open: an unreadable count means the old behavior, which is
-        # an email that reads oddly rather than a venue told nothing.
-        logger.warning(f"[HOLD] exhausted source check failed gig={gig_id}: {e}")
+    _from_lineup = _hold_is_from_lineup(db, gig_id)
     if _from_lineup:
         logger.info(f"[HOLD] gig={gig_id} exhausted from a line-up offer — "
                     f"no 'ran out of artists' email (the venue already has "
@@ -1740,6 +1771,22 @@ def _fmt_email_date(d) -> str:
     try:
         from backend.services.email_dispatch import format_email_date as _fed
         return _fed(d)
+    except Exception:
+        return str(d)
+
+
+def _fmt_short_date(d) -> str:
+    """'Sat, Dec 5' -- the calendar's own spelling, for a line that has an
+    artist name in it already and no room for 'Saturday, December 5, 2026'.
+
+    Matches `gfLineupRow.fmtDay`, which is what every row above the venue
+    calendar prints, so the Activity Center names a night the same way
+    the screen it links to does.
+    """
+    try:
+        from datetime import datetime as _dt
+        dd = _dt.strptime(str(d)[:10], "%Y-%m-%d")
+        return f"{dd.strftime('%a')}, {dd.strftime('%b')} {dd.day}"
     except Exception:
         return str(d)
 
@@ -2251,15 +2298,48 @@ def _notify_venue_decline(db, gig_id: int, artist_id: int, reason: str):
     venue_users = _venue_emails(db, gig["venue_id"])
     if not venue_users:
         return
-    # Is there a next artist queued?
-    next_q = db.execute(
-        text("""SELECT a.name FROM gig_waitlist wl
-                JOIN artists a ON a.id = wl.artist_id
-                WHERE wl.gig_id = :gid AND wl.source='hold'
-                  AND wl.offer_sent = 0 AND wl.offer_declined = 0
-                ORDER BY wl.position ASC LIMIT 1"""),
-        {"gid": gig_id}
-    ).mappings().first()
+    # IS THERE A NEXT ARTIST QUEUED -- asked the way the rotation itself
+    # asks it (2026-12-05).
+    #
+    # This runs BEFORE `send_next_hold_offer`, so the sentence it feeds is
+    # a PREDICTION of that function's next move, and the old query asked
+    # a looser question than the rotation does: any unsent, undeclined
+    # hold row. The rotation offers per artist_type BUCKET -- the act must
+    # match an OPEN slot's type, and that type must have no offer already
+    # in flight -- so a queue whose only remaining act is a DJ on a night
+    # whose open slot wants a Live Band produced *"We've moved on to
+    # <DJ>"* and then nobody was asked at all. The same dead-end shape as
+    # the note below it, which is what sent me here.
+    #
+    # Both extra conditions are read off the same two tables
+    # `send_next_hold_offer` reads; a lapsed row is already marked
+    # declined by the time either caller gets here, so the in-flight test
+    # does not see the act that just lapsed.
+    next_q = None
+    try:
+        next_q = db.execute(
+            text("""SELECT a.name FROM gig_waitlist wl
+                    JOIN artists a ON a.id = wl.artist_id
+                    WHERE wl.gig_id = :gid AND wl.source='hold'
+                      AND wl.offer_sent = 0 AND wl.offer_declined = 0
+                      AND a.artist_type IN (
+                            SELECT DISTINCT artist_type FROM gig_slots
+                             WHERE gig_id = :gid AND status = 'open'
+                               AND artist_type IS NOT NULL)
+                      AND NOT EXISTS (
+                            SELECT 1 FROM gig_waitlist f
+                              JOIN artists fa ON fa.id = f.artist_id
+                             WHERE f.gig_id = :gid AND f.source = 'hold'
+                               AND f.offer_sent = 1 AND f.offer_declined = 0
+                               AND fa.artist_type = a.artist_type)
+                    ORDER BY wl.position ASC LIMIT 1"""),
+            {"gid": gig_id}
+        ).mappings().first()
+    except Exception as _nq:
+        # No name means the "nobody else" arm, which is the arm that tells
+        # the venue to act. Guessing the other way leaves them waiting on
+        # an email about an artist who may never be asked.
+        logger.warning(f"[HOLD] next-in-queue lookup failed gig={gig_id}: {_nq}")
     # 2026-11-25: "They have 24h to respond" was a literal, and so was
     # "the 24-hour window" below. The NEXT offer in a rotation does take
     # the gig's own column (`send_next_hold_offer` reads it), so that one
@@ -2275,11 +2355,41 @@ def _notify_venue_decline(db, gig_id: int, artist_id: int, reason: str):
             _next_win = int(_nw)
     except Exception:
         pass
+    # WHAT HAPPENS NEXT -- and at a hand-booking venue the answer is
+    # NOTHING, which is the one thing this sentence never said.
+    #
+    # 2026-12-05, the owner, reading his own Activity Center after an
+    # offer lapsed at Aztec: *"the comment 'We'll let you know when the
+    # offer cycle finishes'...this venue doesn't have this feature, that
+    # we go to the next artist automatically on the list."* He is right,
+    # and it was worse than jargon: there was no cycle left to finish and
+    # no email coming. `_mark_exhausted_and_notify` runs seconds later,
+    # reads the SAME line-up marker, and deliberately sends nothing --
+    # "open it up to all artists" is the single thing `venue_books`
+    # exists to prevent. So the venue was promised a follow-up by one
+    # function that another function had already decided to suppress,
+    # and the night it was about sat there with nobody being asked.
+    #
+    # Hence `_hold_is_from_lineup`: one answer, read by the sentence and
+    # by the sender it predicts. A promise about another branch has to
+    # read that branch.
     if next_q:
         next_step_note = (f"We've moved on to {next_q['name']} on your list. "
                           f"They have {_window_label(_next_win)} to respond.")
+    elif _hold_is_from_lineup(db, gig_id):
+        next_step_note = (
+            "Nobody else is being asked \u2014 the offer went to this artist "
+            "only, and nothing happens to the date automatically. It is "
+            "still yours to fill: open the gig's Gig Line-Up to pick "
+            "another artist and send a new offer.")
     else:
-        next_step_note = "That was the last artist on your list. We'll let you know when the offer cycle finishes."
+        # The rotation really has run out, and `_mark_exhausted_and_notify`
+        # really does mail the wrap-up with the venue's options -- so this
+        # arm may still promise a follow-up. It no longer calls it a
+        # "cycle", which is this codebase's word and not a venue's.
+        next_step_note = ("That was the last artist on your list, so nobody "
+                          "else is being asked. We'll follow up with your "
+                          "options for this date.")
     vars_dict = {
         # The act type and lineup on every gig email (2026-11-15).
         # One helper, so a hold offer about an open gig names the
@@ -2294,14 +2404,29 @@ def _notify_venue_decline(db, gig_id: int, artist_id: int, reason: str):
         # No number: the window is whatever the venue chose for THIS
         # send, and the old wording ("within the 24-hour window") told a
         # venue that had picked a week that its act had a day.
+        # "DID NOT", not "didn't" (2026-12-05). `_dispatch_template`
+        # renders the SUBJECT through `_render`, the same escaping
+        # substitution the body gets -- correct for HTML, where `&#39;`
+        # displays as an apostrophe, and wrong for a subject line, where
+        # it displays as `&#39;`. This variable is now in the subject, so
+        # the apostrophe had to go rather than the one variable be split
+        # into two spellings of the same fact.
         "decline_reason_phrase": ("declined" if reason == "declined"
-                                  else "didn't respond in time to"),
+                                  else "did not respond in time to"),
         "next_step_note": next_step_note,
     }
     for to_email in venue_users:
         _dispatch_template(db, to_email=to_email, template_key="hold_decline_venue", vars=vars_dict)
+    # THE WORD "HOLD" IS THE ADDRESS, NOT THE LABEL (2026-12-05) -- the
+    # same correction the Pending Offers banner's heading got on 12-02.
+    # This row read *"Fifty Proof didn't respond in time to the hold"*:
+    # `hold` is `hold_status`, `gig_waitlist`, `/hold/respond` -- internal
+    # vocabulary on a line a venue reads. A venue holds nothing; it sent
+    # an OFFER. And the row named no night, which on a venue with several
+    # open dates is unanswerable without opening it.
     _create_venue_notification(db, gig["venue_id"],
-        f"{vars_dict['artist_name']} {vars_dict['decline_reason_phrase']} the hold",
+        f"{vars_dict['artist_name']} {vars_dict['decline_reason_phrase']} "
+        f"your offer \u2014 {_fmt_short_date(gig['date'])}",
         next_step_note, gig_id=gig_id)
 
 
@@ -2423,7 +2548,7 @@ def _notify_venue_decline_series(db, recurring_group_id: str, artist_id: int, re
         next_step_note = "That was the last artist on your list for this series. Check your gig pages to choose how to fill the remaining dates."
     aname = artist["name"] if artist else "An artist"
     decline_phrase = ("declined" if reason == "declined"
-                      else "didn't respond in time to")
+                      else "did not respond in time to")
     gc = int(venue_row["gig_count"] or 0)
     series_label = f"the series of {gc} dates ({venue_row['first_date']} – {venue_row['last_date']})"
     vars_dict = {

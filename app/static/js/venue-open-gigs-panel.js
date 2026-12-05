@@ -282,17 +282,27 @@
       + 'border-top:1px solid rgba(255,255,255,0.05);">'
       + '<span class="vb-date">' + _esc(_fmtDate(g.date)) + '</span>'
       + '<span class="vb-time">' + _esc(_span(g)) + '</span>'
-      + '<span class="vb-rest">'
       /* Availability first, then what is still open, then the title --
          the order the venue reads in, and the title last for the reason
          it is last in the two banners: it is the longest and least
-         predictable column, so nothing has to line up after it. */
+         predictable column, so nothing has to line up after it.
+         `vb-rest-open` gives each of them a TRACK (see
+         `--vb-col-avail` / `--vb-col-open`); `vb-rest-noavail` is the
+         variant without the availability pair, which exists only at a
+         hand-booking venue. The two class names are the only thing
+         this file says about the widths -- they live in the
+         stylesheet, with the date and time widths the other panels
+         read, so a column cannot move in one panel and not another. */
+      + '<span class="vb-rest vb-rest-open'
+      + (_num(g.venue_books) ? '' : ' vb-rest-noavail') + '">'
       + _availChips(g)
       + '<span style="font-size:0.74rem;font-weight:700;color:#c4b5fd;'
       + 'white-space:nowrap;">' + _esc(_whatIsMissing(g)) + '</span>'
       + (g.title
           ? '<span class="vb-title">' + _esc(g.title) + '</span>'
-          : '')
+          /* An empty 4th cell, so a row with no title still has its
+             three columns where the rows around it have theirs. */
+          : '<span class="vb-title"></span>')
       + '</span>'
       + '</div>';
   }

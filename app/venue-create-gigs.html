@@ -1624,6 +1624,32 @@
     max-width: 880px;
   }
 
+  /* A GIG THAT HAS STARTED: ITS CONTROLS ARE VISIBLY OFF.
+     2026-12-05, the owner: *"'Gig In Progress' modal, the buttons still
+     work, we should either blacken them once the gig starts, or have a
+     popup saying 'this gig has started, all functionality is turned
+     off', or something..."*
+
+     Set by `venue.create-gigs.js`'s `_paintGigModalLocks`, which is also
+     what clears it -- the same `#gigModal` serves every night, so this
+     class must never be assumed to belong to the gig that is open.
+
+     NOT `disabled`, deliberately: a disabled button fires no click and
+     so cannot say why it is off, and the capture-phase guard beside the
+     painter is what prints that sentence. These three declarations are
+     only the LOOK.
+
+     THREE CUES, NOT ONE. The owner is colour-blind, so a grey wash on
+     its own is the weakest of the three: the opacity drops it out of the
+     reading order, `grayscale` kills the red/green/cyan that distinguish
+     these buttons from each other, and `not-allowed` answers before the
+     press. The sentence answers after it. */
+  #gigModal .gig-ip-off {
+    opacity: 0.4;
+    filter: grayscale(1);
+    cursor: not-allowed;
+  }
+
   /* Mobile: gig modal blocks horizontal scrolling. Two issues addressed:
      1) Slot header row was flex-wrap:nowrap which overflows on 390px
         phones — allow wrapping below 600px so the X button can drop to
@@ -2874,7 +2900,7 @@
 <link href="/app/static/css/gigsfill.css?v=26" rel="stylesheet"/>
 <!-- The two banners above the calendar share one column grid and take
      their accents from the Gig Line-Up tab. See venue-banners.css. -->
-<link href="/app/static/css/venue-banners.css?v=9" rel="stylesheet"/>
+<link href="/app/static/css/venue-banners.css?v=10" rel="stylesheet"/>
 
 <link href="/app/static/css/gig-hover-card.css?v=13" rel="stylesheet"/>
   <link href="/app/static/css/mobile.css?v=7" rel="stylesheet"/>
@@ -5122,7 +5148,13 @@
     <div id="gigArtistInfo" style="display:none;"></div>
 
     <div class="modal-actions">
-      <button class="btn ghost" id="msgArtistGigBtn" style="display:none; color:#06b6d4; border-color:rgba(6,182,212,0.3);">💬 Message Artist</button>
+      <!-- `data-ip-keep` = stays live once the gig has started
+           (`venue.create-gigs.js:_ipStaysLive`). Mid-set is the moment a
+           venue most needs the act, and this is the only channel to
+           them; the per-slot Message Artist buttons are kept by the
+           function name in their onclick, but this one's handler is
+           bound in JS and has no onclick to read. -->
+      <button class="btn ghost" id="msgArtistGigBtn" data-ip-keep="1" style="display:none; color:#06b6d4; border-color:rgba(6,182,212,0.3);">💬 Message Artist</button>
       <button class="btn ghost" id="flyerGigBtn" style="display:none; color:#c4b5fd; border-color:rgba(139,92,246,0.3);" onclick="window.flyerEditor && window.flyerEditor.open(window.venueId, window._currentGigIdForFlyer)">🎨 Flyer</button>
       <!-- 2026-11-20, the owner: *"maybe we have a new button at the bottom
            that says publish this gig ... so the venue user can publish one
@@ -5242,7 +5274,7 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=345"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=346"></script>
 <script src="/app/static/js/venue-lineup.js?v=46"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=11" defer></script>
@@ -5563,7 +5595,7 @@
   };
 </script>
 <script src="/app/static/js/venue-picked-banner.js?v=10" defer></script>
-<script src="/app/static/js/venue-open-gigs-panel.js?v=3" defer></script>
+<script src="/app/static/js/venue-open-gigs-panel.js?v=4" defer></script>
 <!-- The three summaries' buttons (2026-12-04). `defer` like its siblings,
      and it owns no markup beyond the strip itself: it reads each panel's
      `data-gf-count` and re-reads on a short interval, because none of the

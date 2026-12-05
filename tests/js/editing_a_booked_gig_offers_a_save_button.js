@@ -89,6 +89,12 @@ const sandbox = {
   slotCounter: 0, selectedGig: null,
   isGigStartedToday: (g) => { calls.push('isGigStartedToday'); return false; },
   isGigEndPassed: (g) => { calls.push('isGigEndPassed'); return false; },
+  /* The in-progress sweep (2026-12-05). This function's last statement
+     calls it, and the lock's own behaviour is pinned by
+     `tests/js/a_gig_in_progress_is_read_only.js`; here it only has to
+     exist, or the ReferenceError this suite was built to catch fires on
+     a name that is perfectly in scope in the real closure. */
+  _lockGigModalIfUnderway: stub('_lockGigModalIfUnderway'),
   console,
 };
 w.gfGigSpec = { load: stub('gfGigSpec.load') };

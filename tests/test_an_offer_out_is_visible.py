@@ -1133,3 +1133,199 @@ def test_the_next_act_in_a_rotation_is_given_the_gigs_own_window(db, aztec,
     v = [m for m in sent if m["key"] == "hold_decline_venue"][-1]["vars"]
     assert "Opening Act" in v["next_step_note"]
     assert "3 days to respond" in v["next_step_note"], v["next_step_note"]
+
+
+# ── what the venue is told happens NEXT, and whether it does ─────────────
+#
+# 2026-12-05, the owner, reading his own Activity Center after an offer at
+# Aztec lapsed: *"Fifty Proof didn't respond in time to the hold / That was
+# the last artist on your list. We'll let you know when the offer cycle
+# finishes."...But the comment "We'll let you know when the offer cycle
+# finishes."...this venue doesn't have this feature, that we go to the next
+# artist automatically on the list...so need to adjust this.*
+#
+# He is right twice over. There was no cycle left to finish, and no email
+# coming: `_mark_exhausted_and_notify` reads the same line-up marker and
+# deliberately sends nothing, because "open it up to all artists" is the
+# one thing `venue_books` exists to prevent. So one function promised a
+# follow-up that another had already decided to suppress, and the night sat
+# there with nobody being asked.
+
+
+def _only_hold_row_is_a_rotation(db, a, artist):
+    """Make `artist`'s row the rotation's kind: a hold row that `finalize`
+    never touched. The shape the old wording was written for."""
+    db.execute(text("""UPDATE gig_waitlist
+                          SET source = 'hold', finalized_at = NULL,
+                              offer_sent = 1, offer_declined = 0
+                        WHERE gig_id = :g AND artist_id = :a"""),
+               {"g": a["gig"], "a": artist})
+    db.commit()
+
+
+def test_a_line_up_offer_promises_nothing_it_cannot_do(db, aztec, sent):
+    """The reported sentence, gone -- and replaced by what is true."""
+    import backend.services.gig_hold as gh
+    _offer(db, aztec, aztec["head"], aztec["slot_head"])
+    sent.clear()
+    gh._notify_venue_decline(db, gig_id=aztec["gig"],
+                             artist_id=aztec["head"], reason="expired")
+    note = [m for m in sent if m["key"] == "hold_decline_venue"][-1]["vars"]["next_step_note"]
+    assert "cycle" not in note.lower(), note
+    assert "let you know" not in note.lower(), note
+    # And it says the two things that ARE true: nobody else is being
+    # asked, and the date is the venue's to fill from the Line-Up.
+    assert "Nobody else is being asked" in note, note
+    assert "Line-Up" in note, note
+
+
+def test_the_promise_matches_the_email_that_follows(db, aztec, sent,
+                                                    monkeypatch):
+    """The load-bearing half: the sentence and the sender it predicts read
+    ONE answer.
+
+    A line-up offer gets no wrap-up email, so the note must not promise
+    one. A rotation that has run out does get it, so the note may. Two
+    functions, one `_hold_is_from_lineup` -- and before this they decided
+    it separately, which is the whole bug.
+    """
+    import backend.services.gig_hold as gh
+
+    # (a) the line-up shape
+    _offer(db, aztec, aztec["head"], aztec["slot_head"])
+    sent.clear()
+    gh._notify_venue_decline(db, gig_id=aztec["gig"],
+                             artist_id=aztec["head"], reason="expired")
+    note = [m for m in sent if m["key"] == "hold_decline_venue"][-1]["vars"]["next_step_note"]
+    sent.clear()
+    gh._mark_exhausted_and_notify(db, aztec["gig"])
+    wrapped = [m for m in sent if m["key"] == "hold_exhausted_venue"]
+    assert not wrapped, "a line-up offer gets no 'ran out of artists' email"
+    assert "follow up" not in note.lower(), (
+        "the note promised a follow-up that this gig will never get")
+
+    # (b) the rotation shape, same gig, nothing else changed
+    _only_hold_row_is_a_rotation(db, aztec, aztec["head"])
+    db.execute(text("""UPDATE gig_waitlist SET source = 'availability'
+                        WHERE gig_id = :g AND artist_id = :a"""),
+               {"g": aztec["gig"], "a": aztec["open"]})
+    db.commit()
+    sent.clear()
+    gh._notify_venue_decline(db, gig_id=aztec["gig"],
+                             artist_id=aztec["head"], reason="expired")
+    note2 = [m for m in sent if m["key"] == "hold_decline_venue"][-1]["vars"]["next_step_note"]
+    assert "follow up" in note2.lower(), note2
+    sent.clear()
+    gh._mark_exhausted_and_notify(db, aztec["gig"])
+    assert [m for m in sent if m["key"] == "hold_exhausted_venue"], (
+        "a rotation that ran out DOES get the wrap-up the note promised")
+
+
+def test_a_rotation_does_not_name_an_act_it_cannot_offer(db, aztec, sent):
+    """`send_next_hold_offer` offers per artist_type BUCKET, so a queued
+    act whose type no open slot wants is never asked -- and the old
+    prediction named them anyway, which is the same dead end one level
+    down."""
+    import backend.services.gig_hold as gh
+    db.execute(text("""INSERT INTO users (id, first_name, last_name, email,
+                                          password_hash)
+                       VALUES (403, 'Dee', 'Jay', 'dj400@t.test', 'h')"""))
+    db.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
+                                            artist_type)
+                       VALUES (412, 403, 'A DJ', 'Shawnee', 'OK', 'DJ')"""))
+    # The only act left in the queue is a DJ; both open slots want a
+    # Live Band.
+    db.execute(text("""INSERT INTO gig_waitlist (id, gig_id, artist_id,
+                                                 source, position)
+                       VALUES (462, :g, 412, 'hold', 1)"""),
+               {"g": aztec["gig"]})
+    _only_hold_row_is_a_rotation(db, aztec, aztec["head"])
+    db.execute(text("""UPDATE gig_waitlist SET source = 'availability'
+                        WHERE gig_id = :g AND artist_id = :a"""),
+               {"g": aztec["gig"], "a": aztec["open"]})
+    db.commit()
+    sent.clear()
+    gh._notify_venue_decline(db, gig_id=aztec["gig"],
+                             artist_id=aztec["head"], reason="expired")
+    note = [m for m in sent if m["key"] == "hold_decline_venue"][-1]["vars"]["next_step_note"]
+    assert "A DJ" not in note, note
+    assert "moved on" not in note.lower(), note
+
+
+def test_the_activity_row_calls_it_an_offer_and_names_the_night(db, aztec,
+                                                                sent,
+                                                                monkeypatch):
+    """*"Fifty Proof didn't respond in time to the hold"* -- `hold` is this
+    codebase's internal word, on the one line a venue reads, and the row
+    named no night at all."""
+    import backend.services.notification_service as ns
+    rows = []
+    monkeypatch.setattr(ns, "notify_venue_team",
+                        lambda db_, vid, typ, title, body, **k:
+                        rows.append({"title": title, "body": body}))
+    import backend.services.gig_hold as gh
+    _offer(db, aztec, aztec["head"], aztec["slot_head"])
+    rows.clear()
+    gh._notify_venue_decline(db, gig_id=aztec["gig"],
+                             artist_id=aztec["head"], reason="expired")
+    assert rows, "the venue gets no Activity Center row at all"
+    title = rows[-1]["title"]
+    assert "hold" not in title.lower(), title
+    assert "your offer" in title.lower(), title
+    assert "Headline Act" in title, title
+    # The night, spelled the way the calendar spells it.
+    import datetime as _d
+    d = _d.date.fromisoformat(GIG_DATE)
+    assert f"{d.strftime('%a')}, {d.strftime('%b')} {d.day}" in title, title
+
+
+def test_the_decline_email_does_not_assert_a_decline(db):
+    """Its subject said "declined your hold -- moving on" on an email whose
+    body has `decline_reason_phrase` precisely because a LAPSED offer was
+    not declined, and whose next-step note had to stop saying anything
+    moves on."""
+    from backend.email_templates import TEMPLATES as T
+    t = T["hold_decline_venue"]
+    assert "declined your hold" not in t["subject"], t["subject"]
+    assert "moving on" not in t["subject"].lower(), t["subject"]
+    assert "{{decline_reason_phrase}}" in t["subject"], t["subject"]
+    assert ">Offer Declined<" not in t["body"]
+
+
+def test_the_subject_renders_as_text_and_not_as_markup(db, aztec, sent):
+    """`_dispatch_template` renders the SUBJECT through the same escaping
+    substitution the body gets. That is right for HTML, where `&#39;`
+    displays as an apostrophe, and wrong for a subject line, where it
+    displays as `&#39;` -- so the moment a variable with an apostrophe in
+    it went into the subject, "didn't respond in time to" would have
+    mailed as "didn&#39;t respond in time to".
+
+    Pinned on the RENDERED string, because the template and the sender
+    each look correct on their own.
+    """
+    import backend.services.gig_hold as gh
+    from backend.email_templates import TEMPLATES as T
+    _offer(db, aztec, aztec["head"], aztec["slot_head"])
+    sent.clear()
+    gh._notify_venue_decline(db, gig_id=aztec["gig"],
+                             artist_id=aztec["head"], reason="expired")
+    v = [m for m in sent if m["key"] == "hold_decline_venue"][-1]["vars"]
+    subject = gh._render(T["hold_decline_venue"]["subject"], v)
+    assert "&#" not in subject and "&amp;" not in subject, subject
+    assert "did not respond in time to" in subject, subject
+    assert "Headline Act" in subject, subject
+
+
+def test_one_function_answers_whether_a_hold_is_a_line_up(db):
+    """No second copy of the `finalized_at` count. The two readers are a
+    sentence and the sender it predicts; a second copy is how they came to
+    disagree."""
+    import inspect
+    import backend.services.gig_hold as gh
+    src = inspect.getsource(gh)
+    from tests.conftest import code_only
+    code = code_only(src)
+    assert code.count("SUM(CASE WHEN finalized_at") == 1, (
+        "the line-up marker is counted in more than one place")
+    assert code.count("_hold_is_from_lineup(") >= 3, (
+        "both readers must call the helper")
