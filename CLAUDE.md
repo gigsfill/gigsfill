@@ -955,6 +955,64 @@ falls back to the **platform** clock for a zoneless venue rather than to
 the set started" and is never `>= 6`, so reusing it would skip such a
 venue every week for ever.
 
+**The band digest computes who is away and threw it away.**
+`build_digest_for_user` has attached `members_off` to every row since the
+band calendar shipped, and that is the stated POINT of its soft blackout
+-- a member marking a day off must not make the ACT unavailable, so *"the
+band still hears about the gig, and the email says who cannot make it so
+they can judge the line-up themselves."* Only the legacy
+`_render_digest_email` ever printed it; `_render_digest_email_live`
+ignored the key, so from 2026-08-24 to 2026-12-05 the band heard about
+the gig and was never told the drummer was away. It is drawn now between
+the title and the urgency badge. **The test is the lesson**:
+`test_the_digest_names_who_is_away` was `assert "Away:" in src`, and that
+string was in the dead function, so a source-text assertion reported a
+feature nobody had received -- the same inertness as a stale `?v=` or a
+`typeof` guard that never resolves. It RENDERS now, and asserts a date
+nobody is away on carries no `Away:` label at all, since an empty one on
+every row would satisfy the first assertion for the wrong reason. The
+corollary is worth keeping: **deleting dead code is a way to find this**,
+because the assertion then has nothing left to hold onto, so a removal
+that reddens an unrelated test is usually a discovery. Check which before
+weakening the test -- weakening it pins the loss.
+
+**The paragraph that tells a venue who we are contacting is built in two
+shapes, and only one of them ran.** `email_dispatch.send_cancellation_emails`
+answers the venue's one question about a cancelled night -- *is somebody
+else going to play this, and who?* -- and the SEVERAL-artists shape raised
+`NameError` from the day it was written: `_deadline_str` was assigned
+inside the `len(names) == 1` arm and the `else` arm read it anyway. The
+raise lands in the `except Exception as _wl_err` wrapping the whole block,
+which logs a warning and leaves `waitlist_message` empty, and an empty one
+then hits `if not waitlist_message:` and is replaced by the GENERIC
+paragraph: *"An email blast will be sent to your Preferred Artists..."*.
+So the failure is not a blank but **an accurate-sounding sentence saying
+the opposite of the truth** -- a blast is not what happens to a gig with a
+waitlist, since `_send_sequential_offer` works the queue one act at a
+time, so the venue read that its night had gone out to everyone in radius
+while three named acts were being offered it in order. The working shape
+is the ONE-artist one, which is what anybody testing by hand reaches
+first. Both shapes also named a flat **"24 hours"** whenever the clock
+time could not be built, and `_offer_hours` directly above them is TIERED
+by how soon the night is (0.5 inside 36 hours, 2 inside a week, 24 beyond)
+-- wrong in two tiers of three, and wrong in the direction that costs the
+gig: a date cancelled the day before gives the act THIRTY MINUTES.
+`gig_hold._window_label` is the one speller and says *"less than an hour"*
+rather than *"0 hours"*. Four traps in testing it.
+`tests/test_the_waitlist_paragraph_tells_the_truth.py` renders the REAL
+template and reads the VENUE's body, because the paragraph arrives as
+`{{waitlist_message}}` and a variables-dict assertion passes even if the
+template stops carrying the row; **two** waitlisted artists needs its own
+case, since an off-by-one like `len(names) <= 2` leaves a three-act test
+green; the no-waitlist gig must assert the generic paragraph is CORRECT,
+or a fix that merely deleted the fallback passes everything else; and the
+distant night must still say "24 hours", or the fix could hardcode *"less
+than an hour"*. Suppressing the clock time to reach the fallback means
+breaking **`zoneinfo.ZoneInfo`**, not `email_dispatch._text` -- that name
+is a function-local `from sqlalchemy import text as _text`, so a
+module-level setattr is invisible and both duration tests silently
+exercise the clock-time arm instead.
+
 **A deadline in an email is a duration, and the duration is on the ROW.**
 `venue_lineup.finalize` takes the offer window per SEND and writes it to
 `gig_waitlist.offer_expires_at`, deliberately leaving

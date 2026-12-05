@@ -4210,7 +4210,10 @@ def admin_resend_digest(data: dict, admin=Depends(check_admin), db=Depends(get_d
     try:
         # 2026-08-24: switched from _render_digest_email (legacy, queue-only
         # rows) to build_digest_for_user — the same path the daily digest
-        # uses. Two bugs the legacy path had:
+        # uses. That function was deleted on 2026-12-05, so the two bugs
+        # below are history rather than something to avoid calling; they
+        # are kept because they are why this endpoint rebuilds instead of
+        # re-rendering the queue. Two bugs the legacy path had:
         #   1. External artist-logged gigs (artist_external_gigs) were
         #      completely absent — the queue only holds GigsFill open gigs,
         #      so a user's own manual bookings never showed.

@@ -29,12 +29,15 @@ DESIGN NOTES:
     gets 4w gigs in their digest. The detector applies that filter
     before calling enqueue_open_gig_for_artist.
   - The digest also picks up the `notification_key` 'open_gig_36h' as
-    the "urgent" badge — gigs with that key render with a 🚨 prefix
-    in the email body. No separate 36h send path.
+    the "urgent" badge. No separate 36h send path. It renders as the
+    TEXT "Less Than 36 Hours!", never an emoji (the owner asked for
+    text); this docstring promised a 🚨 prefix until 2026-12-05, which
+    described the legacy renderer and was never true of the live one.
   - Radius-blast (blast_all_enabled) gigs are enqueued with
-    via_radius=1; the email adds an "in your area" badge so the
-    artist understands why they got it even without a preferred
-    relationship.
+    via_radius=1. The email does NOT badge them: an "in your area" tag
+    was dropped on 2026-06-19 as confusing, a radius gig reads exactly
+    like a preferred one, and `via_radius` survives only as queue
+    bookkeeping. This docstring promised that badge until 2026-12-05.
   - Cancellation blasts (fire_cancelled_gig_blast in routes/gigs.py)
     DO NOT go through this digest — they're synchronous, urgent, and
     keep their own send path. They're a separate notification class.
@@ -1279,8 +1282,8 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
         # calendar refuses to guess the act, alerts "No artist selected"
         # and aborts before painting, so every date in this digest was a
         # dead link. The act comes off the ROW, never from the user: this
-        # list is merged across every act on the account, which is the
-        # whole reason `_render_digest_email` partitions by `artist_id`.
+        # list is merged across every act on the account, so the act
+        # cannot be carried once for the whole email.
         # A row with no act falls back to plain text rather than to a
         # link that lands nowhere.
         _aid = int(g.get("artist_id") or 0)
@@ -1324,6 +1327,26 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
         if g.get("urgent_36h"):
             urgency_segment = "<span style='color:#dc2626;font-weight:600;'>Less Than 36 Hours!</span>"
 
+        # Who on the band cannot make this date. `build_digest_for_user`
+        # has attached `members_off` to every row since the band calendar
+        # shipped -- it is the whole point of dropping the artist-level
+        # blackout, which was "the band still hears about the gig, and
+        # the email says who cannot make it so they can judge the
+        # line-up themselves". Only the LEGACY renderer ever printed it,
+        # so no digest has actually said it: the data was computed, shipped
+        # to the renderer and dropped on the floor. Found on 2026-12-05 by
+        # deleting that renderer, which made `test_the_digest_names_who_is
+        # _away` go red -- it asserted `"Away:" in src`, and the string
+        # was in the dead function, so a source-text test reported a
+        # feature nobody had received for months.
+        away_segment = ""
+        _away = g.get("members_off") or []
+        if _away:
+            away_segment = (
+                f"<span style='color:#b45309;'>"
+                f"Away: {_esc(', '.join(str(x) for x in _away))}</span>"
+            )
+
         title_segment = ""
         if g.get("title"):
             title_segment = (
@@ -1365,6 +1388,8 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
         header_segments = [date_html, venue_segment]
         if title_segment:
             header_segments.append(title_segment)
+        if away_segment:
+            header_segments.append(away_segment)
         if urgency_segment:
             header_segments.append(urgency_segment)
         header_joined = " <span style='color:#9ca3af;'>·</span> ".join(header_segments)
@@ -1695,248 +1720,18 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
     return subj, body
 
 
-def _render_digest_email(*, artist_name: str, rows: list[dict],
-                         artist_lat=None, artist_lon=None) -> tuple[str, str]:
-    """Render subject + HTML body. Two grouping modes:
-
-      - Single-artist users (the common case): one section per venue.
-      - Multi-artist users (a user owns multiple artist profiles, e.g.
-        a band alias + a DJ alias): top-level groups by ARTIST so the
-        user sees "for Fridays Past: …", "for DJ Fridays: …". Within
-        each artist, gigs are still grouped by venue.
-
-    When artist coords are provided, the venue line shows "(X.X mi)"
-    after the city — computed against each venue's geo.
-    """
-    # First pass: partition rows by artist_id. If there's only one,
-    # we render single-section style (matches the original behavior).
-    # Sort by artist_id so the multi-artist sections come out in a
-    # stable order, and so the salutation below mirrors the in-body
-    # ordering ("For Fridays Past" then "For Fifty Proof"
-    # ↔ "Fridays Past + Fifty Proof, here's a list…").
-    by_artist: dict[int, dict] = {}
-    for r in sorted(rows, key=lambda r: int(r.get("artist_id") or 0)):
-        aid = int(r.get("artist_id") or 0)
-        a = by_artist.setdefault(aid, {
-            "artist_name": r.get("artist_name") or artist_name,
-            "by_venue": {},
-        })
-        v = a["by_venue"].setdefault(r["venue_id"], {
-            "venue_name": r["venue_name"],
-            "city": r["city"], "state": r["state"],
-            "venue_lat": r.get("venue_lat"), "venue_lon": r.get("venue_lon"),
-            "gigs": []
-        })
-        v["gigs"].append(r)
-
-    multi_artist = len(by_artist) > 1
-
-    # Backwards-compat alias used by the existing rendering loop below.
-    # Single-artist path collapses to one venue map.
-    by_venue: dict[int, dict] = (
-        next(iter(by_artist.values()))["by_venue"] if not multi_artist else {}
-    )
-
-    # Sort gigs within each venue
-    for v in by_venue.values():
-        v["gigs"].sort(key=lambda g: (str(g["date"] or ""), str(g["start_time"] or "")))
-
-    # Subject — title-cased per user preference, no trailing CTA.
-    # 2026-08-24: compute venue_count from raw rows regardless of
-    # multi_artist. Was `len(by_venue)`, but the multi_artist branch
-    # sets by_venue = {} (rendering path fans out by artist instead of
-    # venue), producing "N Open Gigs at 0 Venues" for any user who
-    # owns 2+ artist profiles. Now: distinct venue_ids across all
-    # source rows — works for both single- and multi-artist users.
-    gig_count = len(rows)
-    venue_count = len({int(r["venue_id"]) for r in rows if r.get("venue_id")})
-    subj = (
-        f"{gig_count} Open Gig{'s' if gig_count != 1 else ''} "
-        f"at {venue_count} Venue{'s' if venue_count != 1 else ''}"
-    )
-
-    # Body
-    def _esc(s):
-        s = str(s if s is not None else "")
-        return (s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
-
-    def _fmt_date(d):
-        try:
-            dt = datetime.strptime(str(d)[:10], "%Y-%m-%d")
-            return dt.strftime("%a, %b %d, %Y")
-        except Exception:
-            return str(d or "")
-
-    def _fmt_time(t):
-        try:
-            h, m = (str(t)[:5]).split(":")
-            h = int(h)
-            ampm = "PM" if h >= 12 else "AM"
-            h12 = h % 12 or 12
-            return f"{h12}:{m} {ampm}"
-        except Exception:
-            return str(t or "")
-
-    # Legacy renderer (no live caller; tests only). Kept in step with the
-    # live one so a future caller does not inherit the old coercion.
-    _fmt_pay = _gp.pay_text
-
-    # Render each venue as a section. Inside the section, gigs sit in a
-    # 4-column table so date / time / pay / urgency-tag line up
-    # vertically across rows. Column widths are explicit so longer pay
-    # strings ($1,250.00) don't push the urgency tag around.
-    def _render_venue_section(v):
-        loc = ", ".join(filter(None, [_esc(v.get("city")), _esc(v.get("state"))]))
-        dist_html = ""
-        dist_mi = _haversine_miles(artist_lat, artist_lon, v.get("venue_lat"), v.get("venue_lon"))
-        if dist_mi is not None and dist_mi >= 0:
-            dist_html = (
-                f" <em style='color:#6b7280;font-size:12px;'>"
-                f"({dist_mi:.1f} mi)</em>"
-            )
-        venue_id = v["gigs"][0]["venue_id"] if v["gigs"] else None
-        venue_link_open = (
-            f"<a href='https://gigsfill.com/app/venue-profile.html?venue_id={int(venue_id)}' "
-            f"style='color:#111827;text-decoration:none;border-bottom:1px solid #d1d5db;'>"
-            if venue_id else "<span>"
-        )
-        venue_link_close = "</a>" if venue_id else "</span>"
-        venue_header = (
-            f"<strong>{venue_link_open}{_esc(v['venue_name'])}{venue_link_close}</strong>"
-            + (f" <span style='color:#6b7280;'>· {loc}{dist_html}</span>" if loc else dist_html)
-        )
-        gig_rows = []
-        for g in v["gigs"]:
-            right_parts = []
-            if g.get("title"):
-                right_parts.append(
-                    f"<span style='color:#374151;font-style:italic;'>"
-                    f"\"{_esc(g['title'])}\"</span>"
-                )
-            # 2026-09-10: dropped the is_multi_slot guard — every gig is
-            # slot-shaped post-backfill, so this now fires for any gig
-            # with open slots (which is what the digest cares about).
-            _n = int(g.get("open_slot_count") or 0)
-            if _n:
-                right_parts.append(
-                    f"<span style='color:#6b7280;'>"
-                    f"{_n} open slot{'s' if _n != 1 else ''}</span>"
-                )
-            _away = g.get("members_off") or []
-            if _away:
-                right_parts.append(
-                    f"<span style='color:#b45309;'>Away: {_esc(', '.join(_away))}</span>"
-                )
-            if g["notification_key"] == "open_gig_36h":
-                right_parts.append(
-                    "<span style='color:#dc2626;font-weight:600;'>"
-                    "Less Than 36 Hours!</span>"
-                )
-            right_html = (
-                "<span style='font-size:13px;'>"
-                + " <span style='color:#9ca3af;'>·</span> ".join(right_parts)
-                + "</span>"
-            ) if right_parts else ""
-            # Same correction as `_render_digest_email_live`'s: `open_gig`
-            # is the parameter that opens a date, and the act has to ride
-            # along or the calendar bounces the reader to the login
-            # screen. This renderer has already grouped by act, so the
-            # row's own `artist_id` is the right one for a multi-act
-            # account.
-            _aid_l = int(g.get("artist_id") or 0)
-            link_open = (
-                (f"<a href='https://gigsfill.com/app/artist-book-gigs.html"
-                 f"?artist_id={_aid_l}&amp;open_gig={int(g['gig_id'])}' "
-                 f"style='color:#111827;text-decoration:none;'>")
-                if _aid_l and g.get("gig_id") else "<span>"
-            )
-            # Paired, like `venue_link_open` / `venue_link_close` above:
-            # the three cells below close the tag themselves, so an
-            # `<a>`-to-`</span>` mismatch would be built into the mail.
-            link_close = "</a>" if (_aid_l and g.get("gig_id")) else "</span>"
-            time_str = _fmt_time(g["start_time"])
-            if g.get("end_time"):
-                time_str += f" – {_fmt_time(g['end_time'])}"
-            gig_rows.append(
-                "<tr>"
-                f"<td style='padding:5px 14px 5px 0;font-size:14px;color:#111827;white-space:nowrap;'>{link_open}{_esc(_fmt_date(g['date']))}{link_close}</td>"
-                f"<td style='padding:5px 14px 5px 0;font-size:14px;color:#374151;white-space:nowrap;'>{link_open}{_esc(time_str)}{link_close}</td>"
-                f"<td style='padding:5px 14px 5px 0;font-size:14px;color:#374151;white-space:nowrap;'>{link_open}{_esc(_fmt_pay(g['pay']))}{link_close}</td>"
-                f"<td style='padding:5px 0;white-space:nowrap;'>{right_html}</td>"
-                "</tr>"
-            )
-        return (
-            "<div style='margin:18px 0;padding-bottom:14px;border-bottom:1px solid #e5e7eb;'>"
-            f"<div style='font-size:15px;margin-bottom:8px;'>{venue_header}</div>"
-            "<table role='presentation' cellspacing='0' cellpadding='0' border='0' style='border-collapse:collapse;'>"
-            f"{''.join(gig_rows)}"
-            "</table>"
-            "</div>"
-        )
-
-    # Salutation lists every artist that actually appears in this
-    # digest — was previously just the user's first artist name
-    # (from the meta query upstream), which surfaced a confusing
-    # "Fridays Past, here's a list of open gigs…" greeting on a
-    # digest that only contained Fifty Proof's row. (Jun 2026 user
-    # report — multi-artist user where the digest's rows belong to
-    # the not-first artist.) For single-artist digests the result is
-    # unchanged; for multi-artist it joins names with " + ".
-    _artist_names_in_digest = [
-        a.get("artist_name") or "there" for a in by_artist.values()
-    ]
-    if not _artist_names_in_digest:
-        _salutation_names = artist_name
-    elif len(_artist_names_in_digest) == 1:
-        _salutation_names = _artist_names_in_digest[0]
-    else:
-        _salutation_names = " + ".join(_artist_names_in_digest)
-
-    sections = []
-    if multi_artist:
-        # Multi-artist user: outer group per artist with a header line
-        # ("for Fridays Past"), then the venue sections nested under.
-        # Same gig may appear under two artists if it triggered both —
-        # we don't dedup (per user note: they may be different types
-        # and the artist column makes the relevance explicit).
-        for a in by_artist.values():
-            sub_sections = "".join(_render_venue_section(v) for v in a["by_venue"].values())
-            sections.append(
-                "<div style='margin:24px 0 8px 0;font-size:14px;color:#6b7280;"
-                "text-transform:uppercase;letter-spacing:0.05em;font-weight:700;'>"
-                f"For {_esc(a['artist_name'])}"
-                "</div>"
-                f"{sub_sections}"
-            )
-    else:
-        for v in by_venue.values():
-            sections.append(_render_venue_section(v))
-
-    body = f"""\
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
-<tbody>
-<tr>
-<td style="padding: 40px 20px;">
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
-<tbody>
-<tr>
-<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></td>
-</tr>
-<tr>
-<td style="padding: 28px 40px;">
-<p style="margin: 0 0 12px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">{_esc(_salutation_names)}, here's a list of open gigs within the next month:</p>
-{''.join(sections)}
-<p style="margin: 20px 0 0 0; font-size: 13px; color: #6b7280; line-height: 1.5;">To change which notifications you receive — including turning this digest off — go to <a href="https://gigsfill.com/app/user-profile.html?tab=email" style="color: #3b82f6;">your notification preferences</a>.</p>
-</td>
-</tr>
-</tbody>
-</table>
-</td>
-</tr>
-</tbody>
-</table>
-"""
-    return subj, body
+# `_render_digest_email` (the LEGACY grouped renderer) was removed
+# 2026-12-05. `_render_digest_email_live` is the only renderer on the
+# send path and has been since 2026-08-24; nothing had called the
+# legacy one for months. Removed rather than left sitting there
+# looking callable: it carried a confident docstring and four green
+# tests, which is exactly what makes the next reader call it again.
+# Its two known defects, for anyone tempted to restore it from git:
+# artist-logged external gigs (`artist_external_gigs`) were absent
+# entirely, and a multi-artist user always got "N Open Gigs at 0
+# Venues" because the multi-artist arm set `by_venue = {}` and then
+# used `len(by_venue)` as the venue count. See the note at
+# `routes/admin.py`'s digest-resend endpoint.
 
 
 #: What "Recommend GigsFill" is and where it lives, for the foot of every

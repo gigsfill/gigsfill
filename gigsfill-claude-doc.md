@@ -8,6 +8,125 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-05 (a dead renderer deleted, and a paragraph that told the
+  venue the opposite of the truth):** one removal the owner asked for,
+  and the hardcoded-hours sweep turning up something worse than copy.
+
+  **`_render_digest_email` is gone.** It was the LEGACY grouped digest
+  renderer, off the send path since 2026-08-24 and called by nothing
+  since; `_render_digest_email_live` is the only renderer. Removed
+  rather than left sitting there, on the rule this tree already records
+  for `roster_only_sql`: a dead helper with a confident docstring and a
+  green suite is what the next reader calls again. A tombstone naming
+  its two known defects sits where it was -- external artist-logged gigs
+  absent entirely, and `"N Open Gigs at 0 Venues"` for every multi-act
+  user, because the multi-artist arm set `by_venue = {}` and then
+  counted it.
+
+  Three things the delete exposed, each of which is the general lesson.
+  **Its four tests could not be repointed**: three pinned shapes only
+  that renderer ever had (the `"N Open Gigs at M Venues"` subject -- the
+  live one says `"N Open + M Bookings"` -- and the `"For <act>"` section
+  headers), and one of those shapes was ITSELF the 0-Venues bug, so
+  repointing would have been pinning the bug, the same mistake
+  `test_review_gate.py` made with `date('now')`. The fourth asserted an
+  ABSENCE that is a real decision, so it is kept against the live
+  renderer and widened:
+  `test_the_live_digest_badges_neither_radius_nor_an_emoji` sets
+  `via_radius` and `urgent_36h` TRUE and asserts the urgency TEXT is
+  present before asserting the two badges are not -- an unrendered row
+  cannot badge anything, so without that first line the two absences are
+  vacuous. **The module docstring had promised both badges** (a 🚨
+  prefix and an "in your area" tag) for months, describing the legacy
+  renderer and never the live one -- a docstring asserting behavior that
+  was never there, the `_hold_redirect_to_contract_landing` fault again.
+  And **a comment inside the live renderer cited the deleted function by
+  name** as the reason it partitions by artist.
+
+  **The delete also has a trap worth keeping.** Cutting it def-to-def
+  swallowed `RECOMMEND_BLOCK_HTML`, a live module-level constant sitting
+  between the function and the next `def`, used by the live renderer at
+  a line ABOVE its own definition (legal, since the use is inside a
+  function body). The suite caught it in seconds, but the lesson is the
+  one already in `slice_to_braces_never_to_the_next_definition`: cut on
+  the AST's `end_lineno`, never to the next definition. The second pass
+  diffed every module-level name before and after and asserted exactly
+  one had gone.
+
+  **And the hardcoded "24 hours": three defects in one block of
+  `send_cancellation_emails`.** The paragraph that tells a venue who we
+  are contacting about its cancelled night had two shapes, and the
+  several-artists one **raised NameError**: `_deadline_str` was assigned
+  inside the `len(names) == 1` arm and the `else` arm read it anyway. So
+  every cancellation with TWO OR MORE waitlisted artists raised into the
+  `except Exception as _wl_err` wrapping the whole block, which logs a
+  warning and leaves `waitlist_message` empty -- and an empty one then
+  hits `if not waitlist_message:` and is replaced by the GENERIC
+  paragraph, *"An email blast will be sent to your Preferred
+  Artists..."*. Not a blank: **an accurate-sounding sentence saying the
+  opposite of the truth**, since a blast is not what happens to a gig
+  with a waitlist -- `_send_sequential_offer` works the queue one act at
+  a time. The venue was told its night had gone out to everyone in
+  radius while the platform was quietly offering it to three named acts.
+  The shape that works is the one-artist one, which is what anybody
+  testing by hand hits first, and that is why it survived.
+
+  Both shapes then promised **"24 hours"** when they could not name a
+  clock time, and `_offer_hours` directly above them is TIERED by how
+  soon the night is -- 0.5 inside 36 hours, 2 inside a week, 24 beyond
+  it. Wrong in two tiers of three, in the direction that costs the venue
+  the gig: a date cancelled the day before gives the act THIRTY MINUTES,
+  the venue read that it had a day, and so had no reason to chase
+  anybody. The duration now comes from `gig_hold._window_label`, the one
+  speller (which says *"less than an hour"*, never *"0 hours"*), and the
+  deadline computation is hoisted above the branch.
+
+  **What the delete actually found: the band digest has never named who
+  is away.** The full suite came back with one failure,
+  `test_the_digest_names_who_is_away`, whose whole body was
+  `assert "members_off_by_date" in src` and `assert "Away:" in src` --
+  and `"Away:"` existed ONLY inside the function just deleted.
+  `build_digest_for_user` has computed `members_off` per row since the
+  band calendar shipped (2026-10-04) and attaches it to every row; the
+  live renderer ignored the key entirely. So the data was gathered,
+  handed to the renderer and dropped on the floor, for every digest since
+  the legacy renderer left the send path on 2026-08-24 -- and this is the
+  stated POINT of the band calendar's soft blackout: *"the band still
+  hears about the gig, and the email says who cannot make it so they can
+  judge the line-up themselves."* The band heard about the gig and was
+  never told the drummer was away. The segment is now in
+  `_render_digest_email_live`, between the title and the urgency badge,
+  and the test RENDERS: it asserts the two names appear, and that a date
+  nobody is away on carries no `Away:` label at all (an empty one on
+  every row is noise, and would make the first assertion pass for the
+  wrong reason). Three mutations, three caught. **The general shape is
+  already in this file twice** -- a source-text assertion cannot tell a
+  live code path from a dead one, and a fix that cannot observe the state
+  it was written for is inert -- but this is the first time the dead path
+  was what the test was reading. Deleting dead code is therefore a way to
+  FIND these: the assertion had nothing else to hold onto.
+
+  `tests/test_the_waitlist_paragraph_tells_the_truth.py` (8 tests)
+  renders the REAL template through the REAL renderer and reads the
+  venue's own body -- a variables-dict assertion would pass even if the
+  template stopped carrying the row. It covers one, two and three
+  waitlisted artists separately (two is the smallest case taking the
+  `else` arm; an off-by-one like `len(names) <= 2` would leave the
+  three-act test green), asserts the generic paragraph is **correct**
+  for a gig with no waitlist (or a fix that simply deleted the fallback
+  would pass everything else), and pins both the short tier and the
+  24-hour tier (or the fix could have hardcoded *"less than an hour"*
+  and passed). Its own first draft was broken in the way this file keeps
+  recording: it patched `email_dispatch._text` to suppress the clock
+  time, but that name is a FUNCTION-LOCAL
+  `from sqlalchemy import text as _text`, so the setattr was invisible
+  and both duration tests were exercising the clock-time arm while
+  claiming to exercise the fallback. It breaks `zoneinfo.ZoneInfo`
+  instead, which the branch imports at call time. Seven mutations, seven
+  caught -- and the first attempt at the NameError mutation SURVIVED
+  because it moved the block inside the `try` rather than inside the
+  branch, which is a wrong mutation rather than a weak test.
+
 - **2026-12-05 (a calendar link that does not name the act is a dead
   end, and a night past midnight is still on):** two more reports, and
   the first one turned out to be eight links.

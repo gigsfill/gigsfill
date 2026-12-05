@@ -142,80 +142,56 @@ def test_via_radius_flag_persists(raw_conn):
     assert row["via_radius"] == 1
 
 
-# ─── render_digest_email ───
+# ─── the live renderer's two copy decisions ───
+
+# The four tests that stood here until 2026-12-05 drove
+# `_render_digest_email`, the LEGACY grouped renderer, which was deleted
+# that day: it had not been on the send path since 2026-08-24. Three of
+# them pinned shapes only that renderer ever had -- the "N Open Gigs at
+# M Venues" subject (the live one says "N Open + M Bookings"), and the
+# "For <act>" per-artist section headers -- and one of those shapes was
+# itself a bug, since the multi-artist arm set `by_venue = {}` and then
+# counted it, so every multi-act user was told "0 Venues". A test that
+# pins a deleted renderer's buggy subject line is pinning the bug, so
+# they went with the function rather than being repointed.
+#
+# The fourth asserted an ABSENCE that is a real decision, so it is kept
+# here against the live renderer, with the emoji half added: the module
+# docstring claimed BOTH a "in your area" badge and a 🚨 urgency prefix
+# until the same day, and neither has ever been in the live email.
 
 
-def test_render_groups_by_venue_and_orders_by_date(raw_conn):
-    """3 gigs across 2 venues → 2 grouped sections, gigs sorted by date
-    within each venue."""
-    from backend.services.open_gig_digest import _render_digest_email, _fetch_user_queue, enqueue_open_gig_for_artist
-    c = raw_conn.cursor()
-    for gid, key in [(501, 'open_gig_1w'), (502, 'open_gig_1w'), (503, 'open_gig_36h')]:
-        venue_id = 1 if gid in (501, 502) else 2
-        enqueue_open_gig_for_artist(c, user_id=101, artist_id=10, gig_id=gid, venue_id=venue_id, notification_key=key)
-    rows = _fetch_user_queue(c, 101)
-    subj, body = _render_digest_email(artist_name="Test Band", rows=rows)
-    # Subject: title-cased, counts both, no trailing CTA
-    assert "3 Open Gigs at 2 Venues" in subj
-    assert "book yours today" not in subj.lower()
-    # Venues both present
-    assert "14 Cannons" in body
-    assert "The Echo" in body
-    # Urgent badge on the 36h gig (text-only, no emoji per user request)
+def _live_row(**over):
+    """One open-gig row in the shape `_render_digest_email_live` reads."""
+    row = {
+        "date": "2026-07-15", "venue_name": "14 Cannons",
+        "city": "Thousand Oaks", "state": "CA",
+        "gig_id": 501, "venue_id": 1, "artist_id": 10,
+        "urgent_36h": True, "via_radius": True, "slots": [],
+    }
+    row.update(over)
+    return row
+
+
+def test_the_live_digest_badges_neither_radius_nor_an_emoji():
+    """Two documented copy decisions, on the renderer that really sends.
+
+    `via_radius` is the flag that used to draw "in your area" (dropped
+    2026-06-19 as confusing -- a radius gig reads like a preferred one),
+    and `urgent_36h` is the one that used to draw 🚨. Both flags are set
+    TRUE on the row here, so the assertions are about what the renderer
+    does with them rather than about a row that never reached the code:
+    the urgency text must be present, proving the flag was read.
+    """
+    from backend.services.open_gig_digest import _render_digest_email_live
+    _subj, body = _render_digest_email_live(
+        salutation="Test Band", rows=[_live_row()])
+    # The flag was read -- without this the two absences below are
+    # vacuous, since an unrendered row cannot badge anything.
     assert "Less Than 36 Hours!" in body
-    # 36h gig comes BEFORE 7/15 by date (it's 6/20)
-    pos_echo = body.find("The Echo")
-    pos_14c = body.find("14 Cannons")
-    # Order doesn't matter as long as both render — we only assert
-    # sorting WITHIN a venue. For 14 Cannons, 7/15 should appear
-    # before 7/16.
-    pos_715 = body.find("Jul 15")
-    pos_716 = body.find("Jul 16")
-    assert pos_715 != -1 and pos_716 != -1
-    assert pos_715 < pos_716
-
-
-def test_multi_artist_user_renders_grouped_sections(raw_conn):
-    """A user with two artist profiles should see digest sections
-    headed by 'For <Artist Name>'. Single-artist users get the
-    original flat venue listing (no artist header)."""
-    from backend.services.open_gig_digest import _render_digest_email, _fetch_user_queue, enqueue_open_gig_for_artist
-    c = raw_conn.cursor()
-    # Add a second artist under the same user account
-    c.execute("INSERT INTO artists VALUES (11, 101, 'DJ Alias', 'CA')")
-    # Each artist gets an open-gig notice
-    enqueue_open_gig_for_artist(c, user_id=101, artist_id=10, gig_id=501, venue_id=1, notification_key='open_gig_1w')
-    enqueue_open_gig_for_artist(c, user_id=101, artist_id=11, gig_id=503, venue_id=2, notification_key='open_gig_1w')
-    rows = _fetch_user_queue(c, 101)
-    assert len(rows) == 2
-    _, body = _render_digest_email(artist_name="Test Band", rows=rows)
-    # Multi-artist mode renders 'For <name>' headers
-    assert "For Test Band" in body
-    assert "For DJ Alias" in body
-
-
-def test_single_artist_user_renders_no_artist_header(raw_conn):
-    from backend.services.open_gig_digest import _render_digest_email, _fetch_user_queue, enqueue_open_gig_for_artist
-    c = raw_conn.cursor()
-    enqueue_open_gig_for_artist(c, user_id=101, artist_id=10, gig_id=501, venue_id=1, notification_key='open_gig_1w')
-    rows = _fetch_user_queue(c, 101)
-    _, body = _render_digest_email(artist_name="Test Band", rows=rows)
-    # Single-artist mode skips the 'For <name>' artist header
-    assert "For Test Band" not in body
-    # Still has the venue
+    assert "\U0001F6A8" not in body          # no 🚨 prefix
+    assert "in your area" not in body.lower()
     assert "14 Cannons" in body
-
-
-def test_render_does_not_include_in_your_area_badge(raw_conn):
-    """User feedback (Jun 19 2026): the 'in your area' tag was
-    confusing. The digest renders radius-blast gigs the same as
-    preferred gigs — no visual distinction needed."""
-    from backend.services.open_gig_digest import _render_digest_email, _fetch_user_queue, enqueue_open_gig_for_artist
-    c = raw_conn.cursor()
-    enqueue_open_gig_for_artist(c, user_id=101, artist_id=10, gig_id=501, venue_id=1, notification_key='open_gig_1w', via_radius=True)
-    rows = _fetch_user_queue(c, 101)
-    _, body = _render_digest_email(artist_name="Test Band", rows=rows)
-    assert "in your area" not in body
 
 
 # ─── send loop staleness check ───

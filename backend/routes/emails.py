@@ -406,8 +406,8 @@ def my_digest_resend(request: Request, data: dict, user=Depends(get_current_user
     2026-08-08 audit fix (finding #9): the old flow reconstructed the
     digest from queued gig rows via the LEGACY `_render_digest_email`
     renderer — which was replaced months ago by `_render_digest_email_live`
-    on the actual send path. That meant users saw a layout / data shape
-    they never received. Now:
+    on the actual send path, and deleted outright on 2026-12-05. That
+    meant users saw a layout / data shape they never received. Now:
       (1) Prefer the snapshot table — sends the exact HTML we sent
           originally, with subject prefixed [RESENT]. No stale-gig
           concern because the snapshot is what actually went out.

@@ -252,10 +252,40 @@ def test_only_an_email_nobody_could_accept_is_suppressed():
 
 def test_the_digest_names_who_is_away():
     """Dropping the artist-level block means the band hears about the gig; the
-    email has to say who cannot make it or the band cannot judge the line-up."""
+    email has to say who cannot make it or the band cannot judge the line-up.
+
+    This RENDERS. It used to assert `"Away:" in src` and nothing else, and
+    on 2026-12-05 that turned out to be the string sitting in
+    `_render_digest_email` -- the LEGACY renderer, off the send path since
+    2026-08-24. `build_digest_for_user` had been computing `members_off`
+    per row and handing it to a renderer that dropped it, so no digest had
+    ever named who was away, and this test reported the feature as present
+    the whole time. A source-text assertion cannot tell a live code path
+    from a dead one; only output can. Deleting the dead renderer is what
+    made it go red.
+    """
+    from backend.services.open_gig_digest import _render_digest_email_live
     src = (ROOT / "backend" / "services" / "open_gig_digest.py").read_text()
-    assert "members_off_by_date" in src
-    assert "Away:" in src
+    assert "members_off_by_date" in src, "the data is no longer computed"
+
+    row = {
+        "date": "2026-07-15", "venue_name": "14 Cannons",
+        "city": "Thousand Oaks", "state": "CA",
+        "gig_id": 501, "venue_id": 1, "artist_id": 10,
+        "members_off": ["Dana Drums", "Ravi Bass"], "slots": [],
+    }
+    _subj, body = _render_digest_email_live(salutation="Test Band",
+                                            rows=[row])
+    assert "Away:" in body, "the live digest does not say who is away"
+    assert "Dana Drums" in body and "Ravi Bass" in body, body
+
+    # And a date nobody is away on must not carry the label at all -- an
+    # empty "Away:" on every row is noise, and would make the assertion
+    # above pass for the wrong reason.
+    row_clear = dict(row, members_off=[])
+    _s2, body2 = _render_digest_email_live(salutation="Test Band",
+                                            rows=[row_clear])
+    assert "Away:" not in body2, body2
 
 
 def test_the_calendar_mounts_itself_from_markup():

@@ -812,23 +812,51 @@ def send_cancellation_emails(db, gig_details: dict, cancellation_reason: str = "
                         + " depending on your Email Center settings."
                     )
 
+                    # The clock time the first artist's offer runs out, in
+                    # the platform's zone. Computed ONCE, above the branch:
+                    # it used to sit inside the `len(names) == 1` arm while
+                    # the `else` arm read `_deadline_str` anyway, so every
+                    # cancellation with TWO OR MORE waitlisted artists raised
+                    # NameError into the `except Exception as _wl_err` below
+                    # and the venue's email lost the whole "here is who we
+                    # are contacting, and in what order" paragraph. Silently,
+                    # as a logged warning -- the mail still went, just
+                    # missing the part that answers the venue's question.
+                    _deadline_str = ""
+                    try:
+                        from zoneinfo import ZoneInfo as _ZI
+                        from sqlalchemy import text as _tz_tx
+                        _tz_name = db.execute(_tz_tx(
+                            "SELECT setting_value FROM platform_settings WHERE setting_key='platform_timezone'"
+                        )).scalar() or "America/Los_Angeles"
+                        _local_exp = _computed_expires.astimezone(_ZI(_tz_name))
+                        _deadline_str = _local_exp.strftime("%-I:%M %p")
+                    except Exception:
+                        pass
+
+                    # And when the clock time cannot be built, the DURATION
+                    # -- never the literal "24 hours", which this said until
+                    # 2026-12-05. `_offer_hours` above is TIERED by how soon
+                    # the night is: 0.5 inside 36 hours, 2 inside a week, 24
+                    # beyond it. So "24 hours" was wrong in two tiers out of
+                    # three, and wrong in the direction that costs the venue
+                    # the gig: a date cancelled the day before gives the act
+                    # THIRTY MINUTES, and the venue was told it had a day, so
+                    # it had no reason to chase anyone. `gig_hold._window_label`
+                    # is the one speller for a window (CLAUDE.md), and it says
+                    # "less than an hour" rather than "0 hours" for the short
+                    # tier.
+                    try:
+                        from backend.services.gig_hold import _window_label as _wl
+                        _offer_window_human = _wl(_offer_hours)
+                    except Exception:
+                        _offer_window_human = "24 hours"
+
                     if len(names) == 1:
-                        # Get actual deadline time for first waitlisted artist
-                        _deadline_str = ""
-                        try:
-                            from zoneinfo import ZoneInfo as _ZI
-                            from sqlalchemy import text as _tz_tx
-                            _tz_name = db.execute(_tz_tx(
-                                "SELECT setting_value FROM platform_settings WHERE setting_key='platform_timezone'"
-                            )).scalar() or "America/Los_Angeles"
-                            _local_exp = _computed_expires.astimezone(_ZI(_tz_name))
-                            _deadline_str = _local_exp.strftime("%-I:%M %p")
-                        except Exception:
-                            pass
                         _deadline_phrase = (
                             f"<strong>{first}</strong> has until <strong>{_deadline_str}</strong> to book it!"
                             if _deadline_str else
-                            f"<strong>{first}</strong> has 24 hours to respond"
+                            f"<strong>{first}</strong> has {_offer_window_human} to respond"
                         )
                         waitlist_message = (
                             f"The gig is now open again. There is 1 waitlisted artist "
@@ -840,11 +868,10 @@ def send_cancellation_emails(db, gig_details: dict, cancellation_reason: str = "
                     else:
                         rest = names[1:]
                         rest_str = ", ".join(f"<strong>{n}</strong>" for n in rest)
-                        # Get deadline for first artist
-                        _deadline_str2 = _deadline_str  # reuse same computed deadline
                         _deadline_phrase2 = (
-                            f"they have until <strong>{_deadline_str2}</strong> to book it!"
-                            if _deadline_str2 else "they have 24 hours to respond"
+                            f"they have until <strong>{_deadline_str}</strong> to book it!"
+                            if _deadline_str
+                            else f"they have {_offer_window_human} to respond"
                         )
                         waitlist_message = (
                             f"The gig is now open again. There are {len(names)} waitlisted artists, "
