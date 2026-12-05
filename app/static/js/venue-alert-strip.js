@@ -84,7 +84,28 @@
      `#venueDraftBanner` is retired rather than reused, because two
      writers for one element is how a panel comes to flicker between two
      renderers' ideas of it. */
-  var GREEN = '34, 197, 94';
+  /* THE ROW IS BLUE NOW, AND THE COUNTS ARE GREEN (2026-12-05, the
+     owner: *"OVREALL, I prefer the soothing blue color pallette we have
+     for 'Open Gigs' section button...make them all have them save
+     pleasant color pallette, and make the buttons themselves, the blue
+     color instead of Green. but maybe the numbers inside the buttons
+     showing how many are in can be green if you think it looks good."*).
+
+     It does look good, and it is also the one part of the button that
+     has to survive any colour vision: the count is the thing the venue
+     scans for, and a green pill on a blue button is the only element in
+     the row carrying its own hue. The four PANELS below take the same
+     blue (`gfLineupRow.PANEL_ACCENT`), which is where that value lives.
+
+     `GREEN` keeps its name for one reason: it is read in one place, as
+     the `--vas-accent` every button is painted from, and renaming it
+     would touch the rendering line without changing it. The literal
+     below is the accent, not a colour word. */
+  var GREEN = '124, 107, 255';
+  /* The count pill's own hue. `#4ade80` is the available/picked green
+     this app already uses for "here is something", in the one place the
+     owner asked to keep it. */
+  var COUNT_GREEN = '74, 222, 128';
   var PANELS = [
     /* TWO CANDIDATE PANELS, because the unpublished summary has two
        renderers and they are mutually exclusive by MODE.
@@ -290,8 +311,9 @@
       '.vas-n {',
       '  display: inline-block; min-width: 1.15em; text-align: center;',
       '  padding: 0 5px; border-radius: 999px; font-size: 0.72rem;',
-      '  background: rgba(var(--vas-accent), 0.22);',
-      '  border: 1px solid rgba(var(--vas-accent), 0.5);',
+      '  background: rgba(var(--vas-count), 0.20);',
+      '  border: 1px solid rgba(var(--vas-count), 0.55);',
+      '  color: rgb(var(--vas-count));',
       '}',
       /* NOTHING UNDER IT: the button stays, greyed and un-haloed, so the
          venue can still look. An affordance that vanishes when the
@@ -307,9 +329,14 @@
          to. `_toggle` is what refuses -- see there. */
       '  cursor: default;',
       '}',
+      /* A ZERO IS NOT NEWS, so it is not green either -- the pill goes
+         grey with the rest of the button. The green says "there is
+         something in here"; a green 0 would be the one cue in the row
+         that lies. */
       '.vas-btn.vas-empty .vas-n {',
       '  background: rgba(148,163,184,0.16);',
       '  border-color: rgba(148,163,184,0.32);',
+      '  color: rgb(148,163,184);',
       '}',
       '@keyframes vas-halo {',
       '  0%, 100% { box-shadow: 0 0 5px 1px rgba(var(--vas-accent), 0.22); }',
@@ -433,7 +460,8 @@
         + (openNow ? ' vas-open' : '') + '"'
         + ' id="vasBtn_' + p.key + '"'
         + ' data-vas="' + p.key + '"'
-        + ' style="--vas-accent: ' + GREEN + ';"'
+        + ' style="--vas-accent: ' + GREEN
+        + '; --vas-count: ' + COUNT_GREEN + ';"'
         + ' aria-expanded="' + (_open === p.key ? 'true' : 'false') + '"'
         + ' aria-controls="' + ((_elOf(p) || {}).id || '') + '"'
         + ' title="' + _esc(p.title) + '">'

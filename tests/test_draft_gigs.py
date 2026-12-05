@@ -234,6 +234,12 @@ def test_a_client_side_visibility_filter_covers_drafts_too():
         "hold-mgmt.js",                  # venue's hold list editor
         "venue-hold-offers-banner.js",   # venue's own pending-offers banner
         "venue.create-gigs.js",          # the venue calendar itself
+        # The row of summary buttons above the venue's own calendar. One
+        # of its four panels is Pending Offers, so it names `hold_status`
+        # -- and the panel directly beside it is Draft/Unpublished Gigs,
+        # whose whole job is showing the venue the dates artists cannot
+        # see. Hiding a draft here would be the bug.
+        "venue-alert-strip.js",
     }
     offenders = []
     for path in sorted(ROOT.joinpath("app/static/js").glob("*.js")):

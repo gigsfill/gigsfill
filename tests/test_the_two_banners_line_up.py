@@ -45,6 +45,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 CSS = ROOT / "app" / "static" / "css" / "venue-banners.css"
 PICKED = ROOT / "app" / "static" / "js" / "venue-picked-banner.js"
 HOLD = ROOT / "app" / "static" / "js" / "venue-hold-offers-banner.js"
+#: The other two panels on the shared grid since 2026-12-05 -- the
+#: drafts strip (which `venue-lineup.js` renders into
+#: `#venueUnpublishedPanel`) and Open Gigs.
+LINEUP = ROOT / "app" / "static" / "js" / "venue-lineup.js"
+OPEN = ROOT / "app" / "static" / "js" / "venue-open-gigs-panel.js"
 PAGE = ROOT / "app" / "venue-create-gigs.html"
 
 BANNERS = {"picked": PICKED, "hold": HOLD}
@@ -111,7 +116,20 @@ def test_the_page_loads_the_shared_stylesheet():
         "with the old file cached")
 
 
-def test_the_grid_is_declared_once_and_has_three_columns():
+def test_the_grid_is_declared_once_and_has_four_columns():
+    """DATE | TIME | INFO | TITLE.
+
+    The TIME track went in on 2026-12-05, the owner: *"have the time
+    column after indented over enough from date so everything vertically
+    lines up, and have Start and End time of all Slots like '7:00 PM -
+    11:00PM', then again, have next column over just enough so everything
+    lines up...do these fixes on all the buttons."*
+
+    It is a TRACK and not a span glued onto the date cell, which is what
+    three of the four panels had: a night with no end time then pulled
+    everything after it leftwards and no two rows agreed, which is the
+    misalignment he was describing.
+    """
     css = _css()
     m = re.search(r"\.vb-grid\s*\{([^}]*)\}", css)
     assert m, "the .vb-grid rule is gone"
@@ -120,13 +138,47 @@ def test_the_grid_is_declared_once_and_has_three_columns():
     cols = re.search(r"grid-template-columns:\s*([^;]+);", body)
     assert cols, "no grid-template-columns: %s" % body
     tracks = cols.group(1).split()
-    assert len(tracks) == 3, (
-        "the grid has %d columns, not the three the owner asked for: %s"
+    assert len(tracks) == 4, (
+        "the grid has %d columns, not the four it should: %s"
         % (len(tracks), tracks))
-    # The first two are fixed so the rows agree; the last is the title and
-    # may size to content.
+    # The first three are fixed so the rows agree; the last is the title
+    # and may size to content.
     assert "var(--vb-col-date)" in tracks[0], tracks
-    assert "var(--vb-col-info)" in tracks[1], tracks
+    assert "var(--vb-col-time)" in tracks[1], tracks
+    assert "var(--vb-col-info)" in tracks[2], tracks
+
+
+def test_the_three_track_variant_shares_the_same_two_widths():
+    """The other three panels: DATE | TIME | everything else.
+
+    The Pending Offers row carries a status SENTENCE, which is why
+    `--vb-col-info` is 24rem; on that grid the drafts panel's title would
+    start 42rem in with two thirds of the row empty. So they get the same
+    date and time tracks -- the columns that have to agree, since
+    `venue-alert-strip.js` opens exactly ONE panel at a time -- and then
+    one flexible cell they fill themselves.
+
+    What this pins is that both variants read the SAME two width
+    variables. A second pair of numbers is the drift this whole file
+    exists to catch.
+    """
+    css = _css()
+    m = re.search(r"\.vb-grid\.vb-grid-3\s*\{([^}]*)\}", css)
+    assert m, "the .vb-grid-3 variant is gone"
+    body = " ".join(m.group(1).split())
+    cols = re.search(r"grid-template-columns:\s*([^;]+);", body)
+    assert cols, "no grid-template-columns: %s" % body
+    tracks = cols.group(1).split()
+    assert len(tracks) == 3, tracks
+    assert "var(--vb-col-date)" in tracks[0], tracks
+    assert "var(--vb-col-time)" in tracks[1], tracks
+    # And every panel that uses it: nothing declares a width of its own.
+    for name, path in (("drafts", LINEUP), ("picked", PICKED),
+                       ("open", OPEN)):
+        code = _code(path)
+        assert "vb-grid-3" in code, (
+            "the %s panel is off the shared grid, so its date and time "
+            "columns can drift from the other three" % name)
 
 
 def test_not_spread_across_the_page():
@@ -207,51 +259,151 @@ def test_the_title_column_comes_last(name):
         % (name, sorted(pos, key=pos.get)))
 
 
-def test_the_accents_are_the_gig_line_up_tabs_own_colours():
-    """Green for a pick nobody has sent, cyan for an offer that is out --
-    the values `venue-lineup.js` already uses, so the banners and the tab
-    they point at cannot disagree about what a colour means."""
+def test_all_four_panels_share_one_accent():
+    """2026-12-05, the owner: *"OVREALL, I prefer the soothing blue color
+    pallette we have for 'Open Gigs' section button...make them all have
+    them save pleasant color pallette, and make the buttons themselves,
+    the blue color instead of Green."*
+
+    The four panels used to colour-code themselves -- amber for drafts,
+    green for Ready To Finalize, cyan for Pending Offers, this blue for
+    Open Gigs -- on the reasoning that a venue with two open needed to
+    know which list it had scrolled to. `venue-alert-strip.js` opens
+    exactly ONE at a time and each panel's headline says what it is in a
+    full sentence, so four chrome colours bought nothing and cost a page
+    that read as four unrelated widgets.
+
+    WHY THIS IS PINNED AND NOT JUST WRITTEN DOWN: the value exists twice
+    and cannot not. The stylesheet needs it as a CSS variable
+    (`--vb-accent-panel`) and the three panels built in JavaScript need
+    it as a string (`gfLineupRow.PANEL_ACCENT`). A stylesheet and a
+    script cannot share a variable, so the only guard against drift is a
+    test that reads both -- and a drift here is exactly the failure the
+    owner has already reported four times in this file's history: one
+    part of a banner keeping a colour the rest left.
+    """
     css = _css()
-    lineup = (ROOT / "app" / "static" / "js"
-              / "venue-lineup.js").read_text(encoding="utf-8")
+    var = re.search(r"--vb-accent-panel:\s*([\d,\s]+);", css)
+    assert var, "the shared panel accent variable is gone"
+    css_triplet = [x.strip() for x in var.group(1).split(",")]
 
-    # What the tab uses, read from the tab rather than restated here.
-    assert "rgba(34,197,94,0.8)" in lineup, (
-        "the Gig Line-Up tab no longer paints a picked night green; the "
-        "banner accent below was taken from it")
-    assert "rgba(6,182,212,0.8)" in lineup, (
-        "the Gig Line-Up tab no longer paints an offer-out night cyan")
+    row = (ROOT / "app" / "static" / "js"
+           / "gf-lineup-row.js").read_text(encoding="utf-8")
+    m = re.search(r"PANEL_ACCENT\s*=\s*'([\d,\s]+)'", row)
+    assert m, (
+        "`gfLineupRow.PANEL_ACCENT` is gone; the three JS-built panels "
+        "have nowhere to read the shared accent from")
+    js_triplet = [x.strip() for x in m.group(1).split(",")]
+    assert css_triplet == js_triplet, (
+        "the stylesheet's accent %s and the script's %s have drifted, so "
+        "the Pending Offers card and the other three panels are different "
+        "colours" % (css_triplet, js_triplet))
 
-    picked = re.search(r"--vb-accent-picked:\s*([\d,\s]+);", css)
-    hold = re.search(r"--vb-accent-hold:\s*([\d,\s]+);", css)
-    assert picked and hold, "the accent variables are gone"
-    assert [x.strip() for x in picked.group(1).split(",")] == ["34", "197", "94"], (
-        "the top banner is not the Gig Line-Up green: %s" % picked.group(1))
-    assert [x.strip() for x in hold.group(1).split(",")] == ["6", "182", "212"], (
-        "the bottom banner is not the Gig Line-Up cyan: %s" % hold.group(1))
+    # And both `.vb-card` banners are wired to the shared one, by id.
+    for el in ("venuePickedBanner", "venueHoldOffersBanner"):
+        assert re.search(r"#" + el + r"\s*\{[^}]*--vb-accent:\s*"
+                         r"var\(--vb-accent-panel\)", css), (
+            "#%s is not wired to the shared panel accent" % el)
 
-    # And each banner is wired to its own accent, by id.
-    assert re.search(r"#venuePickedBanner\s*\{[^}]*--vb-accent:\s*"
-                     r"var\(--vb-accent-picked\)", css), (
-        "the top banner is not wired to the green accent")
-    assert re.search(r"#venueHoldOffersBanner\s*\{[^}]*--vb-accent:\s*"
-                     r"var\(--vb-accent-hold\)", css), (
-        "the bottom banner is not wired to the cyan accent")
+    # Nothing is left wired to the two accents that went.
+    for gone in ("--vb-accent-picked", "--vb-accent-hold"):
+        assert gone not in css, (
+            "%s is still declared; a leftover accent variable is what the "
+            "next reader wires a panel back up to" % gone)
 
 
-def test_neither_banner_hardcodes_the_old_violet():
-    """Both cards were violet before. A leftover `124,107,255` or
-    `139,92,246` on a card or row means one part of a banner kept the old
-    colour while the rest moved."""
-    for name, path in BANNERS.items():
+def test_no_panel_types_its_own_accent():
+    """Each panel asks for the shared accent; none states one.
+
+    THIS CHECK USED TO ASSERT THE OPPOSITE. Until 2026-12-05 it failed if
+    a banner's card carried `124,107,255` -- "the old violet" -- because
+    both cards had been violet and were moved to green and cyan. The
+    owner has now asked for that violet back, across all four
+    (*"OVREALL, I prefer the soothing blue color pallette we have for
+    'Open Gigs' section button...make them all have them save pleasant
+    color pallette"*), so the old assertion is pinning the leftover --
+    the same mistake `test_review_gate.py` made when it pinned
+    `date('now')` and broke when the bug was fixed.
+
+    What is worth pinning is the RELATIONSHIP, which is what actually
+    broke four times: a panel that states a colour of its own drifts from
+    the other three the first time any of them is touched, and nothing
+    fails. So every JS-built panel must resolve the accent from
+    `gfLineupRow.PANEL_ACCENT` (via its own one-line `_accent()` or
+    `R().PANEL_ACCENT`), with a literal only as the stale-script fallback
+    arm -- at most ONE per file.
+    """
+    panels = {
+        "picked": PICKED,
+        "hold": HOLD,
+        "open": OPEN,
+        "drafts": LINEUP,
+    }
+    for name, path in panels.items():
         code = _code(path)
-        card = re.search(r"vb-card[\s\S]{0,400}", code)
-        if not card:
-            continue
-        for old in ("124,107,255", "139,92,246", "a78bfa"):
-            assert old not in card.group(0), (
-                "the %s banner's card still carries the old violet %s"
-                % (name, old))
+        assert "PANEL_ACCENT" in code, (
+            "the %s panel does not read `gfLineupRow.PANEL_ACCENT`, so its "
+            "chrome colour is its own and will drift from the other three"
+            % name)
+        # At most one literal copy: the fallback for a stale
+        # `gf-lineup-row.js`. Two means somebody pasted it again.
+        copies = len(re.findall(r"124,\s*107,\s*255", code))
+        assert copies <= 1, (
+            "the %s panel spells the accent out %d times; one is the "
+            "stale-script fallback, more is a pasted copy" % (name, copies))
+        # And none of the three retired accents survives as chrome.
+        for gone, was in (("34, 197, 94", "Ready To Finalize green"),
+                          ("251,191,36", "drafts amber"),
+                          ("6, 182, 212", "Pending Offers cyan")):
+            if gone.replace(" ", "") in code.replace(" ", ""):
+                # Still allowed INSIDE a row, where it means a state --
+                # a picked chip, a draft flag, an offer countdown. What
+                # must not survive is the card's own edge or fill.
+                assert not re.search(
+                    r"(dashed|border-bottom:\s*1px solid)\s+rgba\("
+                    + re.escape(gone.replace(" ", "")).replace(",", r",\s*")
+                    + r"", code.replace(" ", "")), (
+                    "the %s panel's card chrome is still the %s"
+                    % (name, was))
+
+
+def test_every_panel_reads_one_date_speller():
+    """"Fri, Dec 4", in all four.
+
+    2026-12-05, the owner: *"Calendar page, buttons at the top, make the
+    dates on all buttons look like 'Fri, Dec 4'."*
+
+    There were FOUR copies of this formatter and they disagreed in two
+    ways. Two carried `year: 'numeric'` and two did not, so two panels
+    read "Sun, Dec 20, 2026" and two read "Sat, Dec 5" -- which also made
+    the shared FIXED-WIDTH date column a different size in two of the
+    four, undoing the alignment this whole stylesheet exists for. And two
+    passed `undefined` as the locale while two pinned `en-US`, so one
+    night could render in two formats for a viewer whose browser is not
+    American.
+
+    So: every panel calls `gfLineupRow.fmtDay`, and the local copy that
+    remains in each is the stale-script fallback arm -- which must agree
+    with it, because a fallback that quietly restores the old format is
+    the same failure as a `typeof` guard falling through to the UTC bug
+    it was added to fix (CLAUDE.md on `gfToday`).
+    """
+    for name, path in (("picked", PICKED), ("hold", HOLD),
+                       ("open", OPEN), ("drafts", LINEUP)):
+        code = _code(path)
+        assert "gfLineupRow.fmtDay" in code or "fmtDay" in code, (
+            "the %s panel does not call the shared date speller, so its "
+            "date column can be a different width from the other three"
+            % name)
+        # No year, in the fallback either.
+        assert "year:" not in code, (
+            "the %s panel still asks for a year somewhere; two of the four "
+            "did, which made the fixed-width date column two sizes" % name)
+        # And the fallback must not pin a locale the shared one does not.
+        assert "toLocaleDateString(undefined" not in code, (
+            "the %s panel's fallback leaves the locale to the browser, so "
+            "a non-US viewer gets a different format from the panel beside "
+            "it" % name)
 
 
 def test_a_long_title_cannot_break_the_alignment():
@@ -331,21 +483,35 @@ def test_the_type_is_small_and_declared_once():
                 "agree" % (name, chunk[:70]))
 
 
-def test_each_night_reads_as_its_own_area():
-    """*"the top banner, you didn't put each line its own area like the
-    Pending Hold date line."*
+def test_a_row_is_separated_and_not_by_a_variable():
+    """A row has to be visibly its own line, and the thing that makes it
+    one must not be able to vanish.
 
-    Reported twice, the second time with a screenshot showing the
-    Pending Hold row correctly boxed and the two rows above it not --
-    from IDENTICAL markup. Running the real banner and dumping the DOM
-    confirmed both emit `class="vb-row"` with no inline style, so the
-    only thing that differed was `rgba(var(--vb-accent), ...)`: a custom
-    property that fails to resolve makes the whole declaration invalid
-    and the browser DROPS it, leaving no border at all.
+    THE HISTORY IS THE POINT. 2026-12-02, the owner, four times, the
+    last: *"top banner is still not the same as the lower banner...the
+    lines of dates are not in there own section like the lower banner
+    date is!"* The first three answers all measured the two banners and
+    found them identical -- same markup, same class, same computed
+    background, border, padding and parent, confirmed under the page's
+    full cascade. They ARE identical. Two real causes came out of it, and
+    both are still pinned here even though the boxed row they were found
+    on is gone:
 
-    So the box is built from values that always resolve and the accent
-    only TINTS it afterwards. Both halves are asserted, because the
-    point is that the row survives the tint being unavailable.
+      * a border built only from `rgba(var(--vb-accent), ...)` DISAPPEARS
+        if that property does not resolve -- a custom property that fails
+        invalidates the whole declaration and the browser drops it; and
+      * a nested element edged in the CARD's own hue is out-shone
+        whenever the card animates that hue, which is invisible in any
+        still (the fourth report's actual cause).
+
+    WHAT CHANGED ON 2026-12-05: the row is no longer a filled box. The
+    owner: *"Pending Offers button, make this look exactly like the other
+    buttons like 'Ready to Finalize' button."* The box was the 12-02 fix,
+    and it was about making the PICKED banner match THIS one; he reversed
+    that on 12-04 (picked took the drafts panel's plain bottom-ruled
+    rows) and this is the other half of the same instruction. So the
+    separation is a rule rather than a box -- and it still has to be
+    literal, neutral, and lighter than what it sits on.
     """
     css = _css()
 
@@ -356,57 +522,30 @@ def test_each_night_reads_as_its_own_area():
     assert decls, "nothing styles .vb-row at all"
     body = " ".join(decls)
 
-    # A fill that CONTRASTS with the card, which on a dark UI means a
-    # translucent WHITE one -- `rgba(255,255,255,0.055)` reads as a
-    # raised panel where `rgba(0,0,0,0.35)` was dark-on-dark and barely
-    # separated. An earlier draft of this test required alpha >= 0.3,
-    # which had the relationship backwards: it would now reject the fill
-    # that works and accept the one that did not.
-    fill = re.search(r"background:\s*rgba\(\s*(\d+)\s*,\s*(\d+)\s*,"
-                     r"\s*(\d+)\s*,\s*([\d.]+)\s*\)", body)
-    assert fill, "the row has no background fill at all: %s" % body
-    r, g, b, a = (int(fill.group(1)), int(fill.group(2)),
-                  int(fill.group(3)), float(fill.group(4)))
-    light = (r + g + b) / 3 >= 128
-    assert light, (
-        "the row fill is dark (%d,%d,%d) on an already-dark tinted card, "
-        "so it barely separates -- the thing reported three times. A "
-        "translucent white fill is how a panel reads here." % (r, g, b))
-    assert a > 0, "the fill is fully transparent: %s" % body
+    # The separator, from LITERAL values. Not an alpha floor written
+    # against one colour: what makes an edge read on this dark card is
+    # that it is LIGHTER than the card, which is the correction an
+    # earlier draft of this test needed twice.
+    sep = re.search(r"border-bottom:\s*\d+px\s+solid\s+"
+                    r"rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,"
+                    r"\s*([\d.]+)\s*\)", body)
+    assert sep, (
+        "the row has no literal-valued separator, so it either has none "
+        "at all or one that disappears when a custom property fails to "
+        "resolve -- the exact failure reported: %s" % body)
+    r, g, b, a = (int(sep.group(1)), int(sep.group(2)),
+                  int(sep.group(3)), float(sep.group(4)))
+    assert (r + g + b) / 3 >= 128, (
+        "the row separator is dark (%d,%d,%d) on a dark card, so there is "
+        "no visible line between two nights" % (r, g, b))
+    assert a >= 0.12, (
+        "the separator is %s opaque, too faint to read as a line" % a)
 
-    # The border, which must not depend on a custom property resolving.
-    base = re.search(r"border:\s*\d+px\s+solid\s+"
-                     r"rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,"
-                     r"\s*([\d.]+)\s*\)", body)
-    assert base, (
-        "the row's border is built from a custom property only, so it "
-        "disappears entirely if that property does not resolve -- the "
-        "exact failure reported: %s" % body)
-    br, bg, bb, ba = (int(base.group(1)), int(base.group(2)),
-                      int(base.group(3)), float(base.group(4)))
-    # NOT AN ALPHA FLOOR. The first version of this demanded alpha >= 0.3,
-    # which was written against a slate edge and silently measures the
-    # wrong thing once the colour changes: white at 0.16 is a brighter
-    # edge on this dark card than slate at 0.30. What makes an edge read
-    # is that it is LIGHTER than what it sits on, so that is the check --
-    # the same correction the fill assertion above needed.
-    assert (br + bg + bb) / 3 >= 128, (
-        "the row border is dark (%d,%d,%d) on a dark card, so the box has "
-        "no visible edge" % (br, bg, bb))
-    assert ba >= 0.12, (
-        "the border is %s opaque, too faint to read as a section" % ba)
-
-    # And the tint, as a separate declaration that can fail alone.
-    # The row border must NOT be the accent any more, and that is the
-    # whole of the fourth report: the top card PULSES its border between
-    # 0.5 and 0.95 of that same green while the bottom card is static, so
-    # a row edged at 0.6 of it was out-shone for most of every cycle and
-    # stopped reading as a section. A nested box takes a neutral edge; the
-    # colour-coding lives on the card.
-    assert not re.search(r"border-color:\s*rgba\(var\(--vb-accent\)", body), (
-        "the row border is back on the card's own hue, which is what made "
-        "the top banner's rows disappear into a pulsing green card four "
-        "times")
+    # And it is NOT the card's own hue, in any declaration.
+    assert not re.search(r"border(-bottom)?(-color)?:[^;]*var\(--vb-accent\)",
+                         body), (
+        "the row's edge is back on the card's own hue, which is what made "
+        "the top banner's rows disappear into a pulsing card four times")
 
 
 def test_the_lower_banner_has_no_slot_count_chip():
@@ -515,11 +654,12 @@ def test_the_lower_banner_says_PENDING_OFFERS():
     framed (*"...picked - no offer sent yet"*), so the two now read as
     one sentence about who owes whom a move.
 
-    The label is uppercased by `.vb-head-label`'s `text-transform`, which
-    is why the source says "pending offer" in lower case and the screen
-    says PENDING OFFERS. Asserted on the SOURCE string rather than the
-    rendered one for that reason, and comments are stripped first because
-    the new block quotes the old wording and the owner's request.
+    The source string is Title Case ("Pending Offer") since 2026-12-05
+    and `.vb-head-label` no longer uppercases it -- see the arms check
+    below. Asserted on the SOURCE string rather than the rendered one,
+    with comments stripped first because the block quotes the old wording
+    and the owner's request; `tests/js/a_pending_hold_row_opens_its_gig.js`
+    reads what the venue actually sees.
     """
     code = _code(HOLD)
     assert "pending hold" not in code.lower(), (
@@ -529,7 +669,14 @@ def test_the_lower_banner_says_PENDING_OFFERS():
     # mutant changing only one leaves the wording depending on whether
     # anything is exhausted, which is the hardest kind of copy bug to
     # notice because most of the time it reads correctly.
-    arms = re.findall(r"pending offer\$\{", code)
+    # CASE-INSENSITIVE since 2026-12-05. The source string is Title Case
+    # now and `.vb-head-label` no longer uppercases it: it was the one
+    # heading in a row of four that SHOUTED, while the other three read
+    # like sentences ("1 Date Ready To Finalize -- Nothing Has Gone Out
+    # Yet"). CLAUDE.md's "a lone label out of case reads as a fault",
+    # inverted. What matters is the WORD, not its capitalisation, so this
+    # no longer pins the latter.
+    arms = re.findall(r"pending offer\$\{", code, re.I)
     assert len(arms) == 2, (
         "expected both header arms to say 'pending offer', found %d: %r"
         % (len(arms), re.findall(r"[^\n]*pending[^\n]*", code)))
@@ -628,9 +775,26 @@ def test_the_picked_panel_matches_the_drafts_panel():
         "the drafts panel is not amber; if both are one colour, a venue "
         "with both open cannot tell which list it is reading")
 
-    # And it no longer claims the shared grid it left.
-    for cls in ("vb-grid", "vb-date", "vb-info", "vb-title"):
-        assert not re.search(r"\b" + re.escape(cls) + r"(?![-\w])", picked), (
-            "the picked panel still carries `%s`; `venue-banners.css` "
-            "would lay it out as a three-column table again and undo the "
-            "match with the drafts panel" % cls)
+    # AND BOTH ARE BACK ON THE SHARED GRID, which is how they now match
+    # column for column (2026-12-05, the owner: *"use Ready To Finalize as
+    # your guide ... Keep the same font colors and sizes on all too"*).
+    #
+    # This check used to assert the OPPOSITE -- that the picked panel
+    # carried no `vb-*` class at all -- because on 12-04 the shared grid
+    # was a three-column table aligned with the Pending Offers banner and
+    # the owner had just asked for a plain bottom-ruled row instead. The
+    # grid now has a three-track variant (`vb-grid-3`) that IS the plain
+    # row, so the two instructions no longer conflict: the panels share
+    # the date and time widths and keep their own chrome. Pinning the
+    # 12-04 shape here would now be pinning the leftover.
+    for cls in ("vb-grid", "vb-grid-3", "vb-date", "vb-time", "vb-rest"):
+        for name, code in (("picked", picked), ("drafts", strip)):
+            assert re.search(r"\b" + re.escape(cls) + r"(?![-\w])", code), (
+                "the %s panel does not carry `%s`, so its date and time "
+                "columns are no longer the shared ones and the pair can "
+                "drift" % (name, cls))
+    # The widths come from the stylesheet and nowhere else: a column
+    # measured inline is the drift this whole file exists to catch.
+    for name, code in (("picked", picked), ("drafts", strip)):
+        assert "min-width:132px" not in code.replace(" ", ""), (
+            "the %s panel measures its own date column again" % name)

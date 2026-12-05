@@ -38,20 +38,50 @@
   /* "Wed, Dec 10" is the longest date this renders, plus room for a
      wider locale. */
   --vb-col-date: 8.5rem;
+  /* "7:00 PM – 11:00 PM" is the longest span this renders -- the
+     whole night, first slot's start to last slot's end. 2026-12-05, the
+     owner: *"have the time column after indented over enough from date
+     so everything vertically lines up, and have Start and End time of
+     all Slots like '7:00 PM - 11:00PM', then again, have next column
+     over just enough so everything lines up...do these fixes on all the
+     buttons."*
+
+     ITS OWN TRACK, not a span glued after the date. It was part of the
+     date cell in three of the four panels, so a night with no end time
+     pulled everything after it left and no two rows agreed -- which is
+     the misalignment he is describing. A fixed track is wide enough for
+     the longest span whether or not a given row has one. */
+  --vb-col-time: 9.25rem;
   /* The longest INFO cell is the hold banner's status line, e.g.
      "Offered to: Some Long Band Name (3 hours left) · 2 queued". The
      picked banner's act chips are shorter and wrap inside the same
      width, which is what makes the two banners agree. */
   --vb-col-info: 24rem;
   --vb-gap: 12px;
-  /* Channel triplets, not hex, so each part can pick its own alpha from
-     one definition. Both are `venue-lineup.js`'s own values. */
-  --vb-accent-picked: 34, 197, 94;    /* green  - picked, nothing sent */
-  --vb-accent-hold:   6, 182, 212;    /* cyan   - offer out, waiting   */
+  /* ONE ACCENT FOR ALL FOUR SUMMARY PANELS (2026-12-05, the owner: *"I
+     prefer the soothing blue color pallette we have for 'Open Gigs'
+     section button...make them all have them save pleasant color
+     pallette, and make the buttons themselves, the blue color instead of
+     Green."*).
+
+     They were amber (drafts), green (Ready To Finalize), cyan (Pending
+     Offers) and this blue (Open Gigs), on the reasoning that a venue
+     with two open needed to know which list it had scrolled to -- but
+     `venue-alert-strip.js` opens exactly ONE at a time and each panel's
+     heading says what it is in a sentence. Four chrome colours bought
+     nothing and cost a page that read as four unrelated widgets.
+
+     MUST MATCH `gfLineupRow.PANEL_ACCENT`, which is the JS side of the
+     same value (the three panels built in JavaScript read it there).
+     `tests/test_the_two_banners_line_up.py` fails if the two drift --
+     the one thing a stylesheet and a script cannot share is a variable.
+
+     A channel triplet, not a hex, so each part picks its own alpha. */
+  --vb-accent-panel: 124, 107, 255;
 }
 
-#venuePickedBanner      { --vb-accent: var(--vb-accent-picked); }
-#venueHoldOffersBanner  { --vb-accent: var(--vb-accent-hold); }
+#venuePickedBanner      { --vb-accent: var(--vb-accent-panel); }
+#venueHoldOffersBanner  { --vb-accent: var(--vb-accent-panel); }
 
 /* THE TWO BANNERS' COLOURS ARE THE GIG LINE-UP TAB'S.
  *
@@ -104,10 +134,30 @@
      has already signed off. A nested box should not be tinted with the
      colour of the box it sits in, and it must not be legible only
      while an animation happens to be at the dim end of its cycle. */
-  background: rgba(255, 255, 255, 0.10);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 6px;
-  padding: 7px 12px;
+  /* 2026-12-05: A PLAIN BOTTOM-RULED LINE, like the other three panels.
+     The owner: *"Pending Offers button, make this look exactly like the
+     other buttons like 'Ready to Finalize' button."*
+
+     The neutral box above was the 12-02 fix for the four-times-reported
+     "the rows are not in their own section" report -- but that report
+     was about making the PICKED banner match THIS one, and on 12-04 he
+     reversed it the other way (picked matched the drafts panel's plain
+     rows instead). This is the other half of that same instruction.
+
+     TWO RULES THE OLD BOX ESTABLISHED, BOTH KEPT. The separator is built
+     from LITERAL values, never from `rgba(var(--vb-accent), ...)`: a
+     custom property that fails to resolve makes the whole declaration
+     invalid and the browser drops it, leaving no separator at all --
+     which is the shape of the four-times-reported bug. And it is NOT the
+     card's own hue, because the picked card pulses and a row edged in
+     the same colour is out-shone for most of every cycle; a nested
+     element takes a neutral edge and the colour-coding stays on the
+     card. Lighter than what it sits on is what makes an edge read. */
+  background: none;
+  border: 0;
+  border-bottom: 1px solid rgba(203, 213, 225, 0.20);
+  border-radius: 0;
+  padding: 5px 2px;
 }
 
 /* A ROW THAT OPENS SOMETHING SAYS SO. 2026-12-02: the Pending Offers
@@ -119,18 +169,25 @@
 }
 .vb-row[data-gig]:hover,
 .vb-row[data-gig]:focus-visible {
-  background: rgba(255, 255, 255, 0.16);
-  border-color: rgba(255, 255, 255, 0.34);
+  /* Literals here too, and neutral for the same two reasons as the base
+     rule above. */
+  background: rgba(203, 213, 225, 0.09);
+  border-bottom-color: rgba(203, 213, 225, 0.45);
 }
 .vb-row[data-gig]:focus-visible {
   outline: 2px solid rgba(255, 255, 255, 0.5);
   outline-offset: 1px;
 }
 
+/* 2026-12-05: NO GAP. The rows are bottom-ruled lines now rather than
+   boxes stacked with air between them, and a 6px gap under a rule reads
+   as the rule belonging to neither row. An exhausted row keeps its own
+   red box and sets its own `margin`, which is the one case that still
+   wants separating. */
 .vb-rows {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
 }
 
 .vb-head {
@@ -141,12 +198,20 @@
   flex-wrap: wrap;
 }
 
+/* 2026-12-05: NOT UPPERCASE ANY MORE. It was the one heading in a row of
+   four that shouted -- the other three read "1 Date Ready To Finalize --
+   Nothing Has Gone Out Yet" and this read "1 PENDING OFFER" -- which is
+   CLAUDE.md's "a lone label out of case reads as a fault", inverted. The
+   source string is Title Case now and says what it means on its own.
+
+   The colour goes with the headline's own text rather than the accent,
+   because the accent is the big NUMBER beside it (`#a78bfa`) and the
+   words are words, the same as the other three panels. */
 .vb-head-label {
-  font-size: 0.78rem;
+  font-size: 0.85rem;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: rgb(var(--vb-accent));
+  letter-spacing: 0;
+  color: var(--text, #e2e8f0);
 }
 
 /* The Finalize Calendar button on the picked panel, right-justified
@@ -174,7 +239,10 @@
 
 .vb-grid {
   display: grid;
-  grid-template-columns: var(--vb-col-date) var(--vb-col-info) auto;
+  /* DATE | TIME | INFO | TITLE. The time track went in on 2026-12-05;
+     see `--vb-col-time` above for why it is a track and not a span. */
+  grid-template-columns:
+    var(--vb-col-date) var(--vb-col-time) var(--vb-col-info) auto;
   gap: 4px var(--vb-gap);
   align-items: baseline;
   /* TYPE SIZE LIVES HERE, and it is deliberately small.
@@ -200,10 +268,17 @@
   min-width: 0;
 }
 
+/* ONE DATE COLOUR AND WEIGHT ACROSS ALL FOUR PANELS (2026-12-05, the
+   owner: *"Keep the same font colors and sizes on all too, use Ready To
+   Finalize as your guide."*). The Pending Offers banner painted its own
+   date amber inline, so the one panel whose rows are boxed was also the
+   one whose dates were a different colour -- two differences reading as
+   one deliberate distinction when neither was. */
 .vb-date {
   font-weight: 700;
   white-space: nowrap;
   font-size: 0.78rem;
+  color: var(--text, #e2e8f0);
 }
 
 /* The chips and status text. Wraps inside its own column rather than
@@ -234,11 +309,75 @@
   margin-top: 8px;
 }
 
+/* THE OTHER THREE PANELS: DATE | TIME | EVERYTHING ELSE.
+ *
+ * 2026-12-05, the owner, of the Ready To Finalize rows: *"I like how you
+ * have the dates shown, do the same for the other buttons ... Keep the
+ * same font colors and sizes on all too, use Ready To Finalize as your
+ * guide."*
+ *
+ * WHY A SECOND TRACK COUNT AND NOT ONE GRID FOR ALL FOUR. The Pending
+ * Offers row carries a STATUS SENTENCE ("Offered to: Some Long Band Name
+ * (3 hours left) · 2 queued"), which is why `--vb-col-info` is 24rem.
+ * The other three carry chips or nothing there, so on that grid their
+ * title would start 42rem in with two thirds of the row empty. They get
+ * date and time at the SAME widths -- which is the alignment asked for,
+ * since `venue-alert-strip.js` opens exactly ONE panel at a time and the
+ * columns that have to agree are the ones inside the open list -- and
+ * then one flexible cell they fill themselves.
+ *
+ * Both variants read the same two width variables, so moving the date or
+ * time column moves it in all four panels at once. That is the whole
+ * reason this is a stylesheet and not four pasted numbers
+ * (`tests/test_the_two_banners_line_up.py`). */
+.vb-grid.vb-grid-3 {
+  grid-template-columns: var(--vb-col-date) var(--vb-col-time) 1fr;
+}
+
+/* The third cell of the 3-track variant: whatever that panel puts there,
+   laid out in reading order and wrapping inside its own column rather
+   than pushing the row wider than the card. */
+/* 2026-12-05, the owner, of the Open Gigs row: *"0 Available, then add
+   a little more space, and show '0 Can't Play', then same amount of
+   empty space as before, a litlte more so easy to read and show '1 of 2
+   Slots Still Open', then again, same amount of empty space then Gig
+   Title."*
+
+   ONE gap, so every boundary in the cell is the same width -- which is
+   what "same amount of empty space as before" asks for, and what a
+   per-item margin would not give. 8px read as the items running
+   together once there were four of them. */
+.vb-rest {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 20px;
+}
+
+/* THE SPAN, in the cyan all four panels already print a time in. Weight
+   and size are RTF's own (`venue-picked-banner.js` before this moved
+   here), which is the guide the owner named. */
+.vb-time {
+  min-width: 0;
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #22d3ee;
+}
+
 /* A phone cannot hold three columns of this width, and the alternative
    to stacking is a sideways scroll. The order is unchanged when stacked,
    so the reading order is the same one the columns imply. */
 @media (max-width: 760px) {
   .vb-grid {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  /* The 3-track variant is a more specific selector, so it needs its own
+     override here or it keeps its columns on a phone while the other
+     banner stacks. */
+  .vb-grid.vb-grid-3 {
     grid-template-columns: 1fr;
     gap: 2px;
   }

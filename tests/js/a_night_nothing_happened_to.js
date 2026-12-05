@@ -44,11 +44,12 @@ const { JSDOM } = require('jsdom');
 const ROOT = path.resolve(__dirname, '..', '..');
 const OG_SRC = path.join(ROOT, 'app/static/js/venue-open-gigs-panel.js');
 const AS_SRC = path.join(ROOT, 'app/static/js/venue-alert-strip.js');
+const ROW_SRC = path.join(ROOT, 'app/static/js/gf-lineup-row.js');
 const PAGE = path.join(ROOT, 'app/venue-create-gigs.html');
 const CG_SRC = path.join(ROOT, 'app/static/js/venue.create-gigs.js');
 const INIT_SRC = path.join(ROOT, 'app/static/js/venue-create-gigs-init.js');
 
-const EXPECTED_CHECKS = 57;
+const EXPECTED_CHECKS = 74;
 let failed = 0, checks = 0;
 const ok = (name, cond, extra) => {
   checks++;
@@ -104,6 +105,12 @@ function win() {
   /* `new Function`, not `w.eval`: eval inside jsdom gives the script no
      `window` binding, so a module that assigns to `window.x` throws
      ReferenceError (the repo's convention). */
+  /* `gf-lineup-row.js` FIRST, as the page loads it (line 5230, before
+     every panel script). It owns `timeSpan`, the one speller for a
+     night's hours, so a window without it exercises each panel's
+     degraded fallback rather than what the venue sees. */
+  new Function('window', 'document', fs.readFileSync(ROW_SRC, 'utf8'))(
+    w, w.document);
   new Function('window', 'document', OG)(w, w.document);
   WINS.push(w);
   return w;
@@ -121,6 +128,10 @@ function gig(over) {
     artist_id: null, offers_out_count: 0,
     booked_slots_count: 0, total_slots_count: 2,
     venue_books: 1,
+    /* 2026-12-05: the feed answers both of these now, so the fixture
+       has to. A fixture POORER than the feed is the same mistake as a
+       richer one -- it tests a program the venue never runs. */
+    available_count: 0, said_no_count: 0,
     slots: [bare(1), bare(2)],
   }, over || {});
 }
@@ -244,7 +255,32 @@ W.gfToday = function () { return '2026-12-10'; };
      rows[0].dataset.gig === '900' && rows[1].dataset.gig === '901',
      [rows[0].dataset.gig, rows[1].dataset.gig].join(','));
   ok('[panel] each row says what is missing',
-     /All 2 slots open/.test(rows[0].textContent), rows[0].textContent);
+     /2 of 2 Slots Still Open/.test(rows[0].textContent),
+     rows[0].textContent);
+  /* THE SHARED GRID, not four pasted column widths. `venue-banners.css`
+     owns the date and time tracks for all four panels, so a row here
+     declaring its own width is the drift that stylesheet exists to stop
+     (`tests/test_the_two_banners_line_up.py` pins the same rule for the
+     other two). There is no layout engine here, so this reads the
+     CLASSES and the absence of an inline width -- it measures nothing. */
+  ok('[panel] the row is on the shared grid',
+     rows[0].classList.contains('vb-grid')
+     && rows[0].classList.contains('vb-grid-3'),
+     rows[0].className);
+  ok('[panel] and declares no width of its own',
+     !/min-width:\s*\d/.test(rows[0].getAttribute('style') || ''),
+     rows[0].getAttribute('style'));
+  /* NO YEAR (2026-12-05, the owner: *"make the dates on all buttons look
+     like 'Fri, Dec 4'"*). `gfLineupRow.fmtDay` is the one speller for all
+     four panels -- two of them carried a year and two did not, which also
+     made the shared fixed-width date column a different size in two
+     places. */
+  ok('[panel] the date and the span sit in their own cells',
+     (rows[0].querySelector('.vb-date') || {}).textContent === 'Sun, Dec 20'
+     && (rows[0].querySelector('.vb-time') || {}).textContent
+        === '7:00 PM \u2013 9:00 PM',
+     [(rows[0].querySelector('.vb-date') || {}).textContent,
+      (rows[0].querySelector('.vb-time') || {}).textContent].join(' | '));
   ok('[panel] and tells the venue to click a date',
      /Click a date to open the gig/.test(txt), txt.slice(0, 300));
 
@@ -261,19 +297,98 @@ W.gfToday = function () { return '2026-12-10'; };
 /* ── 4. what a row says is missing ──────────────────────────────────── */
 {
   const wi = (g) => OGP._whatIsMissing(g);
-  ok('[missing] a one-slot night', /Slot open, nobody on it/
-     .test(wi(gig({ slots: [bare(1)] }))), wi(gig({ slots: [bare(1)] })));
+  /* ONE SHAPE FOR EVERY CASE (2026-12-05). Two grammars for one fact is
+     what the owner was reading: "1 of 2 slots still open" beside "All 2
+     slots open, nobody on them", so the numbers in a column of these
+     rows could not be compared. Title Case like every other label on
+     these panels.
+
+     The first number is the count STILL OPEN -- which is what it has
+     always been in the "1 of 2" row he asked this to match, and why a
+     wholly open two-slot night reads 2 and not the 0 his example gave.
+     If he meant the count FILLED, both numbers invert together. */
+  ok('[missing] a one-slot night',
+     wi(gig({ slots: [bare(1)] })) === '1 of 1 Slot Still Open',
+     wi(gig({ slots: [bare(1)] })));
   ok('[missing] a wholly open two-slot night',
-     /All 2 slots open/.test(wi(gig())), wi(gig()));
+     wi(gig()) === '2 of 2 Slots Still Open', wi(gig()));
   ok('[missing] a part-worked night names both halves',
-     /1 of 2 slots still open/.test(
-       wi(gig({ slots: [bare(1, { status: 'booked', artist_id: 7 }), bare(2)] }))),
+     wi(gig({ slots: [bare(1, { status: 'booked', artist_id: 7 }), bare(2)] }))
+       === '1 of 2 Slots Still Open',
      wi(gig({ slots: [bare(1, { status: 'booked', artist_id: 7 }), bare(2)] })));
+  ok('[missing] a cancelled slot is neither open nor filled',
+     wi(gig({ slots: [bare(1), bare(2, { status: 'cancelled' })] }))
+       === '1 of 1 Slot Still Open',
+     wi(gig({ slots: [bare(1), bare(2, { status: 'cancelled' })] })));
   ok('[missing] a legacy gig with no slot rows',
-     /Nobody booked/.test(wi(gig({ slots: [] }))), wi(gig({ slots: [] })));
+     wi(gig({ slots: [] })) === 'Nobody Booked', wi(gig({ slots: [] })));
+}
+
+/* ── 4b. the availability pair ───────────────────────────────────────── */
+{
+  const w = win();
+  w.gfToday = function () { return '2026-12-10'; };
+  const panel = w.document.getElementById('venueOpenGigsPanel');
+  const row = (over) => {
+    w.GfVenueOpenGigs.render([gig(over)]);
+    return panel.querySelector('.vog-row');
+  };
+
+  let r = row({ available_count: 4, said_no_count: 3 });
+  ok('[avail] it names both answers',
+     /4 Available/.test(r.textContent) && /3 Can.t Play/.test(r.textContent),
+     r.textContent);
+  /* The owner is colour-blind, so the WORDS carry it and the hue only
+     has to agree with every other surface saying the same thing: the
+     board's available green and the declined-offer red. Pinned because
+     a hex changed in one place and not the other is exactly how two
+     surfaces come to disagree about one answer. */
+  ok('[avail] green for yes, red for no',
+     /#4ade80/.test(r.innerHTML) && /#f87171/.test(r.innerHTML),
+     r.innerHTML.slice(0, 400));
+
+  /* A ZERO IS AN ANSWER HERE. The panel's question is "has anyone
+     offered to play this night", so nobody-yet is the most important
+     thing on the row -- CLAUDE.md: hiding a zero is right for a filter
+     and wrong for a question. Not green, though: it is not good news. */
+  r = row({ available_count: 0, said_no_count: 0 });
+  ok('[avail] zero available is still printed',
+     /0 Available/.test(r.textContent), r.textContent);
+  ok('[avail] and is not painted as good news',
+     !/#4ade80/.test(r.innerHTML), r.innerHTML.slice(0, 400));
+  /* AND SO IS A ZERO REFUSAL (2026-12-05, the owner: *"0 Available, then
+     add a little more space, and show '0 Can't Play'"*). The first draft
+     dropped it as "the default state of every published night"; his
+     reading is better here, because this is a COLUMN of rows and a cell
+     that disappears slides the next one left, so two rows stop lining up
+     and the numbers cannot be compared at a glance -- which is the whole
+     point of the panel. */
+  ok('[avail] zero refusals is printed too',
+     /0 Can.t Play/.test(r.textContent), r.textContent);
+  ok('[avail] and is not painted as news either',
+     !/#f87171/.test(r.innerHTML), r.innerHTML.slice(0, 400));
+
+  /* AN artist_books VENUE HAS NO AVAILABILITY AT ALL -- the gesture is
+     `declare_availability`, which `block_direct_booking`'s mode gates
+     off, so those nights have no rows to count and "0 Available" would
+     be a tally of something that cannot happen. The mode rides on the
+     payload, never on the body dataset. */
+  r = row({ venue_books: 0, available_count: 4, said_no_count: 3 });
+  ok('[avail] an artist_books venue shows neither',
+     !/Available/.test(r.textContent) && !/Can.t Play/.test(r.textContent),
+     r.textContent);
+  ok('[avail] but still says what is open',
+     /2 of 2 Slots Still Open/.test(r.textContent), r.textContent);
 }
 
 /* ── 5. the row of buttons ───────────────────────────────────────────── */
+/* A window with `gf-lineup-row.js` in it, for the one shared value this
+   section needs to compare against. */
+function w0() {
+  if (!w0._w) w0._w = win();
+  return w0._w;
+}
+
 function strip(mode) {
   const w = win();
   new Function('window', 'document', fs.readFileSync(AS_SRC, 'utf8'))(w, w.document);
@@ -339,6 +454,49 @@ function strip(mode) {
   ok('[row] an unknown mode shows every button',
      s.querySelectorAll('.vas-btn').length === 4,
      String(s.querySelectorAll('.vas-btn').length));
+
+  /* ── BLUE BUTTONS, GREEN COUNTS (2026-12-05) ────────────────────────
+     The owner: *"make the buttons themselves, the blue color instead of
+     Green. but maybe the numbers inside the buttons showing how many are
+     in can be green if you think it looks good."*
+
+     Pinned as the RULE, not as two hexes: the button is painted from the
+     SHARED panel accent (so a palette change moves the buttons and the
+     four panels together, which is the whole point of there being one
+     value), and the count pill carries a hue of its own. There is no
+     layout engine here, so these read the custom properties the markup
+     sets -- the one thing a text reader can settle about colour. */
+  const btn = s.querySelector('.vas-btn');
+  const bs = btn.getAttribute('style') || '';
+  const accent = (/--vas-accent:\s*([^;]+);/.exec(bs) || [])[1];
+  const count = (/--vas-count:\s*([^;]+);/.exec(bs) || [])[1];
+  ok('[hue] the buttons take the shared panel accent',
+     accent && accent.trim() === (w0().gfLineupRow
+       ? w0().gfLineupRow.PANEL_ACCENT : '124, 107, 255'),
+     String(accent));
+  ok('[hue] and are no longer the old green',
+     !/34,\s*197,\s*94/.test(bs), bs);
+  /* The count is the one element in the row with its own colour, and it
+     is also the half that survives any colour vision: the number is
+     what a venue scans for. */
+  ok('[hue] the count pill is green', count && /74,\s*222,\s*128/.test(count),
+     String(count));
+  ok('[hue] and the two are not the same colour',
+     accent && count && accent.trim() !== count.trim(),
+     accent + ' / ' + count);
+  /* A ZERO IS NOT NEWS, so it is not green either: a green 0 would be
+     the one cue in the row that lies. The pill's own rule greys with
+     `.vas-empty`, which is asserted as a declaration since there is
+     nothing here to compute it. */
+  const css = fs.readFileSync(AS_SRC, 'utf8');
+  /* The declaration must be `color:` and NOT `border-color:`, which an
+     earlier version of this check matched by substring -- so a mutant
+     that deleted the text colour outright survived it. The source builds
+     this sheet from an array of quoted declaration lines, which is what
+     the two-space prefix anchors on. */
+  ok('[hue] a zero count is greyed with its button',
+     /vas-btn\.vas-empty \.vas-n \{[\s\S]{0,240}?'  color:/.test(css),
+     'no .vas-empty .vas-n text colour');
 }
 
 /* ── 6. the wiring, which has no visible symptom when it breaks ─────── */

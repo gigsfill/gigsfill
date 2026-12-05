@@ -229,8 +229,12 @@ function moreBtn(w) {
 
   const panel = () => w.document.getElementById('gmRosterPanel');
   let txt = panel().textContent.replace(/\s+/g, ' ');
+  /* "Artist(s)" after the count since 2026-12-04 (the owner: *"with
+     these pulldowns add Artist(s) after the number"*) -- the bare number
+     read as a count of DATES on a board whose every other count is one.
+     This pin was missed in that pass and asserted the old spelling. */
   check('the panel offers the not-answered list',
-     /Show The 2 You (Have Not Heard From|Could Ask)/i.test(txt),
+     /Show The 2 Artist\(s\) You (Have Not Heard From|Could Ask)/i.test(txt),
      txt.slice(-160));
   check('and keeps it closed, since the answers are the point',
      !/Silent Act/.test(txt), txt.slice(-200));

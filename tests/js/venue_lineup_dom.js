@@ -718,8 +718,13 @@ console.log('\n— Finalize names the acts and the dates before sending —');
   const txt = w.gfLineup._confirmText();
   check('it names each act', txt.includes('Headline Act')
         && txt.includes('Opening Act'));
-  check('it names each date', txt.includes('Jun 1, 2099')
-        && txt.includes('Jun 8, 2099'), txt);
+  /* No YEAR since 2026-12-05 -- `gfLineupRow.fmtDay` is now the one
+     date speller for this board and the four summary panels, and the
+     owner asked for *"Fri, Dec 4"*. These screens only ever list
+     upcoming nights, so the year was the one part carrying no
+     information and the part costing the most column width. */
+  check('it names each date', txt.includes('Jun 1')
+        && txt.includes('Jun 8'), txt);
   check('it gives the count', /2 acts/.test(txt));
   check('it says this cannot be undone', /cannot be un-sent/i.test(txt));
 
@@ -851,10 +856,13 @@ console.log('\n— both send paths say what happens to the unpicked nights —')
   check('which says the unpicked nights are left alone',
         /left alone/.test(fin.getAttribute('title')));
 
-  /* The per-night bar lives INSIDE the card's disclosure, so it is read
-     off the exported builder rather than the rendered board -- expanding
-     a card here would be testing the accordion, not the hover. */
-  const bar = w.gfLineup._sendNightBar(
+  /* The per-night button lives INSIDE the card's disclosure, in
+     `_actionRow` since 2026-12-05 -- it moved out of `_sendNightBar` to
+     join Search For New Artists and My Artists on one line at the
+     bottom of the night. Read off the exported builder rather than the
+     rendered board: expanding a card here would be testing the
+     accordion, not the hover. */
+  const bar = w.gfLineup._actionRow(
     { gig_id: 900, is_draft: false },
     [{ artist_id: 310, artist_name: 'Headline Act' }]);
   const T = w.gfLineupRow.TEXT;
@@ -871,10 +879,45 @@ console.log('\n— both send paths say what happens to the unpicked nights —')
         night.getAttribute('title'));
   check('and it says the night is not opened up either',
         /not opened up for other artists to book/.test(T.sendNightTitle));
+  /* THE SENTENCE IS THE TOOLTIP NOW, NOT A LINE ON THE CARD
+     (2026-12-05, the owner: *"This text should be removed and put as
+     the hover text for 'Send Offer For this NIght'"*). It was printed
+     beside this button on every expanded night, which is a paragraph
+     the venue re-reads once per date on its calendar. */
+  check('and the privacy line is no longer printed beside it',
+        !host.textContent.includes('Picking is private'),
+        host.textContent);
   check('a draft night offers no send button to hover at all',
-        !w.gfLineup._sendNightBar({ gig_id: 900, is_draft: true },
-                                  [{ artist_id: 310 }])
+        !w.gfLineup._actionRow({ gig_id: 900, is_draft: true },
+                               [{ artist_id: 310 }])
            .includes('lineup-send-night'));
+  /* BUT THE OTHER TWO ARE THERE WHATEVER THE NIGHT'S STATE -- the
+     owner's *"A gig with no picked artists ... doesn't have the Search
+     For New Artists and My Artists buttons like the others, they
+     probably should for consistency."* With no pick there is nothing to
+     send, and that is the only one of the three that goes. */
+  const none = w.gfLineup._actionRow({ gig_id: 900, is_draft: false }, []);
+  check('an unpicked night still offers both artist doors',
+        none.includes('lineup-find-artists')
+        && none.includes('lineup-manage-roster'), none);
+  check('and offers no send, since nobody is chosen',
+        !none.includes('lineup-send-night'), none);
+  /* THEY LOOK LIKE BUTTONS (*"should be made into buttons similar to
+     the buttons at the top of the calendar page, not as big though,
+     keep the smaller font, this way user knows these are buttons"*).
+     They were `background:transparent;border:0;padding:0` -- a link.
+     Pinned as the RULE, not the literals: a tinted fill and a real
+     edge, at a smaller size than `.vas-btn`'s 0.78rem. */
+  const h2 = doc.createElement('div');
+  h2.innerHTML = none;
+  ['lineup-find-artists', 'lineup-manage-roster'].forEach((cls) => {
+    const b = h2.querySelector('.' + cls);
+    const st = (b && b.getAttribute('style')) || '';
+    check(cls + ' is painted as a button',
+          /background:rgba\(/.test(st) && /border:1px solid rgba\(/.test(st)
+          && !/border:0/.test(st), st);
+    check(cls + ' keeps the smaller font', /font-size:0\.74rem/.test(st), st);
+  });
 }
 
 console.log('\n— the unpicked sentence degrades instead of saying "undefined" —');
@@ -951,9 +994,17 @@ console.log('\n— a venue-local date is not run through new Date(string) —');
   check('Jun 1 renders as Jun 1',
         w.gfLineup._fmtDate('2099-06-01').includes('Jun 1'),
         w.gfLineup._fmtDate('2099-06-01'));
-  check('Jan 1 renders as Jan 1 of its own year',
-        w.gfLineup._fmtDate('2099-01-01').includes('Jan 1')
-        && w.gfLineup._fmtDate('2099-01-01').includes('2099'),
+  /* AND NO YEAR (2026-12-05, the owner: *"make the dates on all buttons
+     look like 'Fri, Dec 4'"*). Pinned as an ABSENCE as well as a
+     presence: the four panels' date column is a fixed width in
+     `venue-banners.css`, and two of them carrying a year made that
+     column a different size in two places, which is the alignment the
+     shared grid exists for. */
+  check('Jan 1 renders as Jan 1',
+        w.gfLineup._fmtDate('2099-01-01').includes('Jan 1'),
+        w.gfLineup._fmtDate('2099-01-01'));
+  check('and carries no year',
+        !/2099/.test(w.gfLineup._fmtDate('2099-01-01')),
         w.gfLineup._fmtDate('2099-01-01'));
   check('a malformed date does not throw',
         typeof w.gfLineup._fmtDate('') === 'string');

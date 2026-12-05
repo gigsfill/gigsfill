@@ -79,6 +79,23 @@
   }
 
   function _el(id) { return document.getElementById(id); }
+  /* THE SHARED PANEL ACCENT, resolved once for this file.
+     `gfLineupRow.PANEL_ACCENT` is the one definition (2026-12-05, the
+     owner: *"make them all have them save pleasant color pallette"*);
+     this is read by the Draft/Unpublished panel's chrome and by the
+     chase disclosure inside each gig card, which take the same blue on
+     purpose -- both answer "work nobody has done yet". ONE fallback arm
+     in the file, for a stale `gf-lineup-row.js`: a triplet typed twice
+     is where a palette drifts. */
+  function _accent() {
+    try {
+      if (window.gfLineupRow && window.gfLineupRow.PANEL_ACCENT) {
+        return window.gfLineupRow.PANEL_ACCENT;
+      }
+    } catch (e) { /* fall through */ }
+    return '124, 107, 255';
+  }
+
 
   function _esc(s) {
     return String(s == null ? '' : s)
@@ -89,12 +106,27 @@
   /* A naive 'YYYY-MM-DD' is venue-local text and must NOT go through
    * `new Date(str)`, which reads it as UTC midnight and renders the
    * previous day for every viewer west of Greenwich. Split it. */
+  /* "Fri, Dec 4", through `gfLineupRow.fmtDay` -- the ONE date speller
+     for all four summary panels since 2026-12-05 (the owner: *"make the
+     dates on all buttons look like 'Fri, Dec 4'"*). There were four
+     copies and they disagreed on the year and on the locale, which also
+     made the shared date COLUMN a different width in two of the panels.
+     The local fallback keeps the same shape and the same local-parts
+     rule, because a stale `gf-lineup-row.js` must cost the format, not
+     the date. */
   function _fmtDate(ymd) {
-    var p = String(ymd || '').split('-');
-    if (p.length !== 3) return String(ymd || '');
+    try {
+      if (window.gfLineupRow
+          && typeof window.gfLineupRow.fmtDay === 'function') {
+        return window.gfLineupRow.fmtDay(ymd);
+      }
+    } catch (e) { /* fall through */ }
+    var p = String(ymd == null ? '' : ymd).slice(0, 10).split('-');
+    if (p.length !== 3) return String(ymd == null ? '' : ymd);
     var d = new Date(+p[0], +p[1] - 1, +p[2]);
+    if (isNaN(d.getTime())) return String(ymd);
     return d.toLocaleDateString('en-US', {
-      weekday: 'short', month: 'short', day: 'numeric', year: 'numeric'
+      weekday: 'short', month: 'short', day: 'numeric',
     });
   }
 
@@ -851,23 +883,80 @@
    * Shown on every chase list, not only the empty one: a venue with two
    * acts on its roster is in the same position as one with none, and
    * finding out only once the list is empty is finding out too late. */
-  function _findArtistsRow(gig) {
+  /* THE THREE BUTTONS, ON ONE LINE AT THE BOTTOM OF THE NIGHT.
+   *
+   * 2026-12-05, the owner: *"the buttons Search For New Artists and My
+   * Artists, should be made into buttons similar to the buttons at the
+   * top of the calendar page, not as big though, keep the smaller
+   * font, this way user knows these are buttons ... A gig with no
+   * picked artists, Dec 9 for Aztec as example, doesn't have the Search
+   * For New Artists and My Artists buttons like the others, they
+   * probably should for consistency. They won't have Send Offer For this
+   * Night, since nobody is chosen though ... And, put these three
+   * buttons on the same line at the bottom of each date section."*
+   *
+   * WHY DEC 9 HAD NEITHER. These two lived INSIDE `_chaseBlock`, and on
+   * a night with somebody to chase they were inside the `open ?` arm of
+   * its disclosure -- so the only way to reach them was to expand a
+   * pulldown about something else. The empty arm rendered them, which is
+   * why a night with nobody to chase showed them and a night with
+   * somebody did not: the harder state had the worse screen. They are
+   * not about the chase list at all (one opens the calendar's artist
+   * search, the other the My Artists tab), so they are out of it
+   * entirely now and the card has ONE action row.
+   *
+   * THEY LOOK LIKE BUTTONS because they were two bare words in cyan and
+   * grey -- `background:transparent;border:0;padding:0` -- which is a
+   * link, not a control. `.vas-btn` at the top of this page is the shape
+   * he pointed at: a tinted fill, a 1px edge in the same hue, the label
+   * in that hue. Smaller here, as asked (5px/11px against 7px/13px,
+   * 0.74rem against 0.78rem), because three of them sit inside a card
+   * rather than across the top of a page.
+   *
+   * SEND OFFER IS LAST AND RIGHT-JUSTIFIED, and only when there is
+   * something to send: `finalize` refuses a draft and iterates picks
+   * only, so on an unpicked or unpublished night it would be a button
+   * that can only fail. `margin-left:auto` is the same mechanism the
+   * strip header and the Finalize button use, so the primary action
+   * lands where this page has already taught the eye to look.
+   */
+  function _tintBtn(accent, color) {
+    return 'display:inline-flex;align-items:center;gap:6px;'
+      + 'padding:5px 11px;border-radius:8px;cursor:pointer;'
+      + 'font:inherit;font-size:0.74rem;font-weight:700;'
+      + 'letter-spacing:0.01em;white-space:nowrap;'
+      + 'background:rgba(' + accent + ',0.10);'
+      + 'border:1px solid rgba(' + accent + ',0.42);'
+      + 'color:' + color + ';';
+  }
+
+  function _actionRow(gig, pickedActs) {
     var T = R().TEXT;
-    return '<div style="margin-top:8px;display:flex;gap:14px;'
-      + 'flex-wrap:wrap;align-items:center;">'
+    var send = '';
+    if ((pickedActs || []).length && !gig.is_draft) {
+      /* The TOOLTIP is where the privacy sentence went (2026-12-05) --
+         see `TEXT.sendNightTitle`. It used to be printed beside this
+         button on every expanded night, which is a paragraph the venue
+         re-reads fifty times a calendar. */
+      send = '<button type="button" class="btn primary lineup-send-night" '
+        + 'data-gig="' + gig.gig_id + '" '
+        + 'title="' + _esc(T.sendNightTitle) + '" '
+        + 'style="margin-left:auto;flex-shrink:0;' + BTN + '">'
+        + _esc(T.sendNightLabel) + '</button>';
+    }
+    return '<div style="margin-top:10px;padding-top:9px;'
+      + 'border-top:1px solid var(--border,#1f2937);'
+      + 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;">'
       + '<button type="button" class="lineup-find-artists" '
       + 'data-gig="' + gig.gig_id + '" '
       + 'title="' + _esc(T.findArtistsTitle) + '" '
-      + 'style="background:transparent;border:0;padding:0;cursor:pointer;'
-      + 'font:inherit;font-size:0.74rem;font-weight:600;'
-      + 'color:var(--accent-cyan,#06b6d4);">'
+      + 'style="' + _tintBtn('6, 182, 212', '#67e8f9') + '">'
       + _esc(T.findArtistsLabel) + '</button>'
       + '<button type="button" class="lineup-manage-roster" '
       + 'title="' + _esc(T.manageRosterTitle) + '" '
-      + 'style="background:transparent;border:0;padding:0;cursor:pointer;'
-      + 'font:inherit;font-size:0.74rem;font-weight:600;'
-      + 'color:var(--text-gray,#94a3b8);">'
+      + 'style="' + _tintBtn('148, 163, 184', '#cbd5e1') + '">'
       + _esc(T.manageRosterLabel) + '</button>'
+      + send
       + '</div>';
   }
 
@@ -1023,32 +1112,82 @@
     var saidNo = _parts.saidNo;
     var answered = (gig.available || []).length + saidNo.length;
     if (!list.length) {
-      var why = answered
-        ? 'You have heard back from everyone on your preferred list for '
-          + 'this date. To reach someone new, approve them as a preferred '
-          + 'artist first.'
-        : 'Nobody is on your preferred list for this date yet \u2014 '
+      /* TWO EMPTIES, AND THEY ARE NOT THE SAME NEWS. "Everybody has
+         answered" is a limit -- there is nothing left to do here and the
+         only way forward is a new relationship. "Nobody is on the list
+         yet" is a prompt, and the buttons below it are the answer.
+
+         2026-12-05, the owner, of the first: *"this line should be
+         italics and a different lighter red color"*. So it is rose and
+         italic -- a statement of a boundary, in the family the refusal
+         group uses, at a lighter weight than the refusals themselves
+         (#fda4af against #f87171) because it is not itself a refusal.
+         The second arm stays grey on purpose: it is an invitation, and
+         painting it like a limit would read as "you cannot do this". */
+      var why, tone;
+      if (answered) {
+        why = 'You have heard back from everyone on your preferred list '
+          + 'for this date. To reach someone new, approve them as a '
+          + 'preferred artist first.';
+        tone = 'font-style:italic;color:#fda4af;';
+      } else {
+        why = 'Nobody is on your preferred list for this date yet \u2014 '
           + 'approve some artists and you can ask them here.';
+        tone = 'color:var(--text-gray,#94a3b8);';
+      }
       return '<div style="margin-top:9px;padding-top:8px;'
         + 'border-top:1px solid var(--border,#1f2937);font-size:0.72rem;'
-        + 'color:var(--text-gray,#94a3b8);line-height:1.5;">'
-        + _esc(why) + _saidNoGroup(gig, saidNo)
-        + _findArtistsRow(gig) + '</div>';
+        + 'line-height:1.5;">'
+        + '<div style="' + tone + '">' + _esc(why) + '</div>'
+        + _saidNoGroup(gig, saidNo)
+        + '</div>';
     }
     var open = state.chaseOpen[gig.gig_id] === true;
+    /* THE PULLDOWN AND ITS CONTENTS, IN ONE COLOUR OF THEIR OWN.
+     *
+     * 2026-12-05, the owner: *"Same with these pulldowns '\u25be Hide The
+     * 1 Artist(s) You Have Not Heard From' and others similar, make this
+     * a better color and wrap the contents under these pulldowns in it's
+     * own outline color so user can see what the info we are displaying
+     * is and why."*
+     *
+     * Violet, because every other state on this card is already spoken
+     * for and a fifth meaning needs a fifth hue: green is picked, cyan is
+     * an offer out, red is booked or refused, amber is a draft. It is the
+     * Open Gigs panel's accent, and that is a fit rather than a clash --
+     * both answer "work nobody has done yet". The toggle was
+     * `--text-gray` on `--border`, which is the colour of a disabled
+     * control, so the one pulldown on the card looked like the one thing
+     * that could not be pressed.
+     *
+     * The box is what makes it a section rather than loose rows under a
+     * button, and `chaseWhy` inside it is the "why" he asked for -- how
+     * these acts came to be on this list, which is what decides whether
+     * the venue asks or offers.
+     */
+    /* The SAME blue the four summary panels take, through this file's
+       one resolver. A fit and not a coincidence: both answer *"work
+       nobody has done yet"* -- up there a night nobody is on, here the
+       acts nobody has asked. */
+    var VA = _accent();
     return '<div style="margin-top:9px;padding-top:8px;'
       + 'border-top:1px solid var(--border,#1f2937);">'
       + '<button type="button" class="lineup-chase-toggle" '
       + 'data-gig="' + gig.gig_id + '" '
       + 'aria-expanded="' + (open ? 'true' : 'false') + '" '
-      + 'style="width:100%;' + BTN + 'font-weight:600;'
-      + 'background:transparent;border:1px solid var(--border,#334155);'
-      + 'border-radius:7px;color:var(--text-gray,#94a3b8);cursor:pointer;">'
+      + 'style="width:100%;' + BTN + 'font-weight:700;'
+      + 'background:rgba(' + VA + ',0.10);'
+      + 'border:1px solid rgba(' + VA + ',0.45);'
+      + 'border-radius:7px;color:#c4b5fd;cursor:pointer;">'
       + _esc(R().chaseToggleLabel(list, open)) + '</button>'
       + (open
-          ? '<div style="margin-top:7px;">'
+          ? '<div style="margin-top:7px;padding:8px 9px;'
+            + 'border:1px solid rgba(' + VA + ',0.32);'
+            + 'background:rgba(' + VA + ',0.05);border-radius:7px;">'
+            + '<div style="font-size:0.7rem;line-height:1.5;'
+            + 'color:#c4b5fd;margin-bottom:7px;">'
+            + _esc(R().chaseWhy(list)) + '</div>'
             + list.map(function (a) { return _chaseRow(gig, a); }).join('')
-            + _findArtistsRow(gig)
             + '</div>'
           : '')
       /* OUTSIDE the disclosure, deliberately. A refusal hidden behind a
@@ -1080,12 +1219,32 @@
    * what the act answered. */
   function _saidNoGroup(gig, saidNo) {
     if (!saidNo || !saidNo.length) return '';
-    return '<div style="margin-top:9px;padding-top:8px;'
-      + 'border-top:1px solid var(--border,#1f2937);">'
-      + '<div style="font-size:0.7rem;font-weight:700;'
-      + 'letter-spacing:0.03em;color:var(--text-gray,#94a3b8);'
-      + 'margin-bottom:6px;">'
+    /* A BRIGHTER HEADING, AND ITS OWN BOX (2026-12-05, the owner: *"then
+       '1 Artist(s) Answered \u2014 Can't Play This Date', these are
+       little section headers, let's make them a brighter color so they
+       stand out"*).
+
+       `#f87171` is the red this page already prints a declined offer's
+       label in (`_offersBlock`), so the two ways a venue learns "no" --
+       an act declining an offer it sent, and an act answering the ask --
+       read as the same answer. It was `--text-gray`, which is the colour
+       of every incidental line on the card, so the one heading that
+       changes what the venue does next was the least visible thing in
+       the section.
+
+       Boxed for the same reason the chase list is: the rows under a
+       heading are a section, and the caption says the part a venue
+       cannot see -- that the automatic reminders skip these acts too, so
+       nothing further will be sent about this night. */
+    var RA = '248, 113, 113';
+    return '<div style="margin-top:9px;padding:8px 9px;'
+      + 'border:1px solid rgba(' + RA + ',0.30);'
+      + 'background:rgba(' + RA + ',0.05);border-radius:7px;">'
+      + '<div style="font-size:0.72rem;font-weight:700;'
+      + 'letter-spacing:0.02em;color:#f87171;margin-bottom:4px;">'
       + _esc(R().saidNoGroupLabel(saidNo.length)) + '</div>'
+      + '<div style="font-size:0.7rem;line-height:1.5;color:#fda4af;'
+      + 'margin-bottom:7px;">' + _esc(R().TEXT.saidNoWhy) + '</div>'
       + saidNo.map(function (a) { return _chaseRow(gig, a); }).join('')
       + '</div>';
   }
@@ -1102,24 +1261,30 @@
    * Shown only when there is something to send AND the night is
    * publishable: `finalize` refuses a draft, so offering it there would
    * be a button that can only fail. */
+  /* A DRAFT'S REASON IT CANNOT SEND. The button itself now lives in
+   * `_actionRow` with the other two (2026-12-05), so what is left here
+   * is the one case where there is something to send and no way to send
+   * it: `finalize` refuses a draft, so offering the control would be a
+   * button that can only fail.
+   *
+   * The privacy sentence that used to sit beside the live button is gone
+   * from the screen and is now that button's tooltip -- see
+   * `TEXT.sendNightTitle`. It stays in THIS arm, because on a draft there
+   * is no button to hover.
+   */
   function _sendNightBar(gig, pickedActs) {
-    if (!pickedActs.length) return '';
-    var T = R().TEXT;
-    if (gig.is_draft) {
-      return '<div style="margin-top:9px;font-size:0.72rem;'
-        + 'color:var(--warning,#fbbf24);line-height:1.5;">'
-        + 'Publish this date and you can send its offers. '
-        + _esc(T.privacyNote) + '</div>';
-    }
-    return '<div style="margin-top:9px;display:flex;gap:10px;'
-      + 'align-items:center;justify-content:space-between;flex-wrap:wrap;">'
-      + '<span style="font-size:0.72rem;color:var(--text-gray,#94a3b8);'
-      + 'line-height:1.5;min-width:0;">' + _esc(T.privacyNote) + '</span>'
-      + '<button type="button" class="btn primary lineup-send-night" '
-      + 'data-gig="' + gig.gig_id + '" '
-      + 'title="' + _esc(T.sendNightTitle) + '" '
-      + 'style="flex-shrink:0;' + BTN + '">'
-      + _esc(T.sendNightLabel) + '</button></div>';
+    if (!(pickedActs || []).length) return '';
+    if (!gig.is_draft) return '';
+    return '<div style="margin-top:9px;font-size:0.72rem;'
+      + 'color:var(--warning,#fbbf24);line-height:1.5;">'
+      + 'Publish this date and you can send its offers. '
+      + _esc(R().TEXT.privacyNote) + '</div>';
+  }
+
+  /* 0 booked, 1 picked, 2 everybody else. See the sort in `_gigCard`. */
+  function _actTier(a, gig, ix) {
+    if (R().pickState(a).kind === 'booked') return 0;
+    return ix[gig.gig_id + ':' + a.artist_id] ? 1 : 2;
   }
 
   function _gigCard(gig, ix) {
@@ -1142,6 +1307,34 @@
     var pickedActs = all.filter(function (a) {
       return ix[gig.gig_id + ':' + a.artist_id];
     });
+    /* PICKED ACTS AT THE TOP (2026-12-05, the owner: *"When Show Act(s)
+       is expanded, make sure Picked acts show at the top."*).
+    
+       `_add_committed_acts` sorts server side and its second tier IS the
+       pick -- but on THIS feed that tier never fires:
+       `get_venue_availability` builds its rows without a `picked` key at
+       all, so `r.get("picked")` is None for every one of them and the
+       whole board collapses to one tier. The gig modal's feed
+       (`roster_for_gig`) does set it, which is why only this surface
+       showed it.
+    
+       Sorted here rather than patched there because the pick this board
+       draws from is `state.picks` -- a SEPARATE feed
+       (`/lineup/picks`, the one `finalize` re-reads) -- and `ix` is
+       already what the header chips, `pickState` and the send bar all
+       ask. A second answer resolved server side could disagree with the
+       tick on the row.
+    
+       BOOKED STILL OUTRANKS PICKED, through `pickState` rather than a
+       restated `already_on_this_gig` test (the drift
+       `the_two_surfaces_function_the_same.js` exists to catch). Stable,
+       so within each tier the server's answer-time order survives --
+       which is what `responseOrder` has printed beside each row since
+       11-21, and re-sorting those would make the ordinals read as
+       wrong. */
+    all = all.slice().sort(function (x, y) {
+      return _actTier(x, gig, ix) - _actTier(y, gig, ix);
+    });
     /* 2026-11-21, the owner: *"all gigs should show here even if no
        artists have marked available"*. A silent night is now on the board,
        and it must not offer a disclosure that opens onto nothing -- a
@@ -1163,8 +1356,9 @@
        offer a disclosure that opens onto nothing", which was right when
        the body held only the available acts. It no longer can open onto
        nothing: `_chaseBlock` renders the acts to chase, or the sentence
-       saying which kind of empty this is, and either way
-       `_findArtistsRow` offers the way to add some.
+       saying which kind of empty this is, and `_actionRow` below the
+       whole body offers the way to add some (it was `_findArtistsRow`
+       inside this block until 2026-12-05).
        The state this was hiding is the one the owner was looking at --
        the owner: *"we need all these places a place for user to invite
        more artists"*. A venue with no approved preferred artists has an
@@ -1666,6 +1860,15 @@
          search leads to inviting somebody, which a draft cannot do). */
       if (!gig.is_draft) body += _chaseBlock(gig);
       body += _sendNightBar(gig, pickedActs);
+      /* THE THREE BUTTONS, LAST AND ON ONE LINE (2026-12-05). Outside
+         `_chaseBlock`, which is where two of them used to live -- and on
+         a night with somebody to chase they were inside its collapsed
+         disclosure, so the only route to the artist search was a
+         pulldown about something else. A draft keeps an empty body on
+         purpose: its two ways forward are Publish This Gig on the row
+         above and Hold Gig, and inviting an act to a date no artist can
+         see is the one thing this row offers that a draft cannot do. */
+      if (!gig.is_draft) body += _actionRow(gig, pickedActs);
       body += '<div class="lineup-gig-status" data-gig="' + gig.gig_id + '" '
         + 'style="font-size:0.74rem;margin-top:6px;min-height:1em;"></div>';
       body += '</div>';
@@ -1746,38 +1949,57 @@
     var rows = drafts.slice().sort(function (a, b) {
       return String(a.date || '').localeCompare(String(b.date || ''));
     });
-    /* Dashed amber, matching the DRAFT word and the draft card's own
-       edge on this very board -- NOT the calendar banner's green, which
-       outlines a box that also holds the Publish button. The dash is the
-       channel that survives for a colour-blind reader, and the heading
-       says "Unpublished" in words. */
+    /* THE PANEL'S CHROME IS THE SHARED BLUE (2026-12-05, the owner:
+       *"I prefer the soothing blue color pallette we have for 'Open
+       Gigs' section button...make them all have them save pleasant color
+       pallette."*). `gfLineupRow.PANEL_ACCENT` is the one definition;
+       see its comment for why four chrome colours were buying nothing.
+
+       The DASH stays, and is now the channel that tells this card from
+       the other three -- it was the amber doing that, and the owner is
+       colour-blind, so the dash and the heading's own word
+       ("Unpublished") were already carrying it.
+
+       WHAT KEEPS AMBER: the word DRAFT in the sentence below, because
+       that is the colour of a draft BUBBLE on the calendar and of the
+       draft edge on this very board. It is a state, not furniture. */
+    var A = _accent();
     var list = rows.map(function (g) {
-      /* The SPAN, through `_fmtTime` -- the one formatter on this board,
-         so a strip row and the card below it cannot print the same night
-         two ways. */
-      var when = g.start_time ? _fmtTime(g.start_time) : '';
-      if (when && g.end_time) when += ' \u2013 ' + _fmtTime(g.end_time);
+      /* The SPAN, through `gfLineupRow.timeSpan` -- the one speller for
+         it since 2026-12-05, shared with the other three panels. The two
+         lines it replaces read the GIG's own `start_time` / `end_time`,
+         which on a multi-slot night are the first set's start and the
+         first set's end, so a two-set evening was announced as finishing
+         when its opener did. The board's own card headline already knew
+         better and nothing else could reach that answer. */
+      var when = R().timeSpan ? R().timeSpan(g) : _fmtTime(g.start_time);
       var gid = parseInt(g.gig_id || g.id, 10) || 0;
       /* TWO SIBLING BUTTONS IN A ROW, not a button inside a button: the
          browser does not nest them and drops one, which is the same
          reason the calendar banner's Publish All sits OUTSIDE its
          headline toggle. The left one opens the gig and takes the
          space; Publish This Gig is right-justified after it. */
-      return '<div style="display:flex;gap:10px;align-items:center;'
-        + 'border-bottom:1px solid rgba(251,191,36,0.18);">'
-        + '<button type="button" class="vl-draft-row" data-gig="' + gid + '"'
+      /* THE SHARED GRID (2026-12-05, the owner: *"use Ready To Finalize
+         as your guide ... do these fixes on all the buttons"*). Date and
+         time are fixed tracks defined once in `venue-banners.css` and
+         read by all four panels; nothing here declares a width. The
+         inline `min-width:132px` this replaces was one of four pasted
+         copies of the same number, which is the drift that stylesheet
+         exists to stop. */
+      return '<div style="display:flex;gap:10px;align-items:baseline;'
+        + 'border-bottom:1px solid rgba(' + A + ',0.18);">'
+        + '<button type="button" class="vl-draft-row vb-grid vb-grid-3"'
+        + ' data-gig="' + gid + '"'
         + ' title="Open this gig"'
-        + ' style="display:flex;gap:10px;align-items:baseline;flex:1;'
-        + 'min-width:0;padding:5px 0;background:none;border:0;'
-        + 'text-align:left;font:inherit;cursor:pointer;color:inherit;">'
-        + '<span style="min-width:132px;color:var(--text,#e2e8f0);'
-        + 'font-size:0.78rem;font-weight:600;">'
-        + _esc(_fmtDate(g.date)) + '</span>'
-        + (when ? '<span style="color:#22d3ee;font-weight:600;'
-            + 'font-size:0.7rem;">' + _esc(when) + '</span>' : '')
-        + (g.title ? '<span style="color:var(--text-gray,#94a3b8);'
-            + 'font-size:0.7rem;overflow:hidden;text-overflow:ellipsis;'
-            + 'white-space:nowrap;">' + _esc(g.title) + '</span>' : '')
+        + ' style="flex:1;min-width:0;padding:5px 0;background:none;'
+        + 'border:0;text-align:left;font:inherit;cursor:pointer;'
+        + 'color:inherit;">'
+        + '<span class="vb-date">' + _esc(_fmtDate(g.date)) + '</span>'
+        + '<span class="vb-time">' + _esc(when) + '</span>'
+        + '<span class="vb-rest">'
+        + (g.title ? '<span class="vb-title">' + _esc(g.title) + '</span>'
+                   : '')
+        + '</span>'
         + '</button>'
         + '<button type="button" class="vl-draft-pub" data-gig="' + gid + '"'
         + ' title="' + _esc(R().TEXT.publishOneTitle || '') + '"'
@@ -1789,8 +2011,8 @@
         + '</div>';
     }).join('');
     return '<div style="margin:0 0 12px;border-radius:10px;'
-      + 'background:rgba(251,191,36,0.07);'
-      + 'border:1px dashed rgba(251,191,36,0.55);padding:10px 12px;">'
+      + 'background:rgba(' + A + ',0.07);'
+      + 'border:1px dashed rgba(' + A + ',0.55);padding:10px 12px;">'
       /* The heading and Publish All Gigs on one row, the button
          right-justified -- the owner: *"let's add the 'Publish All'
          button right justified, just like we have it on the Calendar
@@ -1810,7 +2032,7 @@
          "1Unpublished Date", which is what a screen reader speaks and
          what every test here matches on. The margin is extra width, not
          a replacement for the word break. */
-      + '<span style="color:#fbbf24;font-size:1.02rem;font-weight:800;'
+      + '<span style="color:#a78bfa;font-size:1.02rem;font-weight:800;'
       + 'margin-right:4px;">'
       + n + '</span> Unpublished '
       + (n === 1 ? 'Date' : 'Dates') + ' On This Board &mdash; '
@@ -1879,7 +2101,7 @@
       + (n === 1 ? 'Finalize Calendar skips it' : 'Finalize Calendar skips them')
       + '. Click a date to open the gig.</div>'
       + '<div style="margin-top:8px;max-height:220px;overflow-y:auto;'
-      + 'border-top:1px dashed rgba(251,191,36,0.3);padding-top:4px;">'
+      + 'border-top:1px dashed rgba(' + A + ',0.3);padding-top:4px;">'
       + list + '</div>'
       + '</div>';
   }
@@ -3029,6 +3251,7 @@
     _gigCard: _gigCard,
     _chaseRow: _chaseRow,
     _chaseBlock: _chaseBlock,
+    _offersBlock: _offersBlock,
     _sendNightBar: _sendNightBar,
     toggleGig: toggleGig,
     toggleChase: toggleChase,
@@ -3056,7 +3279,7 @@
     _askPanel: _askPanel,
     _askablePicks: _askablePicks,
     _askReport: _askReport,
-    _findArtistsRow: _findArtistsRow,
+    _actionRow: _actionRow,
     FIRST: FIRST,
     MORE: MORE,
   };

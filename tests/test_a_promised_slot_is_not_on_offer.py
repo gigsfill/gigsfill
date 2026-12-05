@@ -425,7 +425,15 @@ def test_the_new_sentences_introduce_no_variable():
     # What `venue_lineup._nudge_vars` builds, plus `email_lineup_vars`.
     known = {"artist_name", "venue_name", "date", "slots_table_rows",
              "artist_type", "band_formats", "repertoire", "artist_id",
-             "gig_id", "pay", "styles"}
+             "gig_id", "pay", "styles",
+             # The two answer buttons, added to the ask email on
+             # 2026-12-04 and supplied by `_nudge_vars` (the `_html`
+             # suffix is what makes it a composed-HTML key, so there is
+             # nothing to add to `email_html_safe`'s named set). This
+             # pin was not updated with it, so the suite reported a
+             # literal-braces hazard for a variable the sender does in
+             # fact build.
+             "answer_buttons_html"}
     assert used <= known, used - known
 
 

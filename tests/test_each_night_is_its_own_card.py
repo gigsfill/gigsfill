@@ -235,12 +235,55 @@ def _lineup_buttons():
     return out
 
 
+def _style_helper_bodies():
+    """Every `function _x(...) { ... }` in `venue-lineup.js` that RETURNS a
+    style string, as name -> body text.
+
+    Needed because a style may be composed rather than typed: 2026-12-05
+    introduced `_tintBtn(accent, color)`, so two buttons carry
+    `style="' + _tintBtn('6, 182, 212', '#67e8f9') + '"` and a reader
+    looking only at the attribute's own text sees no `background` and no
+    `border` and calls a correctly styled button bare.
+
+    FOLLOWED ONE CALL DEEP, which is the convention
+    `tests/test_modal_backdrop.py` settled on for exactly this shape --
+    and brace-matched rather than sliced to the next `function`, per
+    CLAUDE.md on fixed windows.
+    """
+    src = _code()
+    out = {}
+    for m in re.finditer(r"function\s+(_\w+)\s*\([^)]*\)\s*\{", src):
+        i = src.index("{", m.end() - 1)
+        depth, j = 0, i
+        while j < len(src):
+            if src[j] == "{":
+                depth += 1
+            elif src[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        body = src[i:j + 1]
+        if "background" in body and "border" in body:
+            out[m.group(1)] = body
+    return out
+
+
 def _lineup_buttons_with_style():
-    """Every button, as (classes, inline style text)."""
+    """Every button, as (classes, inline style text).
+
+    The style text is the attribute's own expression PLUS the body of any
+    local helper it calls -- see `_style_helper_bodies`.
+    """
+    helpers = _style_helper_bodies()
     out = []
     for classes, tag in _lineup_buttons():
         sm = re.search(r"style=\"([\s\S]*?)\\?\"(?:\s*\+|\s*>|$)", tag)
-        out.append((classes, tag, sm.group(1) if sm else ""))
+        style = sm.group(1) if sm else ""
+        for name, body in helpers.items():
+            if re.search(r"\b" + re.escape(name) + r"\s*\(", style):
+                style += body
+        out.append((classes, tag, style))
     return out
 
 

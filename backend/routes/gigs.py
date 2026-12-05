@@ -2713,7 +2713,53 @@ def list_venue_gigs(venue_id: int, user=Depends(get_current_user), db=Depends(ge
                     a.band_formats as artist_band_formats, a.styles as artist_styles,
                     (SELECT COUNT(*) FROM gig_slots gs WHERE gs.gig_id = g.id AND gs.status IN ('booked','pending_contract','awaiting_venue_contract','pending_venue_approval')) as booked_slots_count,
                     (SELECT COUNT(*) FROM gig_slots gs WHERE gs.gig_id = g.id) as total_slots_count,
-                    (SELECT gc.status FROM gig_contracts gc WHERE gc.gig_id = g.id ORDER BY gc.id DESC LIMIT 1) as contract_status
+                    (SELECT gc.status FROM gig_contracts gc WHERE gc.gig_id = g.id ORDER BY gc.id DESC LIMIT 1) as contract_status,
+                    -- WHO HAS ANSWERED THIS NIGHT (2026-12-05, the owner,
+                    -- of the Open Gigs panel: *"if venue cultivates
+                    -- calendar like Aztec, add the availability results
+                    -- in here too ... use Green For '4 Available', Red
+                    -- for '3 Can't Play'"*).
+                    --
+                    -- Two counts, because they are two answers and not
+                    -- two halves of one. A night with nobody available
+                    -- and nobody refusing has been seen by nobody; a
+                    -- night with nobody available and three refusals has
+                    -- been worked and is empty. The panel's whole job is
+                    -- telling those apart, and until now it could not.
+                    --
+                    -- DISTINCT on the artist: one act can hold more than
+                    -- one `gig_waitlist` row for a night (the rotation
+                    -- and its own availability), and a count of rows
+                    -- would report two acts where there is one.
+                    --
+                    -- `source = 'availability'` only -- the deliberate
+                    -- narrowing, not the 2026-11-24 blindness: this
+                    -- counts who said "I can play", and a `source='hold'`
+                    -- row is an offer the VENUE sent. The acts an offer
+                    -- is out to are already on this row as
+                    -- `offers_out_count`.
+                    (SELECT COUNT(DISTINCT wa.artist_id) FROM gig_waitlist wa
+                       JOIN artists aa ON aa.id = wa.artist_id
+                      WHERE wa.gig_id = g.id
+                        AND wa.source = 'availability'
+                        AND (wa.offer_declined = 0 OR wa.offer_declined IS NULL)
+                        AND aa.deleted_at IS NULL
+                    ) as available_count,
+                    -- And the acts that ANSWERED NO. `gig_artist_declines`
+                    -- is the one writer of that fact (CLAUDE.md), and it
+                    -- is counted here for the WHOLE night rather than
+                    -- scoped to the preferred roster the way
+                    -- `venue_lineup.awaiting_reply` scopes its `said_no`:
+                    -- that function is building a chase list, so it only
+                    -- cares about acts it could still chase, while this
+                    -- is a tally of answers received and a refusal from
+                    -- any act is one.
+                    (SELECT COUNT(DISTINCT dd.artist_id)
+                       FROM gig_artist_declines dd
+                       JOIN artists ad ON ad.id = dd.artist_id
+                      WHERE dd.gig_id = g.id
+                        AND ad.deleted_at IS NULL
+                    ) as said_no_count
                 FROM gigs g
                 JOIN venues v ON g.venue_id = v.id
                 LEFT JOIN artists a ON g.artist_id = a.id
@@ -13298,6 +13344,7 @@ def my_venue_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
     """
     from datetime import datetime as _dt, timedelta as _timedelta
     from backend.services.venue_lineup import venue_today as _vl_venue_today
+    from backend.services.gig_span import select_sql as _span_sql
     # Held gigs across every venue this user has access to (primary +
     # secondary via entity_users). Filtered to today-or-later — a held
     # gig in the past is stale and shouldn't clutter the banner.
@@ -13319,9 +13366,16 @@ def my_venue_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
     # OWN venue's today, resolved once per venue rather than once per gig.
     _floor = (_dt.utcnow() - _timedelta(days=1)).strftime("%Y-%m-%d")
     rows = db.execute(
-        text("""SELECT g.id as gig_id, g.date as gig_date, g.title as gig_title,
+        text(f"""SELECT g.id as gig_id, g.date as gig_date, g.title as gig_title,
                        g.hold_status, g.venue_id, v.venue_name,
-                       g.recurring_group_id
+                       g.recurring_group_id,
+                       -- THE NIGHT'S SPAN (2026-12-05), for the row's
+                       -- time column. This banner printed no time at
+                       -- all; the other three panels print one, so the
+                       -- one list a venue reads about dates in flight
+                       -- was the one that did not say when they run.
+                       -- `services/gig_span.py` owns the midnight rule.
+{_span_sql('g')}
                 FROM gigs g JOIN venues v ON v.id = g.venue_id
                 WHERE g.hold_status IN ('active', 'exhausted')
                   AND g.date >= :floor
@@ -13532,6 +13586,11 @@ def my_venue_hold_offers(user=Depends(get_current_user), db=Depends(get_db)):
             "gig_id": gid,
             "gig_date": str(r["gig_date"]),
             "gig_title": r["gig_title"],
+            # When the night RUNS (2026-12-05), for the row's time
+            # column. `services/gig_span.py` resolved it in the query
+            # above; `gf-lineup-row.js:timeSpan` is the one formatter.
+            "span_start": r["span_start"],
+            "span_end": r["span_end"],
             "venue_id": r["venue_id"],
             "venue_name": r["venue_name"],
             "hold_status": r["hold_status"],

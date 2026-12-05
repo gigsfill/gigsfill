@@ -34,15 +34,71 @@
     return `${days} ${days === 1 ? 'day' : 'days'} left`;
   }
 
+  /* "Fri, Dec 4", through `gfLineupRow.fmtDay` -- the ONE date speller
+     for all four summary panels since 2026-12-05. This copy was already
+     right about the two things that matter (no year, and `T00:00:00` so
+     the bare date is not read as UTC midnight and printed a day early);
+     what it could not fix on its own is that two of the other three
+     disagreed with it, which made the shared date COLUMN a different
+     width in two panels. */
   function _fmtDate(d) {
     if (!d) return '';
     try {
+      if (window.gfLineupRow
+          && typeof window.gfLineupRow.fmtDay === 'function') {
+        return window.gfLineupRow.fmtDay(d);
+      }
       const dt = new Date(d + 'T00:00:00');
       if (isNaN(dt.getTime())) return d;
-      return dt.toLocaleDateString(undefined, {
+      return dt.toLocaleDateString('en-US', {
         weekday: 'short', month: 'short', day: 'numeric'
       });
     } catch (_) { return d; }
+  }
+
+  /* THE PANEL'S CHROME ACCENT, shared by all four summary panels since
+     2026-12-05 (the owner: *"I prefer the soothing blue color pallette we
+     have for 'Open Gigs' section button...make them all have them save
+     pleasant color pallette."*). `gfLineupRow.PANEL_ACCENT` is the one
+     definition; `--vb-accent-panel` in `venue-banners.css` is the same
+     value for the CSS side, pinned against it by
+     `tests/test_the_two_banners_line_up.py`.
+
+     WHAT KEEPS ITS COLOUR: everything inside a row that means a STATE --
+     the red flash on a date that needs a decision, the countdown turning
+     red near its deadline, "N declined" / "N timed out". Those are facts
+     about a night; the card around them is furniture. */
+  function _accent() {
+    try {
+      if (window.gfLineupRow && window.gfLineupRow.PANEL_ACCENT) {
+        return window.gfLineupRow.PANEL_ACCENT;
+      }
+    } catch (e) { /* fall through */ }
+    return '124, 107, 255';
+  }
+
+  /* What has happened, what has not, and what to do -- the three-part
+     line every one of these panels carries under its headline.
+     2026-12-05: this panel had none, so it was a count with a list under
+     it and nothing saying that an offer binds nobody until it is
+     accepted, which is the thing a venue reading this list most needs. */
+  function _explainHtml(n, needsAction) {
+    const these = n === 1 ? 'this date' : 'these dates';
+    const it = n === 1 ? 'it' : 'them';
+    let h = (n === 1 ? 'You have sent an offer for ' : 'You have sent offers for ')
+      + these + ' and are <strong style="color:#c4b5fd;">waiting on the '
+      + (n === 1 ? 'artist' : 'artists') + '</strong> \u2014 '
+      + (n === 1 ? 'it is' : 'they are') + ' not booked until an act '
+      + 'accepts. An offer nobody answers by its deadline comes back to '
+      + 'you. ';
+    if (needsAction) {
+      h += '<span style="color:#fca5a5;font-weight:600;">'
+        + (needsAction === 1 ? 'One date has' : needsAction + ' dates have')
+        + ' run out of artists and '
+        + (needsAction === 1 ? 'needs' : 'need')
+        + ' your call.</span> ';
+    }
+    return h + 'Click a date to open the gig.';
   }
 
   function _currentVenueId() {
@@ -118,25 +174,34 @@
     banner.setAttribute('data-gf-count', String(offers.length));
     const needsActionCount = offers.filter(o => o.needs_action).length;
 
-    // Group by recurring_group_id so a 26-week series collapses to a
-    // single summary row with group actions. Standalone (non-recurring)
-    // gigs stay as individual rows (rgid=null bucket). Persistent
-    // expand/collapse state on the banner element so a 60s poll doesn't
-    // snap groups closed.
-    if (!banner._vhobExpanded) banner._vhobExpanded = {};
-    const groups = {};
-    const standalone = [];
-    offers.forEach(o => {
-      if (o.recurring_group_id) {
-        if (!groups[o.recurring_group_id]) groups[o.recurring_group_id] = [];
-        groups[o.recurring_group_id].push(o);
-      } else {
-        standalone.push(o);
-      }
-    });
-    // Sort each group by date
-    Object.values(groups).forEach(arr => arr.sort((a,b) => (a.gig_date||'').localeCompare(b.gig_date||'')));
-    standalone.sort((a, b) => {
+    /* FLAT, ONE ROW PER NIGHT (2026-12-05, the owner: *"Pending Offers
+       button, make this look exactly like the other buttons like 'Ready
+       to Finalize' button. don't need the first line 'Recurring series ·
+       Fri, Dec 4 → Fri, Dec 4 (1 of 1 date in rotation · 0/2 slots
+       booked)', instead just have the same info as Ready to Finalize
+       'Sat, Dec 5  7:00 PM - 9:00PM  Test Artist New (2 hours left)'."*)
+
+       A recurring series used to collapse into a summary row with a
+       toggle, a 🔁, a date range and a slot tally, expanding to the
+       dates underneath. It was built for a 26-week residency and the
+       calendar in front of him is a 1-date "series", where the header
+       said *"1 of 1 date in rotation"* above the one row it was hiding
+       -- a wrapper costing a line, a click and a sentence to say
+       nothing. These panels are a SCAN of what needs attention, so one
+       row per night is the shape, the same as the other three.
+
+       WHAT WENT WITH IT: the two series-level bulk buttons (Open To All
+       · Series, Delete Empty Slots · Series). Every exhausted date still
+       carries its own pair in its own row, so no capability is lost --
+       only the ability to press them once for a whole residency.
+       `_seriesOpenAll` / `_seriesCancelAll` are REMOVED rather than left
+       unused: a dead handler with a confident name is what the next
+       reader wires up again (CLAUDE.md on `roster_only_sql`).
+
+       EXHAUSTED FIRST, then by date -- what needs a decision before what
+       is merely ticking. That was `standalone`'s own sort and it now
+       governs the whole list. */
+    const rows = offers.slice().sort((a, b) => {
       const aE = a.hold_status === 'exhausted' ? 0 : 1;
       const bE = b.hold_status === 'exhausted' ? 0 : 1;
       if (aE !== bE) return aE - bE;
@@ -148,40 +213,66 @@
        OFFERS"*).
 
        "Hold" is this codebase's internal word -- `hold_status`,
-       `gig_waitlist`, `/hold/respond/{token}`, the rotation -- and it
-       had leaked onto the one line a venue reads above its calendar. A
-       venue does not hold anything: it has made an OFFER and is waiting
-       on an artist to answer, which is also exactly how the banner
-       directly above this one is now framed (*"...picked · no offer
-       sent yet"*). The two lines read as one sentence about who owes
-       whom a move. The IDs and the feed keep the old word -- the banner
+       `gig_waitlist`, `/hold/respond/{token}`, the rotation -- and it had
+       leaked onto the one line a venue reads above its calendar. A venue
+       does not hold anything: it has made an OFFER and is waiting on an
+       artist to answer. The IDs and the feed keep the old word -- the
        element is still `#venueHoldOffersBanner` and the endpoint still
-       `/api/me/venue-hold-offers` -- because that is the address, not
-       the label (the `lineup` / "Gig Line-Up" split of the same day). */
+       `/api/me/venue-hold-offers` -- because that is the address, not the
+       label (the `lineup` / "Gig Line-Up" split of the same day).
+
+       BOTH ARMS SAY IT. A change to one only reads correctly whenever
+       nothing is exhausted, which is the hardest kind of copy bug to
+       notice.
+
+       THE WORDS ONLY: the COUNT is rendered beside them as the big number
+       every other panel's headline opens with (2026-12-05, the owner:
+       *"Pending Offers button, make this look exactly like the other
+       buttons like 'Ready to Finalize' button."*). `.vb-head-label` still
+       wraps both, so its rendered text is unchanged ("1 Pending Offer").
+
+       TITLE CASE, and `.vb-head-label` no longer uppercases: it was the
+       one heading in a row of four that SHOUTED, which is CLAUDE.md's
+       "a lone label out of case reads as a fault" inverted. */
     const headerLabel = needsActionCount
-      ? `${offers.length} pending offer${offers.length === 1 ? '' : 's'} · ${needsActionCount} need${needsActionCount === 1 ? 's' : ''} your call`
-      : `${offers.length} pending offer${offers.length === 1 ? '' : 's'}`;
+      ? `Pending Offer${offers.length === 1 ? '' : 's'} \u00b7 ${needsActionCount} Need${needsActionCount === 1 ? 's' : ''} Your Call`
+      : `Pending Offer${offers.length === 1 ? '' : 's'}`;
 
-    // Render groups first (exhausted ones bubble to top), then standalones.
-    const groupKeys = Object.keys(groups).sort((a, b) => {
-      const ga = groups[a], gb = groups[b];
-      const aExh = ga.some(o => o.hold_status === 'exhausted') ? 0 : 1;
-      const bExh = gb.some(o => o.hold_status === 'exhausted') ? 0 : 1;
-      if (aExh !== bExh) return aExh - bExh;
-      return (ga[0].gig_date || '').localeCompare(gb[0].gig_date || '');
-    });
+    /* THE READY TO FINALIZE CARD, value for value (2026-12-05): the
+       dashed tinted card, a headline of a big number plus words, one
+       explanatory line, then a dashed rule over a scrolling list of rows
+       that each open their gig. This was a solid-bordered `.vb-card` with
+       a padlock and an uppercase label -- the shape the other three
+       panels were moved off over 12-04 and 12-05, so it was the last one
+       still looking like the old pair of banners.
 
-    const groupsHtml = groupKeys.map(rgid => _seriesGroupHtml(rgid, groups[rgid], banner._vhobExpanded[rgid])).join('');
-    const standaloneHtml = standalone.map(_rowHtml).join('');
+       The accent is `gfLineupRow.PANEL_ACCENT`, shared by all four.
 
+       The padlock went with the chrome: it was the one icon in the row of
+       four headings, and a pending offer is not a locked thing -- the
+       lock was the old internal word showing through in a glyph after the
+       LABEL itself had been corrected on 12-02. */
+    const A = _accent();
     banner.innerHTML = `
-      <div class="vb-card">
-        <div class="vb-head">
-          <span style="font-size:1rem;">🔒</span>
-          <span class="vb-head-label">${_esc(headerLabel)}</span>
+      <div class="vb-card" style="margin:0 0 12px;border-radius:10px;
+        background:rgba(${A},0.07);
+        border:1px dashed rgba(${A},0.55);padding:10px 12px;">
+        <div style="display:flex;gap:12px;align-items:center;
+          flex-wrap:wrap;">
+          <div style="flex:1;min-width:220px;font-size:0.85rem;
+            font-weight:700;line-height:1.5;color:var(--text,#e2e8f0);">
+            <span class="vb-head-label"><span style="color:#a78bfa;
+              font-size:1.02rem;font-weight:800;margin-right:4px;"
+              >${offers.length}</span> ${_esc(headerLabel)}</span>
+          </div>
         </div>
-        <div class="vb-rows">
-          ${groupsHtml}${standaloneHtml}
+        <div style="font-size:0.76rem;color:var(--text-gray,#94a3b8);
+          margin-top:3px;line-height:1.5;">${_explainHtml(
+            offers.length, needsActionCount)}</div>
+        <div class="vb-rows" style="margin-top:8px;max-height:220px;
+          overflow-y:auto;border-top:1px dashed rgba(${A},0.3);
+          padding-top:4px;">
+          ${rows.map(_rowHtml).join('')}
         </div>
       </div>
     `;
@@ -204,19 +295,6 @@
     banner.querySelectorAll('.vhob-cancel').forEach(btn => {
       btn.addEventListener('click', () => _cancelGig(parseInt(btn.dataset.gig, 10),
         btn.dataset.date, btn.dataset.title, btn));
-    });
-    banner.querySelectorAll('.vhob-toggle').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const rgid = btn.dataset.rgid;
-        banner._vhobExpanded[rgid] = !banner._vhobExpanded[rgid];
-        load();
-      });
-    });
-    banner.querySelectorAll('.vhob-group-open').forEach(btn => {
-      btn.addEventListener('click', () => _seriesOpenAll(btn.dataset.rgid, btn));
-    });
-    banner.querySelectorAll('.vhob-group-cancel').forEach(btn => {
-      btn.addEventListener('click', () => _seriesCancelAll(btn.dataset.rgid, btn));
     });
 
     /* The row itself opens the gig. Bound AFTER the buttons above, and
@@ -250,79 +328,28 @@
     });
   }
 
-  function _seriesGroupHtml(rgid, offers, isExpanded) {
-    // Aggregate stats across the series
-    const dates = offers.map(o => o.gig_date).sort();
-    const startDate = dates[0];
-    const endDate = dates[dates.length - 1];
-    const totalGigs = offers.length;
-    const totalBookedSlots = offers.reduce((s, o) => s + (o.booked_slot_count || 0), 0);
-    const totalOpenSlots = offers.reduce((s, o) => s + (o.open_slot_count || 0), 0);
-    const totalSlots = offers.reduce((s, o) => s + (o.total_slot_count || 0), 0);
-    const exhaustedCount = offers.filter(o => o.hold_status === 'exhausted').length;
-    const activeCount = offers.filter(o => o.hold_status === 'active').length;
-    const groupExhausted = exhaustedCount > 0;
 
-    // Cycle border/background based on whether ANY gig is exhausted
-    const flashStyle = groupExhausted
-      ? 'background-color: rgba(239,68,68,0.10); border:1.5px solid #ef4444; animation: vhob-flash 1.4s ease-in-out infinite;'
-      : 'background-color: rgba(124,107,255,0.05); border:1px solid rgba(124,107,255,0.35);';
-
-    // Summary on the SAME line as the title (parenthesised), so the
-    // venue gets the overview at a glance without a second line.
-    const summaryParen = groupExhausted
-      ? `<span style="color:#fca5a5;font-weight:600;font-size:0.82rem;margin-left:10px;">(${exhaustedCount} of ${totalGigs} date${totalGigs === 1 ? '' : 's'} need a decision · ${totalOpenSlots} slot${totalOpenSlots === 1 ? '' : 's'} still open)</span>`
-      : `<span style="color:var(--text-gray);font-size:0.82rem;margin-left:10px;">(${activeCount} of ${totalGigs} date${totalGigs === 1 ? '' : 's'} in rotation · ${totalBookedSlots}/${totalSlots} slot${totalSlots === 1 ? '' : 's'} booked)</span>`;
-
-    // Group action buttons (only meaningful for exhausted gigs).
-    // Indented to vertically align with the title text — the title
-    // sits inside the right-hand flex column (after toggle + icon),
-    // so the buttons live in the SAME flex column to inherit the
-    // same left-edge.
-    const groupActions = exhaustedCount > 0 ? `
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-        <button type="button" class="vhob-group-open" data-rgid="${_esc(rgid)}"
-          title="Open the ${exhaustedCount} exhausted date${exhaustedCount === 1 ? '' : 's'} in this series to all artists — any matching artist can book ${exhaustedCount === 1 ? 'it' : 'them'}. Booked slots stay booked. Nothing is deleted."
-          style="padding:5px 12px;background:rgba(34,197,94,0.16);border:1px solid rgba(34,197,94,0.5);border-radius:5px;color:#86efac;cursor:pointer;font-size:0.74rem;font-weight:600;">
-          Open To All · Series (${exhaustedCount})
-        </button>
-        <button type="button" class="vhob-group-cancel" data-rgid="${_esc(rgid)}"
-          title="For each of the ${exhaustedCount} exhausted date${exhaustedCount === 1 ? '' : 's'}: DELETE every empty slot. If a gig has no booked slots remaining (single-slot gig, or multi-slot gig with nothing booked), the whole gig is DELETED — wiped from your calendar. If a multi-slot gig has at least one booked slot, the booked slot stays and only the empty slots are removed. Booked slots are never touched."
-          style="padding:5px 12px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.45);border-radius:5px;color:#f87171;cursor:pointer;font-size:0.74rem;font-weight:600;">
-          Delete Empty Slots · Series
-        </button>
-      </div>` : '';
-
-    const childRows = isExpanded
-      ? `<div style="display:flex;flex-direction:column;gap:6px;margin-top:10px;padding-top:10px;border-top:1px dashed rgba(124,107,255,0.25);">
-           ${offers.map(_rowHtml).join('')}
-         </div>`
-      : '';
-
-    return `
-      <div style="${flashStyle};border-radius:8px;padding:10px 14px;">
-        <div style="display:flex;align-items:flex-start;gap:10px;">
-          <button type="button" class="vhob-toggle" data-rgid="${_esc(rgid)}"
-            title="${isExpanded ? 'Collapse this series' : 'Expand to see every date'}"
-            style="background:transparent;border:none;color:#c4b5fd;cursor:pointer;font-size:1rem;padding:0;line-height:1.4;flex:0 0 auto;">
-            ${isExpanded ? '▼' : '▶'}
-          </button>
-          <span style="font-size:1rem;flex:0 0 auto;line-height:1.4;">🔁</span>
-          <!-- Title row + buttons share this column so buttons inherit
-               the title's left edge (Jul 2026 layout fix). -->
-          <div style="display:flex;flex-direction:column;flex:1;min-width:200px;">
-            <div style="display:flex;align-items:baseline;flex-wrap:wrap;">
-              <span style="font-weight:700;color:var(--text);font-size:0.88rem;">
-                Recurring series · ${_fmtDate(startDate)} → ${_fmtDate(endDate)}
-              </span>
-              ${summaryParen}
-            </div>
-            ${groupActions}
-          </div>
-        </div>
-        ${childRows}
-      </div>
-    `;
+  /* WHEN THE NIGHT RUNS (2026-12-05). This banner printed no time at
+   * all, so the one list a venue reads about dates already in flight was
+   * the only one of the four that did not say when they run.
+   *
+   * `span_start` / `span_end` come off the feed, resolved by
+   * `services/gig_span.py` -- this payload is one row per held gig across
+   * every venue a user manages and hydrates no slots, so the span cannot
+   * be worked out here. `gfLineupRow.timeSpan` reads those two fields
+   * with the same precedence it applies to a real slot array, which is
+   * why there is one formatter and not a second spelling for this feed.
+   *
+   * Guarded, and silent on failure: a stale `gf-lineup-row.js` must cost
+   * this banner its time column and not its rows. */
+  function _span(o) {
+    try {
+      if (window.gfLineupRow
+          && typeof window.gfLineupRow.timeSpan === 'function') {
+        return window.gfLineupRow.timeSpan(o);
+      }
+    } catch (e) { /* fall through */ }
+    return '';
   }
 
   function _rowHtml(o) {
@@ -458,10 +485,23 @@
           style="padding:6px 14px;background:transparent;border:1px solid #dc2626;border-radius:5px;color:#f87171;cursor:pointer;font-size:0.78rem;font-weight:600;">Cancel Gig/Slots</button>
       </div>` : '';
 
+    /* A PLAIN BOTTOM-RULED ROW, like the other three panels (2026-12-05,
+       the owner: *"make this look exactly like the other buttons like
+       'Ready to Finalize' button"*). It was a boxed panel inside a boxed
+       card -- the shape from the 12-02 saga, when the PICKED banner was
+       being made to match THIS one; the owner reversed that on 12-04
+       (picked matched the drafts panel instead) and this is the other
+       half of the same instruction, a day late.
+
+       AN EXHAUSTED ROW KEEPS ITS RED BOX AND ITS FLASH. That is not
+       chrome: it is the one state in this panel that needs the venue to
+       do something, it carries two buttons of its own, and the panel's
+       headline counts it separately. The box is what separates it from
+       the quiet rows above and below it. */
     const bubbleCls = isExhausted ? 'vhob-flash' : '';
     const bubbleStyle = isExhausted
-      ? 'background:rgba(239,68,68,0.10);border:1.5px solid #ef4444;border-radius:6px;padding:10px 14px;'
-      : 'background:rgba(0,0,0,0.2);border-radius:6px;padding:10px 14px;border:1px solid rgba(124,107,255,0.25);';
+      ? 'background:rgba(239,68,68,0.10);border:1.5px solid #ef4444;border-radius:6px;padding:10px 14px;margin:4px 0;'
+      : '';
 
     /* NO SLOT-COUNT CHIP. 2026-12-02, the owner: *"lower banner, lets
        lose the bubble '0/1 booked · 1 open'...no need for this as this
@@ -509,10 +549,11 @@
        The id goes on the ROW rather than on a link inside it because
        the whole line is the target, and the exhausted rows already
        carry two buttons of their own -- so the handler ignores any
-       click that landed on a control (see `_bind`). The series group
-       rows are built by `_seriesGroupHtml` and are NOT `.vb-row`, so
-       the selector cannot catch a header that stands for several
-       nights; the children it expands are these rows and do open. */
+       click that landed on a control (see `_bind`). Every row in this
+       panel is a `.vb-row` and every one opens its own night: the
+       recurring-series wrapper that used to stand for several of them
+       went on 2026-12-05, which is also what the owner's *"don't need
+       the first line 'Recurring series ...'"* removed. */
     const _rowStyle = isExhausted
       ? ' style="' + bubbleStyle + 'cursor:pointer;"'
       : ' style="cursor:pointer;"';
@@ -525,7 +566,8 @@
       : '';
     return `<div class="${_rowCls.trim()}"${_openable}${_rowStyle}>
       <div class="vb-grid">
-        <span class="vb-date" style="color:#fcd34d;">${date}</span>
+        <span class="vb-date">${date}</span>
+        <span class="vb-time">${_esc(_span(o))}</span>
         <span class="vb-info" style="color:var(--text);">
           ${statusLine}
         </span>
@@ -651,78 +693,7 @@
     }
   }
 
-  async function _seriesOpenAll(rgid, btn) {
-    if (!rgid) return;
-    const ok = window.showConfirm
-      ? await new Promise(res => window.showConfirm(
-          'Open exhausted dates to all artists?',
-          'This opens every EXHAUSTED date in this recurring series to all artists — any matching artist can book them. Dates whose hold rotation is still active are untouched. Booked slots stay booked. Nothing is deleted.',
-          () => res(true),
-          () => res(false),
-          { confirmLabel: 'Open Series to All', cancelLabel: 'Not Yet', confirmStyle: 'success' }
-        ))
-      : confirm('Open exhausted dates in this series to all artists?');
-    if (!ok) return;
-    btn.disabled = true; const orig = btn.textContent; btn.textContent = '…';
-    try {
-      const res = await fetch(`/api/series/${encodeURIComponent(rgid)}/hold/resolve-exhausted`, {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'open_all' }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.ok) {
-        if (window.showSuccessModal) window.showSuccessModal('Done', data.message || 'Series opened to all.');
-        if (typeof window.invalidateGigs === 'function') window.invalidateGigs();
-        if (typeof window.renderCalendar === 'function') window.renderCalendar();
-        load();
-      } else {
-        btn.textContent = '✗ Failed';
-        setTimeout(() => { btn.disabled = false; btn.textContent = orig; }, 2500);
-        if (window.showErrorModal) window.showErrorModal('Failed', data.message || 'Try again.');
-      }
-    } catch (e) {
-      btn.textContent = '✗ Error';
-      setTimeout(() => { btn.disabled = false; btn.textContent = orig; }, 2500);
-    }
-  }
 
-  async function _seriesCancelAll(rgid, btn) {
-    if (!rgid) return;
-    const ok = window.showConfirm
-      ? await new Promise(res => window.showConfirm(
-          'Delete empty slots across this series?',
-          'For each exhausted date in this recurring series, this DELETES every empty slot. If a gig has no booked slots, the whole gig is removed from your calendar. If a multi-slot gig has at least one booked slot, only the empty slots are deleted and the booked ones stay. Booked slots are never touched. This cannot be undone.',
-          () => res(true),
-          () => res(false),
-          { tone: 'warning', confirmStyle: 'danger',
-            confirmLabel: 'Delete Empty Slots', cancelLabel: 'Keep' }
-        ))
-      : confirm('Delete empty slots across this series?');
-    if (!ok) return;
-    btn.disabled = true; const orig = btn.textContent; btn.textContent = '…';
-    try {
-      const res = await fetch(`/api/series/${encodeURIComponent(rgid)}/hold/resolve-exhausted`, {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'cancel_empty' }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.ok) {
-        if (window.showSuccessModal) window.showSuccessModal('Done', data.message || 'Cancelled.');
-        if (typeof window.invalidateGigs === 'function') window.invalidateGigs();
-        if (typeof window.renderCalendar === 'function') window.renderCalendar();
-        load();
-      } else {
-        btn.textContent = '✗ Failed';
-        setTimeout(() => { btn.disabled = false; btn.textContent = orig; }, 2500);
-        if (window.showErrorModal) window.showErrorModal('Failed', data.message || 'Try again.');
-      }
-    } catch (e) {
-      btn.textContent = '✗ Error';
-      setTimeout(() => { btn.disabled = false; btn.textContent = orig; }, 2500);
-    }
-  }
 
   document.addEventListener('DOMContentLoaded', () => {
     load();

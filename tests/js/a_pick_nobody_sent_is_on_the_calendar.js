@@ -52,9 +52,15 @@ const { JSDOM } = require('jsdom');
 const ROOT = path.resolve(__dirname, '../..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const JS = read('app/static/js/venue-picked-banner.js');
+/* The shared row rules, loaded the way the page loads them: a real
+   <script> before every panel script (line 5230 of
+   `venue-create-gigs.html`). This panel asks it for the night's time
+   span -- one speller across all four summaries -- so a window
+   without it exercises the degraded fallback rather than the page. */
+const ROWJS = read('app/static/js/gf-lineup-row.js');
 const PAGE = read('app/venue-create-gigs.html');
 
-const EXPECTED_CHECKS = 23;   /* 5 page + 11 populated + 4 edge.
+const EXPECTED_CHECKS = 27;   /* 5 page + 15 populated + 4 edge.
    Two more since 2026-12-04: the panel took the drafts panel's shape, so
    the whole-card click became a per-row open plus a Finalize button, and
    both doors are pinned separately -- a row that opens a tab instead of
@@ -154,6 +160,7 @@ function makeDom(picks, search) {
   w.openGigById = (id) => { w.__openedGig = id; };
   w.gfLineup = { onFinalize: () => { w.__finalized = true; } };
   w.scrollTo = () => {};
+  w.eval(ROWJS);
   w.eval(JS);
   WINDOWS.push(w);
   return { w, calls, switched,
@@ -179,11 +186,19 @@ function envelope(gigs) {
 }
 
 const GIGS = [
-  { gig_id: 701, date: '2026-12-05', start_time: '19:00', title: 'Friday',
-    is_draft: false,
+  /* `span_start` / `span_end` arrive on this payload since 2026-12-05,
+     resolved by `services/gig_span.py`: `picks_for_venue` is one row per
+     PICK and hydrates no slots, so the span cannot be worked out in the
+     browser. `end_time` is the gig's own column and on a multi-slot
+     night is the FIRST set's end -- it is here with a different value
+     from `span_end` on purpose, so a row that reads it instead fails. */
+  { gig_id: 701, date: '2026-12-05', start_time: '19:00',
+    end_time: '21:00', span_start: '19:00', span_end: '23:00',
+    title: 'Friday', is_draft: false,
     picks: [{ artist_id: 38, artist_name: 'Test Artist New' }] },
-  { gig_id: 702, date: '2026-12-12', start_time: '20:00', title: null,
-    is_draft: true,
+  { gig_id: 702, date: '2026-12-12', start_time: '20:00',
+    end_time: '22:00', span_start: '20:00', span_end: '23:30',
+    title: null, is_draft: true,
     picks: [{ artist_id: 3, artist_name: 'Fifty Proof' },
             { artist_id: 1, artist_name: 'Fridays Past' }] },
 ];
@@ -265,6 +280,39 @@ const PICKS = envelope(GIGS);
        card && card.getAttribute('role'));
     const row = t.banner().querySelector('.vpb-row');
     ok('each date is its own control', !!row && !!row.dataset.gig);
+    /* ── THE SHARED COLUMNS (2026-12-05) ──────────────────────────────
+       The owner: *"Ready To finalize button, I like how you have the
+       dates shown, do the same for the other buttons, then have the time
+       column after indented over enough from date so everything
+       vertically lines up, and have Start and End time of all Slots like
+       '7:00 PM - 11:00PM'."*
+
+       Three cells on `venue-banners.css`'s three-track grid, and no
+       width typed here: `--vb-col-date` and `--vb-col-time` are read by
+       all four summary panels, which is what stops them drifting (the
+       `min-width:132px` this replaced was one of four pasted copies).
+       There is no layout engine in jsdom, so this reads the classes and
+       the text, not the geometry -- `test_the_two_banners_line_up.py`
+       pins the stylesheet side. */
+    ok('the row sits on the shared three-track grid',
+       row.classList.contains('vb-grid')
+       && row.classList.contains('vb-grid-3'), row.className);
+    ok('and measures no column of its own',
+       !/min-width:\s*[1-9]/.test(row.getAttribute('style') || ''),
+       row.getAttribute('style'));
+    ok('the date has its own cell',
+       (row.querySelector('.vb-date') || {}).textContent === 'Sat, Dec 5',
+       (row.querySelector('.vb-date') || {}).textContent);
+    /* THE SPAN, NOT THE GIG'S OWN end_time. `picks_for_venue` had never
+       selected `end_time` at all, so the old `if (when && g.end_time)`
+       arm could not fire and every row printed a bare start time -- a
+       column the query never selected, read as absent, with nothing
+       failing. The fixture's `end_time` is 9:00 PM and its `span_end` is
+       11:00 PM, so a row that reads the wrong one says so. */
+    ok('the span is its own cell, through the shared speller',
+       (row.querySelector('.vb-time') || {}).textContent
+         === '7:00 PM \u2013 11:00 PM',
+       (row.querySelector('.vb-time') || {}).textContent);
     row.dispatchEvent(new t.w.MouseEvent('click', { bubbles: true }));
     ok('and clicking one opens that gig, not a tab',
        t.w.__openedGig === parseInt(row.dataset.gig, 10)

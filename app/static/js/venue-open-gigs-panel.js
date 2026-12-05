@@ -54,7 +54,32 @@
      all four BUTTONS are the same green. The owner is colour-blind, so
      the heading says the word "Open" and the rows say what is missing;
      the hue is the second cue, not the message. */
-  var A = '124, 107, 255';
+  /* THE SHARED PANEL ACCENT (2026-12-05). This blue started here -- the
+     owner: *"I prefer the soothing blue color pallette we have for 'Open
+     Gigs' section button...make them all have them save pleasant color
+     pallette"* -- and it now lives in `gfLineupRow.PANEL_ACCENT` so the
+     other three panels can read the same value. Read rather than typed
+     even here, because the one place a value is pasted twice is where it
+     drifts; the literal below is the stale-script fallback arm. */
+  function _accent() {
+    try {
+      if (window.gfLineupRow && window.gfLineupRow.PANEL_ACCENT) {
+        return window.gfLineupRow.PANEL_ACCENT;
+      }
+    } catch (e) { /* fall through */ }
+    return '124, 107, 255';
+  }
+  /* THE TWO ANSWERS, in the values the rest of the app already uses for
+     them: `#4ade80` is the picked/available green on the Gig Line-Up
+     board and in the Ready To Finalize panel, `#f87171` is the red
+     `_offersBlock` prints a decline in. Copied rather than picked again
+     -- the owner is colour-blind, so the WORDS "Available" and "Can't
+     Play" carry the meaning and the hue only has to agree with every
+     other surface saying the same thing. `DIM` is for a zero: it is the
+     answer "nobody yet", which is not good news to be shown in green. */
+  var GREEN = '#4ade80';
+  var RED = '#f87171';
+  var DIM = 'var(--text-gray,#94a3b8)';
 
   function _esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -118,70 +143,162 @@
     });
   }
 
-  function _fmtDate(iso) {
-    var p = String(iso || '').slice(0, 10).split('-');
-    if (p.length !== 3) return String(iso || '');
-    /* Local parts, never `new Date('YYYY-MM-DD')` -- that parses as UTC
-       midnight and prints the day before west of Greenwich. */
+  /* "Fri, Dec 4", through `gfLineupRow.fmtDay` -- the ONE date speller
+     for all four summary panels since 2026-12-05 (the owner: *"make the
+     dates on all buttons look like 'Fri, Dec 4'"*). There were four
+     copies and they disagreed on the year and on the locale, which also
+     made the shared date COLUMN a different width in two of the panels.
+     The local fallback keeps the same shape and the same local-parts
+     rule, because a stale `gf-lineup-row.js` must cost the format, not
+     the date. */
+  function _fmtDate(ymd) {
+    try {
+      if (window.gfLineupRow
+          && typeof window.gfLineupRow.fmtDay === 'function') {
+        return window.gfLineupRow.fmtDay(ymd);
+      }
+    } catch (e) { /* fall through */ }
+    var p = String(ymd == null ? '' : ymd).slice(0, 10).split('-');
+    if (p.length !== 3) return String(ymd == null ? '' : ymd);
     var d = new Date(+p[0], +p[1] - 1, +p[2]);
+    if (isNaN(d.getTime())) return String(ymd);
     return d.toLocaleDateString('en-US', {
-      weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+      weekday: 'short', month: 'short', day: 'numeric',
+    });
   }
 
-  function _fmtTime(t) {
-    var m = /^(\d{1,2}):(\d{2})/.exec(String(t || ''));
+  /* `gfLineupRow.timeSpan` is the ONE speller for "when does this night
+     run" and all four panels now print it (2026-12-05). This file had
+     its own `_fmtTime` and printed the gig's bare `start_time`, so a
+     two-set evening read as one set starting at 7. Guarded the way every
+     other cross-file call here is guarded, with the gig's own start as
+     the degraded answer -- a missing time is a cosmetic loss, while
+     throwing here would take the whole panel down and the panel is the
+     list of nights nobody is working on. */
+  function _span(g) {
+    try {
+      if (window.gfLineupRow
+          && typeof window.gfLineupRow.timeSpan === 'function') {
+        return window.gfLineupRow.timeSpan(g);
+      }
+    } catch (e) { /* fall through */ }
+    var m = /^(\d{1,2}):(\d{2})/.exec(String((g || {}).start_time || ''));
     if (!m) return '';
     var h = +m[1], ap = h >= 12 ? 'PM' : 'AM';
     h = h % 12; if (!h) h = 12;
     return h + ':' + m[2] + ' ' + ap;
   }
 
-  /* What is missing on this night, in words. A COUNT is not enough on a
-     part-worked night: "3 slots" says nothing about which of them the
-     venue still has to fill, and the whole point of the panel is the
-     work that remains. */
+  /* What is missing on this night, in words -- ONE shape for every case.
+   *
+   * 2026-12-05, the owner: *"'All 2 slots open, nobody on them' ...
+   * Change this to be like the others '0 of 2 Slots Still Open',
+   * capitalize the other like this too."*
+   *
+   * Two sentences for one fact was the problem: a part-worked night read
+   * "1 of 2 slots still open" and a wholly open one read "All 2 slots
+   * open, nobody on them", so a column of these rows had two grammars in
+   * it and the numbers did not line up to be compared. One shape, Title
+   * Case like every other label on these panels.
+   *
+   * NOTE THE NUMBER HE WROTE AND THE ONE THIS PRINTS. His example is "0
+   * of 2" for a night with both slots open; this prints "2 of 2",
+   * because the first number has always been the count STILL OPEN -- it
+   * is 1 in the "1 of 2" row he asked this to match. Printing 0 beside
+   * two empty slots would make the panel's own rows contradict each
+   * other. If he meant the count FILLED, both numbers invert together
+   * and that is the only change.
+   *
+   * A count is still not enough on its own, which is why the row also
+   * carries the availability pair: "1 of 2 Slots Still Open" says what
+   * remains and nothing about whether anybody has offered to play it. */
   function _whatIsMissing(g) {
     var slots = g.slots || [];
-    if (!slots.length) return 'Nobody booked';
+    if (!slots.length) return 'Nobody Booked';
     var bare = slots.filter(_slotIsBare).length;
     var live = slots.filter(function (s) {
       return String(s.status || '') !== 'cancelled';
     }).length;
-    if (bare >= live) {
-      return bare === 1 ? 'Slot open, nobody on it'
-                        : 'All ' + bare + ' slots open, nobody on them';
-    }
-    /* Part-worked: say both halves, because a venue reading "1 open"
-       on a two-slot night needs to know the other one is settled rather
-       than wondering whether the row is wrong. */
-    return bare + ' of ' + live + ' slots still open';
+    return bare + ' of ' + live + (live === 1 ? ' Slot' : ' Slots')
+      + ' Still Open';
+  }
+
+  /* HAS ANYBODY ANSWERED THIS NIGHT -- the two counts, green and red.
+   *
+   * 2026-12-05, the owner: *"if venue cultivates calendar like Aztec,
+   * add the availability results in here too, in the middle of this
+   * line, use Green For '4 Available', Red for '3 Can't Play'. If other
+   * type of venue, don't have availability obviously."*
+   *
+   * THE MODE RIDES ON THE PAYLOAD. `list_venue_gigs` stamps
+   * `venue_books` on every gig it returns, which is the pattern CLAUDE.md
+   * records for the Pending Offers banner's own buttons -- a branch
+   * written off the page's body dataset would take whichever arm the
+   * dataset happened to hold when this panel first drew. At an
+   * `artist_books` venue there is nothing to show and not merely nothing
+   * to say: `declare_availability` is the venue_books gesture, so those
+   * nights have no availability rows at all and a "0 Available" chip
+   * there would be a count of a thing that cannot happen.
+   *
+   * BOTH ZEROS ARE PRINTED (2026-12-05, the owner: *"0 Available, then
+   * add a little more space, and show '0 Can't Play'"*). The first draft
+   * dropped a zero refusal count on the grounds that it is the default
+   * state of every published night; his reading is the better one here,
+   * because this is a COLUMN of rows and a cell that disappears makes
+   * the next one slide left, so two rows no longer line up and the
+   * numbers cannot be compared at a glance -- which is the whole point
+   * of the panel. CLAUDE.md's rule is that hiding a zero is right for a
+   * filter and wrong for a question; both of these are questions.
+   *
+   * A ZERO IS NOT PAINTED AS NEWS, though: the hue only arrives with a
+   * count, so "0 Available" is grey and "4 Available" is green. The
+   * owner is colour-blind, so the number and the word carry it either
+   * way and the colour is the second cue.
+   */
+  function _availChips(g) {
+    if (!_num(g.venue_books)) return '';
+    var yes = _num(g.available_count);
+    var no = _num(g.said_no_count);
+    return '<span style="font-size:0.7rem;font-weight:700;'
+      + 'white-space:nowrap;color:' + (yes ? GREEN : DIM) + ';">'
+      + yes + ' Available</span>'
+      + '<span style="font-size:0.7rem;font-weight:700;'
+      + 'white-space:nowrap;color:' + (no ? RED : DIM) + ';">'
+      + no + ' Can\u2019t Play</span>';
   }
 
   function _rowHtml(g) {
     var gid = parseInt(g.gig_id || g.id, 10) || 0;
-    return '<div class="vog-row" data-gig="' + gid + '"'
+    /* THE SHARED GRID (2026-12-05, the owner: *"use Ready To Finalize as
+       your guide ... do these fixes on all the buttons"*). The three
+       tracks and both widths live in `venue-banners.css`, read by all
+       four panels, so the date and time columns cannot drift apart
+       between them -- the reason that file exists at all. The row's own
+       chrome (the bottom rule, the accent) stays this panel's. */
+    return '<div class="vog-row vb-grid vb-grid-3" data-gig="' + gid + '"'
       + ' role="button" tabindex="0"'
-      + ' style="display:flex;gap:10px;align-items:center;'
-      + 'flex-wrap:wrap;padding:5px 2px;cursor:pointer;'
+      + ' title="Open this gig"'
+      + ' style="padding:5px 2px;cursor:pointer;'
       + 'border-top:1px solid rgba(255,255,255,0.05);">'
-      + '<div style="flex:1;min-width:150px;font-size:0.78rem;'
-      + 'font-weight:600;color:var(--text,#e2e8f0);">'
-      + _esc(_fmtDate(g.date))
-      + (g.start_time
-          ? '<span style="font-weight:400;color:var(--text-gray,#94a3b8);">'
-            + ' · ' + _esc(_fmtTime(g.start_time)) + '</span>'
-          : '')
+      + '<span class="vb-date">' + _esc(_fmtDate(g.date)) + '</span>'
+      + '<span class="vb-time">' + _esc(_span(g)) + '</span>'
+      + '<span class="vb-rest">'
+      /* Availability first, then what is still open, then the title --
+         the order the venue reads in, and the title last for the reason
+         it is last in the two banners: it is the longest and least
+         predictable column, so nothing has to line up after it. */
+      + _availChips(g)
+      + '<span style="font-size:0.74rem;font-weight:700;color:#c4b5fd;'
+      + 'white-space:nowrap;">' + _esc(_whatIsMissing(g)) + '</span>'
       + (g.title
-          ? '<span style="font-weight:400;color:var(--text-gray,#94a3b8);">'
-            + ' · ' + _esc(g.title) + '</span>'
+          ? '<span class="vb-title">' + _esc(g.title) + '</span>'
           : '')
-      + '</div>'
-      + '<div style="font-size:0.74rem;font-weight:700;color:#c4b5fd;'
-      + 'white-space:nowrap;">' + _esc(_whatIsMissing(g)) + '</div>'
+      + '</span>'
       + '</div>';
   }
 
   function render(gigs) {
+    var A = _accent();
     var panel = document.getElementById(PANEL_ID);
     if (!panel) return;                      // stale cached page
     var nights = openNights(gigs);

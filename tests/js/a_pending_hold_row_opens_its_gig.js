@@ -23,6 +23,13 @@ const { JSDOM } = require('jsdom');
 const ROOT = path.resolve(__dirname, '..', '..');
 const SRC = fs.readFileSync(
   path.join(ROOT, 'app/static/js/venue-hold-offers-banner.js'), 'utf8');
+/* The shared row rules, loaded the way the page loads them: a real
+   <script> before every panel script. This banner reads three things
+   from it -- `timeSpan` for the night's hours, `PANEL_ACCENT` for its
+   chrome and `fmtDay` for the date -- so a window without it exercises
+   three degraded fallbacks instead of the page. */
+const ROWSRC = fs.readFileSync(
+  path.join(ROOT, 'app/static/js/gf-lineup-row.js'), 'utf8');
 
 let failures = 0;
 function check(name, cond, extra) {
@@ -36,6 +43,11 @@ function offer(over) {
     gig_title: 'No Draft Gig', hold_status: 'active',
     recurring_group_id: null, queued_count: 0,
     booked_slot_count: 0, total_slot_count: 1, open_slot_count: 1,
+    /* The night's SPAN, which this feed has carried since 2026-12-05 --
+       `services/gig_span.py` resolves it in SQL because this payload is
+       one row per held gig across every venue a user manages and
+       hydrates no slots. */
+    span_start: '19:00', span_end: '23:00',
     current_offer: { artist_name: 'Test Artist New', hours_remaining: 15 },
   }, over || {});
 }
@@ -53,6 +65,7 @@ async function build(offers) {
   w.fetch = () => Promise.resolve({
     ok: true, status: 200,
     json: () => Promise.resolve({ offers: offers }) });
+  w.eval(ROWSRC);
   w.eval(SRC);
   if (w.refreshVenueHoldOffersBanner) await w.refreshVenueHoldOffersBanner();
   await new Promise(r => setTimeout(r, 30));
@@ -186,7 +199,14 @@ function click(w, el) {
       '#venueHoldOffersBanner .vb-head-label');
     const txt = (head && head.textContent || '').trim();
     check('the heading is on screen', !!head, txt);
-    check('it says pending offer', /^1 pending offer$/.test(txt), txt);
+    /* TITLE CASE since 2026-12-05, and `.vb-head-label` no longer
+       uppercases it: it was the one heading in a row of four that
+       SHOUTED, while the other three read like sentences ("1 Date Ready
+       To Finalize -- Nothing Has Gone Out Yet"). The count stays INSIDE
+       this element -- it is rendered as the big number every panel's
+       headline opens with, in a nested span -- so what a venue reads is
+       still one string and this still reads it. */
+    check('it says Pending Offer', /^1 Pending Offer$/.test(txt), txt);
     check('and no longer says hold', !/hold/i.test(txt), txt);
     dom.window.close();
   }
@@ -194,7 +214,7 @@ function click(w, el) {
     const { w, dom } = await build([offer(), offer({ gig_id: 791 })]);
     const txt = (w.document.querySelector(
       '#venueHoldOffersBanner .vb-head-label').textContent || '').trim();
-    check('two of them pluralises', /^2 pending offers$/.test(txt), txt);
+    check('two of them pluralises', /^2 Pending Offers$/.test(txt), txt);
     dom.window.close();
   }
   {
@@ -208,9 +228,78 @@ function click(w, el) {
     const txt = (w.document.querySelector(
       '#venueHoldOffersBanner .vb-head-label').textContent || '').trim();
     check('the needs-your-call arm says offer too',
-          /pending offer\b/.test(txt) && !/hold/i.test(txt), txt);
+          /Pending Offer\b/.test(txt) && !/hold/i.test(txt), txt);
     check('and still says what wants a decision',
-          /your call/.test(txt), txt);
+          /Your Call/.test(txt), txt);
+    dom.window.close();
+  }
+
+  console.log('\n--- it reads like the other three panels ---');
+  {
+    /* 2026-12-05, the owner: *"Pending Offers button, make this look
+       exactly like the other buttons like 'Ready to Finalize' button.
+       don't need the first line 'Recurring series - Fri, Dec 4 -> Fri,
+       Dec 4 (1 of 1 date in rotation - 0/2 slots booked)', instead just
+       have the same info as Ready to Finalize 'Sat, Dec 5  7:00 PM -
+       9:00PM  Test Artist New (2 hours left)'."*
+
+       There is no layout engine here, so none of this measures the look.
+       What it reads is the structure that WAS the difference: a series
+       wrapper standing for several nights, a solid card, an uppercase
+       label and no time column at all. */
+    const { w, dom } = await build([
+      offer({ gig_id: 801, gig_date: '2026-12-04',
+              recurring_group_id: 'rg-1' }),
+      offer({ gig_id: 802, gig_date: '2026-12-11',
+              recurring_group_id: 'rg-1' })]);
+    const b = w.document.getElementById('venueHoldOffersBanner');
+    const rows = b.querySelectorAll('.vb-row');
+    /* FLAT. Both nights of the "series" are rows; neither is hidden
+       behind a toggle that says "1 of 2 dates in rotation". */
+    check('a recurring series is two plain rows, not a wrapper',
+          rows.length === 2, 'got ' + rows.length);
+    check('and nothing says Recurring series any more',
+          !/Recurring series/i.test(b.textContent), b.textContent.slice(0, 200));
+    check('no expand toggle survives',
+          !b.querySelector('.vhob-toggle'));
+    /* Each night still opens its own gig -- the wrapper was the only
+       thing that could not. */
+    check('each row carries its own gig id',
+          rows[0].getAttribute('data-gig') === '801'
+          && rows[1].getAttribute('data-gig') === '802',
+          [rows[0].getAttribute('data-gig'),
+           rows[1].getAttribute('data-gig')].join(','));
+
+    /* THE READY TO FINALIZE ROW SHAPE: date | span | who. The date and
+       time cells are the shared fixed-width tracks from
+       `venue-banners.css`, which is what lines all four panels up. */
+    check('the date reads like the others, with no year',
+          (rows[0].querySelector('.vb-date') || {}).textContent === 'Fri, Dec 4',
+          (rows[0].querySelector('.vb-date') || {}).textContent);
+    check('the full span is its own cell',
+          (rows[0].querySelector('.vb-time') || {}).textContent
+            === '7:00 PM \u2013 11:00 PM',
+          (rows[0].querySelector('.vb-time') || {}).textContent);
+    check('and the act and its clock follow',
+          /Test Artist New/.test(rows[0].textContent)
+          && /15 hours left/.test(rows[0].textContent),
+          rows[0].textContent.replace(/\s+/g, ' ').trim());
+
+    /* THE CARD. Dashed and tinted like the other three, in the shared
+       accent, with an explanatory line under the headline -- which this
+       panel had none of. */
+    const card = b.querySelector('.vb-card');
+    const cst = card.getAttribute('style') || '';
+    check('the card is dashed, like the other three',
+          /border:\s*1px dashed/.test(cst), cst);
+    check('in the shared panel accent, not its own cyan',
+          cst.includes(w.gfLineupRow.PANEL_ACCENT)
+          && !/6,\s*182,\s*212/.test(cst), cst);
+    check('the padlock is gone',
+          !b.textContent.includes('\u{1F512}'), b.textContent.slice(0, 80));
+    check('and it says what an offer does and does not do',
+          /not booked until an act accepts/.test(b.textContent),
+          b.textContent.slice(0, 400));
     dom.window.close();
   }
 

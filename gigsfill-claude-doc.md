@@ -2,11 +2,252 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** December 4, 2026.
+**Last updated:** December 5, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-12-05 (one date, one span, one palette — and Pending Offers
+  joins the other three):** the second pass of the morning, all four
+  summary panels above the venue calendar.
+
+  **One date speller.** *"Calendar page, buttons at the top, make the
+  dates on all buttons look like 'Fri, Dec 4'."* There were FOUR copies
+  and they disagreed twice over: two carried `year: 'numeric'` and two
+  did not, so two panels read "Sun, Dec 20, 2026" and two read "Sat, Dec
+  5" — which also made the shared FIXED-WIDTH date column two
+  different sizes, undoing the alignment the stylesheet exists for; and
+  two passed `undefined` as the locale while two pinned `en-US`, so one
+  night could render two ways for a viewer whose browser is not
+  American. **`gfLineupRow.fmtDay`** is the one answer, local date parts
+  as always (`new Date('YYYY-MM-DD')` is UTC midnight and prints the day
+  before west of Greenwich). Each panel keeps a local fallback for a
+  stale script, and `test_the_two_banners_line_up.py` fails if a fallback
+  asks for a year or leaves the locale to the browser — a fallback
+  that quietly restores the old format is the same failure as a `typeof`
+  guard falling through to the UTC bug it was added to fix. The Gig
+  Line-Up card headline lost its year with them, deliberately: these
+  screens only list upcoming nights.
+
+  **One palette.** *"OVREALL, I prefer the soothing blue color pallette
+  we have for 'Open Gigs' section button...make them all have them save
+  pleasant color pallette, and make the buttons themselves, the blue
+  color instead of Green. but maybe the numbers inside the buttons
+  showing how many are in can be green."* So the four panels stop
+  colour-coding themselves — amber (drafts), green (Ready To
+  Finalize), cyan (Pending Offers), blue (Open Gigs) — and all take
+  **`gfLineupRow.PANEL_ACCENT`** / **`--vb-accent-panel`**, which must
+  match each other (a stylesheet and a script cannot share a variable;
+  the test reads both). The reasoning the four colours were written for
+  was that a venue with two panels open needs to know which list it has
+  scrolled to, and `venue-alert-strip.js` opens exactly ONE at a time.
+  **The buttons are blue and the count pills green**, which is also the
+  half that survives any colour vision — the count is what a venue
+  scans for — and a ZERO pill greys with its button, because a green
+  0 would be the one cue in the row that lies. **What keeps its colour:**
+  everything inside a row that means a STATE — picked chips' green,
+  Available green, Can't Play red, an offer's countdown, the DRAFT word's
+  amber. Those are facts; the card is furniture.
+
+  **Open Gigs' row reads straight across.** *"0 Available, then add a
+  little more space, and show '0 Can't Play', then same amount of empty
+  space as before ... then Gig Title."* One 20px gap on `.vb-rest`, so
+  every boundary in the cell is the same width. **Both zeros print now**
+  — the earlier pass dropped a zero refusal as "the default state of
+  every published night", and his reading is the better one here: this is
+  a COLUMN of rows, and a cell that disappears slides the next one left
+  so two rows stop lining up and the numbers cannot be compared, which
+  is the whole point of the panel. A zero is still not PAINTED as news.
+
+  **Pending Offers is the Ready To Finalize card now.** *"make this look
+  exactly like the other buttons like 'Ready to Finalize' button. don't
+  need the first line 'Recurring series · Fri, Dec 4 → Fri, Dec
+  4 (1 of 1 date in rotation · 0/2 slots booked)', instead just have
+  the same info as Ready to Finalize."* Five changes. The
+  recurring-series WRAPPER is gone — it collapsed a residency to a
+  summary row with a toggle, and the calendar in front of him is a 1-date
+  "series" whose header said *"1 of 1 date in rotation"* above the one
+  row it was hiding. `_seriesGroupHtml`, `_seriesOpenAll` and
+  `_seriesCancelAll` are **removed, not left unused** (a dead handler
+  with a confident name is what the next reader wires up again), and with
+  them the two series-level bulk buttons: every exhausted date still
+  carries its own pair, so only the press-once-for-a-residency is lost.
+  The card is the dashed tinted one with a big-number headline and an
+  explanatory line it never had — *"not booked until an act
+  accepts"*, which is the thing a venue reading this list most needs. The
+  rows are plain bottom-ruled lines, and the **heading stopped
+  SHOUTING**: `.vb-head-label`'s `text-transform: uppercase` is gone and
+  the string is Title Case, because it was the one heading in a row of
+  four that shouted while the other three read like sentences. The
+  padlock went with the chrome — the lock was the old internal word
+  showing through in a glyph after the LABEL had been corrected on 12-02.
+  The count stays INSIDE `.vb-head-label` (rendered as a nested span), so
+  the jsdom pin still reads what a venue reads.
+
+  **Two lessons from the boxed row that are still pinned**, although the
+  box itself is gone: a separator built only from `rgba(var(--x), ...)`
+  DISAPPEARS when that property fails to resolve (a failed custom
+  property invalidates the whole declaration and the browser drops it),
+  and a nested element edged in the CARD's own hue is out-shone whenever
+  the card animates that hue — the fourth report's actual cause,
+  invisible in any still. So `.vb-row`'s rule is literal, neutral and
+  lighter than what it sits on.
+
+  **And the night's span reaches the last feed**: `/api/me/venue-hold-offers`
+  now carries `span_start` / `span_end` from `services/gig_span.py`, so
+  the one list a venue reads about dates already in flight is no longer
+  the only one of the four that does not say when they run.
+
+  Tests: `a_pending_hold_row_opens_its_gig.js` grew a whole section on
+  the flattened panel (11 checks), `a_night_nothing_happened_to.js` 68 ->
+  74 with the palette pinned as a RULE (the button takes the shared
+  accent, the pill has a hue of its own, a zero greys) and three
+  mutations red, `test_the_two_banners_line_up.py` 19 -> 20. **Four pins
+  repointed because they were pinning the leftover**, which is the
+  `test_review_gate.py`/`date('now')` mistake:
+  `test_the_accents_are_the_gig_line_up_tabs_own_colours` asserted the
+  green/cyan pair, `test_neither_banner_hardcodes_the_old_violet`
+  asserted the ABSENCE of the colour he has now asked for,
+  `test_each_night_reads_as_its_own_area` required the boxed fill, and
+  the PENDING OFFERS label check pinned the lower case. Each was rewritten
+  to pin the surviving LESSON rather than the superseded shape. Also:
+  `venue-alert-strip.js` joined `test_draft_gigs.py`'s `VENUE_SIDE` list
+  (it names `hold_status` for the Pending Offers panel and sits beside
+  Draft/Unpublished, whose job is showing the venue what artists cannot
+  see), and `venue_lineup_dom.js`'s two date pins lost their year.
+
+- **2026-12-05 (one column grid for the four panels, and the Gig
+  Line-Up card in sections):** two asks, one morning.
+
+  **The four summary panels now share a column grid.** The owner: *"Ready
+  To finalize button, I like how you have the dates shown, do the same
+  for the other buttons, then have the time column after indented over
+  enough from date so everything vertically lines up, and have Start and
+  End time of all Slots like '7:00 PM - 11:00PM' ... do these fixes on
+  all the buttons. Keep the same font colors and sizes on all too, use
+  Ready To Finalize as your guide."* The widths live in
+  `venue-banners.css` -- `--vb-col-date` and the new `--vb-col-time`,
+  read by BOTH the four-track `.vb-grid` (Pending Offers, whose info cell
+  carries a status sentence and needs 24rem) and the new three-track
+  `.vb-grid-3` (drafts / Open Gigs / Ready To Finalize, which carry chips
+  there and would otherwise start their title 42rem in). Nothing declares
+  a width inline any more; the `min-width:132px` that went was one of
+  four pasted copies. `venue-alert-strip.js` opens exactly ONE panel at a
+  time, so the columns that have to agree are the ones inside the open
+  list -- which is why the two track counts are not a compromise.
+
+  **THE TIME IS A TRACK, NOT A SPAN GLUED TO THE DATE**, which is what
+  three of the four had: a night with no end time pulled everything after
+  it leftwards and no two rows agreed. And **the span is one speller**,
+  `gf-lineup-row.js:timeSpan`. Three panels printed the GIG's own
+  `start_time` / `end_time` -- the first set's start and the first set's
+  end on a multi-slot night -- and Pending Offers printed no time at all,
+  so the one list a venue reads about dates in flight was the only one
+  that did not say when they run. Worse, `picks_for_venue` had never
+  SELECTED `g.end_time`, so Ready To Finalize's `if (when && g.end_time)`
+  arm could not fire and every row there printed a bare start: the
+  taxonomy trap (a filter reading a column its query never selected)
+  in the shape where nothing fails.
+  **`services/gig_span.py`** resolves it for the two feeds that hydrate
+  no slots (`picks_for_venue`, `/api/me/venue-hold-offers`) and sends
+  `span_start` / `span_end`, which the same formatter reads.
+  **It takes the LAST SLOT'S END, never `MAX(end_time)`**: these are
+  'HH:MM' strings compared as text, so a closing set running 22:00 ->
+  01:00 has the SMALLEST end time on the night and a max reports that
+  evening as finishing at 10pm -- wrong and entirely plausible-looking.
+  `tests/test_a_nights_span_is_its_slots.py` runs every case through BOTH
+  resolvers and compares the labels, and a `MAX` mutation reddens the
+  behavioural case as well as the source one.
+
+  **Open Gigs: one sentence, and the availability pair.** *"'All 2 slots
+  open, nobody on them' ... Change this to be like the others '0 of 2
+  Slots Still Open', capitalize the other like this too."* Two grammars
+  for one fact was the problem -- the numbers in a column of rows could
+  not be compared -- so it is now `N of M Slots Still Open` in every
+  case. **Note the number:** his example says 0 for a night with both
+  slots open; this prints 2, because the first number has always been the
+  count STILL OPEN (it is 1 in the "1 of 2" row he asked this to match)
+  and printing 0 beside two empty slots would make the panel contradict
+  itself. If he meant the count FILLED, both invert together.
+  Then *"if venue cultivates calendar like Aztec, add the availability
+  results in here too, in the middle of this line, use Green For '4
+  Available', Red for '3 Can't Play'. If other type of venue, don't have
+  availability obviously."* `list_venue_gigs` gained `available_count`
+  (DISTINCT artist, `source='availability'` -- one act can hold more than
+  one waitlist row) and `said_no_count` (`gig_artist_declines`, counted
+  for the WHOLE night rather than scoped to the preferred roster the way
+  `awaiting_reply` scopes its `said_no`: that builds a chase list, this
+  tallies answers received). **The mode rides on the payload**
+  (`gig.venue_books`), not the body dataset. **A zero available is
+  printed and a zero refusal is not**: the panel's question is "has
+  anyone offered to play this night", so nobody-yet is the answer and the
+  most important thing on the row, while zero refusals is the default
+  state of every published night.
+
+  **The Gig Line-Up card reads in sections now.** *"i like this, but we
+  need to break up the font color a bit more."* Five changes.
+  (1) **Picked acts at the top when expanded.**
+  `_add_committed_acts`'s second tier IS the pick, but
+  `get_venue_availability` builds its rows with no `picked` key, so
+  `r.get("picked")` was None for every one and the whole board collapsed
+  to one tier -- the gig modal's feed (`roster_for_gig`) does set it,
+  which is why only this surface showed it. Sorted client side off `ix`,
+  the same index the header chips and `pickState` read, because the pick
+  comes from a SEPARATE feed (`/lineup/picks`). Booked still outranks
+  picked, through `pickState`; the sort is STABLE so the `responseOrder`
+  ordinals beside each row still name the real answer order.
+  (2) **The chase pulldown is violet and its contents are boxed**, with
+  `TEXT.chaseWhy*` inside saying how those acts got onto the list -- the
+  *"why"* he asked for. It was `--text-gray` on `--border`, the colour of
+  a disabled control, so the one pulldown on the card looked like the one
+  thing that could not be pressed. Violet because every other state is
+  spoken for (green picked, cyan offer, red booked/refused, amber draft).
+  (3) **The refusal group's heading is `#f87171`** -- the red
+  `_offersBlock` prints a declined offer in, so the two ways a venue
+  learns "no" read as one answer -- boxed, with a caption saying nothing
+  more is emailed about this night.
+  (4) **The two empties are not the same news.** *"this line should be
+  italics and a different lighter red color"* applies to
+  *"you have heard back from everyone"*, which is a LIMIT: rose
+  (`#fda4af`) and italic, lighter than the refusals themselves. The
+  *"nobody is on your preferred list yet"* arm stays grey on purpose --
+  it is an invitation, and painting it like a limit reads as *you cannot
+  do this*.
+  (5) **THREE BUTTONS ON ONE LINE AT THE BOTTOM.** *"A gig with no
+  picked artists, Dec 9 for Aztec as example, doesn't have the Search For
+  New Artists and My Artists buttons like the others."* They lived INSIDE
+  `_chaseBlock`, and on a night with somebody to chase they were inside
+  its collapsed `open ?` arm -- so the only route to the artist search
+  was a pulldown about something else, and the harder state had the worse
+  screen. `_findArtistsRow` is now `_actionRow`, outside the chase block,
+  with Send Offer For This Night right-justified beside them and shown
+  only when there is a pick on a published night (`finalize` refuses a
+  draft and iterates picks only). The two were
+  `background:transparent;border:0;padding:0` -- a link, not a control --
+  and now carry `.vas-btn`'s shape at a smaller size.
+  **The privacy sentence left the screen and became that button's
+  tooltip**, in his own wording, keeping the clause CLAUDE.md flags as
+  load-bearing (*the date is not opened up for other artists to book*):
+  it was printed beside the button on every expanded night, which is a
+  paragraph the venue re-reads once per date on its calendar.
+  `sendNightTitle` is read by THREE surfaces, so the modal's own button
+  moved with it.
+
+  Tests: `tests/js/the_lineup_card_reads_in_sections.js` (29, six
+  mutations red), `tests/test_a_nights_span_is_its_slots.py` (9, both
+  halves red on a `MAX`), `a_night_nothing_happened_to.js` 57 -> 68.
+  Repointed: `test_the_two_banners_line_up.py` (the 12-04 check asserted
+  the picked panel carried NO `vb-*` class, which is now pinning the
+  leftover), `test_each_night_is_its_own_card.py` (its inline-style reader
+  now follows a style helper ONE CALL DEEP -- `_tintBtn` -- the same
+  correction `test_modal_backdrop.py` made on 11-25), `venue_lineup_dom.js`
+  (the Send Offer button moved to `_actionRow`). Two stale pins fixed in
+  passing, both failing before this change: `venue_roster_cards_and_paging.js`
+  still asserted the pre-*"Artist(s)"* toggle label, and
+  `test_a_promised_slot_is_not_on_offer.py`'s variable whitelist did not
+  know about `answer_buttons_html`, which `_nudge_vars` has supplied
+  since 12-04.
 
 - **2026-12-04 (Open Gigs, and a button row that fits the venue
   type):** the owner: *"add another button at the top of calendar, to the

@@ -69,6 +69,12 @@ def get_picks(venue_id: int, user=Depends(get_current_user),
             index[gid] = {
                 "gig_id": gid, "date": r["date"],
                 "start_time": r["start_time"], "title": r["title"],
+                # The night's SPAN, for the row's time column. `end_time`
+                # alone is the first set's end on a multi-slot night, and
+                # the panel reads `span_*` first -- see
+                # `services/gig_span.py` for the midnight rule.
+                "end_time": r["end_time"],
+                "span_start": r["span_start"], "span_end": r["span_end"],
                 "is_draft": bool(int(r["is_draft"] or 0)),
                 "picks": [],
             }

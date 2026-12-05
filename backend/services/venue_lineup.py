@@ -92,6 +92,11 @@ from datetime import datetime as _dt, timedelta as _td, date as _date
 
 from sqlalchemy import bindparam, text
 
+# The night's span, resolved in SQL for the two feeds that cannot send
+# their slot rows. One definition, shared with the browser's own
+# speller -- see the module docstring there for the midnight rule.
+from backend.services.gig_span import select_sql as _span_sql
+
 from backend.services.member_availability import (
     COMMITTED_SLOT_STATUSES,
 )
@@ -1433,7 +1438,16 @@ def picks_for_venue(db, venue_id, gig_ids=None, artist_ids=None):
             SELECT w.id AS waitlist_id, w.gig_id, w.artist_id,
                    w.picked_at, w.picked_slot_id,
                    w.reaffirm_needed_at,
-                   g.date, g.start_time, g.title,
+                   g.date, g.start_time, g.end_time, g.title,
+                   -- THE NIGHT'S SPAN (2026-12-05). `g.end_time` alone is
+                   -- the FIRST set's end on a multi-slot night, which is
+                   -- what the Ready To Finalize rows were printing -- and
+                   -- `g.end_time` was not even selected until today, so
+                   -- that panel's row read `g.end_time` as undefined and
+                   -- printed the bare start. One missing column, and the
+                   -- symptom was a time that looked deliberate.
+                   {_span_sql()}
+                   ,
                    COALESCE(g.is_draft, 0) AS is_draft,
                    g.status AS gig_status,
                    a.name AS artist_name,

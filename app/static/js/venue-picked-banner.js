@@ -35,6 +35,27 @@
 
   var POLL_MS = 60000;
   var BANNER_ID = 'venuePickedBanner';
+  /* THE PANEL'S CHROME IS THE SHARED BLUE (2026-12-05, the owner: *"I
+     prefer the soothing blue color pallette we have for 'Open Gigs'
+     section button...make them all have them save pleasant color
+     pallette."*). `gfLineupRow.PANEL_ACCENT` is the one definition --
+     see its comment for why the four panels stopped colour-coding
+     themselves.
+
+     WHAT KEEPS GREEN: the act CHIPS, which mean PICKED and share that
+     colour with the calendar bubble, the board's own card edge and the
+     tick inside them; and the Finalize Calendar button, which is a
+     primary action the site paints green everywhere
+     (`no_green_button_wears_white.js` pins its pair). Those are facts
+     and actions; the card around them is furniture. */
+  function _accent() {
+    try {
+      if (window.gfLineupRow && window.gfLineupRow.PANEL_ACCENT) {
+        return window.gfLineupRow.PANEL_ACCENT;
+      }
+    } catch (e) { /* fall through */ }
+    return '124, 107, 255';
+  }
   var TAB = 'lineup';          // the tab's ADDRESS, not its label
   var _busy = false;
 
@@ -45,38 +66,58 @@
     });
   }
 
-  /* Dates here are venue-local naive strings, so they are split and fed
-     to the Date constructor as LOCAL parts. `new Date('2026-12-05')`
-     parses as UTC midnight and prints Dec 4 for every viewer west of
-     Greenwich -- the clock bug this tree keeps finding. */
-  function _fmtDate(d) {
-    if (!d) return '';
-    var p = String(d).slice(0, 10).split('-');
-    if (p.length !== 3) return String(d);
-    var dt = new Date(+p[0], +p[1] - 1, +p[2]);
-    if (isNaN(dt.getTime())) return String(d);
-    return dt.toLocaleDateString(undefined, {
+  /* "Fri, Dec 4", through `gfLineupRow.fmtDay` -- the ONE date speller
+     for all four summary panels since 2026-12-05 (the owner: *"make the
+     dates on all buttons look like 'Fri, Dec 4'"*). There were four
+     copies and they disagreed on the year and on the locale, which also
+     made the shared date COLUMN a different width in two of the panels.
+     The local fallback keeps the same shape and the same local-parts
+     rule, because a stale `gf-lineup-row.js` must cost the format, not
+     the date. */
+  function _fmtDate(ymd) {
+    try {
+      if (window.gfLineupRow
+          && typeof window.gfLineupRow.fmtDay === 'function') {
+        return window.gfLineupRow.fmtDay(ymd);
+      }
+    } catch (e) { /* fall through */ }
+    var p = String(ymd == null ? '' : ymd).slice(0, 10).split('-');
+    if (p.length !== 3) return String(ymd == null ? '' : ymd);
+    var d = new Date(+p[0], +p[1] - 1, +p[2]);
+    if (isNaN(d.getTime())) return String(ymd);
+    return d.toLocaleDateString('en-US', {
       weekday: 'short', month: 'short', day: 'numeric',
     });
   }
 
-  /* 12-hour times, the same shape `venue-lineup.js:_fmtTime` prints, so
-     a row here and the same night's row in the Unpublished Gigs panel
-     cannot read two different ways. Kept local rather than imported: the
-     two modules share no namespace, and a two-line formatter copied is a
-     smaller risk than a cross-module dependency for it -- but if this
-     ever disagrees with that one, that one is the authority. */
-  function _fmtTime(t) {
-    var str = String(t == null ? '' : t).trim();
-    if (!str) return '';
-    var parts = str.split(':');
-    var h = parseInt(parts[0], 10);
-    if (!Number.isFinite(h)) return str;
-    var m = parts.length > 1 ? parts[1].slice(0, 2) : '00';
-    var ap = h >= 12 ? 'PM' : 'AM';
-    var h12 = h % 12;
-    if (h12 === 0) h12 = 12;
-    return h12 + ':' + m + ' ' + ap;
+  /* WHEN THE NIGHT RUNS, through the one speller (2026-12-05).
+   *
+   * This file had its own `_fmtTime` and built the span as
+   * `start_time \u2013 end_time` -- the GIG's own two columns, which on a
+   * multi-slot night are the first set's start and the first set's end.
+   * Worse, `end_time` was never in `picks_for_venue`'s SELECT at all, so
+   * the `if (when && g.end_time)` arm could not fire and every row here
+   * printed a bare start time. Correct-looking code reading a column its
+   * query never selected -- the taxonomy trap CLAUDE.md records, in the
+   * one shape where nothing fails.
+   *
+   * `gfLineupRow.timeSpan` now answers it from the slot rows where they
+   * exist and from `span_start` / `span_end` (resolved by
+   * `services/gig_span.py`) where they do not. Guarded: a stale cached
+   * `gf-lineup-row.js` must cost this panel its time column, not its
+   * rows. */
+  function _span(g) {
+    try {
+      if (window.gfLineupRow
+          && typeof window.gfLineupRow.timeSpan === 'function') {
+        return window.gfLineupRow.timeSpan(g);
+      }
+    } catch (e) { /* fall through */ }
+    var m = /^(\d{1,2}):(\d{2})/.exec(String((g || {}).start_time || ''));
+    if (!m) return '';
+    var h = +m[1], ap = h >= 12 ? 'PM' : 'AM';
+    h = h % 12; if (!h) h = 12;
+    return h + ':' + m[2] + ' ' + ap;
   }
 
   function _currentVenueId() {
@@ -106,14 +147,15 @@
        `box-shadow` alone keeps the attention signal -- this card is
        the thing waiting on the venue -- without touching any edge the
        rows have to be told apart from. */
+    var A = _accent();
     st.textContent = [
       '@keyframes vpb-pulse {',
-      '  0%, 100% { box-shadow: 0 0 0 rgba(34,197,94,0); }',
-      '  50%      { box-shadow: 0 0 18px rgba(34,197,94,0.45); }',
+      '  0%, 100% { box-shadow: 0 0 0 rgba(' + A + ',0); }',
+      '  50%      { box-shadow: 0 0 18px rgba(' + A + ',0.45); }',
       '}',
       '.vpb-card { animation: vpb-pulse 1.6s ease-in-out infinite; }',
       '.vpb-card:hover { animation: none; border-color:',
-      '  rgba(74,222,128,0.95); }',
+      '  rgba(' + A + ',0.95); }',
       '@media (prefers-reduced-motion: reduce) {',
       '  .vpb-card { animation: none; }',
       '}',
@@ -177,26 +219,30 @@
        nothing has to be hoisted out the way Publish This Gig is over
        there. */
     var gid = parseInt(g.gig_id || g.id, 10) || 0;
-    var when = g.start_time ? _fmtTime(g.start_time) : '';
-    if (when && g.end_time) when += ' \u2013 ' + _fmtTime(g.end_time);
-    return '<div style="display:flex;gap:10px;align-items:center;'
-      + 'border-bottom:1px solid rgba(34,197,94,0.18);">'
-      + '<button type="button" class="vpb-row" data-gig="' + gid + '"'
+    /* THE SHARED GRID (2026-12-05). Date and time are fixed tracks whose
+       widths live in `venue-banners.css` and are read by all four
+       summary panels, so no panel can drift from the others and nothing
+       here declares a width -- which is what
+       `tests/test_the_two_banners_line_up.py` has pinned since 12-02.
+       Before this the date column was an inline `min-width:132px` and
+       the time was a free-floating span, so a night with no end time
+       pulled every chip after it leftwards and no two rows agreed. */
+    return '<div style="display:flex;gap:10px;align-items:baseline;'
+      + 'border-bottom:1px solid rgba(' + _accent() + ',0.18);">'
+      + '<button type="button" class="vpb-row vb-grid vb-grid-3"'
+      + ' data-gig="' + gid + '"'
       + ' title="Open this gig"'
-      + ' style="display:flex;gap:10px;align-items:baseline;flex:1;'
-      + 'min-width:0;flex-wrap:wrap;padding:5px 0;background:none;'
+      + ' style="flex:1;min-width:0;padding:5px 0;background:none;'
       + 'border:0;text-align:left;font:inherit;cursor:pointer;'
       + 'color:inherit;">'
-      + '<span style="min-width:132px;color:var(--text,#e2e8f0);'
-      + 'font-size:0.78rem;font-weight:600;">'
-      + _esc(_fmtDate(g.date)) + '</span>'
-      + (when ? '<span style="color:#22d3ee;font-weight:600;'
-          + 'font-size:0.7rem;">' + _esc(when) + '</span>' : '')
+      + '<span class="vb-date">' + _esc(_fmtDate(g.date)) + '</span>'
+      + '<span class="vb-time">' + _esc(_span(g)) + '</span>'
+      + '<span class="vb-rest">'
       + names
       + draft
-      + (g.title ? '<span style="color:var(--text-gray,#94a3b8);'
-          + 'font-size:0.7rem;overflow:hidden;text-overflow:ellipsis;'
-          + 'white-space:nowrap;">' + _esc(g.title) + '</span>' : '')
+      + (g.title ? '<span class="vb-title">' + _esc(g.title) + '</span>'
+                 : '')
+      + '</span>'
       + '</button>'
       + '</div>';
   }
@@ -294,19 +340,21 @@
        explanatory line, then a dashed rule and a scrolling list of rows
        each of which opens its gig.
 
-       GREEN WHERE THAT ONE IS AMBER, the one deliberate difference. The
-       dash, the radius, the paddings, the type sizes and the layout are
-       identical; only the accent changes, because the words and the
-       button are what tell the two states apart and a venue with both
-       open needs to know which list it has scrolled to. `#4ade80` is
-       `pickedBadge`'s own green, already the colour of the PICKED chips
-       in these rows.
+       THE SAME ACCENT, TOO, since 2026-12-05. It was green where the
+       drafts panel was amber, on the reasoning that a venue with both
+       open needed to know which list it had scrolled to -- but
+       `venue-alert-strip.js` opens exactly ONE panel at a time, and the
+       headline says which list this is in a full sentence. So the
+       chrome is `gfLineupRow.PANEL_ACCENT` here and in all four, and
+       the green that is left in these rows is the PICKED chips', which
+       is a state and shares its value with the calendar bubble and the
+       board's own card edge.
 
-       The `.vb-*` classes are GONE from the card, so `venue-banners.css`
-       no longer styles it -- that sheet's grid is what made this a
-       three-column table aligned with the Pending Offers banner, and
-       matching the drafts panel instead means matching its plain rows.
-       `.vpb-card` stays as the handle this file's own code queries.
+       The card itself carries no `.vb-*` class -- that sheet's four-track
+       grid is the Pending Offers ROW shape, and the dashed card here is
+       the drafts panel's. `.vpb-card` stays as the handle this file's
+       own code queries; the ROWS do take the shared three-track grid,
+       which is what lines their columns up with the other three.
 
        Rows open their gig through `window.openGigById`, the same door the
        draft strip's rows, the act rows and the Pending Offers banner use,
@@ -315,7 +363,7 @@
        longer exists, and a wholly-clickable card beside an identical one
        that is not would be two panels behaving differently while looking
        the same. */
-    var A = '34, 197, 94';
+    var A = _accent();
     var rows = gigs.slice().sort(function (x, y) {
       return String(x.date || '').localeCompare(String(y.date || ''));
     }).map(_rowHtml).join('');
@@ -333,7 +381,7 @@
          one word-space reads as none -- and dropping the space makes
          `textContent` say "1Dates", which is what a screen reader
          speaks and what every test here matches on. */
-      + '<span style="color:#4ade80;font-size:1.02rem;font-weight:800;'
+      + '<span style="color:#a78bfa;font-size:1.02rem;font-weight:800;'
       + 'margin-right:4px;">'
       + nights + '</span> '
       + (nights === 1 ? 'Date' : 'Dates')
@@ -355,7 +403,7 @@
       + (acts === 1 ? 'You have picked an act for '
                     : 'You have picked acts for ')
       + (nights === 1 ? 'this date' : 'these dates') + ', but '
-      + '<strong style="color:#4ade80;">they haven\u2019t been told'
+      + '<strong style="color:#c4b5fd;">they haven\u2019t been told'
       + '</strong> \u2014 '
       + (nights === 1 ? 'the date is' : 'the dates are')
       + ' not booked yet. '

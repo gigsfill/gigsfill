@@ -104,6 +104,124 @@
     return h + ':' + m[2] + ' ' + (parseInt(m[1], 10) >= 12 ? 'PM' : 'AM');
   }
 
+  /* "Fri, Dec 4" -- the date, on all four summary panels.
+   *
+   * 2026-12-05, the owner: *"Calendar page, buttons at the top, make the
+   * dates on all buttons look like 'Fri, Dec 4'."*
+   *
+   * FOUR COPIES BEFORE THIS, and they disagreed in two ways. Two carried
+   * `year: 'numeric'` and two did not, so the drafts and Open Gigs rows
+   * read "Sun, Dec 20, 2026" while Ready To Finalize and Pending Offers
+   * read "Sat, Dec 5" -- which also made the date column a different
+   * WIDTH in two of the four panels, undoing the alignment the shared
+   * grid is for. And two passed `undefined` as the locale while two
+   * pinned `en-US`, so the same night could render in two formats for a
+   * viewer whose browser is not American.
+   *
+   * No year, as asked. These panels only ever list upcoming nights, so
+   * the year is the one part of the date that carries no information
+   * and it is the part that cost the most width.
+   *
+   * LOCAL PARTS, never `new Date('YYYY-MM-DD')`. `gigs.date` is
+   * venue-local naive text and that constructor parses a bare date as UTC
+   * midnight, which prints the day BEFORE for every viewer west of
+   * Greenwich -- the browser half of CLAUDE.md's three-clocks rule. One
+   * of the four did exactly that (`new Date(d + 'T00:00:00')` is the
+   * safe spelling of it, and the one that had it was right).
+   */
+  function fmtDay(ymd) {
+    var raw = String(ymd == null ? '' : ymd).slice(0, 10);
+    var p = raw.split('-');
+    if (p.length !== 3) return String(ymd == null ? '' : ymd);
+    var d = new Date(+p[0], +p[1] - 1, +p[2]);
+    if (isNaN(d.getTime())) return raw;
+    return d.toLocaleDateString('en-US', {
+      weekday: 'short', month: 'short', day: 'numeric',
+    });
+  }
+
+  /* THE SUMMARY PANELS' ONE ACCENT.
+   *
+   * 2026-12-05, the owner: *"OVREALL, I prefer the soothing blue color
+   * pallette we have for 'Open Gigs' section button...make them all have
+   * them save pleasant color pallette, and make the buttons themselves,
+   * the blue color instead of Green. but maybe the numbers inside the
+   * buttons showing how many are in can be green."*
+   *
+   * So the four panels stop colour-coding themselves. They were amber
+   * (drafts), green (Ready To Finalize), cyan (Pending Offers) and this
+   * blue (Open Gigs), on the reasoning that a venue with two open needed
+   * to know which list it had scrolled to -- but `venue-alert-strip.js`
+   * opens exactly ONE panel at a time, and each panel's heading says
+   * what it is in a full sentence. Four chrome colours were buying
+   * nothing and costing a page that reads as four unrelated widgets.
+   *
+   * WHAT KEEPS ITS COLOUR: everything INSIDE a row that means a STATE --
+   * the picked chips' green, Available green, Can't Play red, an offer's
+   * cyan, the DRAFT flag's amber. Those are facts about a night and they
+   * still have to be told apart; the card around them is furniture. The
+   * owner is colour-blind, so every one of them is also a word.
+   *
+   * A channel triplet, not a hex, because each part picks its own alpha
+   * off it. `--vb-accent-panel` in `venue-banners.css` is the same value
+   * for the CSS side and `tests/test_the_two_banners_line_up.py` fails
+   * if the two drift.
+   */
+  var PANEL_ACCENT = '124, 107, 255';
+
+  /* WHEN THIS NIGHT RUNS: "7:00 PM \u2013 11:00 PM", across every slot.
+   *
+   * 2026-12-05, the owner, of the four summary panels above the
+   * calendar: *"have Start and End time of all Slots like '7:00 PM -
+   * 11:00PM'"*.
+   *
+   * ONE SPELLER, because FOUR panels print this and three of them were
+   * printing something else. The drafts strip and the Ready To Finalize
+   * panel each had their own two lines reading `gig.start_time` and
+   * `gig.end_time` -- the GIG's own columns, which on a multi-slot night
+   * are the first set's start and the first set's end, so a two-set
+   * evening read as finishing when its opener did. The Pending Offers
+   * banner printed no time at all. `venue-lineup.js:_gigCard` already
+   * had the right answer for its card headline and nothing else could
+   * reach it.
+   *
+   * THE LAST SLOT'S END, NOT `MAX(end_time)`. These are 'HH:MM' strings
+   * compared as text, so a closing set running 10:00 PM -> 1:00 AM has
+   * the SMALLEST end time on the night; a max would print the night as
+   * ending at 10:00 PM. Ordering by start and taking the last row's end
+   * is the only reading that survives a set crossing midnight.
+   *
+   * A cancelled slot is neither the start nor the end of anything, so it
+   * is dropped before the sort -- the same rule the card's slot strip
+   * and `_whatIsMissing` apply to it.
+   *
+   * `span_start` / `span_end` are the two feeds that cannot send slots
+   * (`/lineup/picks` and `/api/me/venue-hold-offers`), resolved server
+   * side by `services/gig_span.py` with the same last-slot rule. They are
+   * preferred over the gig's own columns and ignored when real slots are
+   * present. An absent end prints the start alone rather than a dangling
+   * dash, and an end equal to the start is dropped as noise rather than
+   * printed as a zero-length night.
+   */
+  function timeSpan(gig) {
+    gig = gig || {};
+    var live = (gig.slots || []).filter(function (sl) {
+      return sl && String(sl.status || '') !== 'cancelled';
+    }).slice().sort(function (x, y) {
+      return String(x.start_time || '')
+        .localeCompare(String(y.start_time || ''));
+    });
+    var from = live.length ? live[0].start_time : null;
+    var to = live.length ? live[live.length - 1].end_time : null;
+    if (!from) from = gig.span_start || gig.start_time;
+    if (!to) to = gig.span_end || gig.end_time;
+    if (!from) return '';
+    var a = fmtTime(from);
+    if (!to) return a;
+    var b = fmtTime(to);
+    return (b && b !== a) ? (a + ' \u2013 ' + b) : a;
+  }
+
   /* How long an offer may stay open, and how to say it.
    *
    * Mirrors `venue_lineup.OFFER_WINDOW_CHOICES_HOURS` /
@@ -769,10 +887,29 @@
        Said on BOTH paths from these constants rather than typed into
        each: the two surfaces reach the same `finalize`, and a venue
        reads whichever button it happened to press. */
-    sendNightTitle: 'Emails the offer to the acts you picked for this '
-      + 'one night. Nothing else about the date changes \u2014 acts you '
-      + 'did not pick are not told, and the night is not opened up for '
-      + 'other artists to book.',
+    /* 2026-12-05, the owner, of the line printed beside this button:
+       *"This text should be removed and put as the hover text for 'Send
+       Offer For this NIght', like: 'Emails your selected artist(s) above
+       an offer to book this gig. Artist(s) you did not pick are not told
+       and we will continue collecting availability information.'"*
+
+       His wording, with one clause kept from the sentence it replaces:
+       *the date is not opened up for other artists to book*. CLAUDE.md
+       singles that fact out as load-bearing -- the expensive
+       misunderstanding here is a venue that believes sending publishes
+       the rest of its calendar to whoever books first, and a venue that
+       believes that does not press the button. His own *"we will
+       continue collecting availability information"* says the same thing
+       from the other side, so the two together leave no reading in which
+       the night changes hands.
+
+       Read by THREE surfaces (CLAUDE.md): this tab's per-night bar, the
+       gig modal's own Send button, and the send dialog both of them
+       open. A venue reads whichever it happened to press. */
+    sendNightTitle: 'Emails your selected artist(s) above an offer to '
+      + 'book this gig. Artist(s) you did not pick are not told and we '
+      + 'will continue collecting availability information \u2014 the '
+      + 'date is not opened up for other artists to book.',
     /* The DISABLED button's reason (2026-12-04). It says what to do, not
        just that the button is off -- a greyed control with "nothing to
        finalize" on it tells the venue the state it can already see. */
@@ -1069,7 +1206,44 @@
       + 'ask them from this panel afterwards.',
     privacyNote: 'Picking is private and reversible — no act is told '
       + 'anything until you send the offers.',
+    /* WHAT IS IN THE BOX, AND WHY (2026-12-05, the owner: *"wrap the
+       contents under these pulldowns in it's own outline color so user
+       can see what the info we are displaying is and why."*).
+
+       The toggle names the list; this says how these acts got into it,
+       which is the "why" and the thing that decides what the venue does
+       next. Two arms because they are opposite situations and the
+       toggle's own label already splits on the same fact: an act that
+       was asked and stayed silent is a non-answer, an act never asked is
+       a question never put (`awaiting_reply`'s `first_ask_at`, the
+       2026-11-22 note). */
+    chaseWhyAsked: 'These acts were emailed about this date and have not '
+      + 'answered either way yet. Ask again, or offer one of them a slot '
+      + 'outright.',
+    chaseWhyUnasked: 'These acts are on your preferred list and have not '
+      + 'been emailed about this date yet. Ask, or offer one a slot '
+      + 'outright.',
+    /* The refusal group's own caption. It says the one thing a venue
+       needs to know about these rows beyond the answer itself: nothing
+       more is sent to them about this night, automatically or otherwise
+       (`gig_artist_declines` is respected by the three blasts, the
+       digest, the batch blast and the reminder cooldown). */
+    saidNoWhy: 'These acts told you they cannot play this date. Nothing '
+      + 'more is emailed to them about this night.',
   };
+
+  /* Were these acts asked about this night, or merely on the list?
+   *
+   * `chaseToggleLabel` has split on exactly this since it was written;
+   * the caption inside the box has to split the same way or the heading
+   * and the sentence under it describe two different lists. One reader,
+   * so they cannot disagree. */
+  function chaseWhy(list) {
+    var asked = (list || []).some(function (a) {
+      return !!(a && a.anyone_asked);
+    });
+    return asked ? TEXT.chaseWhyAsked : TEXT.chaseWhyUnasked;
+  }
 
   /* "Offer them this slot now (Slot 2, 9:00 PM). ..." -- one spelling, so
      the tab's tooltip and the modal's cannot describe the gesture
@@ -1383,6 +1557,9 @@
     axes: axes,
     where: where,
     fmtTime: fmtTime,
+    timeSpan: timeSpan,
+    fmtDay: fmtDay,
+    PANEL_ACCENT: PANEL_ACCENT,
     slotLabel: slotLabel,
     bookedLabelFor: bookedLabelFor,
     noMatchWhy: noMatchWhy,
@@ -1396,6 +1573,7 @@
     offerTitle: offerTitle,
     isNewToList: isNewToList,
     chaseToggleLabel: chaseToggleLabel,
+    chaseWhy: chaseWhy,
     splitAwaiting: splitAwaiting,
     saidNoGroupLabel: saidNoGroupLabel,
     nudgeAgainText: nudgeAgainText,
