@@ -88,6 +88,7 @@ real artist a real offer for a night the venue did not choose them for.
 A refusal the venue can see and retry is the recoverable direction here.
 """
 import logging
+import math as _math
 from datetime import datetime as _dt, timedelta as _td, date as _date
 
 from sqlalchemy import bindparam, text
@@ -631,6 +632,55 @@ NUDGE_COOLDOWN_HOURS = 48
 NUDGE_KEY = "availability_nudge"
 
 
+def _round_half_up(x) -> int:
+    """`Math.round`, not Python's `round`.
+
+    Python rounds a half to EVEN and JavaScript rounds it up, so the two
+    spellers below would disagree at every exact half: 60 hours is
+    2.5 days, which `round` makes 2 and `Math.round` makes 3 -- the
+    browser saying "3 days" under a server refusal saying "2 days". The
+    test compares them value by value and found it.
+    """
+    return int(_math.floor(float(x) + 0.5))
+
+
+def cooldown_label(hours=None) -> str:
+    """This window in the venue's words: "48 hours", "3 days".
+
+    The twin of `gf-lineup-row.js`'s `cooldownText`, and
+    `tests/js/the_ask_cooldown_is_one_number.js` compares the two value
+    by value. They have to agree because the two halves of one exchange
+    are drawn on opposite sides: the 429 refusing a second ask comes from
+    here, and the sentence beside the greyed-out name that explains why
+    comes from the browser. One window named two ways reads as two rules.
+
+    Deliberately NOT `gig_hold._window_label`, which answers 48 with
+    "2 days". That one spells the OFFER window, whose own options the
+    venue picks from a list named in days and weeks; this is a short
+    fixed gap the owner names in hours, and every sentence built on it
+    reads "in the last N hours".
+
+    Three senders interpolated the bare number, which is correct for 48
+    and 72 and reads as "0.5 hours" the moment somebody shortens it.
+    The ask response's `cooldown_hours` field is NOT one of them: that
+    is the live number on its way to the browser, which spells it with
+    the twin, and it stays a number.
+    """
+    h = float(NUDGE_COOLDOWN_HOURS if hours is None else hours)
+    if h <= 0:
+        h = float(NUDGE_COOLDOWN_HOURS)
+    if h < 1:
+        m = max(1, _round_half_up(h * 60))
+        return f"{m} minute" if m == 1 else f"{m} minutes"
+    # Hours up to two days, days beyond -- see the JS twin's note on why
+    # 48 stays in hours.
+    hh = _round_half_up(h)
+    if hh <= 48:
+        return f"{hh} hour" if hh == 1 else f"{hh} hours"
+    d = _round_half_up(hh / 24)
+    return f"{d} day" if d == 1 else f"{d} days"
+
+
 def _nudge_wait_hours(nudged_at):
     """Hours until this act may be asked about this night again.
 
@@ -1036,7 +1086,7 @@ def nudge_for_availability(db, venue_id, gig_id, artist_id):
     if not claimed:
         raise NudgeRefused(
             429, f"You asked them about this date in the last "
-                 f"{NUDGE_COOLDOWN_HOURS} hours. Give them a little longer "
+                 f"{cooldown_label()}. Give them a little longer "
                  f"before asking again.")
     return {"artist": act, "gig": dict(gig)}
 
@@ -2831,7 +2881,7 @@ def ask_dates(db, venue_id, gig_ids, artist_ids=None):
             cooling.append({"artist_id": aid,
                             "artist_name": t["act"]["artist_name"],
                             "reason": f"asked in the last "
-                                      f"{NUDGE_COOLDOWN_HOURS} hours"})
+                                      f"{cooldown_label()}"})
             continue
         try:
             pairs = _nudge_recipient_pairs(db, aid)
@@ -2881,7 +2931,7 @@ def ask_dates(db, venue_id, gig_ids, artist_ids=None):
             429,
             "You already asked everyone about "
             + ("that date" if len(askable) == 1 else "those dates")
-            + f" in the last {NUDGE_COOLDOWN_HOURS} hours. Give them a "
+            + f" in the last {cooldown_label()}. Give them a "
               "little longer, or pick dates you have not asked about yet.")
 
     logger.info("[LINEUP] venue=%s ask_dates nights=%d asked=%d cooling=%d "

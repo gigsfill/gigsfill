@@ -3423,10 +3423,22 @@ document.addEventListener("DOMContentLoaded", async () => {
              the email lists the dates the VENUE chose, and the act
              answers with its availability -- it is not a per-act
              filtered list of nights it could play. */
+          /* The last sentence is `gf-lineup-row.js`'s `askSkipTail`,
+             shared with the Line-Up panel's own note. It was written out
+             here, identical word for word, which is how the cooldown's
+             number came to be a literal in a fourth file. Read through a
+             `||` because this is CONCATENATION and the file above is
+             deliberate about a stale module here: `' ' + undefined` puts
+             the word in front of the venue, and this dialog is the one
+             the Publish button opens. */
+          const _tail = (window.gfLineupRow
+                         && typeof window.gfLineupRow.askSkipTail === 'function')
+            ? window.gfLineupRow.askSkipTail()
+            : '';
           note.textContent = 'One email each to your preferred artists, '
             + 'listing these dates for them to mark their availability. '
-            + 'Un-tick anyone you would rather not email. An act asked '
-            + 'in the last 48 hours is skipped automatically.';
+            + 'Un-tick anyone you would rather not email.'
+            + (_tail ? ' ' + _tail : '');
           wrap.appendChild(note);
         }
       }

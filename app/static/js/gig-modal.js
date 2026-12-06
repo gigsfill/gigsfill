@@ -3890,7 +3890,16 @@ window._gmAskArtists = async function (venueId, gigId) {
        a send that quietly covered three of the five acts the venue ticked
        is this feature's worst failure. */
     if (out.cooling_count) {
-      msg += ' ' + out.cooling_count + ' asked in the last 48 hours'
+      /* The window is named by `gf-lineup-row.js`'s one speller, off the
+         LIVE number this very response carries -- the number used to be
+         the literal 48, which is the gate's default and not necessarily
+         the gate. A stale row module has no speller, so the sentence
+         falls back to the count alone rather than to a second spelling
+         of a window it cannot name. */
+      const _ct = window.gfLineupRow && window.gfLineupRow.askCoolingNote;
+      msg += ' ' + (typeof _ct === 'function'
+                      ? _ct(out.cooling_count, out.cooldown_hours)
+                      : out.cooling_count + ' already asked recently')
         + (n ? ' and skipped.' : ' \u2014 give them a little longer.');
     }
     if (out.failed_count) {
@@ -4366,8 +4375,14 @@ window._gmNudge = async function (venueId, gigId, artistId, btn) {
     window.gfLineupRow.markAsked(gigId, artistId);
     if (btn) {
       btn.textContent = window.gfLineupRow.TEXT.askedLabel;
-      btn.title = 'Already asked about this date. You can ask again after '
-                + ((out && out.cooldown_hours) || 48) + ' hours.';
+      /* This sentence was written out here by hand, which made it the
+         fifth copy of `TEXT.askedTitle` and the only one that bothered
+         to read the live number. One speller now, still off the live
+         number, with the static key as the stale-module fallback. */
+      const _at = window.gfLineupRow.askedTitleText;
+      btn.title = (typeof _at === 'function'
+                     ? _at(out && out.cooldown_hours)
+                     : window.gfLineupRow.TEXT.askedTitle) || '';
     }
     say('Asked ' + ((out && out.artist_name) || 'them')
         + '. They will see it by email and in their Activity Center.',

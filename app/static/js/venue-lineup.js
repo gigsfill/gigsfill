@@ -2320,7 +2320,12 @@
         {gig_id: gigId, artist_id: artistId});
       R().markAsked(gigId, artistId);
       btn.textContent = T.askedLabel;
-      btn.title = T.askedTitle;
+      /* The LIVE window, which this response carries -- the static key
+         is the gate's default and the sibling surface in `gig-modal.js`
+         had been reading the real one all along. */
+      btn.title = (typeof R().askedTitleText === 'function'
+                     ? R().askedTitleText(out && out.cooldown_hours)
+                     : T.askedTitle) || '';
       _cardSay(gigId, 'Asked ' + ((out && out.artist_name) || 'them')
                + '. They will see it by email and in their Activity Center.',
                'var(--success,#34d399)');

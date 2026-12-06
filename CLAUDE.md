@@ -1013,6 +1013,51 @@ is a function-local `from sqlalchemy import text as _text`, so a
 module-level setattr is invisible and both duration tests silently
 exercise the clock-time arm instead.
 
+**The ask cooldown is ONE number, and five sentences wrote it out by
+hand.** `venue_lineup.NUDGE_COOLDOWN_HOURS = 48` is the gate, and the
+server has interpolated it into its own refusals since they were
+written -- so the constant was always free to move, and moving it would
+have changed what the gate DID and not one word of what the venue was
+told it did. The literal "48 hours" sat in `gf-lineup-row.js`'s
+`TEXT.askedTitle` / `askRowAsked` / `askTheseNote`, in `gig-modal.js`'s
+ask report, and in `venue.create-gigs.js`'s multi-date dialog -- whose
+note repeats `askTheseNote`'s tail word for word, which is how a fourth
+file came to hold the number. A sixth site, the modal's per-row Ask
+handler, was the only one reading the live `cooldown_hours` off the POST,
+and did it by writing the sentence out a FIFTH time.
+`COOLDOWN_HOURS` + **`cooldownText`** are the one JS copy,
+**`venue_lineup.cooldown_label`** is the Python twin, and
+`tests/js/the_ask_cooldown_is_one_number.js` compares the constants and
+then the two spellers value by value. The three `TEXT` keys are
+**derived** from `askSkipTail` / `askedTitleText` / `askRowAskedText` at
+the default rather than written out; they stay because the four render
+sites read them when they have no live number, and a stale row module
+beside a fresh consumer has no function to call (`_esc(undefined)` puts
+the word "undefined" into a title attribute). Deliberately **not a field
+on every feed**: this is one platform number, not a venue's or a gig's,
+and the four surfaces naming it draw from four different feeds -- four
+payload additions and four `typeof` guards is four chances for a surface
+to be forgotten and fall back silently, the inert-fix shape. And
+deliberately **not `offerWindowText`**, which answers 48 with *"2
+days"*: that spells the OFFER window, picked from a list named in days
+and weeks, while this is a short fixed gap the owner named in hours
+(*"48 hours is default time"*) and all four sentences read *"in the last
+N hours"* -- so the test pins `cooldownText(48) === '48 hours'` AND
+`offerWindowText(48) === '2 days'`, because unifying the two spellers is
+the tidy-looking change that would silently re-word three sentences.
+Two traps. **`Math.round` is not Python's `round`** -- Python rounds a
+half to EVEN, so 60 hours (2.5 days) read *"2 days"* on the server and
+*"3 days"* in the browser until `_round_half_up`; any JS/Python speller
+pair compared value by value will find this. And **an unusable number
+reads as the default, never as nothing**: these sentences are the
+explanation beside a greyed-out name, and an empty one leaves the venue
+wondering where the act went, which is the complaint the chase list
+exists to answer. The source sweep that catches the literal coming back
+strips block comments first (all four files discuss the "48-hour
+cooldown" in prose on purpose, and the hyphen is why a `48\s*hour`
+pattern finds it in only two of them) and carries a PRESENCE half --
+four absence assertions are vacuous if the search itself breaks.
+
 **A deadline in an email is a duration, and the duration is on the ROW.**
 `venue_lineup.finalize` takes the offer window per SEND and writes it to
 `gig_waitlist.offer_expires_at`, deliberately leaving

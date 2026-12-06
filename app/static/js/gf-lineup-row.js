@@ -256,6 +256,95 @@
     return d + (d === 1 ? ' day' : ' days');
   }
 
+  /* ── how long before the venue may ask the same act again ──────────
+   *
+   * `venue_lineup.NUDGE_COOLDOWN_HOURS` is the authority and
+   * `tests/js/the_ask_cooldown_is_one_number.js` fails if this copy
+   * drifts from it -- the guard the taxonomy lists and the offer window
+   * already have, and the reason it is needed here is that the number
+   * reached the screen as a LITERAL in five sentences. The server has
+   * interpolated its own three since they were written, so moving the
+   * constant changed what the gate did and not one word of what the
+   * venue was told it did; the sentences would have gone on saying 48
+   * while the gate refused for 72, and nothing fails when a sentence
+   * lies (CLAUDE.md, of the offer window's own "24 hours").
+   *
+   * Why a constant here rather than a field on every feed: the cooldown
+   * is one platform number, not a venue's or a gig's, and the four
+   * surfaces that name it draw from four different feeds. Threading it
+   * through all four would be four payload additions, four `typeof`
+   * guards and four chances for a surface to be forgotten and silently
+   * fall back -- the inert-fix shape. Where the live number IS already
+   * free, the response of the ask itself (`cooldown_hours`), it is
+   * preferred over this default and passed to the speller below.
+   */
+  var COOLDOWN_HOURS = 48;
+
+  /* "48 hours", "3 days", "30 minutes" -- the one speller for this
+   * window, in the venue's words.
+   *
+   * Its Python twin is `venue_lineup.cooldown_label`, and the test
+   * compares the two value by value, because the refusal arrives from
+   * the server and the sentence explaining it is drawn by the browser:
+   * a 429 reading "72 hours" under a note reading "3 days" is one
+   * window described two ways.
+   *
+   * NOT `offerWindowText`, which answers 48 with "2 days". Both are
+   * right for their own question and the difference is deliberate: the
+   * offer window is picked by the venue from a list whose own options
+   * are named in days and weeks, while this is a short fixed gap the
+   * owner named in hours (2026-12-04: *"48 hours is default time"*) and
+   * every sentence here reads "in the last N hours". Unifying the two
+   * would silently re-word three sentences, so the test pins
+   * `cooldownText(48) === '48 hours'` to make that attempt fail rather
+   * than land.
+   *
+   * A missing or unusable value reads as the default rather than as
+   * nothing: these sentences are the explanation beside a greyed-out
+   * name, and an empty one leaves the venue wondering where the act
+   * went -- the complaint the chase list exists to answer. */
+  function cooldownText(hours) {
+    var h = Number(hours);
+    if (!isFinite(h) || h <= 0) h = COOLDOWN_HOURS;
+    if (h < 1) {
+      var m = Math.max(1, Math.round(h * 60));
+      return m + (m === 1 ? ' minute' : ' minutes');
+    }
+    /* Hours up to two days, days beyond. 48 stays "48 hours" because
+       that is what it has always said and what the owner calls it; 72
+       reads "3 days" rather than "72 hours", which is where counting
+       hours stops being how anybody says it. */
+    var hh = Math.round(h);
+    if (hh <= 48) return hh + (hh === 1 ? ' hour' : ' hours');
+    var d = Math.round(hh / 24);
+    return d + (d === 1 ? ' day' : ' days');
+  }
+
+  /* The four sentences that name it. Built here rather than written out
+     in `TEXT`, so there is one place the number enters the copy -- and
+     exported as functions as well, because two of the four are drawn
+     after the ask POST, whose response carries the live number.
+
+     `askSkipTail` is the shared tail: the Line-Up panel's per-night note
+     and `venue.create-gigs.js`'s multi-date one differ in their first
+     half and said this identical sentence twice, which is how the fourth
+     copy of the number got there. */
+  function askSkipTail(hours) {
+    return 'An act asked in the last ' + cooldownText(hours)
+      + ' is skipped automatically.';
+  }
+  function askedTitleText(hours) {
+    return 'Already asked about this date. You can ask again after '
+      + cooldownText(hours) + '.';
+  }
+  function askRowAskedText(hours) {
+    return 'asked in the last ' + cooldownText(hours);
+  }
+  function askCoolingNote(n, hours) {
+    var c = parseInt(n, 10) || 0;
+    return c + ' asked in the last ' + cooldownText(hours);
+  }
+
   /* "4 nights with nobody picked are left exactly as they are. ..." --
      the count is the venue's, the sentence is one constant, so the
      button's hover and the confirmation cannot come to describe the
@@ -681,8 +770,13 @@
        his one and leaving "No reply yet" and "Not available" beside it
        would be that fault, arrived at deliberately. */
     askedLabel: 'Asked',
-    askedTitle: 'Already asked about this date. You can ask again after '
-      + '48 hours.',
+    /* The number comes from `COOLDOWN_HOURS` through `cooldownText`, so
+       this key and `gfLineupRow.askedTitleText(hours)` cannot say it
+       differently. The key is what the four render sites read when they
+       have no live number -- a stale module beside a fresh one has no
+       function to call, and `_esc(undefined)` would put the word
+       "undefined" in a title attribute. */
+    askedTitle: askedTitleText(COOLDOWN_HOURS),
     /* The multi-date picker's version of the same fact, Title Case
        because it sits beside "N Artist(s) Could Answer" (2026-12-04, the
        owner: *"maybe we make this red letters, capitalize all words in
@@ -1144,9 +1238,12 @@
     askTheseHeading: 'Email these artists to ask about this date:',
     publishThenAskHeading: 'Publish this date, and email these artists to '
       + 'ask about it:',
+    /* The tail is `askSkipTail`, shared with the multi-date dialog in
+       `venue.create-gigs.js`, which said the identical sentence in its
+       own words and so carried its own copy of the number. */
     askTheseNote: 'One email each. Un-tick anyone you would rather not '
-      + 'email \u2014 leave just one ticked to ask a single act. An act '
-      + 'asked in the last 48 hours is skipped automatically.',
+      + 'email \u2014 leave just one ticked to ask a single act. '
+      + askSkipTail(COOLDOWN_HOURS),
     /* The reason beside a name the dialog shows but cannot tick
        (2026-11-23). Separate constants from `nofitLabel` / `askedLabel`
        on purpose: those are chips standing alone in a row, these are
@@ -1155,7 +1252,7 @@
        this night"*. Both still live in this one TEXT object, which is
        the rule that matters: one speller, no copies. */
     askRowNofit: 'does not fit any open slot on this night',
-    askRowAsked: 'asked in the last 48 hours',
+    askRowAsked: askRowAskedText(COOLDOWN_HOURS),
     /* Above the list. The count is live, so it doubles as the thing
        that makes a scrolling list obvious -- "8 of 12 selected" over a
        box showing nine rows says there is more to see. */
@@ -1581,6 +1678,12 @@
     fmtRemaining: fmtRemaining,
     offerUrgent: offerUrgent,
     offerWindowText: offerWindowText,
+    cooldownText: cooldownText,
+    askSkipTail: askSkipTail,
+    askedTitleText: askedTitleText,
+    askRowAskedText: askRowAskedText,
+    askCoolingNote: askCoolingNote,
+    COOLDOWN_HOURS: COOLDOWN_HOURS,
     unpickedNote: unpickedNote,
     bookedNote: bookedNote,
     BOOKED_SLOT_NOTES: BOOKED_SLOT_NOTES,

@@ -2,11 +2,75 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** December 5, 2026.
+**Last updated:** December 6, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-12-06 (the ask cooldown is one number and one spelling):**
+  the number the gate uses had reached the screen as a literal.
+  `venue_lineup.NUDGE_COOLDOWN_HOURS = 48` is the gate, and the server
+  has interpolated it into its own refusals since they were written --
+  so the constant was always free to move, and moving it would have
+  changed what the gate DID and not one word of what the venue was told
+  it did. **Five sentences in three files wrote "48 hours" out by
+  hand**: `gf-lineup-row.js`'s `TEXT.askedTitle`, `TEXT.askRowAsked` and
+  `TEXT.askTheseNote`; `gig-modal.js`'s ask report (*"N asked in the
+  last 48 hours"*); and `venue.create-gigs.js`'s multi-date dialog,
+  whose note repeated `askTheseNote`'s tail word for word -- which is
+  how a fourth file came to hold the number at all. A sixth site,
+  `gig-modal.js`'s per-row Ask handler, was the only one reading the
+  live `cooldown_hours` off the POST response, and it did so by writing
+  the whole sentence out a FIFTH time.
+
+  **`gf-lineup-row.js`'s `COOLDOWN_HOURS` + `cooldownText` are the one
+  JS copy, `venue_lineup.cooldown_label` is its Python twin**, and
+  `tests/js/the_ask_cooldown_is_one_number.js` compares the constants
+  and then the two spellers value by value. The sentences are built by
+  `askSkipTail` / `askedTitleText` / `askRowAskedText` /
+  `askCoolingNote`, and the three `TEXT` keys are now *derived* from
+  those at the default rather than written out -- the keys stay because
+  the four render sites read them when they have no live number, and a
+  stale row module beside a fresh consumer has no function to call
+  (`_esc(undefined)` would put the word "undefined" into a title
+  attribute). Where the live number IS free -- the ask response's
+  `cooldown_hours` -- it is preferred over the default, which is now
+  true on BOTH surfaces; `venue-lineup.js` had been using the static
+  key where its sibling used the real one.
+
+  Four things worth keeping. **It is deliberately NOT a field on every
+  feed**: the cooldown is one platform number, not a venue's or a gig's,
+  and the four surfaces naming it draw from four different feeds --
+  threading it through all four would be four payload additions, four
+  `typeof` guards and four chances for a surface to be forgotten and
+  silently fall back, which is the inert-fix shape. **It is NOT
+  `offerWindowText`**, which answers 48 with *"2 days"*: that one spells
+  the OFFER window, whose options the venue picks from a list named in
+  days and weeks, while this is a short fixed gap the owner named in
+  hours (*"48 hours is default time"*, 2026-12-04) and all four
+  sentences read *"in the last N hours"*. Unifying them is the
+  tidy-looking change that would silently re-word three sentences, so
+  the test pins `cooldownText(48) === '48 hours'` **and**
+  `offerWindowText(48) === '2 days'` to make the attempt fail rather
+  than land. **`Math.round` is not Python's `round`**: Python rounds a
+  half to even, so 60 hours (2.5 days) came out *"2 days"* on the server
+  and *"3 days"* in the browser -- one window named two ways, found by
+  the value-by-value comparison and fixed with a `_round_half_up`
+  helper. And **an unusable number reads as the default, never as
+  nothing**: these sentences are the explanation beside a greyed-out
+  name, and an empty one leaves the venue wondering where the act went,
+  which is the complaint the chase list exists to answer.
+
+  The copy did not change: all three `TEXT` keys render byte-for-byte
+  what they said before, and the test asserts that too -- scoped to the
+  default, so moving the constant does not redden a correct tree the way
+  `test_review_gate.py`'s `date('now')` assertion did. The source sweep
+  that catches the literal coming back strips block comments first (all
+  four files discuss the "48-hour cooldown" in prose on purpose) and
+  carries a PRESENCE half, because four absence assertions are vacuous
+  if the search itself breaks. Ten mutations, ten caught.
+  `?v=` bumped on all four files across both pages.
 
 - **2026-12-05 (a dead renderer deleted, and a paragraph that told the
   venue the opposite of the truth):** one removal the owner asked for,
