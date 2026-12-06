@@ -135,21 +135,17 @@ def unsubscribe_visible(token: str):
     import html as _html
     _pretty_type = _html.escape(nt.replace("_", " ").title())
     _msg = "You've been unsubscribed." if msg == "unsubscribed" else "You were already unsubscribed."
-    html = f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Unsubscribed — GigsFill</title></head>
-<body style="margin:0;padding:0;background:#f8f9fa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
-<div style="max-width:520px;margin:60px auto;padding:32px;background:#fff;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,0.08);text-align:center;">
-  <div style="font-size:56px;line-height:1;margin-bottom:12px;">✅</div>
-  <h1 style="font-size:22px;font-weight:700;color:#0f172a;margin:0 0 12px;">{_msg}</h1>
-  <p style="font-size:14px;color:#64748b;line-height:1.6;margin:0 0 20px;">
-    You will no longer receive <strong>{_pretty_type}</strong> emails from GigsFill.
-  </p>
-  <p style="font-size:13px;color:#94a3b8;line-height:1.6;margin:0 0 24px;">
-    Want to change other preferences?
-    <a href="https://gigsfill.com/app/user-profile.html?tab=email" style="color:#2563eb;text-decoration:none;">Manage all email preferences</a>
-  </p>
-  <hr style="border:0;border-top:1px solid #e5e7eb;margin:24px 0;">
-  <p style="font-size:12px;color:#94a3b8;margin:0;">GigsFill — book gigs, fill dates.</p>
-</div>
-</body></html>"""
-    return HTMLResponse(html)
+    # The shared dark shell (2026-12-06). This was a light card, like the
+    # other two email-link landing pages -- see `services/splash_page`.
+    # The footer line and the trailing rule come from the shell now, so
+    # they are not repeated here.
+    from backend.services import splash_page as _sp
+    return _sp.page("Unsubscribed",
+        f'<h1>{_msg}</h1>'
+        f'<p>You will no longer receive <strong>{_pretty_type}</strong> '
+        f'emails from GigsFill.</p>'
+        f'<p class="gf-note">Want to change other preferences?</p>'
+        f'<div class="gf-actions">'
+        + _sp.ghost("/app/user-profile.html?tab=email",
+                    "Manage Email Preferences")
+        + '</div>')

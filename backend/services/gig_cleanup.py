@@ -9,6 +9,7 @@ existed across cancel_gig, delete_gig, cancel_slot, and delete_gig_with_slots.
 import logging
 import os
 import shutil
+from datetime import datetime as _dt
 from sqlalchemy import text
 
 logger = logging.getLogger("gigsfill.services.cleanup")
@@ -123,6 +124,69 @@ def assert_no_charged_transactions(db, gig_id: int, artist_id: int = None):
         )
 
 
+def _retire_free_trial_row(db, gig_id: int, artist_id: int = None,
+                           note: str = "Cancelled"):
+    """Close out a free-trial audit row without deleting it.
+
+    THE 2026-08-21 POLICY, AND THE BUG IT CARRIED UNTIL 2026-12-06.
+
+    A cancel keeps `status='free_trial'` rows so support can prove "yes,
+    that artist was booked here under trial" -- the row is the only record
+    that the booking ever existed, since the contract and the slot are
+    both wiped. That part was right. What it did NOT do was take the row
+    out of the live set, and `idx_transactions_gig_artist` is
+
+        UNIQUE(gig_id, artist_id) WHERE status NOT IN
+                                  ('cancelled', 'payment_cancelled')
+
+    so the retired row went on occupying the slot. Re-book the same act on
+    the same night and the new booking's audit row hit the constraint; the
+    INSERT is wrapped, so it was swallowed as `[FREE_TRIAL] could not
+    record audit row: UNIQUE constraint failed` and the SECOND booking --
+    the live one -- ended up with no financial record at all. Reported off
+    gig 790 on 2026-12-06, where the surviving row was stamped
+    "| Booking cancelled" and dated the FIRST countersign.
+
+    `payment_cancelled` rather than `cancelled`, deliberately. Both are
+    excluded from that index, so either fixes the collision -- but
+    `payment_cancelled` is the status this codebase already uses for a
+    money row kept as a record (`stripe_connect` writes one explicitly
+    "for audit (no charge was ever scheduled)"), it is already counted in
+    the admin tally's cancelled bucket and in `analytics`'
+    `cancelled_payments`, and it is already listed where
+    `stripe_connect` enumerates settled-or-closed states. `cancelled`
+    would have fallen into none of those and the row would have shown up
+    in no column at all.
+
+    `transaction_type` is LEFT ALONE, and that is what keeps the audit
+    trail readable: `billing_mode.TXN_TYPES_SELF_PAID` and
+    `recorded_payer` identify a trial night by its TYPE, never its
+    status, so the row still answers "who paid for this night" correctly
+    after being retired. The one reader that keys on
+    `status='free_trial'` and should NOT see a cancelled booking is
+    `admin.py`'s trial-cutover scan, which looks for upcoming trial gigs
+    -- excluding a cancelled one there is a correction, not a loss.
+
+    The note records WHEN, because "Gig cancelled" with no date is a
+    record that something happened and not an audit trail.
+    """
+    try:
+        stamp = _dt.utcnow().strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        stamp = ""
+    where = "gig_id = :gid AND status = 'free_trial'"
+    params = {"gid": gig_id, "note": f"{note} {stamp}".strip()}
+    if artist_id is not None:
+        where += " AND artist_id = :aid"
+        params["aid"] = int(artist_id)
+    db.execute(
+        text(f"""UPDATE transactions
+                    SET notes = COALESCE(notes || ' | ', '') || :note,
+                        status = 'payment_cancelled'
+                  WHERE {where}"""),
+        params)
+
+
 def cleanup_gig_records(db, gig_id: int, artist_id: int = None):
     """
     Remove transactions, contracts, payment_cancellations, and contract-related
@@ -216,19 +280,30 @@ def cleanup_gig_records(db, gig_id: int, artist_id: int = None):
             # dispute or support. Just stamp the notes column and leave the
             # row; if the gig itself gets hard-deleted, the row goes with
             # it via FK (acceptable — the gig is gone too).
-            db.execute(
-                text("""UPDATE transactions
-                           SET notes = COALESCE(notes || ' | ', '') || 'Booking cancelled'
-                         WHERE gig_id = :gid AND artist_id = :aid
-                           AND status = 'free_trial'"""),
-                {"gid": gig_id, "aid": artist_id}
-            )
+            # THE DELETE GOES FIRST, and it is keyed on transaction_TYPE.
+            #
+            # Both halves matter. It used to read `status != 'free_trial'`,
+            # which worked only while a retired row kept that status --
+            # and retiring it to `payment_cancelled` (which is what takes
+            # it out of the unique index) put it straight in this DELETE's
+            # path, so the SECOND cancel on a night erased the FIRST
+            # booking's audit row. Three bookings left one record. The
+            # type never changes, so keying on it preserves every retired
+            # row and the order below stops mattering for correctness --
+            # it is kept because the retire step should not have to race
+            # a delete.
+            #
+            # A self-pay row is `transaction_type='self_pay_fee'` and is
+            # still removed: a cancelled booking must not go on accruing
+            # a platform fee.
             db.execute(
                 text("""DELETE FROM transactions
                          WHERE gig_id = :gid AND artist_id = :aid
-                           AND status != 'free_trial'"""),
+                           AND COALESCE(transaction_type,'') != 'free_trial'"""),
                 {"gid": gig_id, "aid": artist_id}
             )
+            _retire_free_trial_row(db, gig_id, artist_id=artist_id,
+                                   note="Booking cancelled")
             # Delete signed PDF files for this artist's contracts
             contracts = db.execute(
                 text("SELECT signed_pdf_path, pdf_file_path FROM gig_contracts WHERE gig_id = :gid AND artist_id = :aid"),
@@ -275,16 +350,13 @@ def cleanup_gig_records(db, gig_id: int, artist_id: int = None):
             )
             # 2026-08-21: same free-trial-audit-preservation policy as the
             # artist-scoped branch above — see comment there for rationale.
+            # Delete first -- see the note in the artist-scoped branch.
             db.execute(
-                text("""UPDATE transactions
-                           SET notes = COALESCE(notes || ' | ', '') || 'Gig cancelled'
-                         WHERE gig_id = :gid AND status = 'free_trial'"""),
+                text("DELETE FROM transactions WHERE gig_id = :gid "
+                     "AND COALESCE(transaction_type,'') != 'free_trial'"),
                 {"gid": gig_id}
             )
-            db.execute(
-                text("DELETE FROM transactions WHERE gig_id = :gid AND status != 'free_trial'"),
-                {"gid": gig_id}
-            )
+            _retire_free_trial_row(db, gig_id, note="Gig cancelled")
             # Delete signed PDF files for all contracts
             contracts = db.execute(
                 text("SELECT signed_pdf_path, pdf_file_path FROM gig_contracts WHERE gig_id = :gid"),

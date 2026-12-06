@@ -1078,23 +1078,69 @@ def send_contract_sign_email(db, venue_id: int, artist_id: int, gig_id: int, gig
     """
     Send email to ALL venue users when an artist signs a contract,
     prompting them to countersign.
-    Idempotent: only sends once per gig — duplicate calls are silently ignored.
+
+    Idempotent per CONTRACT, so a double-clicked Sign sends once and a
+    cancel-then-rebook of the same act on the same night sends again.
+
+    THAT WAS NOT TRUE UNTIL 2026-12-06, and the comment on the guard
+    claimed it anyway: the key was `contract_sign_needed_{artist_id}`
+    scoped to the gig, which is IDENTICAL on a re-book, and nothing on
+    the cancel paths that keep the gig row cleared it. So the venue was
+    never told to countersign the second booking, and the booking sat at
+    `artist_signed` with the artist waiting and the venue with no idea
+    (gig 790, reported live -- the first booking's log row from 21:21 was
+    still there at 22:33).
+
+    Somebody had already hit this on ONE path and patched it there:
+    `routes/contracts.py`'s artist-uploads-signed-PDF branch DELETEs this
+    exact key before calling, commented *"Clear idempotency so venue gets
+    notified fresh"*. That delete is now redundant rather than wrong --
+    keyed on the contract, there is nothing to clear. Four call sites
+    reach this function and a fix that needed each of them to clear a key
+    would be three more chances to forget; the key is resolved HERE
+    instead, and none of the callers changed.
+
+    The contract is the newest row for this (gig, artist) -- each booking
+    mints one, so "newest" is the booking being signed. `ORDER BY id DESC`
+    is defensive rather than load-bearing today: a cancel marks the row
+    `cancelled` and `cleanup_gig_records` then DELETEs it, so only one
+    ever exists per (gig, artist) and ASC would answer the same. A
+    mutation to ASC survives this file's tests for exactly that reason.
+    It is DESC so that a future path which keeps the cancelled row for
+    audit -- the way `transactions` keeps `free_trial` rows -- picks the
+    new booking rather than resurrecting the old key.
+
+    On a lookup failure it falls back to the OLD gig+artist key: that is
+    today's behavior, which errs toward not sending a duplicate, and this
+    lookup reads the row the caller has just written.
     """
     try:
         from backend.email_service import EmailService
         from backend.utils import get_all_entity_users
         from sqlalchemy import text as _cse_text
 
-        # Idempotency guard: once per gig+artist combination
-        # This prevents double-send if button double-clicked, but allows re-send after cancel+rebook
         try:
-            _ig_key = f"contract_sign_needed_{artist_id}"
+            _cid = None
+            try:
+                _cid = db.execute(
+                    _cse_text("""SELECT id FROM gig_contracts
+                                  WHERE gig_id = :gid AND artist_id = :aid
+                                  ORDER BY id DESC LIMIT 1"""),
+                    {"gid": gig_id, "aid": artist_id}).scalar()
+            except Exception as _ce:
+                logger.warning(
+                    "contract-sign idempotency: contract lookup failed for "
+                    "gig=%s artist=%s (%s) -- falling back to the per-gig "
+                    "key, which will not re-send after a rebook",
+                    gig_id, artist_id, _ce)
+            _ig_key = (f"contract_sign_needed_{artist_id}_c{int(_cid)}"
+                       if _cid else f"contract_sign_needed_{artist_id}")
             already_sent = db.execute(
                 _cse_text("SELECT 1 FROM gig_email_log WHERE gig_id = :gid AND notification_key = :key LIMIT 1"),
                 {"gid": gig_id, "key": _ig_key}
             ).first()
             if already_sent:
-                logger.info(f"Contract sign email already sent for gig {gig_id} artist {artist_id} — skipping duplicate")
+                logger.info(f"Contract sign email already sent for gig {gig_id} artist {artist_id} contract {_cid} — skipping duplicate")
                 return
             db.execute(
                 _cse_text("INSERT OR IGNORE INTO gig_email_log (gig_id, venue_id, notification_key, recipient_count) VALUES (:gid, :vid, :key, 1)"),

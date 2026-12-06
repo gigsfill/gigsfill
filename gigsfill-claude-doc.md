@@ -8,6 +8,142 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-06d (a cancel really does free the night):** the owner,
+  after the re-booking misbehaved: *"confirm that if a gig is booked,
+  contract is signed, but the gig gets cancelled by either party, the
+  contract is erased and everything reset for that gig? sounds like we
+  missed something in db so we got this error."*
+
+  Most of it was already right, and the trace says so: all four cancel
+  paths go through `cleanup_gig_records`, which DELETEs `gig_contracts`
+  and the signed PDFs, and the slot returns to open. Either party can
+  cancel -- `cancel_gig` validates `cancelled_by` against real access, so
+  neither side can claim the other's role. Gig 790 bore it out: contract
+  130 gone, only the re-booking's 131 left.
+
+  **What was missed is the money row.**
+  `idx_transactions_gig_artist` is `UNIQUE(gig_id, artist_id) WHERE
+  status NOT IN ('cancelled','payment_cancelled')`, and the 2026-08-21
+  policy deliberately preserves a cancelled booking's
+  `status='free_trial'` row so support can prove the booking happened.
+  `free_trial` is not in that exclusion list, so the retired row kept
+  holding the unique slot -- the re-booking's audit INSERT hit the
+  constraint, its own `try` swallowed it into `[FREE_TRIAL] could not
+  record audit row`, and the LIVE booking ended up with no financial
+  record. On gig 790 the single surviving row was stamped *"| Booking
+  cancelled"* and dated the FIRST countersign.
+
+  `_retire_free_trial_row` closes the row out as **`payment_cancelled`**
+  rather than `cancelled`. Both leave the index; only
+  `payment_cancelled` is the status this tree already uses for a money
+  row kept as a record (`stripe_connect` writes one explicitly *"for
+  audit (no charge was ever scheduled)"*), and it is already counted in
+  the admin tally's cancelled bucket, in `analytics`'
+  `cancelled_payments` and in `stripe_connect`'s settled-or-closed list.
+  `cancelled` is in none of those, so the row would have appeared in no
+  column at all. `transaction_type` is left alone, which is what keeps
+  the trail readable -- `recorded_payer` and `TXN_TYPES_SELF_PAID`
+  identify a trial night by TYPE -- and the one reader keyed on
+  `status='free_trial'`, `admin.py`'s trial-cutover scan, SHOULD skip a
+  cancelled booking.
+
+  **The fix broke the audit trail on its first pass**, and the test
+  caught it rather than a reader. The DELETE beside the retire step read
+  `status != 'free_trial'`, which spared preserved rows only while they
+  kept that status -- retiring them to `payment_cancelled` put them
+  straight in its path, so the SECOND cancel on a night erased the FIRST
+  booking's record and three bookings left one row. Keyed on
+  `COALESCE(transaction_type,'') != 'free_trial'` now, which never
+  changes. A `self_pay_fee` row is still removed on purpose: a cancelled
+  booking must not go on accruing a platform fee. The note also carries
+  the time, because "Gig cancelled" with no date records that something
+  happened rather than being an audit trail.
+
+  **A schema divergence came out of it.** Production's
+  `idx_transactions_gig_artist` is created by NO code in this repo:
+  `db.py:4595` creates `idx_transactions_gig_artist_unique` and
+  `db.py:4675` immediately DROPs it, commented *"redundant duplicate
+  index (was doing double writes)"* -- but a UNIQUE index is a
+  constraint, not a duplicate of the non-unique
+  `idx_transactions_gig_artist_status` beside it. So a fresh database has
+  no such rule while the live one does.
+  `tests/test_a_cancelled_booking_frees_the_night.py` builds the real
+  index itself rather than passing vacuously -- the same reason its
+  sibling asserts `PRAGMA foreign_keys` is on, since the constraint IS
+  the bug. Reported rather than silently fixed: adding a UNIQUE index to
+  `setup_database` fails on any database already holding duplicates, and
+  the DROP reads as deliberate. 12 tests, 7 mutations, 7 caught.
+
+  One live row was already stuck in that state (gig 790, artist 3) and no
+  others; it self-heals on that booking's next cancel.
+
+- **2026-12-06c (a re-booked night asks again; and the landing pages go
+  dark):** two live reports during the owner's own walkthrough.
+
+  **The countersign email that never came.** He cancelled a booking on
+  gig 790, re-booked the same act on the same slot, signed -- and the
+  venue was never prompted to countersign. The journal said it outright:
+  *"Contract sign email already sent for gig 790 artist 3 — skipping
+  duplicate"*. `send_contract_sign_email` keyed its idempotency on
+  `contract_sign_needed_{artist_id}` scoped to the gig, which is
+  IDENTICAL on a re-book, and nothing on the cancel paths that keep the
+  gig row cleared it -- only `delete_gig_completely` wipes
+  `gig_email_log` wholesale, and he had cancelled a booking, not deleted
+  the night. The first booking's row from 21:21 was still sitting there
+  at 22:33. The contract stayed at `artist_signed` with the artist
+  waiting on a countersignature nobody had been asked for.
+
+  The guard's own comment claimed the behavior it lacked -- *"This
+  prevents double-send if button double-clicked, but allows re-send after
+  cancel+rebook"* -- the `_hold_redirect_to_contract_landing` fault
+  again. And somebody HAD hit it, on one of the four call sites, and
+  patched it locally: `routes/contracts.py`'s artist-uploads-signed-PDF
+  branch DELETEs this exact key before calling, commented *"Clear
+  idempotency so venue gets notified fresh"*. One path fixed in place,
+  three left broken, the shared guard still wrong. **The key names the
+  CONTRACT now**, resolved inside the sender so no caller clears
+  anything: each booking mints one, so a double-click dedupes and a
+  re-book does not. `ORDER BY id DESC` is defensive rather than
+  load-bearing and the comment says so -- a cancel marks the contract
+  `cancelled` and `cleanup_gig_records` then DELETEs it, so only one ever
+  exists per (gig, artist) and a mutation to ASC survives the suite. A
+  pre-fix log row must not suppress the next booking for ever, which is
+  its own test, since every night booked before today carries one.
+
+  **The landing pages.** Pressing "I can play" in a reminder email landed
+  him on a white card: *"Let's make this page look like the rest of the
+  site, black background, everything looks nice, the buttons, etc... make
+  sure 'I can't Play' button does the same, check other splash pages
+  too."* Eight route modules serve these pages and every one had its own
+  hand-rolled shell, so when the platform went dark five were darkened by
+  hand and three were not -- `gig_reminders`, `unsubscribe` and
+  `availability`, the last still serving `gigsfill-logo_light.png`, the
+  logo variant drawn FOR a light background.
+
+  **`backend/services/splash_page.py` is the one shell** and its palette
+  is read off `app/static/css/gigsfill.css` rather than invented. The two
+  answers keep their documented pair (`#10b981`/black, `#ef4444`/white)
+  and now share ONE geometry: a size difference between them reads as one
+  being the real answer. They sit in a `flex-wrap` row so they wrap on a
+  phone rather than one hanging off the edge, at `min-height:48px` with
+  `box-sizing:border-box`, and the card keeps a 16px safe-area gutter --
+  these arrive from an email, usually on a phone.
+
+  **An email body is not a splash page**, and the first version of
+  `tests/test_every_landing_page_is_dark.py` got that wrong: an email in
+  this tree DOES open a styled `<body style="…#f8f9fa…">` before its
+  `<table role="presentation">`, so three email builders read as light
+  landing pages. The discriminator is the TABLE. Darkening them would
+  have been a platform-wide regression nobody asked for, so the file also
+  asserts the templates are still light. Two more traps, both standing
+  ones here: the light-logo sweep matched the comment EXPLAINING the fix
+  until it stripped `#` comments, and a `<body style=…>` regex matching
+  only plain double quotes let a re-introduced light card through a
+  mutation -- it takes single-quoted and backslash-escaped forms now,
+  since both occur inside Python string literals. Nothing in the suite
+  measures rendering; the look was confirmed by screenshotting against
+  the Playwright Chromium already on this droplet.
+
 - **2026-12-06b (each signature page names its own party; and two
   follow-ups from the member-off pass):** the owner, after downloading
   the executed contract 130 -- *"i downloaded the executed contract and

@@ -436,14 +436,12 @@ async def send_reminder(venue_id: int, gig_id: int, body: RemindBody,
 
 # ── the artist's side ──────────────────────────────────────────────────
 
-_PAGE = """<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>GigsFill</title></head>
-<body style="margin:0;background:#f8f9fa;font-family:system-ui,-apple-system,Segoe UI,sans-serif;">
-<div style="max-width:460px;margin:60px auto;background:#fff;border-radius:10px;
-            box-shadow:0 1px 3px rgba(0,0,0,.08);padding:32px;">
-%s
-</div></body></html>"""
+# The page shell lives in `services/splash_page` since 2026-12-06. It was
+# a light card here -- #f8f9fa on #fff -- which is what the platform
+# looked like before it went dark, and this is the first GigsFill screen
+# an artist sees after pressing a button in an email. The owner, landing
+# on it: *"Let's make this page look like the rest of the site, black
+# background, everything looks nice, the buttons, etc."*
 
 
 @router.get("/api/gig-response/{token}", response_class=HTMLResponse)
@@ -458,10 +456,10 @@ def gig_response_page(token: str, db=Depends(get_db)):
     try:
         payload = GR.read_response_token(token)
     except Exception:
-        return HTMLResponse(_PAGE % (
-            '<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">Link expired</h2>'
-            '<p style="margin:0;color:#6b7280;font-size:15px;line-height:1.6;">'
-            'This link is no longer valid. You can still find the gig by signing in.</p>'
+        return _SP.page("Link expired", (
+            '<h1>Link expired</h1>'
+            '<p>This link is no longer valid. You can still find the gig by '
+            'signing in.</p>'
         ), status_code=400)
 
     gig = db.execute(text("""
@@ -482,28 +480,31 @@ def gig_response_page(token: str, db=Depends(get_db)):
     already = GR.has_declined(db, payload["g"], payload["a"])
 
     if already:
-        return HTMLResponse(_PAGE % (
-            f'<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">Already noted</h2>'
-            f'<p style="margin:0 0 20px;color:#6b7280;font-size:15px;line-height:1.6;">'
-            f'We\'ve got you down as unavailable for {venue} on {when}, and you won\'t '
-            f'hear about this one again.</p>'
+        return _SP.page("Already noted", (
+            f'<h1>Already noted</h1>'
+            f'<p>We\'ve got you down as unavailable for {venue} on {when}, '
+            f'and you won\'t hear about this one again.</p>'
             f'<form method="post" action="/api/gig-response/{html.escape(token)}">'
             f'<input type="hidden" name="action" value="undo">'
             f'<button type="submit" style="background:none;border:0;padding:0;'
-            f'color:#8b5cf6;font-size:14px;text-decoration:underline;cursor:pointer;">'
+            f'color:{_SP.CYAN};font-size:14px;text-decoration:underline;'
+            f'cursor:pointer;font-family:inherit;">'
             f'Actually, keep me posted</button></form>'
         ))
 
-    return HTMLResponse(_PAGE % (
-        f'<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">Can\'t play this one?</h2>'
-        f'<p style="margin:0 0 22px;color:#6b7280;font-size:15px;line-height:1.6;">'
-        f'{venue} on {when}. Confirm and we\'ll stop emailing you about this date — '
-        f'every other gig carries on as normal.</p>'
+    return _SP.page("Can't play this one?", (
+        f'<h1>Can\'t play this one?</h1>'
+        f'<p>{venue} on {when}. Confirm and we\'ll stop emailing you about '
+        f'this date \u2014 every other gig carries on as normal.</p>'
+        # The shared RED, because this is the same answer the availability
+        # page's "Can't Play" gives -- one gesture, one colour. It was
+        # #111827, the light theme's near-black, which on the dark card is
+        # a button you can barely see.
+        f'<div class="gf-actions">'
         f'<form method="post" action="/api/gig-response/{html.escape(token)}">'
         f'<input type="hidden" name="action" value="decline">'
-        f'<button type="submit" style="background:#111827;color:#fff;border:0;'
-        f'border-radius:6px;padding:12px 22px;font-size:15px;font-weight:600;'
-        f'cursor:pointer;">Yes, I\'m not available</button></form>'
+        + _SP.button("Yes, I\u2019m not available", _SP.RED, _SP.ON_RED)
+        + '</form></div>'
     ))
 
 
@@ -524,10 +525,9 @@ async def gig_response_submit(token: str, request: Request, db=Depends(get_db)):
         GR.record_decline(db, payload["g"], payload["a"], payload.get("u"))
         msg = ("Thanks — noted.",
                "You won't get any more email about this date. Other gigs are unaffected.")
-    return HTMLResponse(_PAGE % (
-        f'<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">{html.escape(msg[0])}</h2>'
-        f'<p style="margin:0;color:#6b7280;font-size:15px;line-height:1.6;">'
-        f'{html.escape(msg[1])}</p>'
+    return _SP.page(msg[0], (
+        f'<h1>{html.escape(msg[0])}</h1>'
+        f'<p>{html.escape(msg[1])}</p>'
     ))
 
 
@@ -597,15 +597,14 @@ def _answer_context(db, token: str):
 
 
 def _answer_shell(body: str, status: int = 200) -> HTMLResponse:
-    return HTMLResponse(_PAGE % body, status_code=status)
+    from backend.services.splash_page import page as _splash
+    return _splash("Your answer", body, status=status)
 
 
 def _expired_page():
     return _answer_shell(
-        '<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">'
-        'Link expired</h2>'
-        '<p style="margin:0;color:#6b7280;font-size:15px;line-height:1.6;">'
-        'This link is no longer valid. You can still answer from your '
+        '<h1>Link expired</h1>'
+        '<p>This link is no longer valid. You can still answer from your '
         'calendar after signing in.</p>', status=400)
 
 
@@ -615,14 +614,24 @@ def _expired_page():
 # black on a dark red is unreadable and light text on this green washes
 # out. `venue_lineup` holds the same four for the email, and
 # `tests/test_the_email_answers_without_a_login.py` pins the two together.
-_BTN = ("display:inline-block;padding:12px 22px;border-radius:6px;"
-        "font-size:15px;font-weight:700;border:0;cursor:pointer;")
+# The geometry is `splash_page.BTN` -- one set of dimensions for every
+# button on every landing page, and big enough for a thumb (these arrive
+# from an email, usually on a phone).
+from backend.services import splash_page as _SP            # noqa: E402
+_BTN = _SP.BTN
 
 
 def _answer_form(token: str, answer: str, label: str,
                  bg: str, fg: str) -> str:
+    """One answer, as its own form.
+
+    No margins: the two sit in `.gf-actions`, a flex row with a gap, so
+    they WRAP on a narrow screen instead of one hanging off the edge --
+    which is what `margin:0 8px 0 0` did on a phone once the buttons grew
+    to a thumb-sized 48px.
+    """
     return (
-        f'<form method="post" style="display:inline-block;margin:0 8px 0 0;" '
+        f'<form method="post" '
         f'action="/api/availability-response/{html.escape(token)}">'
         f'<input type="hidden" name="a" value="{html.escape(answer)}">'
         f'<button type="submit" style="{_BTN}background:{bg};color:{fg};">'
@@ -660,7 +669,7 @@ def availability_response_page(token: str, a: str = "", db=Depends(get_db)):
                     'font-weight:600;">You have told them you are available '
                     'for this date.</p>')
     elif said_no:
-        standing = ('<p style="margin:0 0 18px;color:#b91c1c;font-size:14px;'
+        standing = ('<p style="margin:0 0 18px;color:#fca5a5;font-size:14px;'
                     'font-weight:600;">You have told them you cannot play '
                     'this date.</p>')
 
@@ -675,15 +684,15 @@ def availability_response_page(token: str, a: str = "", db=Depends(get_db)):
     buttons = (no_btn + yes_btn) if want == _ANSWER_NO else (yes_btn + no_btn)
 
     return _answer_shell(
-        f'<h2 style="margin:0 0 10px;font-size:19px;color:#111827;">'
-        f'{vname}</h2>'
-        f'<p style="margin:0 0 4px;color:#111827;font-size:16px;'
+        f'<h1>{vname}</h1>'
+        f'<p style="margin:0 0 6px;color:{_SP.TEXT};font-size:16px;'
         f'font-weight:600;">{swhen}{title}</p>'
-        f'<p style="margin:0 0 20px;color:#6b7280;font-size:14px;'
-        f'line-height:1.6;">Nothing is recorded until you press one of '
-        f'these. Saying you are available holds nothing and commits you '
-        f'to nothing — the venue picks who plays each night.</p>'
-        + standing + buttons)
+        f'<p class="gf-note" style="margin:0 0 4px;">Nothing is recorded '
+        f'until you press one of these. Saying you are available holds '
+        f'nothing and commits you to nothing \u2014 the venue picks who '
+        f'plays each night.</p>'
+        + standing
+        + f'<div class="gf-actions">{buttons}</div>')
 
 
 @router.post("/api/availability-response/{token}", response_class=HTMLResponse)

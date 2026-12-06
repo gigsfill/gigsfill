@@ -1058,6 +1058,36 @@ cooldown" in prose on purpose, and the hyphen is why a `48\s*hour`
 pattern finds it in only two of them) and carries a PRESENCE half --
 four absence assertions are vacuous if the search itself breaks.
 
+**The pages you land on from an email are the only GigsFill screens
+seen before signing in, and three were still light.** Eight route modules
+serve them and each had its own hand-rolled shell, so when the platform
+went dark five got darkened by hand and `gig_reminders` (the availability
+answer page), `unsubscribe` and `availability` did not — the last still
+serving `gigsfill-logo_light.png`, the variant drawn FOR a light
+background. **`services/splash_page` is the one shell**: `page()`,
+`html()`, `button()`, `ghost()`, and the palette taken from
+`app/static/css/gigsfill.css` rather than invented (`#0f1419` body to
+match the five already-dark ones, `#151b28` card which is exactly
+`--card`). The two answers keep the documented pair — `#10b981` with
+BLACK, `#ef4444` with WHITE — and now share one geometry, because a
+difference in SIZE between them reads as one being the real answer; they
+sit in a `flex-wrap` row so they wrap on a phone instead of one hanging
+off the edge, at `min-height:48px` with `box-sizing:border-box` (without
+it the padding adds to the declared height). **An email body is NOT a
+splash page**: every `<table role="presentation">` block in `routes/` and
+`main.py` is mail, read in mail clients, light on purpose — and the first
+version of `tests/test_every_landing_page_is_dark.py` got this wrong,
+because an email in this tree DOES open a styled `<body style="…#f8f9fa…">`
+before its table. The discriminator is the TABLE, not the body. Two more
+traps that file hit, both this repo's standing ones: the light-logo sweep
+matched the comment EXPLAINING the fix until it stripped `#` comments,
+and a `<body style=…>` regex that only matched plain double quotes let a
+re-introduced light card through a mutation — it takes single-quoted and
+backslash-escaped forms now, since both occur inside Python string
+literals. There is no browser in the suite, so nothing there measures
+rendering; the look was confirmed by screenshotting against the Playwright
+Chromium at `/root/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome`.
+
 **A signature page says WHOSE signature it is, and one template served
 both.** `contracts._generate_signature_page_pdf` was written for the
 venue countersignature and every word on it was the venue's — the
@@ -1095,6 +1125,70 @@ in that file, because they all pass `party` themselves. The pages are
 **read back** through the `Tj` operators rather than grepped — the
 content is a raw PDF stream built by concatenation, where a source-text
 assertion passes against a page that never renders.
+
+**A preserved audit row still occupies the unique index, and retiring it
+is keyed on TYPE not status.** `idx_transactions_gig_artist` is
+`UNIQUE(gig_id, artist_id) WHERE status NOT IN ('cancelled',
+'payment_cancelled')`, and the 2026-08-21 policy keeps a cancelled
+booking's `status='free_trial'` row so support can prove the booking
+existed. `free_trial` is not in that exclusion list, so the retired row
+went on holding the slot: re-book the same act on the same night and the
+new booking's audit INSERT hit the constraint, was swallowed by its own
+`try` into `[FREE_TRIAL] could not record audit row`, and **the live
+booking ended with no financial record at all** (gig 790, 2026-12-06 —
+the surviving row was stamped *"| Booking cancelled"* and dated the
+FIRST countersign). `gig_cleanup._retire_free_trial_row` closes it out as
+**`payment_cancelled`**, not `cancelled`: both leave the index, but
+`payment_cancelled` is the status this tree already uses for a money row
+kept as a record (`stripe_connect` writes one *"for audit (no charge was
+ever scheduled)"*) and is already counted by the admin tally's cancelled
+bucket, `analytics.cancelled_payments` and `stripe_connect`'s
+settled-or-closed list — `cancelled` appears in none of them, so the row
+would show in no column anywhere. **`transaction_type` is never
+touched**, because `billing_mode.TXN_TYPES_SELF_PAID` and
+`recorded_payer` identify a trial night by TYPE; the one reader keyed on
+`status='free_trial'` is `admin.py`'s trial-cutover scan, which SHOULD
+skip a cancelled booking. The trap that cost a second pass: the DELETE
+beside it read `status != 'free_trial'`, which spared retired rows only
+while they kept that status — so retiring them put them straight in its
+path and **the second cancel on a night erased the first booking's
+record**, three bookings leaving one row. It is
+`COALESCE(transaction_type,'') != 'free_trial'` now, which never changes;
+a `self_pay_fee` row is still removed, deliberately, since a cancelled
+booking must not accrue a platform fee. The note carries a timestamp,
+because *"Gig cancelled"* with no date records that something happened
+rather than being an audit trail. **Schema divergence worth knowing**:
+production's `idx_transactions_gig_artist` is created by NO code in this
+repo — `db.py` makes `idx_transactions_gig_artist_unique` and then DROPs
+it as a *"redundant duplicate"*, which it is not (a UNIQUE index is a
+constraint, not a copy of the non-unique one beside it) — so a fresh
+database has no such rule and the live one does.
+`tests/test_a_cancelled_booking_frees_the_night.py` builds the real index
+itself rather than passing vacuously, the same reason its sibling asserts
+`PRAGMA foreign_keys` is on: the constraint IS the bug.
+
+**A re-booked night asks the venue to countersign again, and the guard's
+own comment claimed that before it was true.**
+`email_dispatch.send_contract_sign_email` keyed its idempotency on
+`contract_sign_needed_{artist_id}` scoped to the gig — identical on a
+re-book — while its comment said *"allows re-send after cancel+rebook"*.
+Nothing on the cancel paths that KEEP the gig row cleared it (only
+`delete_gig_completely` wipes `gig_email_log` wholesale), so cancelling a
+booking and re-booking the same act left the venue never prompted and the
+contract stuck at `artist_signed` with the artist waiting (gig 790,
+2026-12-06: the first booking's row from 21:21 was still there at 22:33).
+Somebody had already hit it on ONE of the four call sites and patched it
+there — `routes/contracts.py`'s artist-uploads-signed-PDF branch DELETEs
+this exact key first, commented *"Clear idempotency so venue gets notified
+fresh"* — which left the other three broken and the shared guard still
+wrong. **The key names the CONTRACT now** (`..._c{id}`), resolved inside
+the sender, so no caller clears anything and a fifth call site cannot
+reintroduce it: each booking mints a contract, so a double-click dedupes
+and a re-book does not. `ORDER BY id DESC` is defensive, not load-bearing
+— a cancel marks the row `cancelled` and `cleanup_gig_records` DELETEs
+it, so only one ever exists per (gig, artist) and a mutation to ASC
+survives. A pre-fix log row must not suppress the next booking for ever,
+which is its own test.
 
 **A member marked off is INFORMATION, not a veto — and for two months
 the block sat on the wrong gesture.** The 2026-10-05 pass removed the

@@ -199,6 +199,20 @@ def test_the_cancel_path_still_keeps_the_audit_row(db, cancelled_gig):
     is scoped to the hard delete. A sweep that "tidied" this into a
     delete as well would quietly drop the comped-night audit trail for
     every cancellation, which nothing on screen would show.
+
+    REPOINTED 2026-12-06. This asserted `status == 'free_trial'`, which
+    was how it checked the row had survived -- and that exact status was
+    a bug: `idx_transactions_gig_artist` excludes only `cancelled` and
+    `payment_cancelled`, so a preserved row went on holding the
+    `(gig, artist)` slot and the next booking of the same act on the same
+    night could not write its own audit row at all. Kept pinning it and
+    this test would be pinning the bug, the mistake `test_review_gate.py`
+    made with `date('now')`.
+
+    So it asserts the DECISION (the row is not deleted) and the FIX (it
+    is retired out of the index), which is strictly more than before.
+    `transaction_type` is checked too, because that is what
+    `recorded_payer` reads to answer who paid for the night.
     """
     from backend.services.gig_cleanup import cleanup_gig_records
     # BOTH BRANCHES. `cleanup_gig_records` preserves the free-trial row
@@ -218,11 +232,21 @@ def test_the_cancel_path_still_keeps_the_audit_row(db, cancelled_gig):
             cleanup_gig_records(db, cancelled_gig["gig"])
         db.commit()
         kept = db.execute(
-            text("SELECT status FROM transactions WHERE id = :t"),
-            {"t": cancelled_gig["txn"]}).scalar()
-        assert kept == 'free_trial', (
+            text("SELECT status, transaction_type, notes FROM transactions "
+                 "WHERE id = :t"),
+            {"t": cancelled_gig["txn"]}).mappings().first()
+        assert kept is not None, (
             "the %s-scoped cancel branch no longer preserves the "
             "free-trial audit row; that policy is deliberate and separate "
             "from the delete fix" % scope)
+        assert kept["transaction_type"] == 'free_trial', (
+            "the %s-scoped branch changed the TYPE, so `recorded_payer` "
+            "can no longer tell who paid for this night" % scope)
+        assert kept["status"] == 'payment_cancelled', (
+            "the %s-scoped branch left the retired row in the unique "
+            "index, so re-booking the same act on this night cannot "
+            "record its own audit row" % scope)
+        assert 'cancelled' in (kept["notes"] or '').lower(), (
+            "the %s-scoped branch did not note the cancellation" % scope)
 
 

@@ -726,22 +726,23 @@ def availability_all_clear(token: str = "", db=Depends(get_db)):
             body = ("Your link was fine, but we couldn't record it. Open your "
                     "availability calendar and mark your days there instead.")
 
-    return HTMLResponse(f"""<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Availability — GigsFill</title></head>
-<body style="margin:0;background:#f8f9fa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
-<div style="max-width:520px;margin:48px auto;background:#fff;border-radius:8px;
-     box-shadow:0 1px 3px rgba(0,0,0,0.08);padding:32px 40px;">
-  <img src="/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40"
-       style="display:block;border:0;margin-bottom:24px;">
-  <h1 style="margin:0 0 12px;font-size:20px;color:{'#1d4ed8' if heading == 'All clear' else '#b45309'};">
-    {heading}</h1>
-  <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#4b5563;">{body}</p>
-  <a href="/app/user-profile.html?tab=availability"
-     style="display:inline-block;padding:12px 24px;background:#1d4ed8;color:#fff;
-            border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;">
-    Open my calendar</a>
-</div></body></html>""")
+    # The shared dark shell (2026-12-06) -- this was a light card, and it
+    # carried `gigsfill-logo_light.png`, the variant drawn for a LIGHT
+    # background. The shell uses the ordinary logo, which is the one the
+    # already-dark landing pages use.
+    #
+    # The heading colour was blue for "All clear" and amber otherwise;
+    # cyan and amber are the dark palette's equivalents, and both clear
+    # 4.5:1 on the card.
+    from backend.services import splash_page as _sp
+    _hcol = _sp.CYAN if heading == 'All clear' else '#fbbf24'
+    return _sp.page("Availability",
+        f'<h1 style="color:{_hcol};">{heading}</h1>'
+        f'<p>{body}</p>'
+        f'<div class="gf-actions">'
+        + _sp.ghost("/app/user-profile.html?tab=availability",
+                    "Open My Calendar")
+        + '</div>')
 
 
 # How far a "repeat weekly" reaches, in months. The member chooses; this is
