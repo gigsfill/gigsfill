@@ -3108,17 +3108,27 @@ def test_a_refused_invite_leaves_nothing_behind(db, aztec, monkeypatch):
     Left in place it reads on the venue's own board as an act that marked
     itself available -- the screen asserting something the act never said.
 
-    Driven through `_why_not_sendable`'s member-availability rule, because
-    that is a refusal that happens INSIDE `finalize`, after the row exists
-    and before anything is flipped. The gates before the row is written are
-    covered by the scoping tests; this is the window in between.
+    `_why_not_sendable` is stubbed rather than driven through one of its
+    rules, and that is deliberate: this test is about `invite_to_slot`'s
+    CLEANUP, and the window it needs is "finalize skipped the row after
+    the row existed". Every rule that is easy to stage from outside --
+    not live, banned, tombstoned, past -- is ALSO checked by `_reachable`
+    before the row is written, so it never reaches this window; and the
+    rules that do only fire there (a slot re-typed under the pick, a
+    reaffirm pending) cannot be set up without reaching into the middle
+    of the call. Stubbing the gate isolates the window and nothing else.
+
+    It used to be driven through the member-availability rule, which did
+    fire here and stopped refusing on 2026-12-06 -- the owner made the
+    whole of that a soft warning (*"the band is notified and can make a
+    decision"*), and losing it as a driver is how this test surfaced.
     """
     import backend.services.gig_hold as gh
     sent = []
     monkeypatch.setattr(gh, "_send_hold_offer_email",
                         lambda db, **k: sent.append(k))
-    import backend.services.member_availability as ma
-    monkeypatch.setattr(ma, "everyone_off", lambda *a, **k: True)
+    monkeypatch.setattr(vl, "_why_not_sendable",
+                        lambda *a, **k: "the slot was re-typed")
     aid = _nudgeable(db, aztec)
 
     with pytest.raises(vl.LineupError) as e:
@@ -3126,7 +3136,7 @@ def test_a_refused_invite_leaves_nothing_behind(db, aztec, monkeypatch):
                           aztec["slot_head"])
     assert e.value.status == 409, e.value.status
     assert "did not go out" in e.value.message, e.value.message
-    assert "line-up is free" in e.value.message, e.value.message
+    assert "re-typed" in e.value.message, e.value.message
     assert sent == []
     left = db.execute(
         text("""SELECT COUNT(*) FROM gig_waitlist

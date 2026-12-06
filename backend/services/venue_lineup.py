@@ -1828,24 +1828,28 @@ def _why_not_sendable(db, p, today_iso, venue_id=None):
         return NOT_LIVE_REASON
     if str(p["date"] or "") < today_iso:
         return "the date has passed"
-    # 2026-11-21: the band overrides the pick. An availability can be weeks
-    # old by the time Finalize runs, and `member_days_off` moves in between --
-    # `recheck_standing_availability` withdraws a fully-unavailable row at the
-    # moment it goes stale, so reaching this is the case that slipped past it
-    # (a row written before that shipped, a member marked off by a door that
-    # somehow skipped the recheck). Finalize is the last gate before an offer
-    # email, and `gig_reminders` already treats this exact state as not worth
-    # sending. Names nobody: who is away is the band's business, and the venue
-    # needs only that the night will not work.
-    try:
-        from backend.services.member_availability import everyone_off
-        if everyone_off(db, int(p["artist_id"]), str(p["date"] or "")[:10]):
-            return "nobody in that act's line-up is free that night"
-    except Exception as e:
-        # Falls OPEN, like the suspension gate: not knowing is no reason to
-        # withhold an offer the venue has decided to send.
-        logger.warning("_why_not_sendable: member lookup failed gig=%s "
-                       "artist=%s: %s", p["gig_id"], p["artist_id"], e)
+    # NOT A SKIP ANY MORE (2026-12-06). This used to refuse the send when
+    # every member of the act was marked off that night, and the refusal
+    # was invisible: `invite_to_slot` goes through `finalize`, so pressing
+    # Offer Slot logged a pick, rolled it back and 409'd, leaving the
+    # venue's board exactly as it was. Reported on gig 790, where the act's
+    # one member had marked the whole week off from his own profile
+    # (`member_days_off.artist_id = 0`, every band he plays in).
+    #
+    # The owner's rule, and the reason it is the right one: *"the band is
+    # notified and can make a decision ... they might have a different
+    # lineup they can play with"*. A member's day off is information the
+    # BAND owns and can change, and the band is the only party who knows
+    # whether a different line-up covers the night. So it travels WITH the
+    # offer instead of stopping it -- `members_off_notice` composes the
+    # sentence, `gig_hold` puts it in the offer email and the in-app row,
+    # and the act can clear the date or decline knowing why.
+    #
+    # Uniform on purpose. The hard block used to sit on the one gesture
+    # that commits nothing (declaring availability) and was absent from the
+    # three that create an obligation -- booking, slot-booking and
+    # accepting an offer all lost theirs in the 2026-10-05 partial-absence
+    # pass. One rule now: every surface warns, none refuses.
     # 2026-11-23. The venue changed the night after this act answered, so
     # the answer is about a different night until they say otherwise. The
     # owner's rule: *"i think we should make them choose yes the change is

@@ -90,8 +90,13 @@ async function run(payload, opts) {
     encodeURIComponent: encodeURIComponent,
     parseInt: parseInt,
   };
+  /* `_membersOffNotice` joined the slice on 2026-12-06: both arms of the
+     dialog read it now, so a harness without it throws
+     `ReferenceError` rather than failing an assertion -- which is how
+     this suite reported the change. */
   const body = sliceAssign(SRC, '_gmMarkAvailable') + ';\n'
              + sliceFn(SRC, '_offList') + ';\n'
+             + sliceFn(SRC, '_membersOffNotice') + ';\n'
              + 'return window._gmMarkAvailable;';
   const names = Object.keys(sb);
   // eslint-disable-next-line no-new-func
@@ -161,18 +166,40 @@ const SOLO = {
 };
 
 (async () => {
-  // ── nobody is free: refuse, and never reach the POST ──────────────────
+  /* ── nobody is free: WARN, and let the band decide ────────────────────
+     Was "refuse, and never reach the POST" until 2026-12-06, when
+     `join_waitlist`'s 409 was removed: the owner's rule is *"the entire
+     thing be a soft block, where the band is notified and loudly
+     reminded ... regardless, the band is notified and can make a
+     decision"*. An "available anyway" button used to be forbidden here
+     precisely because the server would refuse it. */
   let c = await run(NOBODY);
-  ok('a fully-unavailable band is not marked available',
+  ok('a fully-unavailable band still stops to read the warning',
      c.joined === 0, 'joined=' + c.joined);
   ok('and it is told why', c.modals.length === 1
-     && /Nobody In Your Line-Up Is Free/.test(c.modals[0].title),
+     && /nobody in your line-up is free/i.test(c.modals[0].title),
      JSON.stringify(c.modals.map(m => m.title)));
-  ok('with no "available anyway" button, because the server 409s it',
-     !(c.modals[0].btns || []).some(b => /Anyway/i.test(b.text)),
+  ok('with a way through, because nothing refuses this any more',
+     (c.modals[0].btns || []).some(b => /Anyway/i.test(b.text)),
      JSON.stringify((c.modals[0].btns || []).map(b => b.text)));
   ok('and a way to go fix it',
      (c.modals[0].btns || []).some(b => /Availability/i.test(b.text)));
+  /* The RECOMMENDED path keeps the primary styling and the way through is
+     a ghost -- the owner: *"We recommend changing availability first
+     before booking"*. A confirm that outshouts the recommendation is the
+     warning dismissing itself. */
+  ok('fixing the calendar is what is recommended',
+     (c.modals[0].btns || []).find(b => /Availability/i.test(b.text)).style
+       === 'primary'
+     && (c.modals[0].btns || []).find(b => /Anyway/i.test(b.text)).style
+       === 'ghost',
+     JSON.stringify((c.modals[0].btns || []).map(b => b.text + ':' + b.style)));
+  ok('and it says what to do about it',
+     /availability calendar/i.test(c.modals[0].html), c.modals[0].html);
+
+  c = await run(NOBODY, { press: 'I\u2019m Available Anyway' });
+  ok('pressing it answers the venue -- the band knows its line-up',
+     c.joined === 1, 'joined=' + c.joined);
 
   c = await run(NOBODY, { press: 'Open My Availability' });
   ok('that button opens the Availability tab',
@@ -186,10 +213,13 @@ const SOLO = {
 
   // ── a solo act reads the first person ────────────────────────────────
   c = await run(SOLO);
-  ok('a solo act is not told "everyone in your line-up"',
-     /You Marked That Date Off/.test(c.modals[0].title)
-     && !/Everyone in your line-up/.test(c.modals[0].html),
-     c.modals[0].title);
+  /* The first-person switch lives in the DIALOG, not the shared speller:
+     the offer email goes to every member, where "you" would be wrong
+     about all but one of them. So the title is the shared one and the
+     NAMES read "you". */
+  ok('a solo act reads its own row as "you", not its own name back',
+     /\(you\)/.test(c.modals[0].html) && !/Alice/.test(c.modals[0].html),
+     c.modals[0].html);
 
   // ── one member away: warn, and still let them answer ─────────────────
   c = await run(ONE_AWAY);

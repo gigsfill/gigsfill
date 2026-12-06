@@ -8,6 +8,104 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-06 (a member marked off is information, not a veto; and one
+  weekly update instead of two senders):** both from the owner, one
+  reported as a bug and one as a question.
+
+  **The bug.** At the Aztec, offering Fifty Proof the Dec 9 slot did
+  nothing: no email, and the gig modal unchanged. The journal had it
+  exactly -- `[LINEUP] venue=21 picked artist=3 for gig=790 slot=1157
+  (not sent)` followed by `POST /lineup/invite 409`. `invite_to_slot`
+  writes the availability row on the act's behalf and then goes through
+  `pick` + `finalize`, so `_why_not_sendable`'s `everyone_off` rule
+  refused the send, `_drop_invite_row` undid everything, and the 409
+  carried a sentence nobody saw after the modal was reopened. The refusal
+  was CORRECT on its own terms: the act's one active member had marked
+  2026-12-07..10 off from his own profile, and a `member_days_off` row
+  with `artist_id = 0` covers every band that user plays in -- which is
+  why a first query scoped to `artist_id = 3` found nothing and made the
+  gate look broken.
+
+  **What the shape of the tree showed.** The 2026-10-05 pass had removed
+  the hard blackout gate from `_run_prebooking_checks`, `book_gig`,
+  `book_slot` and `respond_to_hold_offer` (*"a four-piece whose drummer
+  is away is still a trio"*), and `everyone_off` survived as a hard block
+  in three places. Backwards: declaring availability, which commits
+  nothing and is reversible, REFUSED with a 409, while booking,
+  slot-booking and accepting an offer -- the three that create a real
+  obligation -- only warned. The owner's first instinct was to allow the
+  venue's offer and alert the artist; his second narrowed it to a hard
+  block on everybody-off; his third, which is what shipped, took the
+  uniform line: *"instead of everyone is marked out, we hard block it, we
+  should just have the entire thing be a soft block, where the band is
+  notified and loudly reminded ... then, regardless, the band is notified
+  and can make a decision. Or, they can simply decline the offer knowing
+  someone is marked out ... it would be uniform across the entire site"*.
+
+  So nothing refuses on `everyone_off` now. Three removals --
+  `_why_not_sendable`'s skip, `join_waitlist`'s 409, and
+  `recheck_standing_availability`'s WITHDRAWAL, which DELETEd the band's
+  own answer and told them it had gone (the most destructive form of the
+  same mistake; `_withdraw_stale` and `_warn_partial` collapsed into one
+  `_warn_members_off`, and the `withdrawn` return key is now always empty
+  and kept so a test asserting that is asserting the rule). The one gate
+  the owner KEPT is the venue's bulk Ask, which already names each
+  skipped act to the venue -- a mass send, not a gesture of the band's.
+  `everyone_off` now decides only SEVERITY.
+
+  **`member_availability.members_off_notice` is the one sentence**, with
+  `gfMembersOffNotice` in `gig-modal.js` as its twin, pinned value by
+  value by `tests/js/a_member_off_is_a_warning.js`. Three surfaces say
+  it: the artist's booking dialog (which was a dead end -- OK and "Open
+  My Availability", no way through, because the server used to 409 it, and
+  now carries "I'm Available Anyway" as a GHOST beside the primary
+  calendar shortcut, since fixing the calendar is what we recommend), the
+  offer email (new `{{#members_off_any}}` section in `hold_offer_artist`
+  and `hold_offer_reminder_artist`, with the vars in the admin hints), and
+  the in-app offer row, which appends it to the existing sentence rather
+  than writing a second notification for one offer. Four details worth
+  keeping: the offer vars fall toward SILENCE on a lookup failure, unlike
+  the gates that fall open, because an email headed *"nobody in your
+  line-up is free"* because a lookup broke talks an act out of a night it
+  could have played; `members_off_any` is a POSITIVE flag because this
+  renderer has no `{{^var}}` pass; the `is_self` -> *"you"* switch lives
+  in the JS ONLY, because the offer email goes to every member of the band
+  where *"you"* would be wrong about all but one; and the venue is still
+  told nothing about WHO is away, which the deleted skip reason was right
+  about.
+
+  **The question.** The owner got *"A pick is waiting to be sent"* about
+  Dec 11 and asked how it was sent -- *"the venue user is gonna get
+  spammed if they have tons of dates they've picked but haven't finalized
+  ... I think these should be only sent as update emails, like once a
+  week, which I think we currently have"*. He was right that we had it:
+  `venue_digest`'s gap list has rendered *"Picked, offer never sent"* off
+  `_picked_but_unsent` -- the IDENTICAL predicate, the same 30-day window,
+  every venue rather than hand-booking ones only -- since 2026-12-01, one
+  day after `remind_unfinalized_picks` shipped. Two senders for one fact.
+  The hourly one is **deleted**, with its two windows, its scheduler hook
+  and the `venue_unfinalized_picks` template.
+
+  His email said *"Nights waiting on an offer: 1"* with two unfinalized
+  picks live, which is mundane and worth recording: the claim fired at
+  18:15:48 and the Dec 12 pick was made at 18:21:41 on Dec 4, thirteen
+  minutes short of the 48-hour settle window. The SPAM was real though,
+  and the shape generalizes -- the claim key was the **soonest** unsent
+  pick's gig id, so the anchor ADVANCED every time the front night was
+  finalized, cancelled or simply passed, and a run of consecutive picked
+  dates produced roughly one email a day, each legitimately claiming a key
+  nothing had claimed before. **A per-entity claim keyed on something that
+  moves is not a rate limit**; the digest's `UNIQUE(venue_id, week)`
+  cannot drift. Seventeen tests went WITH the sender rather than being
+  repointed, because each described a window or a claim key that no longer
+  exists; a test kept alive against a deleted mechanism is the
+  `test_review_gate.py` mistake.
+
+  Also found and not fixed in this pass, reported instead: `pick`'s INFO
+  log records a pick that `invite_to_slot` then rolls back, and
+  `_gmRosterPost` never re-enables the Offer Slot button on failure while
+  both its sibling handlers do.
+
 - **2026-12-06 (the ask cooldown is one number and one spelling):**
   the number the gate uses had reached the screen as a literal.
   `venue_lineup.NUDGE_COOLDOWN_HOURS = 48` is the gate, and the server

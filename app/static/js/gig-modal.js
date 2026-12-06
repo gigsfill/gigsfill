@@ -4554,36 +4554,54 @@ window._gmMarkAvailable = async function (gigId, artistId, date) {
    * Everything else is a warning the act confirms through, because a
    * four-piece whose drummer is away is still a trio (2026-10-05). */
   if (nobodyFree) {
+    /* NO LONGER A DEAD END (2026-12-06).
+     *
+     * This dialog used to carry OK and "Open My Availability" and nothing
+     * else, because `join_waitlist` answered the same state with a 409 --
+     * so offering "I'm Available Anyway" would have been a button that
+     * could only fail. That refusal is gone, and the owner's reason is why
+     * this screen changes with it: *"the entire thing be a soft block,
+     * where the band is notified and loudly reminded ... then, regardless,
+     * the band is notified and can make a decision ... it would be uniform
+     * across the entire site"*. The band may field a different line-up and
+     * is the only party who knows.
+     *
+     * So it keeps the loud warning and the shortcut to fix the calendar --
+     * which stays the RECOMMENDED path, and is why that button keeps the
+     * primary styling while the way through is a ghost -- and adds the way
+     * through. `showStyledModal` missing still falls to `go()`: the server
+     * no longer refuses, so a missing dialog must not be the thing
+     * stopping the act.
+     *
+     * Same wording as the offer email and the in-app row, through
+     * `gfMembersOffNotice` -> `member_availability.members_off_notice`. */
     if (typeof showStyledModal !== 'function') { go(); return; }
-    const solo = off.length === 1 && off[0].is_self;
-    const btns = [{ text: 'OK', style: 'ghost' }];
+    const notice = _membersOffNotice(off, true);
+    const toAvail = () => {
+      /* Both overlays that can be on top of this: the bulk list draws its
+       * own, and the gig modal is the shared one. Named explicitly rather
+       * than guessed, so the tab the artist lands on is actually visible. */
+      const bulk = document.getElementById('artistAvailBulkOverlay');
+      if (bulk) bulk.remove();
+      const ov = document.getElementById('modalOverlay');
+      if (ov) ov.classList.add('hidden');
+      if (typeof switchTab === 'function') switchTab('availability', null);
+    };
+    const btns = [{ text: 'Cancel', style: 'ghost' }];
     if (typeof switchTab === 'function') {
-      const toAvail = () => {
-        /* Both overlays that can be on top of this: the bulk list draws its
-         * own, and the gig modal is the shared one. Named explicitly rather
-         * than guessed, so the tab the artist lands on is actually visible. */
-        const bulk = document.getElementById('artistAvailBulkOverlay');
-        if (bulk) bulk.remove();
-        const ov = document.getElementById('modalOverlay');
-        if (ov) ov.classList.add('hidden');
-        switchTab('availability', null);
-      };
       btns.push({ text: 'Open My Availability', style: 'primary',
                   onClick: toAvail, action: toAvail });
     }
+    /* Last, and a ghost: the act can do this, and it is not what we are
+       recommending. The label says what it overrides rather than just
+       "Continue", because a bare confirm beside a warning reads as
+       dismissing the warning. */
+    btns.push({ text: 'I’m Available Anyway', style: 'ghost',
+                onClick: go, action: go });
     showStyledModal(
-      solo ? 'You Marked That Date Off' : 'Nobody In Your Line-Up Is Free',
-      '<p style="margin:0;line-height:1.6;">'
-      + (solo
-          ? 'You have marked that date off on your availability calendar, so '
-            + 'you cannot be offered as available for it.'
-          : 'Everyone in your line-up has marked that date off, so there is '
-            + 'nobody free to play it.')
-      + '</p>'
-      + (off.length ? _offList(off) : '')
-      + '<p style="margin:10px 0 0;line-height:1.6;color:var(--text-muted,#94a3b8);'
-      + 'font-size:0.88rem;">Clear the date on your Availability calendar '
-      + 'first if that has changed.</p>',
+      notice.head,
+      '<p style="margin:0;line-height:1.6;">' + _esc(notice.body) + '</p>'
+      + (off.length ? _offList(off) : ''),
       btns, { tone: 'warning' });
     return;
   }
@@ -4617,14 +4635,17 @@ window._gmMarkAvailable = async function (gigId, artistId, date) {
 
   if (off.length) {
     if (msg) msg += '<div style="height:10px;"></div>';
+    /* One speller with the all-off arm above and with the offer email
+       (2026-12-06). This block had its own wording, which was fine while
+       the two cases were a warning and a refusal and said different kinds
+       of thing; now that neither refuses, two hand-written sentences about
+       one fact is just drift waiting to happen. */
+    const partial = _membersOffNotice(off, false);
     msg += '<p style="margin:0 0 4px;line-height:1.6;"><strong>'
-      + (off.length > 1 ? 'Some of your line-up is' : 'Someone in your line-up is')
-      + ' away that night:</strong></p>'
+      + _esc(partial.head) + ':</strong></p>'
       + _offList(off)
       + '<p style="margin:10px 0 0;line-height:1.6;color:var(--text-muted,#94a3b8);font-size:0.88rem;">'
-      + 'Fine if the line-up still works without them \u2014 that call is '
-      + 'yours, not ours. Otherwise clear the date from your Availability '
-      + 'calendar instead.</p>';
+      + _esc(partial.body) + '</p>';
   }
 
   if (typeof showStyledModal !== 'function') { go(); return; }
@@ -4640,6 +4661,55 @@ window._gmMarkAvailable = async function (gigId, artistId, date) {
     { text: "I'm Available Anyway", style: 'primary', onClick: go, action: go },
   ], { tone: 'warning' });
 };
+
+
+/* THE ONE SENTENCE ABOUT MEMBERS BEING AWAY (2026-12-06).
+ *
+ * The twin of `member_availability.members_off_notice`, and
+ * `tests/js/a_member_off_is_a_warning.js` compares the two value by value.
+ * They have to agree because one night is described on three surfaces by
+ * two languages: this dialog, the offer email and the in-app offer row.
+ *
+ * `all_off` picks the SEVERITY and never whether to warn -- no surface
+ * refuses on this any more. `forOffer` switches booking to accepting,
+ * because an offer already names a date and a slot.
+ *
+ * A self row is passed through as "you": `members_off` marks `is_self` for
+ * exactly that reason, and reading your own name in the third person in a
+ * warning about your own calendar is confusing. The substitution is HERE
+ * rather than in the shared speller because the offer EMAIL goes to every
+ * member of the band, where "you" would be wrong about all but one of
+ * them -- so the speller stays name-based and this is the one caller that
+ * knows who is reading.
+ */
+function _membersOffNotice(off, allOff, forOffer) {
+  const who = (off || [])
+    .map(m => (m && m.is_self) ? 'you' : String((m && m.name) || '').trim())
+    .filter(n => n);
+  if (!who.length) return { head: '', body: '' };
+  const joined = who.length === 1 ? who[0]
+    : who.slice(0, -1).join(', ') + ' and ' + who[who.length - 1];
+  const verb = forOffer ? 'accept' : 'book';
+  if (allOff) {
+    return {
+      head: 'Nobody in your line-up is free that night',
+      body: 'Every member of your line-up has marked that date off ('
+        + joined + '). You can still ' + verb + ' this — you know your '
+        + 'line-up and we do not — but do not ' + verb + ' it unless '
+        + 'you are sure somebody can actually play. We recommend clearing '
+        + 'the date on your Availability calendar first, so the rest of '
+        + 'GigsFill stops telling people you are away.',
+    };
+  }
+  return {
+    head: 'Someone in your line-up is away that night',
+    body: joined + ' marked that date off. A four-piece without its drummer '
+      + 'is still a trio, so this is yours to judge — just do not '
+      + verb + ' it unless you know the line-up works without them. If it '
+      + 'does not, clear the date on your Availability calendar instead.',
+  };
+}
+window.gfMembersOffNotice = _membersOffNotice;
 
 
 /* Who is away, as a list. `is_self` is "You" rather than their own name --

@@ -147,40 +147,75 @@ def _notes(db, user_id=None, ntype=None):
 # 1. DECLARING — refused only when there is no line-up left
 # ══════════════════════════════════════════════════════════════════════════
 
-def test_a_band_with_everyone_off_cannot_say_it_is_available(db, band):
-    from fastapi import HTTPException
+def test_a_band_with_everyone_off_may_still_say_it_is_available(db, band):
+    """REVERSED 2026-12-06, and it is an owner decision reversing an owner
+    decision -- repointed rather than worked around.
 
+    This refusal was added 2026-11-21 on the argument that an availability
+    is planned on for weeks so it deserves a harder gate than booking. The
+    argument was back to front, and the shape of the tree showed it:
+    booking, slot-booking and accepting an offer had all lost their
+    blackout gates in the 2026-10-05 partial-absence pass, so the 409 sat
+    on the ONE gesture that commits nothing and is reversible.
+
+    The owner: *"instead of everyone is marked out, we hard block it, we
+    should just have the entire thing be a soft block, where the band is
+    notified and loudly reminded ... then, regardless, the band is notified
+    and can make a decision ... it would be uniform across the entire
+    site"*.
+    """
     from backend.routes.waitlist import join_waitlist
     for u in (band["owner"], band["scott"], band["jim"]):
         _mark_off(db, u)
     assert ma.everyone_off(db, band["trio"], DAY) is True
 
-    with pytest.raises(HTTPException) as e:
-        join_waitlist(band["gig"], artist_id=band["trio"],
-                      user=_user(band["owner"]), db=db)
-    assert e.value.status_code == 409, e.value.status_code
-    detail = str(e.value.detail).lower()
-    assert "every member" in detail, detail
-    # It must say what to do about it: a refusal the act cannot act on is a
-    # dead end, and the day off is cleared on a different screen.
-    assert "calendar" in detail, detail
-    assert _standing(db, band["gig"], band["trio"]) is None, (
-        "the refusal still wrote the row")
+    out = join_waitlist(band["gig"], artist_id=band["trio"],
+                        user=_user(band["owner"]), db=db)
+    assert out["status"] == "joined", out
+    assert _standing(db, band["gig"], band["trio"]) is not None, (
+        "the answer was refused, or silently not written")
 
 
-def test_a_solo_act_is_told_in_the_first_person(db, band):
-    """Same code path, different sentence. "Every member of your line-up"
-    reads as nonsense to a solo performer looking at their own calendar."""
-    from fastapi import HTTPException
+def test_the_loud_reminder_is_what_replaced_the_refusal(db, band):
+    """The refusal is gone; the warning it carried must not be.
 
-    from backend.routes.waitlist import join_waitlist
-    _mark_off(db, band["solo_user"])
-    with pytest.raises(HTTPException) as e:
-        join_waitlist(band["gig"], artist_id=band["solo"],
-                      user=_user(band["solo_user"]), db=db)
-    detail = str(e.value.detail)
-    assert detail.startswith("You have marked"), detail
-    assert "every member" not in detail.lower(), detail
+    Asserted on `members_off_notice`, not on the dialog's markup: the
+    dialog, the offer email and the in-app row all read this one speller,
+    so this is the sentence every surface says. `everyone_off` still picks
+    the SEVERITY -- it is louder and recommends clearing the calendar --
+    which is the whole of what that resolver still decides here.
+    """
+    head, body = ma.members_off_notice(["Scott", "Jim"], True)
+    assert head and body
+    assert "nobody in your line-up is free" in head.lower(), head
+    # The way out, which the old 409 was right to name.
+    assert "availability calendar" in body.lower(), body
+    # And it does NOT read as a refusal: the act may still go ahead.
+    assert "you can still" in body.lower(), body
+
+    soft, sbody = ma.members_off_notice(["Scott"], False)
+    assert "someone in your line-up" in soft.lower(), soft
+    assert soft != head, "one member away says the same as everybody away"
+    assert "availability calendar" in sbody.lower(), sbody
+
+
+def test_a_solo_act_reads_its_own_row_in_the_first_person(db, band):
+    """"Every member of your line-up" reads as nonsense to a solo
+    performer looking at their own calendar.
+
+    This used to be the 409's wording. The refusal is gone, so the
+    first-person switch moved to where the sentence is now drawn -- and it
+    lives in the DIALOG rather than the shared speller on purpose: the
+    offer email goes to every member of the band, where "you" would be
+    wrong about all but one of them. So the speller stays name-based and
+    `gig-modal.js` substitutes for the row it knows is the reader's.
+    """
+    import re
+    src = open(os.path.join(ROOT, "app/static/js/gig-modal.js")).read()
+    fn = src[src.index("function _membersOffNotice("):]
+    fn = fn[:fn.index("\nwindow.gfMembersOffNotice")]
+    assert re.search(r"is_self\s*\)\s*\?\s*'you'", fn), (
+        "the dialog no longer reads a member's own row as \"you\"")
 
 
 def test_one_member_away_does_not_refuse(db, band):
@@ -290,33 +325,95 @@ def test_members_off_forwards_the_asker(db, band):
 
 
 # ══════════════════════════════════════════════════════════════════════════
-# 3. FINALIZE — the last gate before an offer email
+# 3. FINALIZE — which no longer refuses, and the notice that travels instead
 # ══════════════════════════════════════════════════════════════════════════
 
-def test_finalize_skips_an_act_whose_whole_line_up_went_away(db, band,
-                                                             monkeypatch):
+def test_finalize_sends_to_an_act_whose_whole_line_up_went_away(db, band,
+                                                                monkeypatch):
+    """REVERSED 2026-12-06. This skip was invisible AND destructive of the
+    venue's gesture.
+
+    `invite_to_slot` goes through `finalize`, so pressing Offer Slot wrote
+    the pick, logged it, hit this skip, rolled the whole thing back and
+    409'd -- leaving the venue's board exactly as it was. Reported live on
+    gig 790, where the act's one member had marked the week off from his
+    own profile. The owner's rule is that the information travels with the
+    offer instead of stopping it: *"allow the venue to offer it to them,
+    but the email and notification should alert the artist"*.
+    """
     sent = []
     import backend.services.gig_hold as gh
     monkeypatch.setattr(gh, "_send_hold_offer_email",
-                        lambda *a, **k: sent.append(k or a))
+                        lambda *a, **k: sent.append(k or a) or True)
 
     _declare(db, band, picked=True)
     for u in (band["owner"], band["scott"], band["jim"]):
         _mark_off(db, u)
 
     rep = vl.finalize(db, band["venue"], gig_ids=[band["gig"]])
-    assert rep["sent_count"] == 0, rep
-    assert rep["skipped_count"] == 1, rep
-    assert sent == [], f"an offer went out anyway: {sent}"
-    reason = " ".join(str(s) for s in rep.get("skipped", []))
-    assert "free" in reason.lower(), rep
+    assert rep["sent_count"] == 1, rep
+    assert rep["skipped_count"] == 0, rep
+    assert sent, "the offer did not go out"
 
 
-def test_the_skip_reason_names_nobody(db, band):
-    """The owner chose to show the venue nothing about member availability.
-    A skip reason has to exist -- a Finalize that silently sends nine of
-    twelve is this feature's worst failure -- but it says the night will
-    not work, never who is away."""
+def test_the_offer_itself_carries_the_warning(db, band):
+    """The half that replaced the skip, asserted on the VARS the offer
+    email renders from rather than on the template body -- a variables
+    dict the template stopped carrying would pass a body search, and a
+    body search cannot tell which branch filled it.
+
+    `members_off_any` is a POSITIVE flag because this renderer has no
+    `{{^var}}` pass: an inverted section mails as literal text.
+    """
+    import backend.services.gig_hold as gh
+    for u in (band["owner"], band["scott"], band["jim"]):
+        _mark_off(db, u)
+    v = gh._members_off_vars(db, band["trio"], DAY)
+    assert v["members_off_any"] == "1", v
+    assert "nobody in your line-up is free" in v["members_off_head"].lower()
+    # It says what to do and that accepting is still possible -- the words
+    # the owner asked for: *"make sure you can actually perform before
+    # accepting"*.
+    assert "accept" in v["members_off_body"].lower(), v
+    assert "availability calendar" in v["members_off_body"].lower(), v
+    # ACCEPTING, not booking: the offer already names the date and slot.
+    assert "do not book it" not in v["members_off_body"].lower(), v
+
+
+def test_a_night_nobody_is_away_on_carries_no_warning(db, band):
+    """Without this the flag could be hardcoded to "1" and every assertion
+    above would still pass, putting an alarming block on every offer."""
+    import backend.services.gig_hold as gh
+    v = gh._members_off_vars(db, band["trio"], DAY)
+    assert v["members_off_any"] == "", v
+    assert v["members_off_head"] == "", v
+    assert v["members_off_body"] == "", v
+
+
+def test_the_lookup_failing_drops_the_block_rather_than_alarming(db, band,
+                                                                 monkeypatch):
+    """Falls toward SILENCE, unlike the gates that fall open.
+
+    An offer email headed "nobody in your line-up is free" because a
+    lookup merely broke is a sentence that talks an act out of a night it
+    could have played.
+    """
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(ma, "members_off",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
+    v = gh._members_off_vars(db, band["trio"], DAY)
+    assert v["members_off_any"] == "", v
+
+
+def test_the_venue_is_still_told_nothing_about_who_is_away(db, band):
+    """The privacy rule the deleted skip reason was careful about, which
+    outlives it: the venue learns that it picked an act, never that the
+    act's drummer is away.
+
+    Finalize now SENDS, so there is no skip reason to inspect -- the
+    assertion is that no member's name reaches the venue-facing report at
+    all.
+    """
     _declare(db, band, picked=True)
     for u in (band["owner"], band["scott"], band["jim"]):
         _mark_off(db, u)
@@ -327,8 +424,6 @@ def test_the_skip_reason_names_nobody(db, band):
     for name in ("Scott", "Jim", "Drums", "Bass"):
         assert name not in blob, (
             f"Finalize told the venue {name} is away: {blob}")
-    reason = rep["skipped"][0]["reason"]
-    assert reason == "nobody in that act's line-up is free that night", reason
 
 
 def test_finalize_still_sends_when_one_member_is_away(db, band, monkeypatch):
@@ -380,33 +475,64 @@ def test_the_member_who_clicked_is_not_told_what_they_just_did(db, band):
         "the clicker was notified of their own click")
 
 
-def test_the_last_member_off_withdraws_the_row_and_tells_everyone(db, band):
+def test_the_last_member_off_keeps_the_row_and_tells_everyone(db, band):
+    """REVERSED 2026-12-06. This was the most destructive form of the hard
+    block: `_withdraw_stale` DELETEd the band's own answer and told them it
+    had gone.
+
+    The owner ended it -- *"regardless, the band is notified and can make a
+    decision"* -- so the row stands, the band is told loudly, and the way
+    out is the withdraw control the act already has.
+    """
     from backend.routes.availability import toggle_my_day_off
     _declare(db, band)
     _mark_off(db, band["owner"])
     _mark_off(db, band["jim"])
     toggle_my_day_off({"day": DAY}, user=_user(band["scott"]), db=db)
 
-    assert _standing(db, band["gig"], band["trio"]) is None, (
-        "nobody can play and the venue is still being offered the act")
-    told = {n["user_id"]
-            for n in _notes(db, ntype="availability_withdrawn_no_lineup")}
-    # The clicker INCLUDED this time: a row was deleted on their behalf and
-    # re-marking it is the only way back.
-    assert told == {band["owner"], band["jim"], band["scott"]}, told
-    msg = _notes(db, ntype="availability_withdrawn_no_lineup")[0]["message"]
+    assert _standing(db, band["gig"], band["trio"]) is not None, (
+        "the band's own answer was retracted on its behalf")
+    told = {n["user_id"] for n in _notes(db, ntype="availability_member_off")}
+    # NOT the clicker: telling them what they themselves just did is noise,
+    # and nothing was deleted on their behalf any more.
+    assert told == {band["owner"], band["jim"]}, told
+    msg = _notes(db, ntype="availability_member_off")[0]["message"]
     assert "Bobs Bar" in msg, msg
     assert DAY in msg, msg
+    # The LOUD arm, not the one-member one -- `everyone_off` still picks
+    # the severity, which is all it decides here.
+    assert "every member of your line-up" in msg.lower(), msg
+    assert "availability calendar" in msg.lower(), msg
 
 
-def test_the_venue_hears_only_when_it_had_already_picked_them(db, band):
+def test_the_withdrawn_list_is_empty_because_nothing_withdraws(db, band):
+    """The return key is kept so the shape is stable; a test asserting it
+    is empty is asserting the current rule. Without this, re-adding
+    `_withdraw_stale` would redden only the test above."""
+    from backend.services.member_availability import (
+        recheck_standing_availability)
+    _declare(db, band)
+    for u in (band["owner"], band["jim"], band["scott"]):
+        _mark_off(db, u)
+    out = recheck_standing_availability(db, band["owner"], [DAY])
+    assert out["withdrawn"] == [], out
+    assert out["warned"], "nothing was said either"
+
+
+def test_the_venue_is_not_told_when_the_band_has_not_decided(db, band):
+    """REVERSED with the withdrawal it reported.
+
+    While the row stands the band's answer stands, so a note to the venue
+    saying the act "is no longer available" would be the screen
+    second-guessing a decision the band has not made. If the band decides
+    the night will not work it withdraws, and that path tells the venue.
+    """
     from backend.routes.availability import toggle_my_day_off
     _declare(db, band, picked=True)
     _mark_off(db, band["owner"])
     _mark_off(db, band["jim"])
     toggle_my_day_off({"day": DAY}, user=_user(band["scott"]), db=db)
-    venue_told = _notes(db, user_id=2, ntype="availability_withdrawn")
-    assert len(venue_told) == 1, venue_told
+    assert _notes(db, user_id=2) == [], _notes(db, user_id=2)
 
 
 def test_an_unpicked_withdrawal_is_nobodys_news_at_the_venue(db, band):
@@ -556,9 +682,11 @@ def test_the_weekday_door_rechecks_every_day_it_marked(db, band):
 
     set_weekday_occurrences({"day": near, "dates": [near], "months": 1},
                             user=_user(band["scott"]), db=db)
-    assert _standing(db, band["gig"], band["trio"]) is None, (
-        "the weekday door marked the last member off and left the band on "
-        "the venue's list")
+    # The ROW stands (2026-12-06, nothing withdraws); what this door has to
+    # do is run the recheck at all, so the band is TOLD.
+    assert _standing(db, band["gig"], band["trio"]) is not None
+    assert _notes(db, ntype="availability_member_off"), (
+        "the weekday door marked the last member off and said nothing")
 
 
 def test_the_scope_door_rechecks(db, band):
@@ -578,9 +706,9 @@ def test_the_scope_door_rechecks(db, band):
 
     set_day_scope({"day": near, "bands": "all"},
                   user=_user(band["scott"]), db=db)
-    assert _standing(db, band["gig"], band["trio"]) is None, (
-        "re-scoping a day to every band left a standing answer nobody in "
-        "the line-up can honor")
+    assert _standing(db, band["gig"], band["trio"]) is not None
+    assert _notes(db, ntype="availability_member_off"), (
+        "re-scoping a day to every band told the band nothing about it")
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -595,14 +723,28 @@ def test_the_gate_is_everyone_off_not_a_count_of_names(db):
     lesson. It would also drift in the DESTRUCTIVE direction here, deleting
     answers `everyone_off` would have kept.
     """
-    src = _code_only_py(os.path.join(ROOT, "backend", "routes",
-                                     "waitlist.py"))
-    assert "_all_members_off" in src, (
-        "join_waitlist no longer consults everyone_off")
     svc = _code_only_py(os.path.join(ROOT, "backend", "services",
                                      "member_availability.py"))
     assert "everyone_off ( db , artist_id , day )" in svc, (
-        "recheck_standing_availability no longer gates on everyone_off")
+        "recheck_standing_availability no longer resolves severity through "
+        "everyone_off")
+
+    # WHERE IT IS NOT ANY MORE (2026-12-06). `join_waitlist` consulted it
+    # to REFUSE; the refusal is gone, and a live caller there would be the
+    # hard block coming back. Comments and docstrings are stripped first,
+    # because that route explains at length why it no longer asks.
+    route = _code_only_py(os.path.join(ROOT, "backend", "routes",
+                                       "waitlist.py"))
+    assert "_all_members_off" not in route, (
+        "join_waitlist refuses on member availability again")
+
+    # And the remaining gate: the venue's BULK ask still suppresses on it,
+    # which the owner kept deliberately -- it is a mass send the venue is
+    # told about by name, not a gesture of the band's.
+    rem = _code_only_py(os.path.join(ROOT, "backend", "services",
+                                     "gig_reminders.py"))
+    assert "everyone_off" in rem, (
+        "the bulk ask stopped resolving through the one resolver")
 
 
 def test_a_band_with_no_members_is_never_treated_as_unavailable(db, band):

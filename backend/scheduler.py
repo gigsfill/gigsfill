@@ -2462,20 +2462,11 @@ def run_scheduled_emails():
                 logger.info(f"[SCHED] draft reminders sent to {n} venue(s)")
         _run(_remind_unpublished_drafts, "remind_unpublished_drafts")
 
-        # The same idea one step along, and a louder silence: a DRAFT at
-        # least looks unfinished, while a night with a pick on it looks
-        # handled. `remind_unfinalized_picks` claims `pick_unfinalized`
-        # per gig with NO week in the key, so this is one email per night
-        # for the life of that night however often the tick runs -- the
-        # owner's "don't bombard them" -- and it ignores a pick made in
-        # the last 48 hours, which is a venue mid-session rather than an
-        # oversight.
-        def _remind_unfinalized_picks():
-            from backend.payout_scheduler import remind_unfinalized_picks
-            n = remind_unfinalized_picks(conn)
-            if n:
-                logger.info(f"[SCHED] unsent-pick reminders sent to {n} venue(s)")
-        _run(_remind_unfinalized_picks, "remind_unfinalized_picks")
+        # An unsent PICK used to get its own reminder here. It does not any
+        # more (2026-12-06): `venue_digest`'s gap list already renders
+        # "Picked, offer never sent" off the identical predicate on the
+        # weekly beat, so this was a second sender for one fact, and its
+        # claim key moved -- see the tombstone in `payout_scheduler`.
 
         # is preserved. Runs once per tick; idempotent (rows already
         # cleared are skipped by the WHERE flyer_path IS NOT NULL guard).

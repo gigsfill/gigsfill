@@ -1923,6 +1923,42 @@ def offer_deadline_vars(db, token, gig_id=None, venue_id=None):
             "expires_at": exp_row}
 
 
+def _members_off_vars(db, artist_id, day):
+    """The three offer-email vars naming who in this act is away.
+
+    `members_off_any` is the positive flag the template's section needs;
+    the other two are the sentence, from `member_availability`'s one
+    speller so this email, the in-app row and the artist's own booking
+    dialog cannot describe one night three ways.
+
+    Returns the flag EMPTY on any failure, which drops the block. Falling
+    the other way would be worse than silence: an offer email headed
+    "nobody in your line-up is free" when the lookup merely broke is a
+    sentence that talks an act out of a night it could have played.
+    """
+    out = {"members_off_any": "", "members_off_head": "",
+           "members_off_body": ""}
+    if not day:
+        return out
+    try:
+        from backend.services.member_availability import (
+            members_off as _mo, everyone_off as _eo, members_off_notice as _mon)
+        off = _mo(db, int(artist_id), str(day)[:10])
+        if not off:
+            return out
+        head, body = _mon([m["name"] for m in off],
+                          _eo(db, int(artist_id), str(day)[:10]),
+                          for_offer=True)
+        if not head:
+            return out
+        out.update({"members_off_any": "1", "members_off_head": head,
+                    "members_off_body": body})
+    except Exception as e:
+        logger.warning("[HOLD] members-off lookup failed artist=%s day=%s: %s",
+                       artist_id, day, e)
+    return out
+
+
 def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_reminder: bool):
     """Render + send the offer (or reminder) email to the artist via
     SMTP. Template key: hold_offer_artist / hold_offer_reminder_artist.
@@ -2155,6 +2191,21 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
         "time_left_label": time_left_label,
         "rotation_next": rotation_next,
         "rotation_none": rotation_none,
+        # WHO IN THIS ACT IS MARKED OFF THAT NIGHT (2026-12-06).
+        #
+        # `finalize` used to refuse the send outright when everybody was
+        # away, which made the venue's Offer Slot button a no-op with
+        # nothing on screen (gig 790). The owner's rule is that the
+        # information travels with the offer instead: *"the band is
+        # notified and can make a decision ... or they can simply decline
+        # the offer knowing someone is marked out"*.
+        #
+        # A POSITIVE flag, because this renderer has no `{{^var}}` pass
+        # and an inverted section mails as literal text (CLAUDE.md) --
+        # and plain text rather than composed HTML, so the member names
+        # are escaped by the renderer like any other user-entered value.
+        # Naming it `*_html` would hand that job back to this function.
+        **_members_off_vars(db, artist_id, gig.get("date")),
     }
     # 2026-08-12: pull venue detail vars (address, capacity, stage,
     # sound, lighting, arrival, bar/food tabs, notes) so the private
@@ -2215,11 +2266,18 @@ def _send_hold_offer_email(db, gig_id: int, artist_id: int, token: str, is_remin
         # the reader, so it carries no navigation at all.
         _act = artist["name"] or "Your act"
         _ven = gig["venue_name"] or "the venue"
+        # And who is marked off, in the same row rather than a second one
+        # (2026-12-06). The email carries this too; the in-app line is the
+        # channel for an act that reads its offers on the calendar rather
+        # than in a mailbox, and a separate notification would read as two
+        # events for one offer -- the merged-row mistake inverted.
+        _mo_body = (vars_dict.get("members_off_body") or "").strip()
         _create_artist_notification(
             db, artist_id,
             f"{_act} — offer from {_ven} for {_date_display}",
             f"{_act} has {offer_window_label} to accept or decline "
-            f"{_ven}'s offer for {_date_display}.",
+            f"{_ven}'s offer for {_date_display}."
+            + (f" {_mo_body}" if _mo_body else ""),
             gig_id=gig_id, venue_id=gig["venue_id"]
         )
 

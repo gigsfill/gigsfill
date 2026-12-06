@@ -11,9 +11,31 @@ What is left is one fact: which members have marked themselves off. Everything
 else is derived from it.
 
   members_off()  — who cannot play on a date, and why.
-  everyone_off() — nobody in the band is free. The only thing that still
-                   suppresses an email, because an offer no possible line-up
-                   could accept is pure noise.
+  everyone_off() — nobody in the band is free.
+
+2026-12-06 finished the job the 2026-10-05 pass started. `everyone_off` had
+stayed a HARD BLOCK in three places, and the owner's reasoning for ending
+that is the same reasoning as above, carried one step further: *"if one
+member is marked off, the band still might have a different lineup they can
+play with ... regardless, the band is notified and can make a decision"*, and
+*"keep everything consistent period"*. So nothing refuses on it now. It still
+DECIDES WORDING -- "nobody in your line-up is free" is a louder sentence than
+"one member is away" and earns the stronger recommendation -- and it still
+suppresses the venue's BULK ask, which is a mass send the venue is told about
+by name rather than a gesture of the band's.
+
+Note which way the old rule ran. The hard block sat on declaring
+availability, which commits nothing and is reversible, and was absent from
+booking, slot-booking and accepting an offer, which create a real obligation
+-- all three lost theirs in the 2026-10-05 pass. Backwards, and invisible:
+`finalize`'s copy made the venue's Offer Slot button log a pick, roll it back
+and 409 with nothing on screen (gig 790).
+
+  members_off_notice() — the one sentence every surface says about it, so
+                   the dialog, the offer email and the in-app row cannot
+                   come to describe one night three ways. Its JS twin is
+                   `gfMembersOffNotice` in `gig-modal.js` and
+                   `tests/js/a_member_off_is_a_warning.js` pins them.
 
 `SQL_NO_MEMBER_FREE` is the same rule as a fragment, for the blast and digest
 queries that filter thousands of rows in SQL and cannot call into Python per
@@ -114,6 +136,49 @@ def everyone_off(db, artist_id: int, day: str) -> bool:
     return bool(row and row[0])
 
 
+def members_off_notice(names, all_off: bool, *, for_offer: bool = False):
+    """The one sentence every surface says about members being away.
+
+    Returns `("", "")` when nobody is off, so a caller can drop the block
+    entirely rather than printing an empty heading. Otherwise
+    `(headline, body)` -- two pieces because the dialog wants a title and
+    the email wants a bold lead-in, and a single blob would be split two
+    different ways by the two of them.
+
+    `all_off` picks the SEVERITY, not whether to warn: everybody away is a
+    louder sentence and earns the stronger recommendation, but neither
+    refuses anything. `for_offer` switches the verb from booking to
+    accepting, because an offer already names a date and a slot and
+    "before you book this" reads as advice about a different gesture.
+
+    The names are the act's own members, so they go in plain and are
+    escaped by whichever renderer takes them -- never pre-escaped here, or
+    the dialog shows `&amp;` (CLAUDE.md, on `sms_service.notify_entity`).
+    """
+    who = [str(n) for n in (names or []) if str(n or "").strip()]
+    if not who:
+        return ("", "")
+    joined = who[0] if len(who) == 1 else (
+        ", ".join(who[:-1]) + " and " + who[-1])
+    verb = "accept" if for_offer else "book"
+    if all_off:
+        head = "Nobody in your line-up is free that night"
+        body = (f"Every member of your line-up has marked that date off "
+                f"({joined}). You can still {verb} this — you know your "
+                f"line-up and we do not — but do not {verb} it unless you "
+                f"are sure somebody can actually play. We recommend "
+                f"clearing the date on your Availability calendar first, so "
+                f"the rest of GigsFill stops telling people you are away.")
+    else:
+        head = "Someone in your line-up is away that night"
+        body = (f"{joined} marked that date off. A four-piece without its "
+                f"drummer is still a trio, so this is yours to judge — "
+                f"just do not {verb} it unless you know the line-up works "
+                f"without them. If it does not, clear the date on your "
+                f"Availability calendar instead.")
+    return (head, body)
+
+
 def describe_for_email(db, artist_id: int, day: str) -> str:
     """One plain-text line naming who is away, for the gig emails.
 
@@ -142,21 +207,22 @@ def describe_for_email(db, artist_id: int, day: str) -> str:
 # after the band said it could play Friday, and the venue would keep building
 # a schedule around an answer that was no longer true.
 #
-# The rule, from the owner's three answers:
-#   • some members off  → the band decides. A four-piece whose drummer is away
-#                         is still a trio (2026-10-05), so the row stands and
-#                         the OTHER members are told, with a way to withdraw.
-#   • everybody off     → there is no line-up left to offer. The row is
-#                         withdrawn and everyone is told, including whoever
-#                         clicked, because something was deleted on their
-#                         behalf.
+# The rule, after the 2026-12-06 pass collapsed the owner's three answers
+# into one: **the row always stands and the band is always told.** Some
+# members off or all of them changes only how loud the sentence is, never
+# what happens to the answer. The everybody-off arm used to DELETE the row
+# and tell everyone it had gone, which is the system retracting the band's
+# own answer on its behalf -- *"regardless, the band is notified and can
+# make a decision"*. A four-piece whose drummer is away is still a trio
+# (2026-10-05), and only the band knows whether that is true tonight.
 #
-# `everyone_off` is the gate, not a count of the names in `members_off()`:
-# that list also carries members DERIVED as busy with another band, which
-# `SQL_NO_MEMBER_FREE` does not consider. Keeping the gate on the one resolver
-# means it can never drift from what suppresses a blast, a digest row or a
-# hold offer — and it errs toward keeping the row, which is the safe
-# direction for a destructive action.
+# `everyone_off` still decides the WORDING, and it is the one resolver
+# rather than a count of the names in `members_off()`: that list also
+# carries members DERIVED as busy with another band, which
+# `SQL_NO_MEMBER_FREE` does not consider, so the two can disagree -- four
+# names listed and `everyone_off` false. Keeping the severity on the one
+# resolver means it cannot drift from what the venue's bulk ask suppresses
+# on, which is now the only thing `everyone_off` still gates.
 #
 # Called by EVERY door that writes `member_days_off`, which is three:
 # `_toggle_day` (both toggle endpoints), `set_weekday_occurrences` and
@@ -209,9 +275,14 @@ _MY_ARTISTS = """
 def recheck_standing_availability(db, user_id: int, days):
     """React to a member marking themselves off on `days`.
 
-    Returns {"withdrawn": [...], "warned": [...]} — (artist_id, gig_id) pairs,
-    for the caller's response and for the tests. Never raises: a day off is
-    the member's own record and must be saved whatever happens downstream.
+    Returns {"withdrawn": [...], "warned": [...], "booked": [...]} —
+    (artist_id, gig_id) pairs, for the tests; all three callers discard it.
+    Never raises: a day off is the member's own record and must be saved
+    whatever happens downstream.
+
+    `withdrawn` is always EMPTY since 2026-12-06 and the key is kept so the
+    shape is stable: nothing here deletes an availability row any more, and
+    a test asserting that list is empty is asserting the current rule.
 
     The caller commits its own write FIRST. This reads `member_days_off` back,
     so an uncommitted mark would be invisible and the recheck would silently
@@ -332,12 +403,16 @@ def recheck_standing_availability(db, user_id: int, days):
                                "day=%s: %s", artist_id, day, e)
             for r in rows:
                 try:
-                    if all_off:
-                        _withdraw_stale(db, user_id, artist_id, r)
-                        out["withdrawn"].append((artist_id, int(r["gig_id"])))
-                    else:
-                        _warn_partial(db, user_id, artist_id, r)
-                        out["warned"].append((artist_id, int(r["gig_id"])))
+                    # NOTHING IS WITHDRAWN HERE ANY MORE (2026-12-06).
+                    # `_withdraw_stale` DELETEd the availability row when
+                    # everybody went off, which is the system retracting
+                    # the band's own answer on its behalf -- the most
+                    # destructive form of the hard block the owner ended:
+                    # *"regardless, the band is notified and can make a
+                    # decision"*. It is told loudly instead, and the way
+                    # out is the withdraw control it already has.
+                    _warn_members_off(db, user_id, artist_id, r, all_off)
+                    out["warned"].append((artist_id, int(r["gig_id"])))
                 except Exception as e:
                     logger.warning("[AVAIL] recheck: gig=%s artist=%s: %s",
                                    r["gig_id"], artist_id, e, exc_info=True)
@@ -441,62 +516,46 @@ def _notify_band(db, artist_id: int, skip_user_id, *, ntype, title, message,
                             entity_type="artist", entity_id=int(artist_id))
 
 
-def _withdraw_stale(db, user_id: int, artist_id: int, row):
-    """Nobody is free: take the answer back, and say so to everyone."""
-    from backend.services import booking_mode as _bm
-    venue = row["venue_name"] or "the venue"
-    db.execute(text("""
-        DELETE FROM gig_waitlist
-         WHERE id = :rid AND source = :src AND finalized_at IS NULL
-    """), {"rid": row["id"], "src": _bm.SOURCE_AVAILABILITY})
-    db.commit()
-    logger.info("[AVAIL] recheck: withdrew availability artist=%s gig=%s "
-                "(nobody free; was_picked=%s)",
-                artist_id, row["gig_id"], bool(row["picked_at"]))
+def _warn_members_off(db, user_id: int, artist_id: int, row, all_off: bool):
+    """Somebody in the band is away on a date this act has offered.
 
-    # Everyone, the clicker included: a row was deleted on their behalf, and
-    # re-marking it is the only way back.
-    _notify_band(
-        db, artist_id, None,
-        ntype="availability_withdrawn_no_lineup",
-        title="Availability withdrawn — nobody free",
-        message=(f"Every member of {_artist_name(db, artist_id)} is now "
-                 f"marked off for {row['date']}, so we withdrew the "
-                 f"availability you gave {venue} for that date. Mark the "
-                 f"date available again if that changes."),
-        gig_id=int(row["gig_id"]), venue_id=row["venue_id"])
+    ONE function since 2026-12-06, where there were two. `_withdraw_stale`
+    used to handle the everybody-away case by DELETEing the availability
+    row and telling everyone it had gone -- the system retracting the
+    band's own answer on its behalf, which is the most destructive form of
+    the hard block the owner ended: *"regardless, the band is notified and
+    can make a decision"*. Nothing is deleted now; `all_off` picks the
+    SEVERITY of the sentence and nothing else, which is the same division
+    of labour `members_off_notice` has everywhere else.
 
-    # The venue only hears about it if it had already built the night around
-    # them — same rule as a manual withdrawal, and for the same reason: a
-    # pick is the venue's working note, and Finalize would otherwise be the
-    # moment it found out.
-    if row["picked_at"]:
-        from backend.services.notification_service import create_notification
-        from backend.utils import get_all_entity_users
-        _an = _artist_name(db, artist_id)
-        for u in get_all_entity_users(db, "venue", int(row["venue_id"])):
-            create_notification(
-                db, u["user_id"], "availability_withdrawn",
-                "Picked act is no longer available",
-                f"{_an} is no longer available for {row['date']}, and you "
-                f"had picked them for that night. Open the date to pick "
-                f"someone else.",
-                gig_id=int(row["gig_id"]), venue_id=int(row["venue_id"]),
-                artist_id=int(artist_id),
-                entity_type="venue", entity_id=int(row["venue_id"]))
-    db.commit()
+    The venue is deliberately NOT told. While the row stands the band's
+    answer stands, and a note to the venue saying the act "may not be
+    available" would be the screen second-guessing a decision the band has
+    not made. If the band decides the night will not work it withdraws,
+    and that path already tells the venue.
 
-
-def _warn_partial(db, user_id: int, artist_id: int, row):
-    """Someone is away, not everyone. The band decides, so the band is told."""
+    In-app only, per `_notify_band`: this is a nudge about a date, not a
+    promise about one.
+    """
     venue = row["venue_name"] or "a venue"
+    try:
+        off = members_off(db, int(artist_id), str(row["date"] or "")[:10])
+    except Exception as e:
+        # The names only decide the wording; losing them must not lose the
+        # warning, which is the whole point of this pass.
+        logger.warning("[AVAIL] recheck: names lookup failed artist=%s "
+                       "day=%s: %s", artist_id, row["date"], e)
+        off = []
+    head, body = members_off_notice([m["name"] for m in off], all_off)
+    if not head:
+        # Nobody is actually off (a derived commitment cleared between the
+        # two reads). Say nothing rather than send an empty warning.
+        return
     _notify_band(
         db, artist_id, user_id,
         ntype="availability_member_off",
-        title="A member is away on a date you offered",
-        message=(f"Someone in {_artist_name(db, artist_id)} has marked "
-                 f"{row['date']} off, and you have told {venue} you can "
-                 f"play that date. Still fine if the line-up works without "
-                 f"them — otherwise withdraw the date from your calendar."),
+        title=head,
+        message=(f"You have told {venue} {_artist_name(db, artist_id)} can "
+                 f"play {row['date']}. {body}"),
         gig_id=int(row["gig_id"]), venue_id=row["venue_id"])
     db.commit()

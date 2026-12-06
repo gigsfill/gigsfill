@@ -161,7 +161,7 @@ def test_the_exempt_list_is_short_and_interactive_only(world):
 def test_a_digest_is_never_exempt(world):
     _mode(world, None)
     for key in ("open_gig_digest", "artist_weekly_nothing_new",
-                "venue_weekly_update", "venue_unfinalized_picks"):
+                "venue_weekly_update"):
         m = _msg()
         es._apply_dev_hold(m, template_key=key)
         assert m["To"] == "admin@gigsfill.test", f"{key} escaped the hold"

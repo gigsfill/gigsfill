@@ -1058,6 +1058,47 @@ cooldown" in prose on purpose, and the hyphen is why a `48\s*hour`
 pattern finds it in only two of them) and carries a PRESENCE half --
 four absence assertions are vacuous if the search itself breaks.
 
+**A member marked off is INFORMATION, not a veto — and for two months
+the block sat on the wrong gesture.** The 2026-10-05 pass removed the
+hard blackout gate from `_run_prebooking_checks`, `book_gig`, `book_slot`
+and `respond_to_hold_offer` (*"a four-piece whose drummer is away is
+still a trio"*) and left `everyone_off` as a hard block in three places.
+The three were backwards: declaring availability — which commits nothing
+and is reversible — **refused**, while booking, slot-booking and
+accepting an offer, which create a real obligation, waved it through with
+a warning. And `finalize`'s copy was worse than a refusal: `invite_to_slot`
+goes through `finalize`, so the venue's **Offer Slot** button wrote the
+pick, logged `picked ... (not sent)`, hit the skip, rolled the whole thing
+back and 409'd — leaving the board unchanged and the journal recording a
+pick that does not exist (gig 790, 2026-12-06; the act's one member had
+marked the week off from his own profile, `member_days_off.artist_id = 0`,
+which covers every band he plays in and so is invisible to a query scoped
+to one `artist_id`). The owner ended all three at once: *"the entire thing
+be a soft block, where the band is notified and loudly reminded ...
+regardless, the band is notified and can make a decision ... uniform
+across the entire site"*. **Nothing refuses on `everyone_off` now.** It
+still picks the SEVERITY of the sentence, and it still suppresses the
+venue's BULK ask — kept deliberately, because that is a mass send the
+venue is told about by name rather than a gesture of the band's.
+**`member_availability.members_off_notice` is the one sentence** and
+`gfMembersOffNotice` in `gig-modal.js` is its twin, pinned value by value
+by `tests/js/a_member_off_is_a_warning.js`; three surfaces say it (the
+booking dialog, the offer email, the in-app offer row). Four things worth
+keeping. The offer vars **fall toward SILENCE** on a lookup failure,
+unlike the gates that fall open — an offer headed *"nobody in your
+line-up is free"* because a lookup broke talks an act out of a night it
+could have played. `members_off_any` is a **positive** flag, because this
+renderer has no `{{^var}}` pass. The first-person switch (`is_self` →
+*"you"*) lives in the **JS only**, because the offer email goes to every
+member of the band where *"you"* would be wrong about all but one of
+them — so the shared speller stays name-based. And the recheck sweep no
+longer **withdraws**: `_withdraw_stale` DELETEd the band's own answer and
+told them it had gone, which is the most destructive form of the same
+mistake; `recheck_standing_availability`'s `withdrawn` key is now always
+empty and kept so a test asserting that is asserting the rule. The venue
+is still told nothing about **who** is away, which the deleted skip
+reason was right about.
+
 **A deadline in an email is a duration, and the duration is on the ROW.**
 `venue_lineup.finalize` takes the offer window per SEND and writes it to
 `gig_waitlist.offer_expires_at`, deliberately leaving
@@ -1673,20 +1714,30 @@ offer_sent = 1`. Two changes: a row carrying `picked_slot_id` now
 outlives those sweeps **while the night went unfilled**, so the record
 and the gig go together — scoped to unfilled because once a slot is
 booked the waitlist data really is spent, and keeping it would pile rows
-onto every past booked gig forever. And `payout_scheduler.
-remind_unfinalized_picks` tells the venue, hooked into the hourly pass
-beside `remind_unpublished_drafts`. Its two windows are the owner's own:
-`PICK_REMINDER_WINDOW_DAYS = 30` is "a long time before" the date, and
-`PICK_REMINDER_SETTLE_HOURS = 48` is *"if the user is actively building
-their calendar i don't want to bombard them"* — not theoretical, since
-two of the three unfinalized picks live when it was written had been made
-in the previous ten minutes while he was on the calendar. It claims
-`pick_unfinalized` per gig with **no week in the key**, unlike the draft
-nag which repeats weekly: four emails about one night inside the window
-is the bombardment. That distinction is invisible inside a single run, so
-`tests/test_a_pick_nobody_sent.py` advances the clock three weeks — a
-mutation putting a week back in the key passed every other test in the
-file.
+onto every past booked gig forever. **And the WEEKLY venue update is the one thing that tells the venue** —
+`venue_digest`'s gap list renders *"Picked, offer never sent"* off
+`_picked_but_unsent`, the same predicate, over the same 30 days, for
+every venue. `payout_scheduler.remind_unfinalized_picks` chased it on
+the hourly beat from 11-30 and was **deleted 2026-12-06**: the digest
+line shipped one day after it, so there were two senders for one fact,
+and the owner got one of its emails — *"the venue user is gonna get
+spammed if they have tons of dates they've picked but haven't finalized
+... I think these should be only sent as update emails, like once a
+week, which I think we currently have"*. He was right that we had it.
+
+The spam was real and the shape generalizes: it claimed
+`pick_unfinalized` keyed on the **soonest** unsent pick's gig id, so the
+anchor **advanced** every time the front night was finalized, cancelled
+or simply passed — a run of consecutive picked dates produced roughly
+one email a day, each legitimately claiming a key nothing had claimed
+before. **A per-entity claim keyed on something that moves is not a rate
+limit**; the digest's `UNIQUE(venue_id, week)` cannot drift. Its
+seventeen tests went WITH it rather than being repointed, because every
+one described a window or a claim key that no longer exists — a test
+kept alive against a deleted mechanism is the `test_review_gate.py`
+mistake. What survives in `tests/test_a_pick_nobody_sent.py` is the
+pick-outlives-the-sweeps half plus one tripwire, since a second sender
+can only come back by somebody writing one.
 
 **Nothing happens to a night nobody is picked for, and saying so is
 load-bearing.** Three things hold an unpicked night shut at a

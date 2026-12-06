@@ -336,46 +336,22 @@ def join_waitlist(gig_id: int, artist_id: int, user=Depends(get_current_user), d
         # either.
         _bm.block_if_not_roster(db, gig["venue_id"], artist_id)
 
-        # 2026-11-21, the owner: *"we need to check availability with bands.
-        # Bands override everything."*
-        #
-        # The band's own calendar beats the button. This refusal is harder
-        # than the BOOKING doors, which only warn and let the act confirm
-        # through (`member_blackouts` in `check_artist_conflict`), and that is
-        # deliberate: a booking is decided in the moment by someone looking at
-        # the warning, while an availability is an answer the venue PLANS on
-        # for weeks before `finalize` turns it into anything.
-        #
-        # Only `everyone_off` -- the 2026-10-05 rule stands, that a four-piece
-        # whose drummer is away is still a trio, so a partial absence is a
-        # warning on the way in (see `date-conflicts`) and never a refusal.
-        # Same resolver the blasts, the digest and the hold offers suppress
-        # on, so the two can never disagree about what "nobody is free" means.
-        from backend.services.member_availability import (
-            everyone_off as _all_members_off, members_off as _which_off)
-        if _all_members_off(db, artist_id, gig["date"]):
-            # Names only decide the WORDING (a solo act reads the first
-            # person), so a failure here must not turn a 409 into a 500 --
-            # the refusal itself is already decided.
-            try:
-                _off = _which_off(db, artist_id, gig["date"])
-            except Exception as _we:
-                logger.warning("[AVAIL] refusal wording lookup failed "
-                               "artist=%s: %s", artist_id, _we)
-                _off = []
-            if len(_off) == 1:
-                raise HTTPException(
-                    409,
-                    "You have marked that date off on your availability "
-                    "calendar. Clear it there first if you can play after "
-                    "all."
-                )
-            raise HTTPException(
-                409,
-                "Every member of your line-up has marked that date off, so "
-                "there is nobody free to play it. Clear the date on your "
-                "availability calendar first if that has changed."
-            )
+        # NO MEMBER REFUSAL HERE ANY MORE (2026-12-06). This was the last
+        # hard block on `everyone_off`, and it sat on the wrong gesture:
+        # booking, slot-booking and accepting an offer all lost their
+        # blackout gates in the 2026-10-05 partial-absence pass, so the
+        # refusal guarded the ONE action that commits nothing and is
+        # reversible and was absent from the three that create an
+        # obligation. The owner ended it -- *"the entire thing be a soft
+        # block, where the band is notified and loudly reminded ...
+        # uniform across the entire site"* -- because a member's day off
+        # is information the band owns and can change, and the band is
+        # the only party who knows whether a different line-up covers the
+        # night. The loud reminder is `gig-modal.js`'s confirm-through
+        # dialog, which both doors into this route go through (the bulk
+        # list delegates to `_gmMarkAvailable` rather than posting for
+        # itself), worded by `member_availability.members_off_notice` so
+        # the dialog, the offer email and the in-app row agree.
     elif gig["status"] not in ("booked", "pending_contract", "awaiting_venue_contract", "pending_venue_approval"):
         # For multi-slot gigs, also allow waitlist join when some slots are taken
         has_taken_slot = db.execute(

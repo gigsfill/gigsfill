@@ -45,8 +45,8 @@
     // what it may say. `rotation_next` / `rotation_none` are the two
     // positive flags for one condition (is another act queued behind
     // this offer); this renderer has no inverted section.
-    hold_offer_artist:                   '{{artist_name}}, {{venue_name}}, {{title}}, {{date}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{slots_pitch}}, {{slots_table_rows}}, {{multi_slot_pick_note}}, {{offer_window_label}}, {{offer_expires_human}}, {{accept_label}}, {{respond_url}}, {{decline_url}}, {{venue_address_link}}, {{venue_capacity}}, {{arrival_info}}, {{bar_tab}}, {{food_tab}}, {{stage_info}}, {{sound_info}}, {{engineer_info}}, {{lighting_info}}, {{notes_to_artist}}, {{rotation_next}}, {{rotation_none}}',
-    hold_offer_reminder_artist:          '{{artist_name}}, {{venue_name}}, {{title}}, {{date}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{slots_table_rows}}, {{time_left_label}}, {{offer_expires_human}}, {{accept_label}}, {{respond_url}}, {{decline_url}}, {{venue_address_link}}, {{venue_capacity}}, {{arrival_info}}, {{bar_tab}}, {{food_tab}}, {{stage_info}}, {{sound_info}}, {{engineer_info}}, {{lighting_info}}, {{notes_to_artist}}, {{rotation_next}}, {{rotation_none}}',
+    hold_offer_artist:                   '{{artist_name}}, {{venue_name}}, {{title}}, {{date}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{slots_pitch}}, {{slots_table_rows}}, {{multi_slot_pick_note}}, {{offer_window_label}}, {{offer_expires_human}}, {{accept_label}}, {{respond_url}}, {{decline_url}}, {{venue_address_link}}, {{venue_capacity}}, {{arrival_info}}, {{bar_tab}}, {{food_tab}}, {{stage_info}}, {{sound_info}}, {{engineer_info}}, {{lighting_info}}, {{notes_to_artist}}, {{rotation_next}}, {{rotation_none}}, {{members_off_any}}, {{members_off_head}}, {{members_off_body}}',
+    hold_offer_reminder_artist:          '{{artist_name}}, {{venue_name}}, {{title}}, {{date}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{slots_table_rows}}, {{time_left_label}}, {{offer_expires_human}}, {{accept_label}}, {{respond_url}}, {{decline_url}}, {{venue_address_link}}, {{venue_capacity}}, {{arrival_info}}, {{bar_tab}}, {{food_tab}}, {{stage_info}}, {{sound_info}}, {{engineer_info}}, {{lighting_info}}, {{notes_to_artist}}, {{rotation_next}}, {{rotation_none}}, {{members_off_any}}, {{members_off_head}}, {{members_off_body}}',
     venue_availability_nudge:            '{{artist_name}}, {{venue_name}}, {{date}}, {{slots_table_rows}}, {{artist_type}}, {{artist_id}}, {{gig_id}}, {{answer_buttons_html}}',
     venue_offer_revoked:                 '{{artist_name}}, {{venue_name}}, {{date}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{artist_id}}, {{gig_id}}',
     venue_availability_multi_ask:        '{{artist_name}}, {{venue_name}}, {{date_count}}, {{date_word}}, {{dates_table_rows}}, {{artist_id}}, {{venue_id}}',
@@ -104,7 +104,6 @@
     // hint naming a variable it does not supply tells admin to use
     // something that mails as literal {{text}}.
     venue_unpublished_drafts:          '{{venue_name}}, {{draft_count}}, {{soon_count}}, {{soonest_date}}, {{calendar_url}}, {{#venue_books}}, {{#artist_books}}',
-    venue_unfinalized_picks:           '{{venue_name}}, {{pick_count}}, {{soonest_date}}, {{pick_dates}}, {{lineup_url}}',
     showcase_member_ask:               '{{artist_name}}, {{venue_name}}, {{when}}, {{headcount}}, {{message}}, {{reply_url}}',
     showcase_cancelled_venue:          '{{artist_name}}, {{venue_name}}, {{when}}, {{said_yes}}, {{not_answered}}',
     artist_weekly_nothing_new:         '{{artist_name}}, {{subject_name}}, {{recommend_url}}, {{profile_url}}, {{prefs_url}}',

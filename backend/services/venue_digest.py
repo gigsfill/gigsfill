@@ -338,8 +338,13 @@ def _picked_but_unsent(conn, venue_id, gig_ids):
 
     The pick lives on the `gig_waitlist` row (`picked_slot_id`), and
     `venue_lineup.finalize` stamps `finalized_at` when the offer goes out --
-    so unsent is `picked_slot_id IS NOT NULL AND finalized_at IS NULL`, the
-    same predicate `payout_scheduler.remind_unfinalized_picks` uses.
+    so unsent is `picked_slot_id IS NOT NULL AND finalized_at IS NULL`.
+
+    This is the ONLY sender for that fact since 2026-12-06.
+    `payout_scheduler.remind_unfinalized_picks` chased the same predicate
+    on the hourly beat and was deleted as a duplicate -- the owner, on
+    receiving one of its emails: *"I think these should be only sent as
+    update emails, like once a week, which I think we currently have"*.
     """
     if not gig_ids:
         return set()
