@@ -4314,12 +4314,29 @@ window._gmInvite = function (venueId, gigId, artistId, slotId, btn, name,
   }
 
   const send = function () {
+    /* Captured BEFORE the press changes it. `TEXT.offerLabel` is what
+       this button is drawn with today and reading it back would be
+       equivalent, but the capture cannot go stale against a label
+       change -- which is how the sibling in `venue-lineup.js` restores
+       to a hardcoded `offerLabel` and would be wrong the day that row
+       grows a second wording. */
+    const wasLabel = btn ? btn.textContent : '';
     if (btn) { btn.disabled = true; btn.textContent = 'Offering\u2026'; }
     _gmRosterPost('/api/venues/' + (parseInt(venueId, 10) || 0)
                   + '/lineup/invite',
                   { gig_id: parseInt(gigId, 10) || 0,
                     artist_id: parseInt(artistId, 10) || 0,
-                    slot_id: sid }, 'Offering the slot');
+                    slot_id: sid }, 'Offering the slot',
+                  /* Refused: give the button back. Every refusal here is
+                     either temporary (a draft to publish, a card to fix)
+                     or explains itself in the message beside it, and a
+                     dead "Offering\u2026" under either reads as the press
+                     having half-worked. */
+                  function () {
+                    if (!btn) return;
+                    btn.disabled = false;
+                    btn.textContent = wasLabel;
+                  });
   };
 
   /* The site's own modal, not `window.confirm` (2026-11-22, the owner:
@@ -4439,7 +4456,26 @@ function _fmtT(t) {
  * three local guesses. FastAPI's own `detail` is surfaced: `pick` refuses
  * a cancelled gig, a past date and an act whose row has already been
  * finalized, and each refusal names itself. */
-async function _gmRosterPost(path, payload, verb) {
+/* `onFail` restores whatever the CALLER disabled before handing over
+ * (2026-12-06).
+ *
+ * Only Offer Slot disables anything -- it sets `disabled` and "Offering\u2026"
+ * so a second press cannot send a second offer -- and nothing put it back
+ * on a refusal, so a 409 left a dead button under a red message. Its two
+ * siblings, `onAsk` in `venue-lineup.js` and `_gmNudge` here, both
+ * re-enable and both carry the same comment about why: the common
+ * refusals are temporary from the venue's side (a draft it can publish, a
+ * card it can fix) and a dead button beside advice is where the venue
+ * gets stranded. The cooldown is the one that is not, and it says so in
+ * its own sentence.
+ *
+ * The caller cannot do this itself: `_gmRosterPost` is async and the
+ * press handler does not await it, so there is no catch on that side.
+ *
+ * Only on FAILURE. On success the panel is re-read and the button is
+ * replaced wholesale, so restoring it would briefly re-offer a send that
+ * has already gone. */
+async function _gmRosterPost(path, payload, verb, onFail) {
   const st = document.getElementById('gigRosterStatus');
   const say = (msg, color) => {
     if (st) { st.textContent = msg; st.style.color = color || 'var(--text-muted,#64748b)'; }
@@ -4482,6 +4518,9 @@ async function _gmRosterPost(path, payload, verb) {
     window.location.reload();
   } catch (e) {
     say((e && e.message) || (verb + ' failed.'), '#ef4444');
+    /* Its own try: a broken restore must not swallow the message, which
+       is the only thing telling the venue what went wrong. */
+    try { if (typeof onFail === 'function') onFail(); } catch (_r) {}
   }
 }
 

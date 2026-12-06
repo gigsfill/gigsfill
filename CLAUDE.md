@@ -1058,6 +1058,44 @@ cooldown" in prose on purpose, and the hyphen is why a `48\s*hour`
 pattern finds it in only two of them) and carries a PRESENCE half --
 four absence assertions are vacuous if the search itself breaks.
 
+**A signature page says WHOSE signature it is, and one template served
+both.** `contracts._generate_signature_page_pdf` was written for the
+venue countersignature and every word on it was the venue's — the
+header, the four lines of legal language, the party line, the signature
+label, the "Countersigned:" timestamp. The download path appends **two**
+of these, one per signature, and handed the artist's name to the venue's
+page: so a fully-executed contract carried two pages a reader could not
+tell apart, with the artist's own signature under *"Venue Signature:"*
+beneath a line reading *"Venue: <the venue>"* (reported off a real
+download of contract 130, 2026-12-06). **`party="artist"` / `"venue"`**
+picks the wording; the default stays `"venue"` because two of the three
+callers mean the countersignature and say nothing. Three faults the
+single template had been hiding. The second signature block rendered
+`artist_name`, which on the download path is the ACT's **billing name**
+— so a band name appeared in a cursive font under *"Artist Signature:"*
+as though somebody had signed it, on both pages; it is
+**`counterparty_sig`**, the other side's real signature name, which
+`_stamp_venue_signature_on_pdf` had always passed, so the two paths
+already disagreed about what that block meant. The green **FULLY
+EXECUTED** stamp was unconditional, so an artist's page generated before
+the venue countersigned asserted an executed contract — the one thing on
+that page that reads as a legal claim rather than a record of who
+clicked what; `fully_executed=False` stamps the waiting state, and the
+font size steps down **by label length** so a reworded stamp cannot
+overflow its 290pt box. And the details box was a fixed 130pt: not
+actually overflowing (a mutation putting 130 back failed nothing, and
+that is the honest record), but two rows from the edge with the border
+drawn BEFORE the rows, so the first row to fall outside it would do so
+silently — it is counted from the same row list it draws now. **The bug
+was in the CALL SITE, not the helper**, so
+`tests/test_each_signature_page_names_its_own_party.py` reads the three
+calls out of the AST as well as rendering the pages: deleting
+`party="artist"` from the download path survived every behavioral test
+in that file, because they all pass `party` themselves. The pages are
+**read back** through the `Tj` operators rather than grepped — the
+content is a raw PDF stream built by concatenation, where a source-text
+assertion passes against a page that never renders.
+
 **A member marked off is INFORMATION, not a veto — and for two months
 the block sat on the wrong gesture.** The 2026-10-05 pass removed the
 hard blackout gate from `_run_prebooking_checks`, `book_gig`, `book_slot`

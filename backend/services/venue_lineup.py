@@ -1714,6 +1714,12 @@ def pick(db, venue_id, gig_id, artist_id, slot_id=None):
                 WHERE id = :id"""),
         {"sid": slot_id, "id": row["id"]}
     )
+    # PRE-COMMIT, and the caller decides whether it lasts. "(not sent)" is
+    # about the OFFER, not about this row: `pick` does not commit, so the
+    # direct Pick endpoint makes this true a line later while
+    # `invite_to_slot` may roll it back entirely. It logs a matching
+    # `invite ROLLED BACK` warning when it does, which is the half that was
+    # missing when gig 790's journal read as a pick that never existed.
     logger.info(f"[LINEUP] venue={venue_id} picked artist={artist_id} "
                 f"for gig={gig_id} slot={slot_id} (not sent)")
     return {"ok": True, "gig_id": int(gig_id), "artist_id": int(artist_id),
@@ -1965,8 +1971,26 @@ def invite_to_slot(db, venue_id, gig_id, artist_id, slot_id):
         db.commit()
         rep = finalize(db, venue_id, gig_ids=[int(gig_id)],
                        artist_ids=[int(artist_id)])
-    except Exception:
+    except Exception as _ie:
         _drop_invite_row(db, created_id)
+        # SAY THAT THE PICK ABOVE DID NOT PERSIST (2026-12-06).
+        #
+        # `pick` logs `[LINEUP] ... picked artist=N for gig=N (not sent)`
+        # at INFO, and it logs it BEFORE any commit -- which is honest on
+        # the direct Pick endpoint, where the caller commits immediately,
+        # and a lie here, because this path may roll the whole thing back
+        # a moment later. Reading that line and the 409 beside it in the
+        # journal is what sent a real investigation of gig 790 looking for
+        # a `gig_waitlist` row that had never existed.
+        #
+        # The log cannot be moved into `pick` without either losing it on
+        # the path where it IS true or making `pick` commit, so the
+        # correction is recorded here instead: the journal now denies the
+        # claim on the next line rather than leaving it standing.
+        logger.warning("[LINEUP] invite ROLLED BACK venue=%s artist=%s "
+                       "gig=%s slot=%s (%s) -- the 'picked' line above it "
+                       "did not persist", venue_id, artist_id, gig_id,
+                       slot_id, _ie)
         raise
 
     if not rep.get("sent"):
@@ -1993,11 +2017,24 @@ def invite_to_slot(db, venue_id, gig_id, artist_id, slot_id):
                   or (rep.get("errors") or [{}])[0].get("error")
                   or "something changed on this date")
         if survived:
+            # NOT rolled back: the row is a live offer and `_drop_invite_row`
+            # refused it. Logged as such, because the venue is being told
+            # not to invite again and the journal has to agree.
+            logger.warning("[LINEUP] invite SENT BUT NOT DELIVERED venue=%s "
+                           "artist=%s gig=%s slot=%s (%s) -- the offer row "
+                           "survives and is live", venue_id, artist_id,
+                           gig_id, slot_id, reason)
             raise InviteRefused(
                 502, f"The offer was created but sending it failed "
                      f"({reason}). It is live either way -- the act can see "
                      f"it in their offers -- so do not invite them again "
                      f"until you have checked.")
+        # Same correction as the `except` arm above: `pick` has already
+        # logged a pick that this line undoes.
+        logger.warning("[LINEUP] invite ROLLED BACK venue=%s artist=%s "
+                       "gig=%s slot=%s (%s) -- the 'picked' line above it "
+                       "did not persist", venue_id, artist_id, gig_id,
+                       slot_id, reason)
         raise InviteRefused(409, f"The invite did not go out: {reason}.")
 
     logger.info("[LINEUP] venue=%s invited artist=%s to gig=%s slot=%s",

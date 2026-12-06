@@ -1588,9 +1588,38 @@ def sign_contract(contract_id: int, data: dict, request: Request, user=Depends(g
 # PDF VENUE COUNTERSIGNATURE STAMP
 # ============================================
 
-def _generate_signature_page_pdf(venue_name, signature_name, sig_date, sig_ip, artist_name="", gig_date="", contract_id=0):
-    """Generate a single-page raw PDF with the venue's digital countersignature.
-    Uses the same raw-PDF approach as _generate_pdf_native — no external packages."""
+def _generate_signature_page_pdf(venue_name, signature_name, sig_date, sig_ip,
+                                 artist_name="", gig_date="", contract_id=0,
+                                 party="venue", counterparty_sig="",
+                                 fully_executed=True):
+    """One signature page, for whichever party signed it.
+
+    `party` is "venue" (the countersignature) or "artist". It defaults to
+    "venue" because that is what this function was for two audit passes
+    and two of its three callers still mean -- but the download path
+    appends TWO of these pages, and until 2026-12-06 it rendered the
+    ARTIST's page with every word of the venue's: the header read "VENUE
+    COUNTERSIGNATURE", the party line read "Venue: <the venue>" above the
+    artist's own signer, and the signature was labelled "Venue
+    Signature:". Reported off a real download of contract 130, where the
+    two appended pages were indistinguishable apart from the name in
+    them.
+
+    `counterparty_sig` is the OTHER party's signature, shown so the
+    "together constitute" language on the page points at something. On
+    the venue's page that is the artist's signature NAME -- not the act's
+    name, which is what the download path passed and which rendered a
+    band's billing name in a cursive font as though somebody had signed
+    it. `_stamp_venue_signature_on_pdf` has always passed the real one.
+
+    `fully_executed` draws the green stamp. False stamps the waiting
+    state instead: an artist's page produced before the venue has
+    countersigned must not claim the contract is executed, which is the
+    one error on this page that could be read as a legal assertion.
+
+    Uses the same raw-PDF approach as _generate_pdf_native — no external
+    packages."""
+    is_artist = str(party or "venue").lower() == "artist"
     
     PW, PH = 612, 792  # US Letter
     
@@ -1614,7 +1643,8 @@ def _generate_signature_page_pdf(venue_name, signature_name, sig_date, sig_ip, a
     y -= 30
     
     # Title
-    lines.append(f'BT /F2 16 Tf 54 {y} Td (VENUE COUNTERSIGNATURE) Tj ET')
+    _title = 'ARTIST SIGNATURE' if is_artist else 'VENUE COUNTERSIGNATURE'
+    lines.append(f'BT /F2 16 Tf 54 {y} Td ({_title}) Tj ET')
     y -= 28
     lines.append(f'0.5 0.5 0.5 RG 0.5 w 54 {y} m 300 {y} l S')  # Gray underline
     lines.append('0 0 0 RG')  # Reset to black
@@ -1624,79 +1654,123 @@ def _generate_signature_page_pdf(venue_name, signature_name, sig_date, sig_ip, a
     # tying this page to the artist-signed page. This page is APPENDED to the
     # artist's signed PDF; the legal reading is that both pages together
     # constitute the fully-executed contract.
-    lines.append(f'BT /F1 10 Tf 54 {y} Td (This page is the venue countersignature of the contract on the preceding pages.) Tj ET')
-    y -= 16
-    lines.append(f'BT /F1 10 Tf 54 {y} Td (By countersigning, the venue accepts and agrees to all terms set forth therein.) Tj ET')
-    y -= 16
-    lines.append(f'BT /F1 10 Tf 54 {y} Td (The artist signature on the prior pages and this countersignature together) Tj ET')
-    y -= 16
-    lines.append(f'BT /F1 10 Tf 54 {y} Td (constitute the fully-executed contract between the parties.) Tj ET')
-    y -= 28
+    if is_artist:
+        _blurb = [
+            "This page is the artist's signature of the contract on the preceding pages.",
+            "By signing, the artist accepts and agrees to all terms set forth therein.",
+            "This signature and the venue countersignature together",
+            "constitute the fully-executed contract between the parties.",
+        ]
+    else:
+        _blurb = [
+            "This page is the venue countersignature of the contract on the preceding pages.",
+            "By countersigning, the venue accepts and agrees to all terms set forth therein.",
+            "The artist signature on the prior pages and this countersignature together",
+            "constitute the fully-executed contract between the parties.",
+        ]
+    for _bl in _blurb:
+        lines.append(f'BT /F1 10 Tf 54 {y} Td ({esc(_bl)}) Tj ET')
+        y -= 16
+    y -= 12
     
-    # Details box background
+    # WHOSE page this is, and the other side. The artist page named the
+    # VENUE here, directly above the artist's own signer, which is the
+    # line that made the two appended pages read as duplicates. The other
+    # party is named too: a signature page that names only one side does
+    # not say which contract it belongs to.
+    _act = artist_name or 'Artist'
+    _rows = [
+        ('Artist:' if is_artist else 'Venue:', _act if is_artist else venue_name),
+        ('Venue:' if is_artist else 'Artist:', venue_name if is_artist else _act),
+        ('Signed By:', signature_name),
+        ('Date:', nice_date),
+        ('IP Address:', sig_ip),
+    ]
+    if contract_id:
+        _rows.append(('Contract ID:', contract_id))
+    if gig_date:
+        _rows.append(('Gig Date:', gig_date))
+    _rows = [(k, v) for k, v in _rows if str(v or '').strip()]
+
+    # Details box background. COUNTED rather than the flat 130 it was.
+    #
+    # Not a fix: 130 had enough headroom for the sixth row this page
+    # gained, and for a seventh (five rows span 80pt inside a 130pt box).
+    # A mutation run put 130 back and nothing failed, which is the honest
+    # record of it. It is counted because the constant was already two
+    # rows from the edge with no way to tell -- the border is drawn
+    # BEFORE the rows and there is no browser here, so the first row to
+    # fall outside it would do so silently. Each row is 20pt.
     box_top = y + 8
-    box_height = 130
+    box_height = 20 * len(_rows) + 10
     lines.append(f'0.96 0.96 0.98 rg 48 {box_top - box_height} {PW - 96} {box_height} re f')
     lines.append(f'0.85 0.85 0.90 RG 0.5 w 48 {box_top - box_height} {PW - 96} {box_height} re S')
     lines.append('0 0 0 rg 0 0 0 RG')
     
-    # Details
-    lines.append(f'BT /F2 10 Tf 66 {y} Td (Venue:) Tj ET')
-    lines.append(f'BT /F1 10 Tf 160 {y} Td ({esc(venue_name)}) Tj ET')
-    y -= 20
-    
-    lines.append(f'BT /F2 10 Tf 66 {y} Td (Signed By:) Tj ET')
-    lines.append(f'BT /F1 10 Tf 160 {y} Td ({esc(signature_name)}) Tj ET')
-    y -= 20
-    
-    lines.append(f'BT /F2 10 Tf 66 {y} Td (Date:) Tj ET')
-    lines.append(f'BT /F1 10 Tf 160 {y} Td ({esc(nice_date)}) Tj ET')
-    y -= 20
-    
-    lines.append(f'BT /F2 10 Tf 66 {y} Td (IP Address:) Tj ET')
-    lines.append(f'BT /F1 10 Tf 160 {y} Td ({esc(sig_ip)}) Tj ET')
-    y -= 20
-    
-    if contract_id:
-        lines.append(f'BT /F2 10 Tf 66 {y} Td (Contract ID:) Tj ET')
-        lines.append(f'BT /F1 10 Tf 160 {y} Td ({esc(contract_id)}) Tj ET')
-        y -= 20
-    
-    if gig_date:
-        lines.append(f'BT /F2 10 Tf 66 {y} Td (Gig Date:) Tj ET')
-        lines.append(f'BT /F1 10 Tf 160 {y} Td ({esc(gig_date)}) Tj ET')
+    # Details -- the same list the box was measured from, so the two
+    # cannot disagree about how many rows there are.
+    for _k, _v in _rows:
+        lines.append(f'BT /F2 10 Tf 66 {y} Td ({esc(_k)}) Tj ET')
+        lines.append(f'BT /F1 10 Tf 160 {y} Td ({esc(_v)}) Tj ET')
         y -= 20
     
     y -= 20
     
     # Signature rendering (cursive-style using Times-Italic)
-    lines.append(f'BT /F1 9 Tf 54 {y} Td (Venue Signature:) Tj ET')
+    _sig_label = 'Artist Signature:' if is_artist else 'Venue Signature:'
+    lines.append(f'BT /F1 9 Tf 54 {y} Td ({_sig_label}) Tj ET')
     y -= 6
     lines.append(f'0.75 0.75 0.75 RG 0.5 w 54 {y} m 350 {y} l S')  # Signature line
     lines.append('0 0 0 RG')
     y -= 2
     lines.append(f'BT /F3 20 Tf 60 {y - 18} Td ({esc(signature_name)}) Tj ET')
     y -= 30
-    lines.append(f'BT /F1 8 Tf 54 {y - 8} Td (Countersigned: {esc(nice_date)}) Tj ET')
+    _when_label = 'Signed' if is_artist else 'Countersigned'
+    lines.append(f'BT /F1 8 Tf 54 {y - 8} Td ({_when_label}: {esc(nice_date)}) Tj ET')
     y -= 40
     
-    # If we also have the artist signature info, show it
-    if artist_name:
-        lines.append(f'BT /F1 9 Tf 54 {y} Td (Artist Signature:) Tj ET')
+    # THE OTHER PARTY'S SIGNATURE, when there is one.
+    #
+    # It used to be `artist_name` on every page, which on the download
+    # path is the ACT's billing name -- so a band name was rendered in a
+    # cursive font under "Artist Signature:" as though somebody had
+    # signed it, on the venue's page AND on the artist's own, where it sat
+    # under the artist's real signature saying something different.
+    # `counterparty_sig` is the other side's actual signature name;
+    # `_stamp_venue_signature_on_pdf` has always passed it.
+    if counterparty_sig:
+        _co_label = 'Venue Signature:' if is_artist else 'Artist Signature:'
+        lines.append(f'BT /F1 9 Tf 54 {y} Td ({_co_label}) Tj ET')
         y -= 6
         lines.append(f'0.75 0.75 0.75 RG 0.5 w 54 {y} m 350 {y} l S')
         lines.append('0 0 0 RG')
         y -= 2
-        lines.append(f'BT /F3 20 Tf 60 {y - 18} Td ({esc(artist_name)}) Tj ET')
+        lines.append(f'BT /F3 20 Tf 60 {y - 18} Td ({esc(counterparty_sig)}) Tj ET')
         y -= 50
     
-    # Status stamp
+    # Status stamp. NOT always green: a page generated before the other
+    # side has signed must not stamp the contract executed, which is the
+    # one thing on here that reads as a legal assertion rather than a
+    # record of who clicked what.
     y -= 20
-    # Green "FULLY EXECUTED" stamp
-    lines.append(f'0.133 0.545 0.133 RG 2 w')
+    if fully_executed:
+        _stamp_text, _r, _g, _b = 'FULLY EXECUTED', 0.133, 0.545, 0.133
+    elif is_artist:
+        _stamp_text, _r, _g, _b = ('SIGNED - AWAITING VENUE',
+                                   0.722, 0.451, 0.200)
+    else:
+        _stamp_text, _r, _g, _b = ('COUNTERSIGNED - AWAITING ARTIST',
+                                   0.722, 0.451, 0.200)
+    lines.append(f'{_r} {_g} {_b} RG 2 w')
     stamp_x, stamp_y = 160, y - 10
     lines.append(f'{stamp_x} {stamp_y} 290 40 re S')
-    lines.append(f'BT /F2 18 Tf 0.133 0.545 0.133 rg {stamp_x + 18} {stamp_y + 12} Td (FULLY EXECUTED) Tj ET')
+    # 18pt Helvetica-Bold is about 10pt per capital, so the longest of
+    # these ("COUNTERSIGNED - AWAITING ARTIST", 31 chars) would run past
+    # the 290pt box. Stepped down by length rather than by which state it
+    # is, so a reworded stamp cannot overflow silently.
+    _fs = 18 if len(_stamp_text) <= 16 else (13 if len(_stamp_text) <= 24 else 11)
+    lines.append(f'BT /F2 {_fs} Tf {_r} {_g} {_b} rg {stamp_x + 18} '
+                 f'{stamp_y + 14 - _fs // 6} Td ({esc(_stamp_text)}) Tj ET')
     lines.append('0 0 0 rg 0 0 0 RG')
     
     y -= 70
@@ -1812,9 +1886,17 @@ def _stamp_venue_signature_on_pdf(db, contract, signature_name, sig_date, sig_ip
         signature_name=signature_name,
         sig_date=sig_date,
         sig_ip=sig_ip,
-        artist_name=artist_sig_name,
+        # `artist_name` names the act on the page; `counterparty_sig` is
+        # who signed for it. This caller passed the SIGNATURE name as
+        # `artist_name` because the old page had nowhere else to put it,
+        # so both are supplied explicitly now rather than one standing in
+        # for the other.
+        artist_name=artist_name or artist_sig_name,
+        counterparty_sig=artist_sig_name,
         gig_date=gig_date,
-        contract_id=contract.get("id", 0)
+        contract_id=contract.get("id", 0),
+        party="venue",
+        fully_executed=bool(artist_sig_name),
     )
     logger.debug(f"[PDF STAMP INNER] Generated signature page ({len(sig_page_pdf)} bytes)")
     # Try to merge with pypdf/PyPDF2
@@ -4591,7 +4673,17 @@ def download_contract_pdf(contract_id: int, request: Request, user=Depends(get_c
                 sig_ip=str(contract.get("artist_signature_ip", "")),
                 artist_name=artist_name,
                 gig_date=str(gig_date or ""),
-                contract_id=contract["id"]
+                contract_id=contract["id"],
+                # 2026-12-06. Without this the artist's page was the
+                # VENUE countersignature page with the artist's name in
+                # it -- same header, same "Venue:" line, same "Venue
+                # Signature:" label -- so a download of a fully-executed
+                # contract carried two pages a reader could not tell
+                # apart.
+                party="artist",
+                counterparty_sig=str(
+                    contract.get("venue_signature_name") or ""),
+                fully_executed=bool(contract.get("venue_signature_name")),
             )
             for page in _R(_io.BytesIO(artist_sig_page)).pages:
                 writer.add_page(page)
@@ -4604,7 +4696,14 @@ def download_contract_pdf(contract_id: int, request: Request, user=Depends(get_c
                 sig_ip=str(contract.get("venue_signature_ip", "")),
                 artist_name=artist_name,
                 gig_date=str(gig_date or ""),
-                contract_id=contract["id"]
+                contract_id=contract["id"],
+                party="venue",
+                # The artist's SIGNATURE, not the act's billing name,
+                # which is what `artist_name` is here and what this page
+                # used to render in cursive under "Artist Signature:".
+                counterparty_sig=str(
+                    contract.get("artist_signature_name") or ""),
+                fully_executed=bool(contract.get("artist_signature_name")),
             )
             for page in _R(_io.BytesIO(venue_sig_page)).pages:
                 writer.add_page(page)

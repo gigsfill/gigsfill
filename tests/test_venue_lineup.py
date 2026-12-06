@@ -3103,6 +3103,105 @@ def test_an_invite_does_not_finalize_the_rest_of_the_calendar(db, aztec,
     assert other["offer_token"] is None
 
 
+def test_a_rolled_back_invite_says_so_in_the_journal(db, aztec, monkeypatch,
+                                                      caplog):
+    """The journal must not end on a pick that does not exist.
+
+    `pick` logs `[LINEUP] ... picked artist=N for gig=N (not sent)` at
+    INFO, BEFORE any commit -- honest on the direct Pick endpoint, where
+    the caller commits a line later, and a lie on this path, which may
+    roll the whole thing back. Reading that line beside the 409 is what
+    sent a real investigation of gig 790 hunting a `gig_waitlist` row
+    that had never existed (2026-12-06).
+
+    The INFO line cannot move into `pick` without either losing it where
+    it IS true or making `pick` commit, so the correction is a WARNING
+    here: the journal denies the claim on the next line rather than
+    leaving it standing. Asserted on the LOG rather than on a return
+    value, because the journal is the artifact that misled.
+    """
+    import logging
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: None)
+    monkeypatch.setattr(vl, "_why_not_sendable",
+                        lambda *a, **k: "the slot was re-typed")
+    aid = _nudgeable(db, aztec)
+
+    with caplog.at_level(logging.INFO, logger=vl.logger.name):
+        with pytest.raises(vl.LineupError):
+            vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid,
+                              aztec["slot_head"])
+
+    msgs = [r.getMessage() for r in caplog.records]
+    # PRESENCE FIRST: the misleading line is still emitted, so an
+    # assertion that the correction follows it is about ordering rather
+    # than about one of them having vanished.
+    picked = [m for m in msgs if "picked artist=" in m]
+    assert picked, f"pick stopped logging at all: {msgs}"
+    undone = [m for m in msgs if "ROLLED BACK" in m]
+    assert undone, (
+        f"the journal still asserts a pick that was rolled back: {msgs}")
+    # And it is findable from the line that misled, naming the same ids.
+    assert f"artist={aid}" in undone[0], undone[0]
+    assert f"gig={aztec['gig']}" in undone[0], undone[0]
+    assert "did not persist" in undone[0], undone[0]
+    # The correction comes AFTER, or it does not correct anything a
+    # reader scrolling forward would see.
+    assert msgs.index(undone[0]) > msgs.index(picked[0]), msgs
+
+
+def test_a_live_offer_that_failed_to_send_is_NOT_called_rolled_back(
+        db, aztec, monkeypatch, caplog):
+    """The opposite half, and the one that would be dangerous to get
+    wrong.
+
+    When `finalize` has already flipped the row to `source='hold'` and
+    committed it, `_drop_invite_row`'s guard refuses and the offer is
+    LIVE -- the act can accept it. The venue is told not to invite again,
+    so the journal has to agree: logging "rolled back" there would send
+    the next reader looking for a row that is sitting right there, live,
+    which is this bug in the mirror.
+    """
+    import logging
+    import backend.services.gig_hold as gh
+    monkeypatch.setattr(gh, "_send_hold_offer_email",
+                        lambda db, **k: None)
+    aid = _nudgeable(db, aztec)
+
+    # Flip the row to a live offer the way `finalize` does, then report
+    # the send as failed.
+    def _fake_finalize(db_, venue_id, gig_ids=None, artist_ids=None, **k):
+        db_.execute(text("""UPDATE gig_waitlist
+                               SET source = 'hold', offer_sent = 1,
+                                   offer_token = 'tok-live'
+                             WHERE gig_id = :g AND artist_id = :a"""),
+                    {"g": aztec["gig"], "a": aid})
+        db_.commit()
+        return {"sent": [], "errors": [{"error": "smtp fell over"}]}
+    monkeypatch.setattr(vl, "finalize", _fake_finalize)
+
+    with caplog.at_level(logging.INFO, logger=vl.logger.name):
+        with pytest.raises(vl.LineupError) as e:
+            vl.invite_to_slot(db, aztec["venue"], aztec["gig"], aid,
+                              aztec["slot_head"])
+    assert e.value.status == 502, e.value.status
+
+    msgs = [r.getMessage() for r in caplog.records]
+    assert not [m for m in msgs if "ROLLED BACK" in m], (
+        f"a live offer was logged as rolled back: {msgs}")
+    assert [m for m in msgs if "NOT DELIVERED" in m], (
+        f"nothing recorded that a live offer failed to send: {msgs}")
+    # And the row really did survive, or this test passes for the wrong
+    # reason -- it would also pass if the guard had deleted it and no log
+    # was written at all.
+    left = db.execute(
+        text("""SELECT source FROM gig_waitlist
+                 WHERE gig_id = :g AND artist_id = :a"""),
+        {"g": aztec["gig"], "a": aid}).scalar()
+    assert left == "hold", f"the live offer row is gone: {left!r}"
+
+
 def test_a_refused_invite_leaves_nothing_behind(db, aztec, monkeypatch):
     """The row is written on the act's behalf, so a refusal must undo it.
     Left in place it reads on the venue's own board as an act that marked

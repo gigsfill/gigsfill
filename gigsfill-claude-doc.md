@@ -8,6 +8,87 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-06b (each signature page names its own party; and two
+  follow-ups from the member-off pass):** the owner, after downloading
+  the executed contract 130 -- *"i downloaded the executed contract and
+  the artist sign page, shows Venue Countersignature as the header of the
+  page"*.
+
+  `_generate_signature_page_pdf` was written for the venue
+  countersignature and every word on it was the venue's: the header, the
+  four lines of legal language, the `Venue:` party line, the `Venue
+  Signature:` label, the `Countersigned:` timestamp. The download path
+  appends TWO of these pages, one per signature, and passed the artist's
+  signature into the venue's page -- so a fully-executed contract carried
+  two pages a reader could not tell apart, with the artist's own
+  signature sitting under *"Venue Signature:"* beneath *"Venue: The Aztec
+  Shawnee Theater"*. `party="artist"` / `"venue"` now picks the wording,
+  defaulting to `"venue"` because two of the three callers mean the
+  countersignature and pass nothing.
+
+  Three faults the single template had been hiding. (1) The second
+  signature block rendered `artist_name`, which on the download path is
+  the ACT's billing name -- so "Fifty Proof" appeared in a cursive font
+  under *"Artist Signature:"* as though somebody had signed it, on BOTH
+  pages; `counterparty_sig` is the other side's real signature name, and
+  `_stamp_venue_signature_on_pdf` had always passed it, so the two paths
+  already disagreed about what that block meant. (2) The green FULLY
+  EXECUTED stamp was unconditional, so an artist's page generated before
+  the venue countersigned asserted an executed contract -- the one thing
+  on the page that reads as a legal claim rather than a record of who
+  clicked what. `fully_executed=False` stamps the waiting state instead,
+  and the font size steps down BY LABEL LENGTH so a reworded stamp cannot
+  overflow its 290pt box. (3) The details box was a fixed 130pt for a row
+  count that has now changed twice; it is counted from the same row list
+  it draws from. That last one is NOT a fix and the comment says so: a
+  mutation putting 130 back failed nothing, because 130 had headroom for
+  the seventh row. It is counted because the border is drawn BEFORE the
+  rows and there is no browser here, so the first row to fall outside it
+  would do so silently.
+
+  **The bug was in the CALL SITE, not the helper**, and the test suite
+  had to learn that the hard way: deleting `party="artist"` from the
+  download path survived every behavioral test in
+  `tests/test_each_signature_page_names_its_own_party.py`, because they
+  all pass `party` themselves. It now reads the three call sites out of
+  the AST as well -- keyword by keyword, so a positional argument or a
+  comment cannot read as the wrong thing -- and asserts no call site lets
+  the stamp or the counterparty default. The pages themselves are READ
+  BACK through their `Tj` operators rather than grepped: the content is a
+  raw PDF stream built by string concatenation, where a source-text
+  assertion passes against a page that never renders. Also pinned: a
+  parenthesis in an act's name ("Fifty Proof (Duo)") does not truncate
+  the page, since `(` and `)` delimit PDF strings.
+
+  Worth recording because it was NOT a bug: `venue_signature_name` on
+  contract 130 is the literal string `Venue Signed`. There is no default
+  on that input -- the field is a bare text box with the placeholder
+  "Type your full legal name" and the route 400s an empty one -- so that
+  is test input the owner typed, not a placeholder leaking into a legal
+  document.
+
+  **The two follow-ups**, both found while tracing the gig 790 report and
+  both reported before being fixed. `pick` logs `[LINEUP] ... picked
+  artist=N for gig=N (not sent)` at INFO BEFORE any commit -- honest on
+  the direct Pick endpoint, where the caller commits a line later, and a
+  lie in `invite_to_slot`, which may roll the whole thing back. Reading
+  that line beside the 409 is what sent a real investigation hunting a
+  `gig_waitlist` row that had never existed. The INFO line cannot move
+  into `pick` without either losing it where it IS true or making `pick`
+  commit, so `invite_to_slot` now logs a matching `invite ROLLED BACK ...
+  the 'picked' line above it did not persist` -- and, on the other
+  branch, `invite SENT BUT NOT DELIVERED` where the row survives as a
+  live offer, because logging *that* as rolled back would be this bug in
+  the mirror. And `_gmRosterPost` never re-enabled the Offer Slot button
+  on a refusal, while both its siblings (`onAsk`, `_gmNudge`) do and both
+  carry the same comment about why -- it takes an `onFail` restore now,
+  which the caller cannot do itself because the press handler does not
+  await the POST. `tests/js/a_refused_offer_gives_the_button_back.js`
+  drives the real `_gmInvite` through the real `_gmRosterPost`, because
+  either read alone looks correct; it also asserts the button is NOT
+  restored on success, where the panel repaints and re-enabling would
+  re-offer a send that has already gone.
+
 - **2026-12-06 (a member marked off is information, not a veto; and one
   weekly update instead of two senders):** both from the owner, one
   reported as a bug and one as a question.
