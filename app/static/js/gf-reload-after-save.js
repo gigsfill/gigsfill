@@ -1,0 +1,135 @@
+/* Refresh the page after a save, so the screen agrees with the database.
+ *
+ * 2026-12-07, the owner: *"do another check on artist and venue pages,
+ * that whenever a modal closes, we refresh the page. many times, after
+ * doing an action, the modal closes but the calendar doesn't refresh or
+ * the activity center doesn't auto update so it looks like nothing
+ * happened"* -- then, narrowing it: *"maybe only after user saves or
+ * clicks submit on any of the modals."*
+ *
+ * WHY THIS IS A FETCH WRAPPER AND NOT A MODAL HOOK. Two signals were
+ * tried first and neither works:
+ *
+ *   * "when a modal closes" -- `gf-modals` keeps its stack private, and
+ *     the file's own comment counts ~15 one-off inline modals that are
+ *     not in it at all, `#gigModal` on the venue calendar among them.
+ *     That is the modal most of these actions run in.
+ *   * "wrap the api*Safe helpers" -- `gig-modal.js` and `hold-mgmt.js`
+ *     use raw `fetch` for every one of their 24 writes, and
+ *     `venue.create-gigs.js` for 57 of its 64, so the helpers see a
+ *     minority of the traffic.
+ *
+ *   * and per-handler wiring is ~90 call sites, where the ones that got
+ *     missed would be exactly the ones nobody tested.
+ *
+ * A successful non-GET IS the save. That is one interception point, it
+ * cannot miss a handler, and it cannot fire on a failure.
+ *
+ * WHAT IT WILL NOT DO:
+ *   * reload on a FAILED write -- `res.ok` is required, so the error
+ *     message the handler just wrote stays on screen. That is the whole
+ *     Offer Slot lesson: wiping the only explanation of a refusal is
+ *     worse than not refreshing.
+ *   * reload on Cancel, Never Mind, or any dialog that writes nothing.
+ *   * reload on a background write (see SKIP).
+ *   * consume the response -- it reads `res.ok` and nothing else, and
+ *     hands the caller the ORIGINAL promise.
+ */
+(function () {
+  'use strict';
+
+  /* Writes that are NOT a person saving something. Each one is here
+     because it appeared in a real hour of production traffic doing
+     something else entirely. */
+  var SKIP = [
+    // Fires on nearly every page view.
+    /\/api\/analytics\//,
+    // Fires when the Payments tab initialises, before anyone touches it.
+    /\/setup-intent(\b|$)/,
+    // Opening the Activity Center marks rows read, and dismissing one is
+    // a user action whose whole point is to stay where you are. A reload
+    // there throws away the list position the person is reading from.
+    /\/api\/notifications\/\d+(\/read)?$/,
+    /\/messages\/read$/,
+
+    /* ── responses the UI RENDERS A REPORT FROM ───────────────────────
+       These return 200 and the screen then shows what happened -- how
+       many offers went, who was skipped and why. Reloading would destroy
+       the one summary the venue needs, which is the opposite of the
+       complaint this file exists for. They confirm in place and refresh
+       when the person closes that confirmation, through
+       `window.gfReloadNow()`. */
+    /\/lineup\/finalize$/,
+    /\/lineup\/ask-dates$/
+  ];
+
+  /* Long enough that a success toast is readable and a handler's own
+     repaint lands first; short enough that it still feels like the page
+     answering the click. Batched writes (a loop of offers) collapse into
+     one reload because each call resets the timer. */
+  var DELAY_MS = 1100;
+
+  var _timer = null;
+  var _origFetch = window.fetch;
+  if (typeof _origFetch !== 'function') return;
+
+  function _skip(url) {
+    for (var i = 0; i < SKIP.length; i++) {
+      if (SKIP[i].test(url)) return true;
+    }
+    return false;
+  }
+
+  function _urlOf(input) {
+    try {
+      if (typeof input === 'string') return input;
+      if (input && typeof input.url === 'string') return input.url;   // Request
+      return String(input || '');
+    } catch (e) { return ''; }
+  }
+
+  function _schedule() {
+    if (_timer) clearTimeout(_timer);
+    _timer = setTimeout(function () {
+      _timer = null;
+      try { window.location.reload(); } catch (e) { /* nothing else to try */ }
+    }, DELAY_MS);
+  }
+
+  /* For a handler that wants the refresh at a moment of its own -- the
+     Finalize confirmation calls this from its Close button, so the venue
+     reads the report and the page refreshes when they are done with it. */
+  window.gfReloadNow = function () {
+    if (_timer) { clearTimeout(_timer); _timer = null; }
+    try { window.location.reload(); } catch (e) {}
+  };
+
+  /* Opt out for one call, for a handler that navigates itself or that
+     needs the page to stay exactly as it is. */
+  window.gfSuppressReload = function () {
+    if (_timer) { clearTimeout(_timer); _timer = null; }
+  };
+
+  window.fetch = function (input, init) {
+    var p = _origFetch.apply(this, arguments);
+    try {
+      var method = String(
+        (init && init.method) ||
+        (input && typeof input !== 'string' && input.method) || 'GET'
+      ).toUpperCase();
+      if (method !== 'GET' && method !== 'HEAD' && !_skip(_urlOf(input))) {
+        /* A DERIVED promise, never the returned one: the caller gets `p`
+           untouched, so a rejection they handle stays theirs. The
+           `.catch` is on this branch alone and exists so a failed write
+           -- which must not reload anyway -- cannot surface here as an
+           unhandled rejection. */
+        p.then(function (res) {
+          if (res && res.ok) _schedule();
+        }).catch(function () { /* a failure never refreshes */ });
+      }
+    } catch (e) {
+      /* An error in the wrapper must never cost the request itself. */
+    }
+    return p;
+  };
+})();

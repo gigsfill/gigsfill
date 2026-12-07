@@ -1167,6 +1167,46 @@ database has no such rule and the live one does.
 itself rather than passing vacuously, the same reason its sibling asserts
 `PRAGMA foreign_keys` is on: the constraint IS the bug.
 
+**A save refreshes the page, and the signal is a successful non-GET —
+not a modal close.** 2026-12-07, the owner: *"whenever a modal closes, we
+refresh the page. many times, after doing an action, the modal closes but
+the calendar doesn't refresh or the activity center doesn't auto update
+so it looks like nothing happened"*, narrowed to *"maybe only after user
+saves or clicks submit"*. `app/static/js/gf-reload-after-save.js` wraps
+`window.fetch` ONCE and schedules a debounced reload on a successful
+write. The two obvious signals were tried first and neither works:
+`gf-modals` keeps `_stack` private and its own comment counts ~15 inline
+modals outside it (`#gigModal`, where most of these actions happen), and
+wrapping `api*Safe` reaches a minority of traffic — `gig-modal.js` and
+`hold-mgmt.js` use raw `fetch` for ALL 24 of their writes,
+`venue.create-gigs.js` for 57 of 64. Per-handler wiring is ~90 call
+sites, where the ones missed are the ones nobody tested. **Two rules it
+must never break.** A FAILED write does not refresh — `res.ok` is
+required — because the error the handler just wrote is the only
+explanation the person gets, and wiping it is the dead-button failure
+this tree has shipped twice. And a write whose RESPONSE the screen
+renders does not refresh: `/lineup/finalize` and `/lineup/ask-dates`
+return a report naming the nights that were SKIPPED, so a blanket
+refresh would destroy the one summary the venue needs — they are on the
+SKIP list and confirm in place, calling **`window.gfReloadNow()`** from
+their Close button. The rest of SKIP is not guesswork: every entry came
+from an hour of real production traffic doing something other than
+saving — analytics (112 calls/hour), the Payments tab's `setup-intent`
+on page load, and the notification read/dismiss endpoints, where a
+refresh would throw away the list position the person is reading from.
+The wrapper returns the ORIGINAL promise and reads only `res.ok`, so it
+never consumes a body, and its `.then` carries its own `.catch` so a
+rejected request cannot surface as an unhandled rejection from this
+branch. It must load BEFORE `api-globals.js` — a script that captured
+`window.fetch` first would bypass it — which
+`tests/js/a_save_refreshes_the_page.js` pins by document order.
+**The Finalize report is a DIALOG now** for the same reason the reload
+exists: it was a bordered box at the top of `#lineupBody`, correct and
+unseen (*"nothing happened, the modal closed and the gig bubbles changed
+color"*). Not auto-closing after three seconds, which the owner also
+offered — that races the reader, and the skipped list is the half that
+cannot be missed.
+
 **A re-booked night asks the venue to countersign again, and the guard's
 own comment claimed that before it was true.**
 `email_dispatch.send_contract_sign_email` keyed its idempotency on

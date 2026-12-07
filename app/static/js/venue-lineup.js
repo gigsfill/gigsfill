@@ -2936,16 +2936,64 @@
       out.push('Failed for ' + s.artist_name + ' on ' + _fmtDate(s.date)
                + '. Try Finalize again.');
     });
+    var bad = (rep.skipped_count || 0) + (rep.error_count || 0);
+
+    /* A DIALOG, since 2026-12-07, and the page refreshes when it is
+     * closed.
+     *
+     * This was a bordered box inserted at the top of `#lineupBody`. It
+     * was correct and it was missed: the owner, having pressed Finalize
+     * Calendar, *"clicked the final button, nothing happened, the modal
+     * closed and the gig bubbles changed color"*. The report was on the
+     * page, above where he was looking.
+     *
+     * Not an auto-close either, which he also offered: three seconds
+     * races the reader, and a venue that looks away misses the one
+     * summary naming the nights that were SKIPPED -- the half that
+     * matters, since a Finalize that sends nine of twelve and says
+     * "done" is this feature's worst failure.
+     *
+     * `/lineup/finalize` is on `gf-reload-after-save`'s skip list for
+     * exactly this reason: a blanket refresh on a successful write would
+     * destroy the report. Close refreshes instead, so the calendar and
+     * the Activity Center catch up the moment the venue is done reading.
+     */
+    var title = bad
+      ? (rep.sent_count ? 'Offers sent \u2014 some nights skipped'
+                        : 'Nothing was sent')
+      : (rep.sent_count ? 'Gigs finalized \u2014 emails sent'
+                        : 'Nothing to send');
+    var body = out.map(_esc).join('<br>');
+
+    var _after = function () {
+      if (typeof window.gfReloadNow === 'function') { window.gfReloadNow(); }
+      else { try { window.location.reload(); } catch (e) {} }
+    };
+
+    if (typeof window.showStyledModal === 'function') {
+      window.showStyledModal(
+        title,
+        '<p style="margin:0;line-height:1.65;font-size:0.9rem;">'
+          + body + '</p>',
+        [{ text: 'Close', style: 'primary',
+           onClick: _after, action: _after }],
+        { tone: bad ? 'warning' : 'success' });
+      return;
+    }
+
+    /* No dialog layer on this page: say it inline as before and refresh
+       on a timer, rather than losing the report entirely. The box is
+       still worth inserting -- it is what the venue reads in the second
+       before the page comes back. */
     var host = _el('lineupBody');
-    if (!host) { _say(out.join(' '), 'Finalize report'); return; }
+    if (!host) { _say(out.join(' '), title); _after(); return; }
     var box = document.createElement('div');
     box.id = 'lineupReport';
-    var bad = (rep.skipped_count || 0) + (rep.error_count || 0);
     box.style.cssText = 'margin:0 0 16px;padding:12px 14px;'
       + 'border-radius:8px;font-size:0.82rem;line-height:1.6;border:1px '
       + 'solid ' + (bad ? 'var(--warning,#fbbf24)'
                         : 'var(--success,#34d399)') + ';';
-    box.innerHTML = out.map(_esc).join('<br>');
+    box.innerHTML = body;
     host.insertBefore(box, host.firstChild);
   }
 

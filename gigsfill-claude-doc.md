@@ -8,6 +8,65 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-07 (a save refreshes the page; and Finalize says so):** the
+  owner, mid-walkthrough: *"whenever a modal closes, we refresh the page.
+  many times, after doing an action, the modal closes but the calendar
+  doesn't refresh or the activity center doesn't auto update so it looks
+  like nothing happened"* -- then, narrowing it himself, *"maybe only
+  after user saves or clicks submit on any of the modals."*
+
+  **The signal is a successful non-GET, not a modal close.** Two obvious
+  implementations were tried and rejected on evidence. "When a modal
+  closes" cannot be hooked: `gf-modals` keeps `_stack` private and its
+  own comment counts ~15 one-off inline modals outside it, `#gigModal`
+  on the venue calendar among them -- which is where most of these
+  actions happen. Wrapping `api*Safe` reaches a minority of the traffic:
+  `gig-modal.js` and `hold-mgmt.js` use raw `fetch` for ALL 24 of their
+  writes and `venue.create-gigs.js` for 57 of its 64. Per-handler wiring
+  is ~90 call sites, and the ones that got missed would be the ones
+  nobody tested. `app/static/js/gf-reload-after-save.js` wraps
+  `window.fetch` once instead.
+
+  **Two rules it must never break.** A FAILED write does not refresh:
+  `res.ok` is required, because the error the handler just wrote is the
+  only explanation the person gets and wiping it is the dead-button
+  failure this tree has shipped twice. And a write whose RESPONSE the
+  screen renders does not refresh -- `/lineup/finalize` and
+  `/lineup/ask-dates` return a report naming the nights that were
+  SKIPPED, and a blanket refresh would have destroyed exactly the
+  confirmation the owner asked for in the same session. Those two are on
+  the SKIP list and call `window.gfReloadNow()` from their Close button.
+
+  The rest of SKIP came from an hour of real production traffic rather
+  than from imagination: analytics (112 calls), the Payments tab's
+  `setup-intent` firing on page load, and the notification read/dismiss
+  endpoints -- a refresh on that last pair would throw away the list
+  position the person is reading from. Without them the page would
+  reload on nearly every view.
+
+  Safety properties worth keeping: the wrapper returns the ORIGINAL
+  promise and reads only `res.ok`, so it never consumes a body; its own
+  `.then` carries a `.catch` so a rejected request cannot surface as an
+  unhandled rejection from this branch; and it must load BEFORE
+  `api-globals.js`, since a script that captured `window.fetch` first
+  would bypass it -- pinned by document order in
+  `tests/js/a_save_refreshes_the_page.js`. Writes are debounced, so a
+  loop of offers collapses into one refresh.
+
+  **And Finalize reports in a dialog.** *"i clicked the Finalize Calendar
+  button, the popup came up, great, clicked the final button, nothing
+  happened, the modal closed and the gig bubbles changed color."* The
+  report WAS on the page -- a bordered box at the top of `#lineupBody`,
+  above where he was looking. It is `showStyledModal` with a Close
+  button now, which refreshes on dismissal. NOT the auto-close after
+  three seconds he also offered: that races the reader, and the skipped
+  list is the half that cannot be missed -- a Finalize that sends nine of
+  twelve and says "done" is this feature's worst failure. Three titles,
+  by outcome: *"Gigs finalized -- emails sent"*, *"Offers sent -- some
+  nights skipped"*, *"Nothing was sent"*.
+
+  6 mutations, 6 caught. JS suite 111/0.
+
 - **2026-12-06d (a cancel really does free the night):** the owner,
   after the re-booking misbehaved: *"confirm that if a gig is booked,
   contract is signed, but the gig gets cancelled by either party, the
