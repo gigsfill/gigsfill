@@ -894,6 +894,26 @@ is the only thing capping the header at TWO rows and so the only reason
 TAB row alone (`var(--gf-tabs-h) + 16px`), because a sticky header stays
 in flow and the container already starts below it — adding the header's
 height there pushes the calendar down by it.
+**On a viewport under 500px tall — a phone in LANDSCAPE — the chrome
+scrolls away instead**: `.app-header` stops being sticky and `.tabs`
+goes FIXED → STICKY so it rests at top 0, which took a 390px-tall
+screen from 264px of content to 350px. Three things move with it, and
+each is load-bearing: the containers stop RESERVING space for a bar
+that is now in flow (an in-flow bar occupies its own space, so
+reserving more leaves a hole), `#venueHiddenBanner` stops being fixed
+at the header's height or it floats over the calendar once the header
+scrolls out from under it, and the sub-tab bars follow the tab row
+down. **And `mobile.css` has a 769–1024 band**, because everything
+else in that file stops at 768 while the header's wrap starts at 1024
+— so an iPad in PORTRAIT (820) got the two-row header and none of the
+component treatment, while an iPad mini (744) was fine only because it
+falls under 768. One thing lives in that gap: `entity-users.js`'s
+Team Members grid. **Touch rules are keyed on `(pointer: coarse)`,
+never a width** — a narrow desktop window is still a mouse — and
+`pointer: coarse` CANNOT be emulated with CDP's
+`Emulation.setEmulatedMedia`; Chrome derives it from touch emulation,
+so a sweep that only resizes the window reads every rule behind that
+query as absent.
 `tests/js/the_header_fits_the_phone.js` pins all of that. A sub-tab
 bar used to be a THIRD, fixed 110–148 and opaque (148, not 149: global
 `* { box-sizing: border-box }` puts the 1px border inside the declared

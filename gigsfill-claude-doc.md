@@ -8,6 +8,79 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-07 (the landscape chrome scrolls away; the tablet band; and
+  a field under 16px zooms iOS):** the owner, on the same pass: *"yes do
+  landscape fix, then look at ipad the same way, fix everything."*
+
+  **LANDSCAPE.** Two rows of header plus the tab bar was 126px of a
+  390px-tall screen even after the earlier shrink -- a third of it, held
+  permanently, before a single gig is drawn. On a viewport under 500px
+  tall `.app-header` stops being sticky and `.tabs` goes FIXED ->
+  STICKY, so the header scrolls off and the tab row comes to rest at the
+  very top. Content visible went 264px -> 350px. Three things had to
+  move with it: the containers stop RESERVING space for a bar that is
+  now in flow (this tree's own sub-tab lesson -- reserving more leaves a
+  hole the height of the bar), `#venueHiddenBanner` stops being fixed at
+  the header's height or it floats over the calendar once the header
+  scrolls out from under it, and the sub-tab bars follow the tab row
+  down to its new resting place. Verified on both calendar pages and on
+  an iPhone SE in landscape (667x375), where mobile.css's
+  `body { overflow-x: hidden }` also applies -- the condition that would
+  silently unpin a sticky bar if `html` ever set an overflow of its own.
+
+  **THE TABLET BAND, 769-1024.** Everything in `mobile.css` stops at 768
+  and the header's own wrap starts at 1024, so an iPad in PORTRAIT (820)
+  got the two-row header and none of the component treatment. iPad mini
+  (744) was fine for the one reason that it falls UNDER 768. Sweeping
+  all 21 pages at 744, 820, 900 and 1024 found exactly one thing living
+  in that gap, which is why the new section is one rule and not a copy
+  of the phone block: `entity-users.js`'s Team Members grid, 786px of
+  fixed minimums plus 96px of gap, running 109px past the edge and
+  taking the Remove button with it.
+
+  Fluid rather than stacked -- seven columns ARE readable at 820, what
+  is not survivable is seven FIXED ones. **The headings wrap and the
+  values ellipsise**, and that split is the whole budget: the panel is
+  648px at an 820px viewport, not the ~750 first assumed. Two earlier
+  attempts failed on that arithmetic and are worth knowing as a pair:
+  pure `fr` units sent the slack to the columns that did not need it and
+  left EMAIL the NARROWEST lane on the row while it held the longest
+  strings; sizing every lane to its heading on ONE line then spent 426px
+  on five lanes and left EMAIL 72px. Every heading is two short words,
+  so wrapping them costs a line of height once and gives the width back.
+  EMAIL ends up the only fluid lane: 122px at 820, 202 at 900, 326 at
+  1024.
+
+  **TOUCH.** Keyed on `(pointer: coarse)`, never a width -- a narrow
+  desktop window is still a mouse and a 1180px iPad is still a finger.
+  Two rules. A form field under 16px makes **Safari on iOS zoom the page
+  on focus and not zoom back**, leaving the reader on exactly the
+  sideways-scrolling layout this whole pass was about; the compact-form
+  styling that makes `venue-edit` and `artist-edit` dense on a desktop
+  is what breaks them on a tablet. Those two pages set
+  `font-size: 0.8rem !important` in their own `<style>`, which loads
+  AFTER `mobile.css`, so the override needs `html body` to win the tie
+  rather than for tidiness. And anything pressable gets
+  `min-height: 44px` -- measured on an iPad at 820, the header's profile
+  links were 26px, Prev/Next 29, "Show All Gigs" and the vanity
+  Copy/Edit pair 24. It costs the header nothing: row 2's budget was
+  already 44 inside the 100px `--gf-header-h` reserves.
+
+  **`pointer: coarse` cannot be emulated with
+  `Emulation.setEmulatedMedia`** -- Chrome derives it from touch
+  emulation, and the first verification run reported `coarse = false`
+  with the fields still 12.8px, i.e. every rule behind that query
+  reading as absent. A sweep that only resizes the window would have
+  passed a fix that never fires, which is the same inert shape as a
+  stale `?v=`. The final sweep asserts the query MATCHED on every row.
+
+  Verified: 21 pages x 8 viewport sizes = 168 combinations under touch
+  emulation, 0 scrolling sideways, 0 errors.
+  `tests/js/the_header_fits_the_phone.js` is now 44 checks; 13 further
+  mutations, all caught -- one survived its first draft, because the
+  specificity assertion found `html body input` in the NEIGHBOURING
+  44px rule rather than in the font-size rule it was about.
+
 - **2026-12-07 (the header fits the phone, and the breakpoint is not
   768):** the owner, after sending the Aztec invitation: *"lets take a
   look at our iphone views for the site...there are pages that are not

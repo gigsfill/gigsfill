@@ -448,3 +448,121 @@
   .ec-subtab, .legal-subtab, .artist-legal-subtab,
   .ps-subtab, .ma-subtab { flex: 0 0 auto; }
 }
+
+
+/* ═══════════════════════════════════════
+   THE TABLET BAND (769-1024px)
+   2026-12-07. Everything above stops at 768, and the header's own wrap
+   starts at 1024 -- so an iPad in PORTRAIT (820) got the two-row header
+   and none of the component treatment. Sweeping all 21 pages at 744,
+   820, 900 and 1024 found exactly one thing living in that gap, which
+   is why this section is one rule and not a copy of the block above.
+   ═══════════════════════════════════════ */
+
+@media (min-width: 769px) and (max-width: 1024px) {
+
+  /* ── Team Members, again, for the width between the two ─────────────
+     `entity-users.js`'s grid is `120px 120px 1fr 140px 110px 120px 80px`
+     with 16px gaps: 786px of FIXED minimums plus 96px of gap. An iPad in
+     portrait gives this panel 648px, so the row ran 109px past the edge
+     and took the Remove button with it -- the one control in the row you
+     need. iPad mini (744) escapes only by falling under the 768 rule
+     above, and at 1024 it fits with room to spare.
+
+     Fluid rather than stacked: seven columns ARE readable at 820, what
+     is not survivable is seven FIXED ones. Each cell needs
+     `min-width: 0` -- a grid item will not shrink below its content
+     without it, so fractions alone leave the email address holding the
+     row open exactly as the px widths did.
+
+     THE HEADINGS WRAP AND THE VALUES ELLIPSISE, which is what makes the
+     budget work. 648px minus 60px of gap and the action column leaves
+     ~556 for six lanes. Two earlier attempts both failed on that
+     arithmetic: pure `fr` units sent the slack to the columns that did
+     not need it and left EMAIL the narrowest lane on the row while it
+     held the longest strings; sizing each lane to its heading on ONE
+     line then spent 426px on five lanes and left EMAIL 72px. Every
+     heading here is two short words, so letting them wrap costs a line
+     of height once and gives the width back to the values. EMAIL is the
+     only fluid lane, so all of the slack lands where the long strings
+     are.
+
+     The two date lanes are sized for their headings, not their values:
+     `lastLoginHtml` renders "just now" / "23m ago" / "12d ago" or, past
+     a month, "Dec 5, 2026". PHONE is the one lane sized by its VALUE --
+     "(913) 555-0184" is wider than the word. */
+  .entity-users-header,
+  .entity-item > div[style*="grid-template-columns"] {
+    grid-template-columns:
+      70px 70px minmax(0, 1fr) 112px 72px 76px auto !important;
+    gap: 10px !important;
+  }
+  .entity-users-header > *,
+  .entity-item > div[style*="grid-template-columns"] > * {
+    min-width: 0;
+  }
+  /* Headings wrap. */
+  .entity-users-header > span {
+    white-space: normal;
+    line-height: 1.25;
+  }
+  /* Values do not -- a wrapped email address would make every row a
+     different height. */
+  .entity-item > div[style*="grid-template-columns"] > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+
+/* ═══════════════════════════════════════
+   TOUCH DEVICES (pointer: coarse)
+   2026-12-07. Keyed on the POINTER, not the width: a narrow desktop
+   window is still a mouse, and a 1180px iPad is still a finger. Nothing
+   in here reaches a desktop at any size.
+   ═══════════════════════════════════════ */
+
+@media (pointer: coarse) {
+
+  /* ── a form field under 16px makes iOS ZOOM THE PAGE ────────────────
+     Not a preference -- Safari on iPhone and iPad zooms in when you
+     focus an input whose font-size is below 16px, and it does not zoom
+     back out. The layout you are left looking at is the one this whole
+     pass was about: wider than the screen, scrolling sideways. So the
+     compact-form styling that makes these pages dense on a desktop is
+     exactly what breaks them on a tablet.
+
+     `venue-edit.html` and `artist-edit.html` set `font-size: 0.8rem
+     !important` on every field in their own <style>, which loads AFTER
+     this file -- so an equally specific `!important` here would lose
+     the tie. `html body` is here to win it, not for tidiness.
+
+     Checkboxes, radios and ranges are excluded: they take no text, and
+     they are sized deliberately elsewhere (`.recipient-checkbox` is
+     16x16 with an `accent-color`). */
+  html body input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]),
+  html body select,
+  html body textarea {
+    font-size: 16px !important;
+  }
+
+  /* ── and a control you press with a finger needs to be pressable ────
+     Measured on an iPad at 820px: the header's profile links were 26px
+     tall, Prev/Next on the calendar 29, "Show All Gigs" and the vanity
+     Copy/Edit pair 24. 44px is Apple's own figure and the one every
+     other platform has converged on.
+
+     `min-height` rather than `height`, so a control with more in it
+     still grows; and on the two-row header this costs nothing, because
+     the row-2 budget was already 44 (32 logo + 6 gap + 44 + 12 padding
+     = 94, inside the 100 `--gf-header-h` reserves). */
+  html body .btn,
+  html body button.tab,
+  html body input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]),
+  html body select,
+  html body textarea {
+    min-height: 44px;
+  }
+  html body textarea { min-height: 66px; }
+}

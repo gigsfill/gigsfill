@@ -1251,6 +1251,77 @@ footer {
   :root { --gf-header-h: 86px; --gf-tabs-h: 40px; }
   .header-inner { row-gap: 4px; padding: 4px 12px; }
   .logo img { height: 26px !important; }
-  .tabs { height: var(--gf-tabs-h) !important; }
   .tab { padding: 8px 12px !important; }
+
+  /* ── and on a screen this short the chrome SCROLLS AWAY ─────────────
+   *
+   * 2026-12-07, the owner: *"yes do landscape fix"*. Two rows of header
+   * plus the tab bar is 126px of a 390px-tall screen even after the
+   * shrink above -- a third of it, held permanently, before a single
+   * gig is drawn.
+   *
+   * `.app-header` stops being sticky, so it scrolls off with the page,
+   * and `.tabs` goes from FIXED to STICKY so it comes to rest at the
+   * very top and stays reachable. That is the whole trade: you lose the
+   * logo and the action buttons once you scroll, and you keep the only
+   * control that matters while reading a calendar. On a tall screen
+   * nothing here applies and both bars stay pinned exactly as before.
+   *
+   * THE BAR IS IN FLOW NOW, SO NOTHING MAY RESERVE SPACE FOR IT. That
+   * is this tree's own lesson from the sub-tab sweep -- an in-flow bar
+   * occupies its own space, and reserving more leaves a hole the height
+   * of the bar. So the container's `padding-top` drops to a plain gap,
+   * and `.tabs` gives back the horizontal padding it used to need as a
+   * full-width fixed element: inside the container it would be added to
+   * the container's own, indenting the first tab twice.
+   *
+   * `#venueHiddenBanner` is FIXED at the header's height, which would
+   * leave it floating over the calendar once the header scrolls out
+   * from under it. It sits between the header and the container in
+   * document order already, so `static` puts it exactly where it was
+   * drawn and it scrolls away with the header it belongs to. The
+   * `body.venue-hidden` offsets are then moot on this arm, and are
+   * overridden rather than recomputed -- they are declared earlier in
+   * this file, so these later rules win despite both being `!important`.
+   *
+   * WHAT WOULD KILL THIS SILENTLY: `position: sticky` degrades to
+   * `static` with no error inside any ancestor whose `overflow` is not
+   * `visible`. `.book-gigs-container` / `.profile-container` /
+   * `.admin-container` declare none, and `body`'s `overflow-x: hidden`
+   * (mobile.css, <=768) is not a breaker because `html` sets no
+   * overflow in this tree, so the body's value propagates to the
+   * viewport and its own used value becomes `visible`. Add an
+   * `overflow` to `html` and the tab bar stops pinning here while
+   * everything still looks right at rest.
+   */
+  .app-header { position: static; }
+
+  #venueHiddenBanner { position: static; }
+
+  .tabs {
+    position: sticky !important;
+    top: 0 !important;
+    left: auto !important;
+    right: auto !important;
+    height: var(--gf-tabs-h) !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    margin: 0 0 12px !important;
+  }
+
+  .book-gigs-container:has(> .tabs),
+  .profile-container:has(> .tabs),
+  .admin-container:has(> .tabs) {
+    padding-top: 12px !important;
+  }
+
+  /* The sub-tab bars sat below a FIXED tab row at the header's height;
+     with the tab row resting at 0 they belong directly under it. */
+  .ec-subtabs,
+  .legal-subtabs,
+  .ps-subtabs,
+  .artist-legal-subtabs,
+  .ma-subtabs {
+    top: var(--gf-tabs-h);
+  }
 }

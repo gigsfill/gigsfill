@@ -68,7 +68,7 @@ const ok = (name, cond, extra) => {
   console.log((cond ? 'PASS  ' : 'FAIL  ') + name +
               (extra === undefined ? '' : '  ' + extra));
 };
-const EXPECTED = 25;
+const EXPECTED = 38;
 
 /* Slice a balanced `@media (...) { ... }` block out of a sheet, by brace
    matching. A fixed window or a slice to the next `@media` would widen
@@ -175,6 +175,89 @@ function maxWidthOf(cond) {
   ok('no literal 60px or 110px survives in the block -- those are the numbers it replaces',
      !/\b(?:60|110)px\b/.test(body),
      (body.match(/\b(?:60|110)px\b/g) || []).join(',') || '-');
+}
+
+/* ── 4b. a landscape phone: the chrome SCROLLS AWAY ──────────────────── */
+{
+  /* Two rows of header plus the tab bar is a third of a 390px-tall
+     screen. On a short viewport `.app-header` stops being sticky and
+     `.tabs` goes FIXED -> STICKY, so it comes to rest at the very top
+     and stays reachable while the header scrolls off. */
+  const blk = mediaBlocks(decomment(SHARED)).find((b) =>
+    /max-height:\s*(\d+)px/.test(b.cond) && /\.app-header\s*\{[^}]*position:\s*static/.test(b.body));
+  ok('gigsfill.css has a short-viewport arm that unsticks the header', !!blk,
+     blk ? blk.cond : '-');
+  const body = blk ? blk.body : '';
+  ok('and it is keyed on BOTH width and height -- a tall phone keeps its pinned header',
+     blk && /max-width/.test(blk.cond) && /max-height/.test(blk.cond), blk ? blk.cond : '-');
+  ok('the tab bar becomes sticky, so it is still reachable once scrolled',
+     /\.tabs\s*\{[^}]*position:\s*sticky[^}]*top:\s*0/.test(body));
+  /* An in-flow bar occupies its own space. Reserving more leaves a hole
+     the height of the bar -- this tree's own lesson from the sub-tab
+     sweep, and the reason the containers drop to a plain gap here. */
+  ok('and nothing reserves space for it any more -- it is in flow now',
+     /padding-top:\s*12px\s*!important/.test(body) &&
+     !/var\(--gf-tabs-h\)\s*\+/.test(body));
+  /* `#venueHiddenBanner` is FIXED at the header's height; with the
+     header scrolled out from under it, it would float over the
+     calendar. It already sits between the header and the container in
+     document order, so `static` puts it back where it was drawn. */
+  ok('the hidden-venue banner stops being fixed, or it floats over the calendar',
+     /#venueHiddenBanner\s*\{[^}]*position:\s*static/.test(body));
+  ok('and the sub-tab bars follow the tab row down to its new resting place',
+     /\.ma-subtabs\s*\{[^}]*top:\s*var\(--gf-tabs-h\)/.test(body));
+}
+
+/* ── 4c. the tablet band, 769-1024 ───────────────────────────────────── */
+{
+  /* Everything in mobile.css stops at 768 and the header's wrap starts
+     at 1024, so an iPad in PORTRAIT (820) got the two-row header and
+     none of the component treatment. Sweeping 21 pages at 744, 820, 900
+     and 1024 found exactly one thing living in that gap. */
+  const blk = mediaBlocks(decomment(MOBILE)).find((b) =>
+    /min-width:\s*769px/.test(b.cond) && /max-width:\s*1024px/.test(b.cond));
+  ok('mobile.css has a 769-1024 band', !!blk, blk ? blk.cond : '-');
+  const body = blk ? blk.body : '';
+  ok('and Team Members is fluid there rather than 786px of fixed minimums',
+     /grid-template-columns:\s*[^;]*minmax\(0,\s*1fr\)[^;]*!important/.test(body));
+  /* A grid item will not shrink below its content without this, so
+     fractions alone leave the email address holding the row open
+     exactly as the px widths did. */
+  ok('every cell can actually shrink (min-width: 0)',
+     /min-width:\s*0/.test(body));
+  /* The headings wrap and the values ellipsise -- that split is what
+     makes 648px of panel fit six columns plus an action. */
+  ok('the headings wrap and the values ellipsise, which is what makes it fit',
+     /\.entity-users-header\s*>\s*span\s*\{[^}]*white-space:\s*normal/.test(body) &&
+     /\.entity-item[^{]*>\s*span\s*\{[^}]*text-overflow:\s*ellipsis/.test(body));
+}
+
+/* ── 4d. touch devices ───────────────────────────────────────────────── */
+{
+  const blk = mediaBlocks(decomment(MOBILE)).find((b) => /pointer:\s*coarse/.test(b.cond));
+  ok('mobile.css has a coarse-pointer block', !!blk, blk ? blk.cond : '-');
+  const body = blk ? blk.body : '';
+  /* Keyed on the POINTER, not the width: a narrow desktop window is
+     still a mouse and a 1180px iPad is still a finger. */
+  ok('and it is keyed on the pointer, not a width',
+     blk && !/width/.test(blk.cond), blk ? blk.cond : '-');
+  /* Safari on iOS zooms the page when you focus a field under 16px and
+     does not zoom back out -- leaving you on the sideways-scrolling
+     layout this whole pass was about. */
+  /* Read the SELECTOR that actually carries the font-size, not the
+     block. A first version just searched the whole block for
+     `html body input`, and the neighbouring 44px rule satisfied it --
+     so stripping the specificity off this one survived. */
+  const sized = /([^{}]+)\{[^}]*font-size:\s*16px\s*!important[^}]*\}/.exec(body);
+  ok('form fields are at least 16px, so iOS does not zoom the page on focus',
+     !!sized, sized ? sized[1].replace(/\s+/g, ' ').trim().slice(0, 50) : '-');
+  /* venue-edit and artist-edit set `font-size: 0.8rem !important` in
+     their own <style>, which loads AFTER mobile.css -- so an equally
+     specific `!important` here loses the tie. */
+  ok('and THAT rule outruns the pages own !important compact rule',
+     sized && /html\s+body\s+input/.test(sized[1]),
+     sized ? sized[1].replace(/\s+/g, ' ').trim().slice(0, 60) : '-');
+  ok('pressable things are at least 44px tall', /min-height:\s*44px/.test(body));
 }
 
 /* ── 5. the other sheet, for the two pages that use it ───────────────── */
