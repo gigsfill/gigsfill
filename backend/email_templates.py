@@ -5316,6 +5316,12 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #6b7280;">Offer Not Accepted</h1>
 <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>{{artist_name}}</strong> {{decline_reason_phrase}} the private offer for the gig on <strong>{{date}}</strong>.</p>
 <p style="margin: 0 0 16px 0; font-size: 14px; color: #6b7280; line-height: 1.6;">{{#artist_type}}{{artist_type}}{{/artist_type}}{{#band_formats}} &middot; {{band_formats}}{{/band_formats}}{{#repertoire}} &middot; {{repertoire}}{{/repertoire}}</p>
+{{#artist_note_any}}
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin:0 0 20px;"><tr><td style="padding:14px 16px;background:#f9fafb;border-left:3px solid #8b5cf6;border-radius:4px;">
+<p style="margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:0.06em;font-weight:700;color:#6b7280;">What they said</p>
+<p style="margin:0;font-size:15px;line-height:1.6;color:#374151;white-space:pre-wrap;">{{artist_note}}</p>
+</td></tr></table>
+{{/artist_note_any}}
 <p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{next_step_note}}</p>
 <a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
 </td></tr>

@@ -333,7 +333,18 @@ def send_next_hold_offer(db, gig_id: int, send_email: Optional[bool] = None) -> 
     return offered_ids
 
 
-def respond_to_hold_offer(db, token: str, action: str, slot_id: Optional[int] = None):
+#: How much of an artist's decline note is kept.
+#:
+#: Generous, because this is somebody explaining themselves to a venue
+#: they want to work with again and a box that cuts them off mid-sentence
+#: reads as not wanting to hear it. Capped at all because the value is
+#: free text from an unauthenticated page and lands in an email body and
+#: an Activity Center row.
+DECLINE_REASON_MAX = 1000
+
+
+def respond_to_hold_offer(db, token: str, action: str, slot_id: Optional[int] = None,
+                          decline_reason: Optional[str] = None):
     """Token-based accept/decline endpoint handler. Called by
     routes/gigs.py:respond_hold (added in this phase).
 
@@ -429,17 +440,42 @@ def respond_to_hold_offer(db, token: str, action: str, slot_id: Optional[int] = 
         return {"ok": False, "message": "This hold is no longer active."}
 
     if action == "decline":
-        db.execute(
-            text("""UPDATE gig_waitlist SET offer_declined = 1,
-                                            offer_expires_at = CURRENT_TIMESTAMP
-                    WHERE id = :wlid"""),
-            {"wlid": row["wl_id"]}
-        )
+        # THE ACT'S OWN WORDS (2026-12-07), optional and free text.
+        # Trimmed and capped here rather than at the form, because this
+        # is the one door every decline goes through and a length the
+        # page enforces is a length a POST can ignore.
+        _note = (str(decline_reason or "").strip() or None)
+        if _note and len(_note) > DECLINE_REASON_MAX:
+            _note = _note[:DECLINE_REASON_MAX].rstrip() + "\u2026"
+        try:
+            db.execute(
+                text("""UPDATE gig_waitlist SET offer_declined = 1,
+                                                offer_expires_at = CURRENT_TIMESTAMP,
+                                                decline_reason = :why
+                        WHERE id = :wlid"""),
+                {"wlid": row["wl_id"], "why": _note}
+            )
+        except Exception as _dre:
+            # The column is additive and arrives with the schema run. A
+            # database that has not had it yet must still be able to
+            # DECLINE -- losing the note is a lost sentence, refusing the
+            # decline leaves the night held and the venue waiting.
+            logger.warning("[HOLD] decline_reason not stored (gig=%s): %s",
+                           row["gig_id"], _dre)
+            db.rollback()
+            db.execute(
+                text("""UPDATE gig_waitlist SET offer_declined = 1,
+                                                offer_expires_at = CURRENT_TIMESTAMP
+                        WHERE id = :wlid"""),
+                {"wlid": row["wl_id"]}
+            )
+            _note = None
         db.commit()
-        logger.info(f"[HOLD] gig={row['gig_id']} artist={row['artist_id']} declined")
+        logger.info(f"[HOLD] gig={row['gig_id']} artist={row['artist_id']} declined"
+                    + (" (with a reason)" if _note else ""))
         _clear_hold_offer_notification(db, row)
         _notify_venue_decline(db, gig_id=row["gig_id"], artist_id=row["artist_id"],
-                              reason="declined")
+                              reason="declined", artist_note=_note)
         send_next_hold_offer(db, row["gig_id"])
         return {"ok": True, "message": "Thanks — we've let the venue know."}
 
@@ -2343,7 +2379,8 @@ def _create_artist_notification(db, artist_id: int, title: str, body: str,
         logger.warning(f"[HOLD] artist notification failed for artist={artist_id}: {e}")
 
 
-def _notify_venue_decline(db, gig_id: int, artist_id: int, reason: str):
+def _notify_venue_decline(db, gig_id: int, artist_id: int, reason: str,
+                          artist_note: str = None):
     from sqlalchemy import text
     gig = db.execute(
         text("""SELECT g.date, g.venue_id, v.venue_name FROM gigs g
@@ -2472,6 +2509,15 @@ def _notify_venue_decline(db, gig_id: int, artist_id: int, reason: str):
         "decline_reason_phrase": ("declined" if reason == "declined"
                                   else "did not respond in time to"),
         "next_step_note": next_step_note,
+        # THE ACT'S OWN WORDS, when they left any (2026-12-07). A
+        # POSITIVE flag beside the text, because this renderer has no
+        # `{{^var}}` pass and an inverted section mails as literal text
+        # (CLAUDE.md). The note itself is plain text and is escaped by
+        # the renderer like any other user value -- naming it `*_html`
+        # would hand that job back here, and this string is typed by an
+        # unauthenticated visitor.
+        "artist_note_any": "1" if artist_note else "",
+        "artist_note": artist_note or "",
     }
     for to_email in venue_users:
         _dispatch_template(db, to_email=to_email, template_key="hold_decline_venue", vars=vars_dict)
@@ -2482,10 +2528,18 @@ def _notify_venue_decline(db, gig_id: int, artist_id: int, reason: str):
     # vocabulary on a line a venue reads. A venue holds nothing; it sent
     # an OFFER. And the row named no night, which on a venue with several
     # open dates is unanswerable without opening it.
+    # The note goes in the ACTIVITY CENTER row too, not just the email:
+    # a venue that works from the dashboard would otherwise have to go
+    # back to its inbox to read why. Quoted so it reads as the act's
+    # words rather than ours, and placed BEFORE the next-step sentence,
+    # which is advice -- the reason is the news.
+    _body = next_step_note
+    if artist_note:
+        _body = f"\u201c{artist_note}\u201d \u2014 {vars_dict['artist_name']}. {_body}"
     _create_venue_notification(db, gig["venue_id"],
         f"{vars_dict['artist_name']} {vars_dict['decline_reason_phrase']} "
         f"your offer \u2014 {_fmt_short_date(gig['date'])}",
-        next_step_note, gig_id=gig_id)
+        _body, gig_id=gig_id)
 
 
 def _mark_series_exhausted_and_notify(db, recurring_group_id: str):
@@ -2548,7 +2602,8 @@ def _mark_series_exhausted_and_notify(db, recurring_group_id: str):
     logger.info(f"[SERIES_HOLD] rgid={recurring_group_id} exhausted — notified venue {venue_id}")
 
 
-def _notify_venue_decline_series(db, recurring_group_id: str, artist_id: int, reason: str):
+def _notify_venue_decline_series(db, recurring_group_id: str, artist_id: int,
+                                 reason: str, artist_note: str = None):
     """Series-aware variant of _notify_venue_decline (YELLOW #2 audit
     fix). Says "the series of N dates" instead of naming a single date.
     Sends ONE email to the venue + ONE activity-center notification."""
@@ -2615,13 +2670,20 @@ def _notify_venue_decline_series(db, recurring_group_id: str, artist_id: int, re
         "venue_id": venue_id,
         "decline_reason_phrase": decline_phrase,
         "next_step_note": next_step_note,
+        # The act's own words (2026-12-07). Positive flag beside the
+        # text -- this renderer has no `{{^var}}` pass.
+        "artist_note_any": "1" if artist_note else "",
+        "artist_note": artist_note or "",
     }
     for to_email in venue_users:
         _dispatch_template(db, to_email=to_email, template_key="hold_decline_venue", vars=vars_dict)
+    _body = f"{gc} dates affected. {next_step_note}"
+    if artist_note:
+        _body = f"\u201c{artist_note}\u201d \u2014 {aname}. {_body}"
     _create_venue_notification(
         db, venue_id,
-        f"{aname} {decline_phrase} the series hold",
-        f"{gc} dates affected. {next_step_note}",
+        f"{aname} {decline_phrase} the series offer",
+        _body,
         gig_id=int(venue_row["anchor_gig_id"])
     )
 
@@ -3297,7 +3359,8 @@ def _list_series_eligible_gigs(db, recurring_group_id: str, artist_id: int):
 def respond_to_series_hold_offer(db, token: str, action: str,
                                   slot_picks: Optional[list] = None,
                                   signature_name: Optional[str] = None,
-                                  signature_ip: Optional[str] = None):
+                                  signature_ip: Optional[str] = None,
+                                  decline_reason: Optional[str] = None):
     """Bulk-book or decline a series hold offer via its shared token.
 
     action='accept': slot_picks = [{gig_id, slot_id}, ...]. Books each
@@ -3358,17 +3421,39 @@ def respond_to_series_hold_offer(db, token: str, action: str,
         pass
 
     if action == "decline":
-        db.execute(
-            text("""UPDATE gig_waitlist SET offer_declined = 1,
-                        offer_expires_at = CURRENT_TIMESTAMP
-                    WHERE offer_token = :tok"""),
-            {"tok": token}
-        )
+        # The act's own words, same rule as the per-gig door: optional,
+        # trimmed and capped HERE because this is the one place every
+        # series decline passes through.
+        _note = (str(decline_reason or "").strip() or None)
+        if _note and len(_note) > DECLINE_REASON_MAX:
+            _note = _note[:DECLINE_REASON_MAX].rstrip() + "\u2026"
+        try:
+            db.execute(
+                text("""UPDATE gig_waitlist SET offer_declined = 1,
+                            offer_expires_at = CURRENT_TIMESTAMP,
+                            decline_reason = :why
+                        WHERE offer_token = :tok"""),
+                {"tok": token, "why": _note}
+            )
+        except Exception as _dre:
+            # Losing the note must never cost the decline -- see the
+            # per-gig branch.
+            logger.warning("[SERIES_HOLD] decline_reason not stored: %s", _dre)
+            db.rollback()
+            db.execute(
+                text("""UPDATE gig_waitlist SET offer_declined = 1,
+                            offer_expires_at = CURRENT_TIMESTAMP
+                        WHERE offer_token = :tok"""),
+                {"tok": token}
+            )
+            _note = None
         db.commit()
         # #14 + YELLOW #2 audit: series-aware venue notification.
         try:
             _notify_venue_decline_series(db, recurring_group_id=rgid,
-                                          artist_id=artist_id, reason="declined")
+                                          artist_id=artist_id,
+                                          reason="declined",
+                                          artist_note=_note)
         except Exception as _ne:
             logger.warning(f"[SERIES_HOLD] decline notify-venue failed: {_ne}")
         _advance_series_bucket_for_artist(db, rgid, artist_id)

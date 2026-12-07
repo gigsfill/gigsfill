@@ -4789,6 +4789,22 @@ def setup_database():
         # distinguishable from a first.
         "reaffirm_needed_at DATETIME",
         "reaffirmed_at DATETIME",
+        # 2026-12-07. The artist's own words when they turn an offer
+        # down. The owner: *"when artist declines offer, the splash page
+        # just confirms it, but we don't let them enter a reason that the
+        # venue will see"*.
+        #
+        # Free text and OPTIONAL. A decline the act cannot submit without
+        # filling in a box is worse than a decline with no reason -- the
+        # venue needs the NO far more than it needs the why, and a
+        # required field on an email landing page is where somebody gives
+        # up and the night sits held.
+        #
+        # NOT `reason` on `_notify_venue_decline`, which is already taken
+        # and means something else: the KIND of ending (`declined` vs
+        # `expired`), which decides whether the venue is told the act said
+        # no or simply ran out of time.
+        "decline_reason TEXT",
     ])
 
     # gig_cancelled_artists (May 2026 part 9):

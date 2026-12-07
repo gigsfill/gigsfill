@@ -2445,6 +2445,29 @@ function _R() {
  * branch too, which is the case that produced the report.
  */
 
+/* An artist's decline note, as a row of its own.
+ *
+ * ONE speller for both venue surfaces -- the gig modal's offers block and
+ * `venue-lineup.js`'s board row -- because two copies of a quoted
+ * sentence is how the two screens come to attribute it differently.
+ * Returns '' when there is no note, so a caller can concatenate it
+ * unconditionally.
+ *
+ * `flex-basis:100%` puts it on its own line inside the row's flex
+ * wrapper rather than squeezing it beside the status chip, and
+ * `overflow-wrap:anywhere` because this is free text a person typed and
+ * a long unbroken token would otherwise widen the panel.
+ */
+function _offerDeclineNote(o) {
+  const why = String((o && o.decline_reason) || '').trim();
+  if (!why) return '';
+  return `<div style="flex-basis:100%;margin:2px 0 0;font-size:0.74rem;
+      line-height:1.5;color:var(--text-muted,#8794a8);
+      overflow-wrap:anywhere;white-space:pre-wrap;">\u201c${_esc(why)}\u201d</div>`;
+}
+window.gfOfferDeclineNote = _offerDeclineNote;
+
+
 function _offersBlock(data) {
   const offers = data.availability_offers || [];
   if (!offers.length) return '';
@@ -2524,12 +2547,19 @@ function _offersBlock(data) {
             title="${_esc(T.reopenTitle)}"
             onclick="window._gmReopenOffer(${venueId},${gigId},${aid},${jsAttr(o.artist_name || '')})">${_esc(T.reopenLabel)}</button>`
       : '';
+    /* WHY they said no, in their own words (2026-12-07). Quoted and
+       attributed, so it reads as the act's sentence rather than ours --
+       and on its own line, because it is the thing on this row that
+       decides what the venue does next. Only ever present on a decline;
+       `offers_for_gig` blanks it for every other state. */
+    const why = _offerDeclineNote(o);
     h += `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:5px 0;border-top:1px solid rgba(255,255,255,0.06);opacity:0.85;">
       <div style="flex:1;min-width:150px;font-size:0.78rem;color:var(--text-primary);">
         ${_esc(o.artist_name)}${slot ? `<span style="color:var(--text-muted,#64748b);font-weight:400;"> · ${_esc(slot)}</span>` : ''}
       </div>
       <div style="font-size:0.72rem;font-weight:700;color:${color};">${_esc(label)}</div>
       ${again}
+      ${why}
     </div>`;
   }
   h += '</div>';

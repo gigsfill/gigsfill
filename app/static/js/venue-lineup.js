@@ -1067,7 +1067,15 @@
         + (slot ? '<span style="color:var(--text-gray,#94a3b8);"> \u00b7 '
                   + _esc(slot) + '</span>' : '')
         + '</div><div style="font-size:0.72rem;font-weight:700;color:'
-        + color + ';">' + _esc(label) + '</div>' + again + '</div>';
+        + color + ';">' + _esc(label) + '</div>' + again
+        /* WHY they said no (2026-12-07), through the one speller the gig
+           modal uses -- `gfOfferDeclineNote`. Behind a `typeof` guard
+           with a `||` fallback because this is CONCATENATION: a stale
+           `gig-modal.js` beside a fresh copy of this file would otherwise
+           put the literal word "undefined" on the row. */
+        + ((typeof window.gfOfferDeclineNote === 'function')
+             ? (window.gfOfferDeclineNote(o) || '') : '')
+        + '</div>';
     });
     return h + '</div>';
   }

@@ -162,10 +162,47 @@ def _far_future(days=60):
     return (date.today() + timedelta(days=days)).isoformat()
 
 
-def _tomorrow():
-    """Inside the 36-hour tier, where the real window is 30 minutes."""
-    from datetime import date, timedelta
-    return (date.today() + timedelta(days=1)).isoformat()
+def _soon(hours=12):
+    """A (date, start_time) inside the 36-hour tier, from the clock the
+    CODE reads.
+
+    This was `date.today() + 1 day` at a fixed 19:00, and it failed on
+    2026-12-07 at 00:50 UTC -- which is 16:50 the day before in Pacific.
+    `_offer_hours` measures against the PLATFORM clock
+    (`platform_timezone`, America/Los_Angeles), while `date.today()` is
+    the PROCESS clock, which is UTC on this droplet. From about 4pm
+    Pacific the two disagree by a day, so UTC-"tomorrow" at 19:00 was
+    49.9 hours away and landed in the 2-hour tier instead of the
+    30-minute one.
+
+    Exactly the fault CLAUDE.md records under three clocks, in a test
+    written the same day as that note -- and the shape it warns about: a
+    suite that passes for most of the day and fails in the evening.
+
+    Derived from the platform clock here, so the gap is `hours` whenever
+    it runs. Returns the time too, because a date alone cannot pin a gap
+    of less than a day.
+    """
+    from datetime import datetime, timedelta
+    try:
+        import pytz
+        now = datetime.now(pytz.timezone(_platform_tz())).replace(tzinfo=None)
+    except Exception:
+        now = datetime.utcnow()
+    at = now + timedelta(hours=hours)
+    return at.strftime("%Y-%m-%d"), at.strftime("%H:%M")
+
+
+def _platform_tz():
+    """The same setting `_offer_hours` reads, with the same default."""
+    try:
+        from backend.db import get_db_connection
+        c = get_db_connection()
+        v = c.execute("SELECT setting_value FROM platform_settings "
+                      "WHERE setting_key='platform_timezone'").fetchone()
+        return (v[0] if v else None) or "America/Los_Angeles"
+    except Exception:
+        return "America/Los_Angeles"
 
 
 # ── the several-artists shape ─────────────────────────────────────────────
@@ -246,14 +283,16 @@ def test_the_fallback_duration_is_not_a_hardcoded_day(db, seed_multi_slot_gig,
     which is the only way to reach the fallback arm -- in the normal case
     the paragraph names a clock time ("until 4:43 PM") and no duration.
 
-    A gig TOMORROW is inside the 36-hour tier, so the real window is half
-    an hour. Both halves are asserted: the honest phrase present AND the
+    The gig is twelve hours out ON THE PLATFORM CLOCK, which is inside
+    the 36-hour tier, so the real window is half an hour. Twelve rather
+    than "tomorrow": see `_soon`. Both halves are asserted: the honest phrase present AND the
     old literal absent, because a paragraph saying "less than an hour"
     somewhere and "24 hours" elsewhere would satisfy the first alone.
     """
     _waitlist(db, seed_multi_slot_gig["gig_id"], "First Act", "Second Act")
     _no_clock_time(monkeypatch)
-    _cancel(db, seed_multi_slot_gig, _tomorrow())
+    _date, _start = _soon(12)
+    _cancel(db, seed_multi_slot_gig, _date, start=_start)
     para = _waitlist_paragraph(var_spy)
     assert "24 hours" not in para, para
     assert "less than an hour" in para, para

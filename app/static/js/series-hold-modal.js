@@ -81,6 +81,41 @@
   //       greyed BEFORE the user picks anything — they can't book it
   //       at all without breaking the rule.
   //   (c) Frequency vs OTHER selected picks (the original rule).
+  /* "You last played here Nov 14. Your next booked night here is Dec 9."
+   *
+   * Read off `existing_bookings`, which the payload already carries for
+   * the greying -- no second query, and no new endpoint. Nearest on each
+   * side of today; either half may be missing and the sentence is built
+   * from whichever halves exist, so a first-time act gets nothing rather
+   * than a line about dates it does not have.
+   *
+   * Deliberately NOT a warning: this is the frequency rule's own data
+   * with the restriction taken off, so it must not look like one.
+   */
+  function _neighbourLine(existingBookings) {
+    const rows = (existingBookings || [])
+      .map(b => String((b && b.date) || '').slice(0, 10))
+      .filter(d => d);
+    if (!rows.length) return '';
+    const today = new Date().toISOString().slice(0, 10);
+    const past = rows.filter(d => d < today).sort();
+    const future = rows.filter(d => d >= today).sort();
+    const bits = [];
+    if (past.length) {
+      bits.push(`you last played here on <strong>${_esc(_fmtDate(past[past.length - 1]))}</strong>`);
+    }
+    if (future.length) {
+      bits.push(`your next booked night here is <strong>${_esc(_fmtDate(future[0]))}</strong>`);
+    }
+    if (!bits.length) return '';
+    const sentence = bits.join(' and ');
+    return `<p style="margin:0 0 14px 0;font-size:0.82rem;color:#cbd5e1;`
+      + `background:rgba(148,163,184,0.08);border:1px solid `
+      + `rgba(148,163,184,0.22);border-radius:6px;padding:8px 12px;`
+      + `line-height:1.45;">\u{1F4C5} For reference \u2014 `
+      + `${sentence}. Pick whatever works.</p>`;
+  }
+
   function _computeGreyed(eligible, selectedKeys, freqDays, existingBookings) {
     const greyed = new Map(); // key -> reason
     const selectedRows = eligible.filter(g => selectedKeys.has(`${g.gig_id}_${g.slot_id}`));
@@ -237,9 +272,24 @@
       });
     }
 
+    /* THE RULE, or THE FACTS -- never both, and never neither.
+     *
+     * `frequency_days` arrives as 0 from a hand-booking venue, which
+     * switches the greying and this banner off together: that venue
+     * picked every one of these nights itself, so a rule written to stop
+     * an artist self-booking the same room weekly has nothing to protect
+     * against (2026-12-07, the sixth door the 12-02 sweep missed -- the
+     * series offer greyed out all eight of its own dates).
+     *
+     * In its place, the same dates as INFORMATION: *"it would be nice to
+     * tell ... when the last time the artist played and when the next
+     * booked one is ... but it shouldn't restrict anything"*. Slate, not
+     * amber -- nothing here needs doing -- and drawn only when there IS
+     * a neighbouring booking, because an empty "you have no other
+     * nights here" line is noise on every first offer. */
     const freqLine = freqDays > 0
       ? `<p style="margin:0 0 14px 0;font-size:0.82rem;color:#fcd34d;background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.35);border-radius:6px;padding:8px 12px;line-height:1.45;">⏱ Frequency rule: <strong>${freqDays} days between bookings</strong>. Pick a date and we'll grey out anything inside that window.</p>`
-      : '';
+      : _neighbourLine(existingBookings);
     const contractLine = data.requires_contract
       ? `<p style="margin:0 0 8px 0;font-size:0.78rem;color:var(--text-gray);font-style:italic;">This venue requires a contract on booking. You'll type your name once on the next step — it covers every date you pick.</p>`
       : '';

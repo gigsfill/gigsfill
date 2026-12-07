@@ -183,7 +183,8 @@ const NO_STATE = {};
      panel -- which the harness reports as an exception rather than as a
      failure, so it reads like a broken suite instead of a missing
      dependency. */
-  const parts = ['_esc', '_R', '_committedBlock', '_offersBlock',
+  const parts = ['_esc', '_R', '_committedBlock', '_offerDeclineNote',
+                 '_offersBlock',
                  '_pickOpts', '_availabilityRoster',
                  '_awaitingNotShownAbove',
                  '_awaitingBlock', '_askArtistsRow', '_chaseRow', '_fmtT'];

@@ -11614,6 +11614,87 @@ def _resolve_hold_token(db, token: str):
     ).mappings().first()
 
 
+def _decline_reason_max() -> int:
+    """The server's cap, so the textarea and the truncation agree.
+
+    Imported lazily and defaulted, for the reason every other import in
+    this module is lazy: `routes/gigs.py` and `services/gig_hold.py`
+    import each other, and a module-level import here is a cycle. The
+    fallback only matters if that import breaks, in which case a form
+    that accepts a little too much is better than one that raises.
+    """
+    try:
+        from backend.services.gig_hold import DECLINE_REASON_MAX
+        return int(DECLINE_REASON_MAX)
+    except Exception:
+        return 1000
+
+
+def _hold_decline_form(token: str, info, action: str = "/hold/decline/",
+                       many: int = 0) -> str:
+    """The decline page: why, then Submit Decline.
+
+    2026-12-07, the owner: *"let's make the decline offers go to a splash
+    page with a text input for Reason and a final Submit Decline
+    button."*
+
+    THE REASON IS OPTIONAL and the button says so. A required field here
+    is a decline that does not get submitted -- the person is on a phone,
+    in an email, turning work down -- and the venue needs the NO far more
+    than it needs the why. The Submit button is therefore the plain
+    action, not a second step gated on the textarea.
+
+    `_hold_page_shell` rather than `_hold_simple_page` because the body
+    holds a <form>, which cannot nest inside the shell's <p>. The shell
+    is already the site's dark card.
+
+    `many` is the number of nights a series decline covers, so that page
+    can say what is being turned down without a second template.
+    """
+    safe_venue = _h_esc(info.get("venue_name") or "the venue")
+    safe_artist = _h_esc(info.get("artist_name") or "you")
+    safe_date = _h_esc(str(info.get("date") or "")[:10])
+    what = (f"all <strong>{int(many)}</strong> remaining nights"
+            if many and int(many) > 1 else f"<strong>{safe_date}</strong>")
+    return _hold_page_shell(
+        title="Decline this offer",
+        accent="#ef4444",
+        inner_html=(
+            f"<h1 style='color:#f8fafc;'>Decline this offer?</h1>"
+            f"<p style='margin:0 0 18px;color:#cbd5e1;font-size:0.95rem;"
+            f"line-height:1.6;'>You're about to decline {safe_venue}'s "
+            f"offer for {what} on behalf of <strong>{safe_artist}</strong>."
+            f"</p>"
+            f"<form method='POST' action='{action}{_h_esc(token)}'>"
+            f"<label for='declineReason' style='display:block;margin:0 0 6px;"
+            f"font-size:0.82rem;font-weight:600;color:#cbd5e1;'>"
+            f"Reason <span style='font-weight:400;color:#94a3b8;'>"
+            f"(optional \u2014 the venue will see this)</span></label>"
+            f"<textarea id='declineReason' name='reason' rows='4' "
+            f"maxlength='{_decline_reason_max()}' "
+            f"placeholder='Already booked that night, pay is below our "
+            f"rate, too far to travel\u2026' "
+            f"style='width:100%;box-sizing:border-box;padding:11px 13px;"
+            f"background:#0f1419;color:#f8fafc;border:1px solid "
+            f"rgba(148,163,184,0.25);border-radius:8px;font-size:15px;"
+            f"font-family:inherit;line-height:1.5;resize:vertical;'>"
+            f"</textarea>"
+            f"<p style='margin:8px 0 0;font-size:12.5px;color:#94a3b8;"
+            f"line-height:1.6;'>Saying why helps them offer you something "
+            f"that fits next time. Leave it blank if you'd rather not.</p>"
+            f"<button type='submit' style='margin-top:18px;width:100%;"
+            f"box-sizing:border-box;padding:14px 26px;background:#ef4444;"
+            f"color:#ffffff;border:0;border-radius:10px;font-weight:700;"
+            f"cursor:pointer;font-size:16px;font-family:inherit;"
+            f"min-height:48px;'>Submit Decline</button>"
+            f"</form>"
+            f"<p style='margin-top:16px;font-size:13px;color:#6b7280;'>"
+            f"If this wasn't you, close this tab \u2014 nothing has been "
+            f"declined yet.</p>"
+        ),
+    )
+
+
 @router.get("/hold/decline/{token}", include_in_schema=False)
 def hold_decline_landing(token: str,
                          user=Depends(get_optional_user),
@@ -11658,54 +11739,52 @@ def hold_decline_landing(token: str,
         except Exception:
             pass
 
-    if artist_owns_caller:
-        result = respond_to_hold_offer(db, token=token, action="decline")
-        if result.get("ok"):
-            return HTMLResponse(_hold_simple_page(
-                "Thanks for letting us know",
-                "We've told the venue — they'll offer the gig to the next artist on their list. Catch you on the next one.",
-                color="#6b7280"
-            ))
-        return HTMLResponse(_hold_simple_page(
-            "Already responded",
-            result.get("message") or "This offer has already been handled."
-        ))
-
-    # Un-auth'd or wrong-artist caller → show a confirmation form. Uses
-    # _hold_page_shell directly (rather than _hold_simple_page) because
-    # the body contains a <form> which can't nest inside the shell's <p>.
-    safe_venue = _h_esc(info.get("venue_name") or "the venue")
-    safe_artist = _h_esc(info.get("artist_name") or "you")
-    safe_date = _h_esc(str(info.get("date") or "")[:10])
-    inner = (
-        f"<h1 style='color:#f8fafc;'>Confirm: decline this hold offer?</h1>"
-        f"<p style='margin:0 0 14px;color:#cbd5e1;font-size:0.95rem;line-height:1.6;'>"
-        f"You're about to decline {safe_venue}'s hold offer for "
-        f"<strong>{safe_date}</strong> on behalf of <strong>{safe_artist}</strong>.</p>"
-        f"<form method='POST' action='/hold/decline/{_h_esc(token)}' style='margin-top:18px;'>"
-        f"  <button type='submit' style='padding:10px 22px;background:#ef4444;color:#fff;border:0;border-radius:6px;font-weight:600;cursor:pointer;font-size:14px;'>Yes, decline this offer</button>"
-        f"</form>"
-        f"<p style='margin-top:16px;font-size:13px;color:#6b7280;'>If this wasn't you, close this tab — nothing has been declined yet.</p>"
-    )
-    return HTMLResponse(_hold_page_shell(
-        title="Confirm decline",
-        inner_html=inner,
-        accent="#ef4444",
-    ))
+    # EVERY caller gets the form now (2026-12-07), signed in or not.
+    #
+    # A logged-in owner used to decline in one click, straight off this
+    # GET -- which left nowhere to say WHY. The owner: *"when artist
+    # declines offer, the splash page just confirms it, but we don't let
+    # them enter a reason that the venue will see... let's make the
+    # decline offers go to a splash page with a text input for Reason and
+    # a final Submit Decline button."*
+    #
+    # It also closes the last GET-that-mutates on this route for good.
+    # The prefetch defense below used to apply to un-auth'd callers only,
+    # so a signed-in artist whose mail client prefetched the link
+    # declined the offer without ever seeing it -- the one case the Jul
+    # 2026 fix did not cover, because it reasoned about who the caller
+    # was rather than about which verb was doing the writing.
+    return HTMLResponse(_hold_decline_form(token, info))
 
 
 @router.post("/hold/decline/{token}", include_in_schema=False)
-def hold_decline_submit(token: str, db=Depends(get_db)):
-    """Form-POST target for the confirmation landing. Fires the actual
-    decline only after the user explicitly clicks the button — GET
-    prefetchers can't reach this path."""
+async def hold_decline_submit(token: str, request: Request, db=Depends(get_db)):
+    """Form-POST target for the decline page. Fires the actual decline
+    only after the artist explicitly submits it — GET prefetchers cannot
+    reach this path.
+
+    `reason` is the act's own words and is OPTIONAL: a decline that
+    cannot be submitted without filling a box is worse than a decline
+    with no reason, because the venue needs the NO far more than the why
+    and a blocked form leaves the night held.
+    """
     from fastapi.responses import HTMLResponse
     from backend.services.gig_hold import respond_to_hold_offer
-    result = respond_to_hold_offer(db, token=token, action="decline")
+    try:
+        _form = await request.form()
+        _why = str(_form.get("reason") or "")
+    except Exception:
+        # A body we cannot read must not cost the decline itself.
+        _why = ""
+    result = respond_to_hold_offer(db, token=token, action="decline",
+                                   decline_reason=_why)
     if result.get("ok"):
         return HTMLResponse(_hold_simple_page(
             "Thanks for letting us know",
-            "We've told the venue — they'll offer the gig to the next artist on their list. Catch you on the next one.",
+            ("We've passed your note on to the venue."
+             if _why.strip() else
+             "We've told the venue.")
+            + " Catch you on the next one.",
             color="#6b7280"
         ))
     return HTMLResponse(_hold_simple_page(
@@ -12779,19 +12858,27 @@ def _series_hold_landing_html(title: str, body_html: str, color: str = "#111", s
     token knows the act; the "Offer not found" arm cannot, and there the
     link is DROPPED rather than pointed somewhere that bounces.
     """
-    from fastapi.responses import HTMLResponse
+    # THE DARK SHELL (2026-12-07), and this page was WHITE -- worse than
+    # the three light cards swept on 12-06, because its `<body>` declared
+    # no background at all and simply inherited the browser default. That
+    # is also why the sweep missed it: a page with no background cannot be
+    # found by looking for a light one. `tests/test_every_landing_page_is
+    # _dark.py` now requires a landing `<body>` to DECLARE one.
+    from backend.services import splash_page as _sp
     _back = (
-        f"<p style='margin-top:24px;'><a href='/app/artist-book-gigs.html"
-        f"?artist_id={int(artist_id)}' style='color:#7c6bff;'>Back to your calendar</a></p>"
+        f"<p style='margin-top:20px;'><a href='/app/artist-book-gigs.html"
+        f"?artist_id={int(artist_id)}'>Back to your calendar</a></p>"
     ) if artist_id else ""
-    return HTMLResponse(
-        f"<html><body style='font-family:-apple-system,sans-serif;max-width:560px;"
-        f"margin:60px auto;padding:24px;text-align:center;color:{color};'>"
-        f"<h2 style='color:{color};margin-bottom:8px;'>{title}</h2>"
-        f"{body_html}"
-        f"{_back}"
-        f"</body></html>",
-        status_code=status,
+    # The caller's `color` was a light-theme heading colour (#111 by
+    # default, which is invisible here). Mapped onto the dark palette
+    # rather than passed through, so no call site has to change.
+    _heads = {"#ef4444": "#fca5a5", "#22c55e": "#86efac",
+              "#94a3b8": _sp.TEXT_GRAY}
+    _head = _heads.get(color, _sp.TEXT)
+    return _sp.page(
+        title,
+        f"<h1 style='color:{_head};'>{title}</h1>{body_html}{_back}",
+        status=status,
     )
 
 
@@ -12857,58 +12944,39 @@ def series_hold_decline_landing(token: str, request: Request,
         except Exception:
             artist_owns_caller = False
 
-    if artist_owns_caller:
-        from backend.services.gig_hold import respond_to_series_hold_offer
-        try:
-            result = respond_to_series_hold_offer(db, token=token, action="decline")
-        except Exception as e:
-            logger.error(f"[SERIES_HOLD] decline-landing failed for token={token[:8]}: {e}")
-            result = {"ok": False, "message": "Could not process — please try again."}
-        if result.get("ok"):
-            return _series_hold_landing_html(
-                "Declined — thanks for letting the venue know",
-                "<p>The venue has been notified and the next artist on their hold list will be offered the series.</p>",
-                color="#22c55e", artist_id=info["artist_id"],
-            )
-        return _series_hold_landing_html(
-            "Couldn't process",
-            f"<p>{result.get('message', 'The offer may have expired or already been responded to.')}</p>",
-            color="#ef4444", status=410, artist_id=info["artist_id"],
-        )
-
-    # Un-auth'd (or wrong-artist) caller → show a confirmation form.
-    # The POST endpoint below fires the actual decline. This stops
-    # GET-prefetchers from silently declining 26 dates on the artist's
-    # behalf, and a forwarded-email recipient has to take a deliberate
-    # click before any state changes.
-    safe_venue = _h_esc(info.get("venue_name") or "the venue")
-    safe_artist = _h_esc(info.get("artist_name") or "you")
-    gig_count = int(info.get("gig_count") or 0)
-    first_date = _h_esc(str(info.get("first_date") or "")[:10])
-    last_date = _h_esc(str(info.get("last_date") or "")[:10])
-    span = f"{first_date}" if first_date == last_date else f"{first_date} → {last_date}"
-    body = (
-        f"<p style='color:#374151;'>You're about to decline {safe_venue}'s series-hold offer for "
-        f"<strong>{gig_count} date{'s' if gig_count != 1 else ''}</strong> ({_h_esc(span)}) on behalf of "
-        f"<strong>{safe_artist}</strong>.</p>"
-        f"<form method='POST' action='/series-hold/decline/{_h_esc(token)}' style='margin-top:18px;'>"
-        f"  <button type='submit' style='padding:10px 22px;background:#ef4444;color:#fff;border:0;border-radius:6px;font-weight:600;cursor:pointer;font-size:14px;'>Yes, decline this offer</button>"
-        f"</form>"
-        f"<p style='margin-top:16px;font-size:13px;color:#6b7280;'>If this wasn't you, you can safely close this tab — nothing has been declined yet.</p>"
-    )
-    return _series_hold_landing_html(
-        "Confirm: decline this series offer?",
-        body,
-        color="#111", artist_id=info["artist_id"],
-    )
+    # EVERY caller gets the form (2026-12-07), signed in or not -- the
+    # same change the per-gig decline got, and for both of its reasons:
+    # there was nowhere to say WHY, and the prefetch defense reasoned
+    # about who the caller was rather than which verb writes, so a
+    # signed-in artist whose mail client previewed the link declined 26
+    # dates without seeing the page.
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(_hold_decline_form(
+        token,
+        {"venue_name": info.get("venue_name"),
+         "artist_name": info.get("artist_name"),
+         "date": str(info.get("first_date") or "")[:10]},
+        action="/series-hold/decline/",
+        many=int(info.get("gig_count") or 0),
+    ))
 
 
 @router.post("/series-hold/decline/{token}", include_in_schema=False)
-def series_hold_decline_submit(token: str, db=Depends(get_db)):
-    """Form-POST target for the confirmation landing above. Performs the
-    actual decline only after the user explicitly clicks the button —
-    GET prefetchers can't reach this path."""
+async def series_hold_decline_submit(token: str, request: Request,
+                                     db=Depends(get_db)):
+    """Form-POST target for the decline page above. Performs the actual
+    decline only after the artist explicitly submits it — GET
+    prefetchers can't reach this path.
+
+    `reason` is optional, for the reason the per-gig door records: a
+    decline that cannot be submitted without filling a box is worse than
+    one with no reason."""
     from backend.services.gig_hold import respond_to_series_hold_offer
+    try:
+        _form = await request.form()
+        _why = str(_form.get("reason") or "")
+    except Exception:
+        _why = ""
     # Resolved BEFORE the decline and only for the link back: the row
     # survives a decline (it flips `offer_declined`, it does not vanish),
     # but reading it first means a cleanup between the two cannot cost
@@ -12916,7 +12984,8 @@ def series_hold_decline_submit(token: str, db=Depends(get_db)):
     _si = _resolve_series_hold_token(db, token)
     _said = _si["artist_id"] if _si else None
     try:
-        result = respond_to_series_hold_offer(db, token=token, action="decline")
+        result = respond_to_series_hold_offer(db, token=token, action="decline",
+                                              decline_reason=_why)
     except Exception as e:
         logger.error(f"[SERIES_HOLD] decline-submit failed for token={token[:8]}: {e}")
         result = {"ok": False, "message": "Could not process — please try again."}
@@ -13000,7 +13069,37 @@ def get_series_hold_offer(token: str, user=Depends(get_current_user), db=Depends
         "venue_name": row["venue_name"],
         "recurring_group_id": row["recurring_group_id"],
         "offer_expires_at": str(row["offer_expires_at"]) if row["offer_expires_at"] else None,
-        "frequency_days": int(row["artist_frequency_days"] or 0),
+        # ZERO AT A HAND-BOOKING VENUE (2026-12-07), which switches the
+        # modal's greying and its amber banner off together.
+        #
+        # The SIXTH door the 2026-12-02 frequency sweep missed. That pass
+        # found five places asking the artist-frequency question and
+        # waived them all at a `venue_books` venue -- the rule stops an
+        # ARTIST self-booking the same room every week, and a venue that
+        # picks its own line-up chose every one of these nights itself.
+        # This page was not in it, so the series offer the venue had just
+        # sent greyed out all eight of its own dates and told the act the
+        # venue needed 90 days between them (reported live).
+        #
+        # Server-side, not in the modal: `series-hold-modal.js` sees only
+        # this payload, and a branch written there would be a sixth copy
+        # of a rule that already lives in one place. Sending 0 needs no
+        # frontend change at all -- every `freqDays > 0` test goes false.
+        #
+        # Nothing is lost by it: the series ACCEPT path has no frequency
+        # gate of its own, so this greying was advisory, and leaving it
+        # on was the UI refusing what the server would have allowed.
+        "frequency_days": (
+            0 if _booking_mode.frequency_waived(db, row["venue_id"])
+            else int(row["artist_frequency_days"] or 0)),
+        # The same facts as INFORMATION rather than a rule (2026-12-07,
+        # the owner: *"it would be nice to tell the venue user when the
+        # last time the artist played and when the next booked one is so
+        # they can easily see it, but it shouldn't restrict anything"*).
+        # `existing_bookings` already carries every date; the modal picks
+        # the nearest on each side of today.
+        "frequency_waived": bool(
+            _booking_mode.frequency_waived(db, row["venue_id"])),
         "requires_contract": bool(vc),
         "contract_type": vc["contract_type"] if vc else None,
         "eligible": eligible,

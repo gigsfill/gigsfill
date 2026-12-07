@@ -2297,6 +2297,12 @@ def offers_for_gig(db, gig_id):
             SELECT w.id AS waitlist_id, w.artist_id, w.picked_slot_id,
                    w.offer_sent_at, w.offer_expires_at, w.offer_declined,
                    w.reminder_sent_at, w.finalized_at,
+                   -- The act's own words when it said no (2026-12-07).
+                   -- SELECTED here or the board cannot show it: the
+                   -- `.get()`-returns-None trap `tests/test_repertoire.py`
+                   -- exists for -- a filter reading a column its query
+                   -- never selected looks correct and sees nothing.
+                   w.decline_reason,
                    a.name AS artist_name, a.artist_type, a.band_formats,
                    a.repertoire, a.styles, a.tribute_to, a.city, a.state,
                    s.slot_number AS slot_number,
@@ -2341,6 +2347,11 @@ def offers_for_gig(db, gig_id):
             "tribute_to": r["tribute_to"] or "",
             "city": r["city"] or "",
             "state_name": r["state"] or "",
+            # Only on a DECLINE. An expired offer has no note (nobody
+            # typed one), and carrying a stale one onto any other state
+            # would caption a live offer with a refusal.
+            "decline_reason": ((r["decline_reason"] or "").strip()
+                               if state == "declined" else ""),
             "slot_id": int(r["picked_slot_id"]) if r["picked_slot_id"] else None,
             "slot_number": r["slot_number"],
             "slot_start": r["slot_start"] or "",

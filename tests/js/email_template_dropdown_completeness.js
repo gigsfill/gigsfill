@@ -181,7 +181,12 @@ console.log('\n— the variables guide knows the new five —');
   const HINTED = ['venue_charge_failed_retry', 'venue_suspended_payment',
    'artist_venue_charge_failed', 'artist_venue_suspended_upcoming',
    'artist_payout_onboarding_required',
-   'hold_offer_artist', 'hold_offer_reminder_artist'];
+   'hold_offer_artist', 'hold_offer_reminder_artist',
+   // 2026-12-07: the decline email now carries the artist's own words
+   // ({{artist_note}} behind the positive {{artist_note_any}} flag), and
+   // a hint that omits them is a hint that hides the one new thing on
+   // the page from the person who edits it.
+   'hold_decline_venue'];
   HINTED.forEach(k => {
     check(k + ' has a variables hint', vars.indexOf(k + ':') !== -1);
   });
