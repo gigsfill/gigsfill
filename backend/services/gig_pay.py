@@ -258,10 +258,33 @@ def _audit_gig_row(gig_row):
     try:
         import traceback
         site = "unknown"
-        for frame in reversed(traceback.extract_stack()[:-1]):
-            if not frame.filename.endswith("gig_pay.py"):
-                site = f"{frame.filename}:{frame.lineno}"
+        # SKIP THE SHARED ENRICHER TOO (2026-12-07).
+        #
+        # This walked back to the first frame outside `gig_pay.py` and
+        # stopped -- which is `routes/gigs.py:_enrich_pay_summary`, the
+        # helper that calls `has_ladder` on every row it is handed. So
+        # every warning from that path, whichever endpoint it came from,
+        # reported the same line inside the helper and advised "add
+        # gig_pay.LADDER_SELECT to that query" about a line that has no
+        # query. Two of those were logged on 2026-12-07 and the endpoint
+        # could not be identified from them; static analysis of the ten
+        # call sites found nothing, because the queries that look thin
+        # are not the ones at fault.
+        #
+        # The frame that matters is the first one outside BOTH this
+        # module and that helper -- the endpoint whose SELECT is short.
+        # The helper's own frame is kept as a fallback, so a caller
+        # reached some other way still names something.
+        _skip_fns = ("_enrich_pay_summary",)
+        frames = [f for f in traceback.extract_stack()[:-1]
+                  if not f.filename.endswith("gig_pay.py")]
+        for frame in reversed(frames):
+            if frame.name not in _skip_fns:
+                site = f"{frame.filename}:{frame.lineno} (in {frame.name})"
                 break
+        else:
+            if frames:
+                site = f"{frames[-1].filename}:{frames[-1].lineno}"
     except Exception:
         site = "unknown"
     if site in _warned_gig_sites:

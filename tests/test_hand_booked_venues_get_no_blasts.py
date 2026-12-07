@@ -752,17 +752,29 @@ def test_the_settings_pane_follows_the_toggle():
     the venue user chooses this option... so, let's put this all behind
     this setting also, so everything is neat and clean."*
 
-    With a note in its place, not silence: a pane that simply loses a
-    block leaves the venue hunting for a toggle they remember, which is
-    the reason the approval row's copy used to say "does not apply"
-    instead of hiding.
+    AND WITH NOTHING IN ITS PLACE since 2026-12-07. There was a teal
+    panel explaining that blasts were off and naming the toggle that
+    would bring them back; the owner removed it -- *"no need to tell a
+    user about settings they dont need"* -- which reverses the reasoning
+    it was added with ("a pane that simply loses a block leaves the venue
+    hunting for a toggle they remember").
+
+    An owner decision reversing an owner decision, so this is repointed
+    rather than worked around, and the ABSENCE is asserted: a test still
+    demanding the note would pin the reversed decision, which is the
+    `test_review_gate.py` mistake. What makes the removal safe is that
+    the governing toggle is a few lines up in the same pane, visible and
+    labelled -- nothing is unexplained, and turning it off brings the
+    section straight back.
     """
     html = (ROOT / "app/venue-create-gigs.html").read_text()
-    for el in ('id="venueOpenGigBlastSection"', 'id="venueOpenGigBlastOff"',
-               'id="venueSameDayApprovalRow"'):
+    for el in ('id="venueOpenGigBlastSection"', 'id="venueSameDayApprovalRow"'):
         assert el in html, f"{el} is missing from the Settings pane"
-    assert "Turn <em>&ldquo;I book my own line-up&rdquo;</em> off" in html, (
-        "the replacement note must name the switch that hid the settings")
+    assert 'id="venueOpenGigBlastOff"' not in html, (
+        "the replacement note is back; the owner removed it deliberately")
+    assert "I book my own line-up" in html, (
+        "the toggle that governs the section is gone from the pane, which "
+        "is what made removing the explanation safe")
     js = _js_code_lines(
         (ROOT / "app/static/js/venue-create-gigs-init.js").read_text())
     assert "_applyBookingModeToSettings" in js

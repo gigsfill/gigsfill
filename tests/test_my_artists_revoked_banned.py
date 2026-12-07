@@ -124,3 +124,70 @@ def test_a_banned_artist_is_never_counted_or_listed_as_preferred():
     flt = flt[:flt.index("\n  }")]
     assert "const _banned" in flt and "is_banned" in flt, (
         "filterArtists must recognise a banned row")
+
+
+# ── the preferred row on a tablet ────────────────────────────────────────
+
+def test_the_override_chip_drops_to_its_own_line_on_a_tablet():
+    """2026-12-07, the owner on an iPad: *"my preferred artist tab under
+    my artists tab... band name is truncated, only show a few characters
+    of name... can we put the override section on next line maybe for
+    ipad"*.
+
+    The row is `minmax(160px, 1.5fr) auto auto` -- name, Override
+    Settings, actions -- and the override chip is `auto` with
+    `white-space: nowrap`, so it takes whatever it needs and the NAME
+    absorbs the shortfall down to its 160px floor. On a portrait iPad
+    that leaves a few characters of a band's name, which is the one
+    thing on the row you cannot do without.
+
+    THE BREAKPOINT WAS MEASURED, not chosen: the row was rendered at
+    1024, 1180, 1194, 1280, 1366 and 1440 in headless Chromium. It
+    truncates at 1024 and fits from 1180 up, so 1280 covers every iPad
+    that is actually tight -- all three portrait widths and the 11"
+    landscape pair -- and leaves 1366 and real desktops alone.
+
+    There is no layout engine in this suite, so nothing here measures
+    rendering; it pins the declarations and the hooks they need. The
+    appearance was confirmed by screenshot at 834, 1024, 1194 and 1366.
+    """
+    import re
+    html = (ROOT / "app/venue-create-gigs.html").read_text()
+    js = (ROOT / "app/static/js/my-artists.js").read_text()
+
+    # The hooks. A media query targeting classes nothing carries is the
+    # inert-fix shape -- it would read as done and change nothing.
+    for cls in ("ma-pref-row", "ma-pref-name", "ma-pref-ovr",
+                "ma-pref-actions"):
+        assert f'class="{cls}"' in js or f'class="{cls} ' in js, (
+            f"{cls} is not on any element, so the media query cannot "
+            f"reach it")
+
+    # The empty stand-in when a row has no overrides must carry the class
+    # too, or it takes a grid cell and pushes the actions out of place.
+    assert '<div class="ma-pref-ovr"></div>' in js, (
+        "the no-override placeholder lost its class")
+
+    # The media query that mentions THIS row -- the page has others, and
+    # the first `@media` in the file is an unrelated 600px one. Matching
+    # on position rather than content found that instead and reported a
+    # breakpoint nobody set.
+    m = None
+    for cand in re.finditer(r"@media \(max-width:\s*(\d+)px\)\s*\{(.*?)\n\}",
+                            html, re.S):
+        if ".ma-pref-" in cand.group(2):
+            m = cand
+            break
+    assert m, "the tablet media query is gone"
+    assert int(m.group(1)) == 1280, (
+        f"the breakpoint moved to {m.group(1)} -- it was measured; see the "
+        f"comment above it before changing it")
+    body = m.group(2)
+    assert ".ma-pref-ovr" in body and "grid-column: 1 / -1" in body, (
+        "the override chip no longer spans its own line")
+    # Placement is explicit rather than `order`, so the empty stand-in
+    # lands in the same cell.
+    assert "grid-row: 2" in body, "the override is not on the second row"
+    assert "order:" not in body, (
+        "`order` moves the chip but leaves the empty stand-in holding a "
+        "column -- use explicit grid placement")

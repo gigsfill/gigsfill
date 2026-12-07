@@ -1032,8 +1032,8 @@ class MyArtists {
     const _state_h = _ma_esc(artist.artist_state || '');
     return `
       <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; padding: 8px;">
-        <div style="display: grid; grid-template-columns: minmax(160px, 1.5fr) auto auto; align-items: center; gap: 10px;">
-          <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0;">
+        <div class="ma-pref-row" style="display: grid; grid-template-columns: minmax(160px, 1.5fr) auto auto; align-items: center; gap: 10px;">
+          <div class="ma-pref-name" style="display: flex; flex-direction: column; gap: 2px; min-width: 0;">
             <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
               <a href="/app/artist-profile.html?artist_id=${_aid_safe}" target="_blank" style="font-weight: 600; font-size: 0.9rem; color: #7c6bff; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${_aname_h}</a>
               <span style="font-size: 0.75rem; color: var(--text-muted); white-space: nowrap;">${_city_h}, ${_state_h}</span>
@@ -1054,7 +1054,7 @@ class MyArtists {
             </div>
             <span onclick="myArtists.openPastGigsModal(${_aid_safe}, '${_aname_a}')" style="font-size: 0.68rem; color: #3b82f6; white-space: nowrap; cursor: pointer; width: fit-content;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'" title="View past gigs with this artist">📅 Past Gigs ›</span>
           </div>
-          ${showOverrideChip ? `<div onclick="event.stopPropagation()" style="display: flex; align-items: center; gap: 12px; background: rgba(99,91,255,0.08); border: 1px solid rgba(99,91,255,0.2); border-radius: 6px; padding: 5px 12px; white-space: nowrap;">
+          ${showOverrideChip ? `<div class="ma-pref-ovr" onclick="event.stopPropagation()" style="display: flex; align-items: center; gap: 12px; background: rgba(99,91,255,0.08); border: 1px solid rgba(99,91,255,0.2); border-radius: 6px; padding: 5px 12px; white-space: nowrap;">
             <span style="font-size: 0.7rem; color: rgba(124,107,255,0.7); font-weight: 600; letter-spacing: 0.02em;">Override Settings:</span>
             <div style="display: flex; align-items: center; gap: 4px;">
               <span style="font-size: 0.75rem; color: var(--text-muted);">Pay:</span>
@@ -1078,13 +1078,13 @@ class MyArtists {
                 style="width: 44px; padding: 3px 4px; background: rgba(21,27,40,0.8); border: 1px solid rgba(99,91,255,0.3); border-radius: 4px; color: white; font-size: 0.8rem; text-align: center;">
               <span style="font-size: 0.75rem; color: var(--text-muted);">days</span>
             </div>
-          </div>` : '<div></div>'}
+          </div>` : '<div class="ma-pref-ovr"></div>'}
           <!-- Rate Artist is gated on a gig this artist actually played
                here. 2026-11-17: "only allow artists that have completed a
                gig successfully should be shown this button." The flag comes
                from the same rule the POST enforces
                (reviews.has_completed_gig); absent reads as ineligible. -->
-          <div onclick="event.stopPropagation()" style="display: flex; align-items: center; gap: 8px; justify-content: flex-end;">
+          <div class="ma-pref-actions" onclick="event.stopPropagation()" style="display: flex; align-items: center; gap: 8px; justify-content: flex-end;">
             ${status === 'pending' ? `
               <button onclick="event.stopPropagation(); myArtists.approveArtist(${artist.preferred_id})" class="btn" style="padding: 3px 10px; font-size: 0.7rem; background: #22c55e; border: 1px solid #22c55e; line-height: 1.4; font-weight: 500;" title="Approve as Preferred Artist — they can book your gigs directly">Approve</button>
               ${_msgBtn}

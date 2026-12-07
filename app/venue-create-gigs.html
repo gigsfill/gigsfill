@@ -2884,6 +2884,53 @@
 }
 .gf-bm-cancel { background: transparent; color: var(--text-gray); border: 1px solid #333; }
 .gf-bm-ok { background: #8b5cf6; color: #fff; border: none; }
+
+/* ── My Artists: the preferred row on a tablet ──────────────────────────
+   2026-12-07, the owner on an iPad: *"my preferred artist tab under my
+   artists tab... band name is truncated, only show a few characters of
+   name... can we put the override section on next line maybe for ipad"*.
+
+   The row is `minmax(160px, 1.5fr) auto auto` -- name, Override
+   Settings, actions. The override chip is `auto` with `white-space:
+   nowrap` and holds two labelled inputs, so it takes whatever it needs
+   and the NAME absorbs the shortfall, down to its 160px floor. On a
+   1024-wide iPad that leaves room for a few characters of a band's name,
+   which is the one thing on the row you cannot do without.
+
+   Below 1280px the override drops to its own line, spanning the full
+   width, and the name keeps the rest.
+
+   1280 was MEASURED, not picked: the row was rendered at 1024, 1180,
+   1194, 1280, 1366 and 1440 in headless Chromium with a long band name.
+   It truncates at 1024 ("The Reverend Horton Heat Expe...") and fits
+   from 1180 up. 1280 therefore covers every iPad that is actually
+   tight -- all three portrait widths (820, 834, 1024) and the 11"
+   landscape pair (1180, 1194) -- while leaving the 12.9" landscape
+   (1366) and real desktops on the single-line layout they have room
+   for. A long enough name will still truncate above 1280; the row is
+   one line there by choice, and the fix for that is a shorter column,
+   not a wider breakpoint.
+
+   Placement is explicit (`grid-row`/`grid-column`) rather than `order`,
+   because the empty `<div class="ma-pref-ovr">` that stands in when a
+   row has no overrides must occupy the same cell -- with `order` alone
+   it would take a column and push the actions down.
+
+   `min-width: 0` on the name is what actually lets it shrink and
+   ellipsize instead of forcing the grid wider; a grid item's default
+   `min-width: auto` is the usual reason a "1fr" column refuses to give. */
+@media (max-width: 1280px) {
+  .ma-pref-row {
+    grid-template-columns: minmax(0, 1fr) auto !important;
+  }
+  .ma-pref-row > .ma-pref-name    { grid-row: 1; grid-column: 1; min-width: 0; }
+  .ma-pref-row > .ma-pref-actions { grid-row: 1; grid-column: 2; }
+  .ma-pref-row > .ma-pref-ovr     { grid-row: 2; grid-column: 1 / -1; }
+  /* On its own line it has room to wrap, so the chip stops being a
+     nowrap strip that can overflow the card on a phone. */
+  .ma-pref-row > .ma-pref-ovr     { white-space: normal !important;
+                                    flex-wrap: wrap; }
+}
   </style>
 <script src="/app/static/js/security.js?v=2"></script>
 <script src="/app/static/js/gf-reload-after-save.js?v=1"></script>
@@ -3785,10 +3832,11 @@
            process_radius_blast, routes/gigs.fire_cancelled_gig_blast). So
            these are settings for machinery that no longer runs.
 
-           HIDDEN, with a replacement note rather than silence -- see
-           `venueOpenGigBlastOff` below. The Gig Confirmation Reminder
-           above stays: it mails the artist the venue BOOKED, which is
-           exactly as useful whoever did the booking. -->
+           HIDDEN, and since 2026-12-07 with nothing in its place -- the
+           owner: *"no need to tell a user about settings they dont
+           need"*. The Gig Confirmation Reminder above stays: it mails
+           the artist the venue BOOKED, which is exactly as useful
+           whoever did the booking. -->
       <div id="venueOpenGigBlastSection">
       <!-- ─── Open Gig Notifications ──────────────────────────────────── -->
       <div style="font-size: 0.75rem; font-weight: 700; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.05em; margin: 14px 0 4px 0; padding-bottom: 6px; border-bottom: 1px solid var(--border);">Open Gig Notifications <em style="color: var(--cyan); font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 0.7rem;">(Email Artists about open or cancelled gigs and lift frequency limitations if desired.)</em></div>
@@ -3931,14 +3979,24 @@
 
       </div><!-- /#venueOpenGigBlastSection -->
 
-      <!-- Shown in its place. A settings pane that simply loses a block
-           leaves the venue hunting for a toggle they remember; one line
-           saying which switch took it away is the difference between
-           "neat" and "broken". -->
-      <div id="venueOpenGigBlastOff" style="display: none; padding: 12px 14px; margin: 14px 0 4px; background: rgba(13,148,136,0.08); border: 1px solid rgba(94,234,212,0.3); border-radius: 8px;">
-        <div style="font-size: 0.8rem; font-weight: 700; color: #5eead4;">Open-gig blasts are off for this venue</div>
-        <p style="margin: 5px 0 0; font-size: 0.78rem; color: var(--text-gray); line-height: 1.5;">You book your own line-up, so GigsFill does not email artists asking them to book your dates &mdash; they tell you when they are available and you pick. Turn <em>&ldquo;I book my own line-up&rdquo;</em> off under Booking Policies above to get these settings back.</p>
-      </div>
+      <!-- NOTHING IS SHOWN IN ITS PLACE (2026-12-07). There used to be a
+           teal panel here explaining that open-gig blasts are off and
+           which toggle to flip to get them back. The owner removed it:
+           *"no need to tell a user about settings they dont need"*.
+
+           That reverses the reasoning this block was added with -- "a
+           pane that simply loses a block leaves the venue hunting for a
+           toggle they remember" -- and the reversal is right for the
+           same reason the rest of the pane hides: at a hand-booking
+           venue these are not settings that were taken away, they are
+           settings that never applied. The switch itself is a few lines
+           up under Booking Policies, visible and labelled, so nothing is
+           unexplained -- a venue that turns it off watches the section
+           reappear in the same breath.
+
+           NOT a hidden div kept "just in case": an empty placeholder is
+           what the next reader wires something back into. The toggling
+           lives in `_applyBookingModeToSettings`. -->
 
       <!-- Jul 2026: Cancelled Gig Blast + Radius Blast sections folded into the
            4 open-gig rows (per-window cancel_notify_preferred + cancel_notify_all).
@@ -5290,7 +5348,7 @@
 
 <script src="/app/static/js/activity-center.js?v=115"></script>
 
-<script src="/app/static/js/my-artists.js?v=22"></script>
+<script src="/app/static/js/my-artists.js?v=23"></script>
 <!-- The Analytics tab for both sides, shared (2026-11-21). -->
 <script src="/app/static/js/profile-analytics.js?v=1"></script>
 <script src="/app/static/js/preferred-note.js?v=2"></script>
@@ -5302,7 +5360,7 @@
 </footer>
 
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
-<script src="/app/static/js/venue-create-gigs-init.js?v=39"></script>
+<script src="/app/static/js/venue-create-gigs-init.js?v=40"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
 <script src="/app/static/js/gig-hover-card.js?v=31"></script>

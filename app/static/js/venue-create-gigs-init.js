@@ -610,10 +610,10 @@ function _applyBookingModeToSettings(venueBooks) {
   const show = !venueBooks;
   const blasts = _el('venueOpenGigBlastSection');
   if (blasts) blasts.style.display = show ? '' : 'none';
-  // The replacement note, which names the switch that hid them. Without
-  // it a venue looking for a setting it remembers finds a gap.
-  const off = _el('venueOpenGigBlastOff');
-  if (off) off.style.display = show ? 'none' : '';
+  /* No replacement note since 2026-12-07 -- the owner: *"no need to tell
+     a user about settings they dont need"*. The section simply is not
+     there at a hand-booking venue, and the toggle that governs it is a
+     few lines up in the same pane. */
   const approval = _el('venueSameDayApprovalRow');
   if (approval) approval.style.display = show ? '' : 'none';
 }
