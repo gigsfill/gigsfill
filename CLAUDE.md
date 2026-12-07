@@ -2061,6 +2061,39 @@ Repertoire is **not** a style, and the reason is load-bearing: `styles` drives a
 
 **Adding one of these fields means ~15 write sites in `routes/gigs.py`.** Four slot INSERTs, three gig UPDATEs, the gig INSERT and the recurring-series inherit (`_series_defaults` SELECT + `_fld`). Miss a binding and gig creation raises; miss a **SELECT** and you get the worse failure — `tests/test_repertoire.py` exists mainly for that one: a filter reading a column its query never selected looks perfectly correct and filters nothing, because `.get()` returns None and None means "not answered". That was the real state of the repertoire matcher until the tests caught it, and the same trap hit `email_lineup_vars`.
 
+**And the pay LADDER is that trap on a feed, in two halves.** The four
+rungs live on the **GIG**, so a slot with no rung of its own is priced
+against the gig's ladder or not at all (the same all-or-nothing rule as
+`gig_pay.ladder_for`). Reaching it needs BOTH `g.pay_solo, g.pay_duo,
+g.pay_trio, g.pay_full_band` in the SELECT **and** `gig_row=` passed to
+`_enrich_pay_summary` — `_ladder_src` is built from the ARGUMENT, so a
+perfect SELECT with no `gig_row=` still prices the slot alone. Three
+endpoints had one half or neither until 2026-12-07: `my_gigs` (the
+artist's OWN gig list) had neither, `get_gig_detail` had neither, and
+`get_gig_slots` selects no gig row at all, so it fetches the rungs
+separately with `gig_pay.LADDER_SELECT`. The rungs are almost never on the
+slot — 16 live gigs carry a ladder and exactly ONE slot does — so 15 of
+them depended entirely on the inheritance those three could not do, and
+quoted the flat $200 where `list_gigs` quoted $200–$400 for the same
+night. **The rungs are CENTS and `gigs.pay` is DOLLARS**
+(`pay=200, pay_solo=20000`); a fixture in dollars makes a range assertion
+pass or fail for reasons unrelated to what it is testing. Two things NOT
+to assume: a booked row is **not** left alone — `pay_low_cents` /
+`pay_high_cents` / `pay_lineups` are set BEFORE `row_says_booked` is
+asked, and only `pay_summary` is then overwritten with the settled figure,
+which is the half that matters because `window.formatPaySummary` renders
+`pay_summary` verbatim; and only the RUNGS are inherited, so `pay_lineups`
+stays empty for a slot whose own `band_formats` is NULL. Two call sites
+are exempt and `tests/test_every_pay_summary_can_see_the_ladder.py` names
+them with the reason — `preferred_artists` and `artists` both filter to
+`deal_type='door'` first, where the guarantee is the contract rather than
+a rung. **`gig_pay`'s runtime warning is not a test**: it fires once per
+site per process, only once a real request arrives, into a log nobody
+reads — and until the same morning it walked back to the first frame
+outside `gig_pay.py`, which is the shared enricher, so every warning
+blamed one line holding no query at all. A missing column in a SELECT is a
+property of the source and has to be swept there.
+
 **Frontend**: vanilla JS, no build step. Use the `window.apiGetSafe`/`apiPostSafe`/`apiPutSafe`/`apiDeleteSafe` helpers in `app/static/js/api-globals.js` (loaded on the 10 main app pages) — they read FastAPI's `{"detail": "..."}` body and surface real error messages. Raw `fetch()` patterns like `if (!res.ok) throw new Error('Failed')` discard backend messages; many older sites still do this and can be migrated incrementally as bugs surface.
 
 **Auth**: signed session cookies via `itsdangerous` (HMAC, 7-day rolling). `routes/auth.py` is the source of truth; `app/static/js/auth.guard.js` is the frontend gate. State-changing endpoints use `check_venue_access` / `check_artist_access` helpers from `backend/utils.py` so secondary entity users (multi-user accounts) are authorized correctly.

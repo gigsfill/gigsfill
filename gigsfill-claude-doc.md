@@ -8,6 +8,42 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-07 (three feeds could not see the pay ladder, so they quoted
+  the flat pay):** `gig_pay` has warned about this at runtime since it was
+  built, and the warning was in the journal: *"gig row selected without
+  pay_solo, pay_duo, pay_trio, pay_full_band -- a lineup ladder on this
+  gig is invisible, so it will be quoted at the flat pay."*
+
+  The 2026-11-15 bug again, on three endpoints that share the enricher.
+  The rungs live on the GIG, and reaching them takes BOTH the four columns
+  in the SELECT and `gig_row=` passed to `_enrich_pay_summary` --
+  `_ladder_src` is built from the ARGUMENT, so a perfect SELECT with no
+  `gig_row=` still prices the slot alone. `my_gigs`, the artist's own gig
+  list, had neither half; `get_gig_detail` had neither; `get_gig_slots`
+  selects no gig row at all and now fetches the rungs with
+  `gig_pay.LADDER_SELECT`. It mattered because the rungs are almost never
+  on the slot: 16 live gigs carry a ladder and exactly ONE slot carries
+  its own, so 15 depended entirely on that inheritance and read the flat
+  $200 where `list_gigs` read $200-$400 for the same night.
+
+  Two call sites left alone, named with the reason in the test:
+  `preferred_artists` and `artists` both filter to `deal_type='door'`
+  before enriching, where the guarantee is the contract and not a rung.
+
+  **TESTS.** `tests/test_every_pay_summary_can_see_the_ladder.py`, 20
+  checks, 6 of 6 mutations caught. It is a SWEEP because a warning is not
+  a test -- `gig_pay`'s fires once per site per process, only when a real
+  request arrives, into a log nobody reads, and until that morning it
+  attributed every warning to the shared enricher, a line holding no
+  query. The behavioral half is what keeps the sweep honest, and it
+  corrected two things this pass had assumed: the rungs are CENTS while
+  `gigs.pay` is DOLLARS, and a booked row is NOT left alone -- the range
+  keys are set before `row_says_booked` is asked, and only `pay_summary`
+  becomes the settled figure, which is the half that matters since
+  `formatPaySummary` renders it verbatim.
+
+  Docs: CLAUDE.md gains a paragraph after the "~15 write sites" one.
+
 - **2026-12-07 (a swallowed write holds the lock for the whole request,
   and the index production runs on was declared nowhere):** found in the
   journal while clearing the last two reported-but-unfixed items.

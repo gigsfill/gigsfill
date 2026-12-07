@@ -2968,6 +2968,9 @@ def get_gig_detail(gig_id: int, user=Depends(get_current_user), db=Depends(get_d
     block_if_draft(db, gig_id, audience="artist")
     row = db.execute(text("""
         SELECT g.id, g.date, g.start_time, g.end_time, g.pay, g.notes,
+               -- See my_gigs: the ladder is the GIG's, so a slot with no rung
+               -- of its own is priced against these four or not at all.
+               g.pay_solo, g.pay_duo, g.pay_trio, g.pay_full_band,
                g.title, g.artist_type, g.band_formats, g.styles, g.repertoire,
                g.status, g.artist_id, g.venue_id,
                COALESCE(g.is_multi_slot, 0) as is_multi_slot,
@@ -3008,7 +3011,8 @@ def get_gig_detail(gig_id: int, user=Depends(get_current_user), db=Depends(get_d
         FROM gig_slots gs LEFT JOIN artists a ON gs.artist_id = a.id
         WHERE gs.gig_id = :gid ORDER BY gs.slot_number
     """), {"gid": gig_id}).fetchall()
-    result["slots"] = _enrich_pay_summary([dict(s._mapping) for s in slots])
+    result["slots"] = _enrich_pay_summary([dict(s._mapping) for s in slots],
+                                          gig_row=result)
     # Gig-level pay_summary too (single-slot gigs don't have door deals yet
     # but this keeps the response shape consistent for the frontend).
     _enrich_pay_summary(result)
@@ -6622,6 +6626,13 @@ def my_gigs(
             SELECT DISTINCT
                 g.id, g.venue_id, g.date, g.start_time, g.end_time,
                 g.status, g.artist_id, g.title, g.pay, g.notes,
+                -- The ladder lives on the GIG. Without these four the gig
+                -- row reads as flat, `_enrich_pay_summary` builds no
+                -- `_ladder_src`, and a slot with no rung of its own cannot
+                -- inherit one -- so a laddered night was quoted at the flat
+                -- pay on the artist's own gig list. Same fault as 2026-11-15,
+                -- found 2026-12-07 from gig_pay's runtime warning.
+                g.pay_solo, g.pay_duo, g.pay_trio, g.pay_full_band,
                 g.artist_type, g.band_formats, g.styles, g.repertoire,
                 g.recurring_group_id, g.is_recurring,
                 COALESCE(g.is_multi_slot, 0) as is_multi_slot,
@@ -6670,7 +6681,8 @@ def my_gigs(
     result = []
     for row in rows:
         gig = dict(row)
-        gig["slots"] = _enrich_pay_summary(slots_by_gig.get(gig["id"], []))
+        gig["slots"] = _enrich_pay_summary(slots_by_gig.get(gig["id"], []),
+                                           gig_row=gig)
         _enrich_pay_summary(gig)
         result.append(gig)
     return result
@@ -6770,7 +6782,20 @@ def get_gig_slots(gig_id: int, user=Depends(get_current_user), db=Depends(get_db
             """),
             {"gig_id": gig_id}
         ).mappings().all()
-        return _enrich_pay_summary([dict(s) for s in slots])
+        # This endpoint selects only slots, so the gig's rungs are fetched
+        # on purpose rather than added to the SELECT above: a slot with no
+        # rung of its own is priced against the GIG's ladder, the same
+        # all-or-nothing rule as `gig_pay.ladder_for`. Without it this
+        # endpoint quoted the flat pay for a laddered night while
+        # `list_gigs` quoted the range for the very same slot.
+        from backend.services import gig_pay as _gp_slots
+        _gig_ladder = db.execute(
+            text(f"SELECT {_gp_slots.LADDER_SELECT} FROM gigs WHERE id = :gid"),
+            {"gid": gig_id}
+        ).mappings().first()
+        return _enrich_pay_summary(
+            [dict(s) for s in slots],
+            gig_row=dict(_gig_ladder) if _gig_ladder else None)
     except Exception as e:
         logger.error(f"Failed to load slots. Please try again.: {e}", exc_info=True)
         raise HTTPException(500, f"Failed to load slots. Please try again.: {str(e)}")
