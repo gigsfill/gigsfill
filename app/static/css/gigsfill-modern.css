@@ -1422,3 +1422,34 @@ input[type="radio"]:active {
   white-space: nowrap;
 }
 
+
+
+/* ── the header wraps here too ────────────────────────────────────────
+ *
+ * 2026-12-07. Same fault as `gigsfill.css`, on the two pages that use
+ * this sheet instead: `notifications-all` and `preferred-invite`. The
+ * row is `justify-content: space-between` with no wrap, so at 390px the
+ * user menu -- the only way to Sign Out -- sat 19px past the edge.
+ *
+ * No chrome arithmetic is needed on these two: neither has a `.tabs`
+ * bar, so nothing is pinned to the header's height and it is free to be
+ * whatever its two rows need. That is why this block is shorter than
+ * its twin.
+ */
+@media (max-width: 1024px) {
+  .header-inner {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .logo { flex: 1 1 100%; min-width: 0; }
+  .logo img { height: 32px; }
+  .header-actions {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .header-actions::-webkit-scrollbar { display: none; }
+  .header-actions > * { flex: 0 0 auto; }
+}

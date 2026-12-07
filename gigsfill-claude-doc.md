@@ -2,11 +2,78 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** December 6, 2026.
+**Last updated:** December 7, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-12-07 (the header fits the phone, and the breakpoint is not
+  768):** the owner, after sending the Aztec invitation: *"lets take a
+  look at our iphone views for the site...there are pages that are not
+  displaying great, text is outside section boundaries etc"*, then
+  *"portrait and landscape views"* and *"if you want to do ipad at the
+  same time thats fine too"*.
+
+  Measured rather than guessed: 21 pages at four real device sizes
+  (iPhone 390x844 and 844x390, iPad 820x1180 and 1180x820) in headless
+  Chromium driven over CDP, signed in, against a local instance of the
+  API running on a `conn.backup()` copy of the database with every
+  non-GET blocked at the browser -- so nothing could write a row or send
+  a mail. 28 of 84 page/size combinations scrolled sideways.
+
+  **One element accounted for almost all of it.** `.header-inner` is a
+  single flex row that never wrapped, and on the venue calendar it is
+  ~955px wide. `.header-actions` is last in that row, so what hung off
+  the right edge was "Edit Venue Profile", "Messages" and the user menu
+  -- the only way to Sign Out -- while the venue name stacked into four
+  lines inside a bar declared 60px tall. It wraps below 1024 now.
+
+  **1024, not 768.** A 955px row also overflows iPad PORTRAIT (820, by
+  151px) and iPhone LANDSCAPE (844, by 127px). The obvious phone-only
+  breakpoint fixes the screenshot somebody sends and leaves half the
+  orientations broken -- and afterwards the report that prompted the fix
+  is the one case that looks fine.
+
+  **TWO ROWS, NEVER THREE, and that cap is what makes the fix legal.**
+  The header's height is a number three other rules are written
+  against: `.tabs` is position:FIXED at `top: 60px`, five sub-tab bars
+  are sticky at 110, and the containers reserve 66px. A header free to
+  grow to whatever its contents need would slide under the tab bar at
+  some width nobody tested. So row 1 ellipsises the venue name and row 2
+  scrolls sideways rather than wrapping, both heights are fixed, and
+  `--gf-header-h` / `--gf-tabs-h` are exact -- with the three dependent
+  numbers DERIVED from them instead of written out again. The
+  `body.venue-hidden` push still layers on top, unchanged.
+
+  **Order in the file was the whole fix.** The override and the base
+  rule are both plain `.app-header`, so the later one wins. The first
+  version was inserted above the HEADER section and did nothing at all:
+  the variable resolved, `.tabs` moved (its own rule is `!important`),
+  and the header stayed 60px with its contents spilling out. Everything
+  measured correct except the thing being fixed. The container padding
+  was wrong the other way -- it added the header's height on top of the
+  tab row's, pushing the calendar 100px down, when `.app-header` is
+  sticky and so already in flow above it.
+
+  Smaller ones from the same pass, all measured: the Team Members grid
+  (`entity-users.js`, 786px of fixed minimums), Email Center's Recent
+  Emails (466px), Find Venues' two filter rows (~540px, with "Mile
+  Radius (1-100)" 114px past the edge), My Artists' action buttons at
+  phone width (47px), and venue-edit's vanity URL, which is ONE token --
+  `overflow-wrap: anywhere`, since `break-word` only breaks between
+  words and there are none. Also a pre-existing bug the wrap made
+  obvious at last: `.logo`'s `letter-spacing: 0.25em` was written for a
+  TEXT wordmark, every header is an `<img>` now, and the free-trial
+  badge -- which never reset it by hand the way the venue-name span does
+  -- had been rendering "F r e e   T r i a l" at every width.
+
+  `tests/js/the_header_fits_the_phone.js` pins the breakpoint, the file
+  ORDER, the no-third-row cap, the derived numbers, and the three
+  cache-busters, which is this repo's standing way for a CSS fix to ship
+  dead. There is no browser in the suite and jsdom has no layout engine,
+  so none of it measures rendering; the measurements are in the session
+  log.
 
 - **2026-12-07 (a save refreshes the page; and Finalize says so):** the
   owner, mid-walkthrough: *"whenever a modal closes, we refresh the page.

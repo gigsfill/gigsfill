@@ -300,6 +300,8 @@ body.venue-hidden .admin-container:has(> .tabs) {
 }
 
 
+
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { 
   font-family: 'Inter', -apple-system, sans-serif; 
@@ -344,6 +346,13 @@ body {
   align-items: center;
   gap: 12px;
 }
+/* The wordmark is an <img> on all 20 headers, so `.logo`'s
+   `letter-spacing: 0.25em` -- written for the old TEXT logo -- now only
+   reaches the spans JS injects beside it. The venue-name span resets it
+   by hand; the free-trial badge never did, so every width rendered it
+   "F r e e   T r i a l". Reset it once for both. */
+.logo > span { letter-spacing: normal; }
+
 .header-actions { 
   display: flex; 
   gap: 8px; 
@@ -1118,4 +1127,130 @@ footer {
 .slot-time-wrap.slot-time-error {
   border-color: #ef4444 !important;
   background: rgba(239, 68, 68, 0.08) !important;
+}
+
+/* ── the header wraps below 1024, and the whole stack moves with it ───
+ *
+ * 2026-12-07. `.header-inner` is one flex row that never wrapped, so on
+ * a phone its content ran straight off the right edge -- measured at
+ * 955px against a 390px viewport. What was off-screen is the part that
+ * matters: "Edit Venue Profile", "Messages", and the user menu, which
+ * is the only way to Sign Out. The venue name, meanwhile, stacked into
+ * four lines inside a bar declared 60px tall.
+ *
+ * 1024, NOT 768. The row is ~955px wide on the venue calendar, so it
+ * also overflowed iPad PORTRAIT (820) by 151px and iPhone LANDSCAPE
+ * (844) by 127px. A phone-only breakpoint fixes the screenshot
+ * somebody sends and leaves two of the four orientations broken.
+ *
+ * TWO ROWS, NEVER THREE -- and that cap is the whole reason this block
+ * can exist. The header's height is a number three other rules are
+ * written against: `.tabs` is position:FIXED at `top: 60px`, the five
+ * sub-tab bars are sticky at 110, and the containers reserve 66px for
+ * the tab row. A header free to grow to whatever its contents need
+ * would slide under the tab bar at some width nobody tested. So row 1
+ * is the logo and the venue name, which ELLIPSISES rather than
+ * wrapping, and row 2 is `.header-actions`, which scrolls sideways
+ * rather than wrapping. Both heights are fixed, so `--gf-header-h` is
+ * exact rather than a guess, and the three dependent numbers below are
+ * derived from it instead of being written out again.
+ *
+ * The `body.venue-hidden` push still applies on top of all of this: it
+ * adds the banner's measured height to the same three numbers, and it
+ * is declared further up with `!important`, so it keeps winning.
+ */
+@media (max-width: 1024px) {
+  :root { --gf-header-h: 100px; --gf-tabs-h: 50px; }
+
+  .app-header { height: var(--gf-header-h); }
+
+  .header-inner {
+    height: var(--gf-header-h);
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: 6px;
+    padding: 6px 12px;
+  }
+
+  /* Row 1. `min-width: 0` is load-bearing: a flex item refuses to
+     shrink below its content's width without it, so the ellipsis never
+     engages and the row overflows exactly as before. */
+  .logo {
+    flex: 1 1 100%;
+    min-width: 0;
+    gap: 8px;
+    overflow: hidden;
+  }
+  .logo img { height: 32px !important; }
+  /* The NAME shrinks and ellipsises. */
+  .logo > span {
+    margin-left: 8px !important;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* The BADGE does not. It is two short words -- "Free Trial" -- and
+     the first version let it shrink alongside the name, so a 390px
+     phone rendered it "Fr...", which says nothing. It is always the
+     LAST span (`venue-create-gigs-init.js` appends it after the name),
+     so the name absorbs the squeeze on its own. */
+  .logo > span:last-child:not(:first-of-type) {
+    flex: 0 0 auto;
+    overflow: visible;
+    margin-left: 6px !important;
+  }
+
+  /* Row 2. `nowrap` plus a sideways scroll is what holds the header to
+     two rows; let these wrap and the bar grows under the tab row. */
+  .header-actions {
+    flex: 1 1 100%;
+    margin-left: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    gap: 6px;
+    scrollbar-width: none;
+  }
+  .header-actions::-webkit-scrollbar { display: none; }
+  .header-actions > * { flex: 0 0 auto; }
+  .header-actions .btn { padding: 7px 12px; font-size: 0.78rem; }
+
+  /* The three numbers that were written against a 60px header. Each is
+     `!important` because the rule it overrides is. */
+  .tabs { top: var(--gf-header-h) !important; }
+  #venueHiddenBanner { top: var(--gf-header-h); }
+  .ec-subtabs,
+  .legal-subtabs,
+  .ps-subtabs,
+  .artist-legal-subtabs,
+  .ma-subtabs {
+    top: calc(var(--gf-header-h) + 50px);
+  }
+  .book-gigs-container:has(> .tabs),
+  .profile-container:has(> .tabs),
+  .admin-container:has(> .tabs) {
+    /* The TAB row only. `.app-header` is sticky, so it stays in flow and
+       the container already starts below it -- which is why the base
+       rule reserves 66 (50 + 16) and not 126. */
+    padding-top: calc(var(--gf-tabs-h) + 16px) !important;
+  }
+}
+
+/* ── a landscape phone is 390px TALL ──────────────────────────────────
+ *
+ * Two rows of header plus the tab bar is 150px of permanent chrome on a
+ * screen 390px high -- 38% of it, before a single gig is drawn. Nothing
+ * structural changes here: the bars stay pinned, because a calendar you
+ * cannot switch tabs on is a worse trade than a short one. The header's
+ * own padding and the logo come down, and the tab row loses 10px, which
+ * returns 36px to the content. The container reads both heights out of
+ * the variables, so it follows without a third number being written.
+ */
+@media (max-width: 1024px) and (max-height: 500px) {
+  :root { --gf-header-h: 86px; --gf-tabs-h: 40px; }
+  .header-inner { row-gap: 4px; padding: 4px 12px; }
+  .logo img { height: 26px !important; }
+  .tabs { height: var(--gf-tabs-h) !important; }
+  .tab { padding: 8px 12px !important; }
 }

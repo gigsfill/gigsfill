@@ -353,3 +353,98 @@
     font-size: 0.8rem !important;
   }
 }
+
+
+/* ═══════════════════════════════════════
+   2026-12-07 RESPONSIVE PASS
+   Measured in headless Chromium at four real device sizes -- iPhone
+   390x844 and 844x390, iPad 820x1180 and 1180x820 -- against live
+   pages. Each block below is one element that was running past the
+   right edge of the viewport. The app HEADER, which was the largest of
+   them at 955px, is fixed in gigsfill.css instead, because the chrome
+   stack's other three numbers are declared there and had to move with
+   it.
+   ═══════════════════════════════════════ */
+
+@media (max-width: 768px) {
+
+  /* ── Team Members (Users tab, both calendar pages) ──────────────────
+     `entity-users.js` draws its header and every row as a grid of
+     `120px 120px 1fr 140px 110px 120px 80px` with 16px gaps: 786px of
+     fixed minimums, twice a phone's width. The widths are INLINE, so
+     this needs `!important`, exactly as the `.inv-row` rule above does.
+
+     Stacked rather than side-scrolled: a name, an email and a phone
+     number read fine one under the other, and a row you have to drag
+     sideways hides the Remove button at the end of it. The column
+     headings go with it -- they label columns that no longer exist. */
+  .entity-users-header { display: none !important; }
+  .entity-item > div[style*="grid-template-columns"] {
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    gap: 2px 10px !important;
+    padding: 10px 12px !important;
+  }
+  .entity-item > div[style*="grid-template-columns"] > span { min-width: 0; }
+
+  /* ── Email Center -> Recent Emails ──────────────────────────────────
+     `.history-item` and the inline-styled header row above it are
+     `180px 160px 1fr 90px` plus 12px gaps = 466px, in no media query.
+     Both text cells also carry `white-space: nowrap`, so each one adds
+     its whole line length on top of that. */
+  .history-item {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 2px !important;
+  }
+  .history-artist, .history-subject { white-space: normal !important; }
+
+  /* ── Find Venues: the two filter rows ───────────────────────────────
+     Inline grids of `2fr 1.5fr 1fr` and `1fr 1fr 1fr 1fr`, where every
+     cell is a `min-width: 110px` nowrap label beside an input -- about
+     540px of minimum. "Mile Radius (1-100)" was 114px past the edge on
+     a 390px phone. Same shape as the `#searchGigsSection` rule above. */
+  .vd-card > div[style*="grid-template-columns"] {
+    grid-template-columns: 1fr !important;
+    gap: 8px !important;
+  }
+  .vd-card label[style*="min-width"] { min-width: 90px !important; }
+
+  /* ── a URL is ONE token, and `break-word` does nothing to it ─────────
+     venue-edit's vanity link rendered
+     `https://gigsfill.com/theaztecshawneetheater` 9px past the card.
+     `overflow-wrap: anywhere` is the one that breaks mid-token;
+     `break-word` only breaks BETWEEN words, of which there are none. */
+  code, .vanity-url, #vanityUrlSection code {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  /* ── the sub-tab bars scroll sideways, as `.tabs` already does ───────
+     My Artists is three sub-tabs and the last of them, "Invite
+     Artists", sat 6px past the right edge at 390px -- the only page
+     still scrolling after the header fix. `.tabs` has carried
+     `overflow-x: auto` on its own page rule since it was written; the
+     five sub-tab bars never got it, and a bar is one sub-tab away from
+     the same problem on any of them.
+
+     `overflow-y: hidden` is not decoration: with `overflow-x` set to
+     anything but `visible`, a `visible` `overflow-y` computes to `auto`
+     too, and the bar would gain a stray vertical scrollbar. `.tabs`
+     pairs them for the same reason.
+
+     Set on the BAR, never on an ancestor: `position: sticky` degrades
+     silently to `static` inside any ancestor whose overflow is not
+     visible, which is what `every_subtab_row_is_in_flow.js` walks the
+     tree for. An element's own overflow does not do that to itself. */
+  .ec-subtabs, .legal-subtabs, .ps-subtabs,
+  .artist-legal-subtabs, .ma-subtabs {
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .ec-subtabs::-webkit-scrollbar, .legal-subtabs::-webkit-scrollbar,
+  .ps-subtabs::-webkit-scrollbar, .artist-legal-subtabs::-webkit-scrollbar,
+  .ma-subtabs::-webkit-scrollbar { display: none; }
+  .ec-subtab, .legal-subtab, .artist-legal-subtab,
+  .ps-subtab, .ma-subtab { flex: 0 0 auto; }
+}

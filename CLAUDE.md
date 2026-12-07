@@ -876,7 +876,25 @@ so a body-wide search for the names passes while the greeting names one.
 
 **No sub-tab bar is out of flow, and that is the whole fix for a class of
 bug that got three different patches.** The top of these pages is
-`.app-header` sticky 0–61 (in flow) and `.tabs` fixed 60–110. A sub-tab
+`.app-header` sticky 0–61 (in flow) and `.tabs` fixed 60–110 — **but
+only above 1024px**: since 2026-12-07 the header wraps to two rows below
+that, and those two numbers are `--gf-header-h` / `--gf-tabs-h` (100/50,
+and 86/40 on a viewport under 500px tall, i.e. a phone in landscape).
+`.tabs`' `top`, the sub-tab bars' `top` and the containers'
+`padding-top` are all DERIVED from them in the media query at the end of
+`gigsfill.css`, so there is still exactly one place the stack's
+arithmetic lives. Two things that block holds and must keep holding:
+it sits AFTER the base `.app-header` rule, because both are plain
+`.app-header` and the later one wins — placed before it, the variable
+still resolves, `.tabs` still moves (its own rule is `!important`) and
+the header silently stays 60px with its contents spilling out; and
+`.header-actions` is `flex-wrap: nowrap` with `overflow-x: auto`, which
+is the only thing capping the header at TWO rows and so the only reason
+`--gf-header-h` is a fact rather than a guess. The container reserves the
+TAB row alone (`var(--gf-tabs-h) + 16px`), because a sticky header stays
+in flow and the container already starts below it — adding the header's
+height there pushes the calendar down by it.
+`tests/js/the_header_fits_the_phone.js` pins all of that. A sub-tab
 bar used to be a THIRD, fixed 110–148 and opaque (148, not 149: global
 `* { box-sizing: border-box }` puts the 1px border inside the declared
 38px). A container starting at 61 with the shared 66px of padding puts
