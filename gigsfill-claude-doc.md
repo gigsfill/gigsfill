@@ -8,6 +8,66 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-07 (a swallowed write holds the lock for the whole request,
+  and the index production runs on was declared nowhere):** found in the
+  journal while clearing the last two reported-but-unfixed items.
+
+  **THE LOCK.** One `POST /api/gig-contracts/132/countersign` at 00:39:
+  the `[FREE_TRIAL]` audit INSERT hit `idx_transactions_gig_artist`, was
+  swallowed as a warning, and then `email_log write failed: database is
+  locked` twice, exactly 10 seconds apart, before the request returned
+  **200 OK**. SQLAlchemy does not invalidate the transaction on a
+  statement error -- reads keep working and a later `commit()` succeeds --
+  but SQLite made it a write transaction the moment the INSERT was tried
+  and holds the lock until commit or rollback. So the lock was held
+  across both SMTP sends, and `_log_email`'s own short-lived session
+  (separate on purpose, so a booking that rolls back cannot erase the
+  record of mail already sent) waited the full `busy_timeout` twice.
+  Cost: 21 seconds of the venue's button press and both audit rows. And
+  not only this request: the earlier countersign at 22:34 held the lock
+  long enough to kill `process_waitlist_expirations` -- an entire hourly
+  sweep in the SCHEDULER unit, which expired no offers that hour -- and
+  `system_alerts`' heartbeat write with it. One request's unreleased lock
+  reaches the other process.
+  Reproduced on a scratch database -- 10.02s, then 0.00s after a
+  rollback -- rather than reasoned about. `routes/gigs.py`'s handler
+  rolls back now; **roll back and never commit**, since both release the
+  lock and only one of them avoids committing a caller's in-flight work.
+
+  NOT SWEPT: 37 other places in `backend/` swallow an ORM-session write
+  with mail or Stripe still to come. A blanket rollback at a site with
+  pending writes would discard them, so each needs its own reading of
+  what is in flight; the six `_create_booking_transaction` call sites
+  were checked by hand (all commit or only read first). Listed in
+  CLAUDE.md.
+
+  **THE INDEX.** `idx_transactions_gig_artist` was created in production
+  **by hand** and by no code in this repo: `setup_database()` created
+  `idx_transactions_gig_artist_unique` and immediately DROPped it as a
+  *"redundant duplicate index"*, mistaking a CONSTRAINT for a copy of the
+  non-unique composite beside it. A fresh database therefore had no such
+  rule while the live one enforced it, which is why the gig-790 collision
+  was reproducible only in production. Now declared under production's own
+  name (`IF NOT EXISTS`, so a no-op there); the DROP of the old name stays,
+  because with both present they really would be duplicates.
+
+  **TESTS.** `tests/test_a_failed_audit_row_lets_go_of_the_lock.py`, 6
+  checks, 7 of 7 mutations caught. It cannot use the `db` fixture --
+  `sqlite:///:memory:` gives a second connection a different, empty
+  database, so there is nothing to contend for and a lock test written
+  against it passes against the bug -- so it builds a file-backed engine
+  with the real pragmas, shortens the timeout to 1.5s, and asserts the
+  second writer SUCCEEDS rather than timing it. It carries a CONTROL case
+  that stages the unreleased lock by hand and fails if that does not
+  block, since the whole file is vacuous if the two sessions are not
+  contending. Fixing the schema does not reach the fixture (conftest
+  copies only COLUMNS out of the real schema), so both this file and
+  `test_a_cancelled_booking_frees_the_night.py` still build the index
+  themselves; that sibling's docstring, which asserted nothing in the repo
+  created it, was repointed rather than left to go stale.
+
+  Docs: CLAUDE.md gains two paragraphs before the `is_admin` one.
+
 - **2026-12-07 (the landscape chrome scrolls away; the tablet band; and
   a field under 16px zooms iOS):** the owner, on the same pass: *"yes do
   landscape fix, then look at ipad the same way, fix everything."*

@@ -117,25 +117,29 @@ def _rows(db, table, **w):
 
 
 def _require_unique_index(db):
-    """Build the constraint this test exists for, because the repo does not.
+    """Build the constraint this test exists for, because no test DB has it.
 
     PRODUCTION carries `idx_transactions_gig_artist`, UNIQUE on
     `(gig_id, artist_id) WHERE status NOT IN ('cancelled',
-    'payment_cancelled')`, and NOTHING IN THIS REPO CREATES IT:
-    `db.py:4595` creates `idx_transactions_gig_artist_unique` and
-    `db.py:4675` immediately DROPs it again, commented "redundant
-    duplicate index (was doing double writes)". A UNIQUE index is a
-    constraint, not a duplicate of the non-unique
-    `idx_transactions_gig_artist_status` beside it, so a fresh database
-    has no such rule while the live one does.
+    'payment_cancelled')`. Until 2026-12-07 NOTHING IN THIS REPO CREATED
+    IT: `setup_database()` created `idx_transactions_gig_artist_unique`
+    and then DROPped it again as a "redundant duplicate index (was doing
+    double writes)". A UNIQUE index is a constraint, not a duplicate of
+    the non-unique `idx_transactions_gig_artist_status` beside it, so a
+    fresh database had no such rule while the live one did -- and the
+    gig-790 collision was reproducible only in production.
 
-    That divergence is reported rather than silently fixed -- adding a
-    UNIQUE index to `setup_database` would fail on any database that
-    already holds duplicates, and the DROP looks deliberate. What matters
-    here is that the test exercises the LIVE constraint: without it the
-    re-booking test passes against the broken code, which is the
-    "constraint IS the bug" trap CLAUDE.md records about
-    `PRAGMA foreign_keys`.
+    `setup_database()` now declares it under production's own name, where
+    `IF NOT EXISTS` makes it a no-op; `test_a_failed_audit_row_lets_go_of_
+    the_lock.py` pins that declaration.
+
+    This helper STAYS, because that fixes the schema and not the fixture:
+    conftest copies only COLUMNS out of the real schema (`_real_schema`
+    reads `PRAGMA table_info`), so no index `setup_database()` creates
+    ever reaches a test database. The test must exercise the LIVE
+    constraint -- without it the re-booking test passes against the broken
+    code, which is the "constraint IS the bug" trap CLAUDE.md records
+    about `PRAGMA foreign_keys`.
     """
     db.execute(text("""
         CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_gig_artist

@@ -724,6 +724,74 @@ here installs, and fails if that contract ever changes under it.
 
 **Never interleave `_claim_once` with an open ORM session.** `_claim_once` writes through the raw sqlite connection; `create_notification` writes through a `SessionLocal` that holds its transaction until the commit. Claiming inside a loop that is also writing notifications means the session blocks the next claim, SQLite returns "database is locked", and `_claim_once` answers False — so the work is silently skipped with only a WARNING. Claim everything first, then open the session. See `_warn_artists_on_upcoming_gigs`.
 
+**A swallowed write still holds the write lock, and SQLAlchemy will not
+tell you.** A statement error does NOT invalidate the session: reads keep
+working, a later `commit()` still succeeds, the request returns 200 — but
+SQLite made that transaction a WRITE transaction the moment the INSERT was
+attempted and holds the lock until commit or rollback. So an `except` that
+logs and continues leaves the lock held **for the rest of the request**,
+and every later write on another connection waits the full
+`PRAGMA busy_timeout` (10000ms, `db.py:83`) and then fails. On 2026-12-07
+00:39 one countersign cost the venue **21 seconds** and lost both
+`email_log` rows: the `[FREE_TRIAL]` audit INSERT hit
+`idx_transactions_gig_artist`, was swallowed, and the two booking emails
+that follow each log through `_log_email`'s own short-lived session — which
+is deliberately separate, so a booking that rolls back cannot erase the
+record of mail already sent, and is therefore exactly what deadlocks
+against its own caller. **The only trace is a warning line**, which is why
+it sat there; the emails were correct and the request succeeded.
+**The blast radius is not the request.** At 22:34 the same countersign
+also took out `process_waitlist_expirations` — a whole hourly sweep in the
+*scheduler* unit, which ERRORed out and expired no offers that hour — plus
+`system_alerts`' heartbeat write. One request's unreleased lock stops the
+other process, so a swallowed write is not a local matter.
+`routes/gigs.py`'s handler rolls back now. Note which way the fix must
+go: **roll back, never commit** — both release the lock, so no behavioral
+test can tell them apart (a mutation swapping them passed every one), but
+committing in an error handler commits whatever the caller had in flight.
+Nothing of the caller's is lost here because all six
+`_create_booking_transaction` call sites have committed or only read before
+reaching it, and the function already commits on its success paths — that
+has to be checked per site, which is why this was NOT swept: **37 other
+places** in `backend/` swallow an ORM-session write with mail or Stripe
+still to come — `routes/gigs.py` 22 of them (`cancel_gig` alone 7,
+`approve_booking` 4, `book_gig` 2, `update_recurring_series` 2, plus
+`book_slot`, `cancel_slot`, `deny_booking`, `delete_gig_with_slots`,
+`booked_edit_gig`, `update_recurring_gigs`, `reorder_hold_waitlist`),
+`services/gig_hold.py` 5, `routes/auth.py` 3 (all in `signup`),
+`routes/contracts.py` 3 (`countersign_contract` 2,
+`book_with_contract`), `services/email_dispatch.py` 2, and one each in
+`affiliate.run_quarterly_affiliate_payouts` and
+`admin_payments.reverse_batch`. A blanket rollback at a site with pending
+writes would discard them, so each needs its own reading of what is in
+flight. A test
+for any of this **cannot use the `db` fixture** — it is
+`sqlite:///:memory:`, where a second connection is a different, empty
+database, so there is nothing to contend for and the test passes against
+the bug; build a file-backed engine with the real pragmas, shorten the
+timeout, and assert the second writer SUCCEEDS rather than timing it.
+
+**A UNIQUE index is not a duplicate of the non-unique one beside it.**
+`idx_transactions_gig_artist` (UNIQUE on `(gig_id, artist_id)` WHERE
+`status NOT IN ('cancelled','payment_cancelled')`) was created in
+production **by hand**, and no code in this repo made it: `setup_database()`
+created `idx_transactions_gig_artist_unique` and then DROPped it as a
+*"redundant duplicate index (was doing double writes)"* — mistaking a
+CONSTRAINT for a copy of `idx_transactions_gig_artist_status`. So a fresh
+database had no such rule while the live one enforced it, and the gig-790
+collision was **reproducible only in production**. Declared under
+production's own name since 2026-12-07, where `IF NOT EXISTS` makes it a
+no-op; the DROP of the old name STAYS, because with both present they
+would be real duplicates. The predicate must stay in step with
+`gig_cleanup._retire_free_trial_row`, which retires a cancelled booking's
+preserved audit row as `payment_cancelled` precisely to leave this index.
+Fixing the schema does **not** fix the fixture: `conftest` copies only
+COLUMNS out of the real schema (`_real_schema` reads `PRAGMA table_info`),
+so no index `setup_database()` creates ever reaches a test database — which
+is why both tests here still build it themselves, the same
+"constraint IS the bug" reason the sibling asserts `PRAGMA foreign_keys`
+is on.
+
 **`is_admin` is TEXT (`'true'`/`'false'`), not boolean.** Canonical check: `str(user.is_admin).lower() in ('true', '1')`. Never `not user.is_admin` — the literal string `'false'` is truthy in Python and would pass an admin gate. (One such bug shipped to production; see Changelog 2026-05-04.)
 
 **A card charge is synchronous; an ACH debit is not.** A card settles inline off

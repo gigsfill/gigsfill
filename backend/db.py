@@ -4590,14 +4590,35 @@ def setup_database():
     """)
     c4.execute("CREATE INDEX IF NOT EXISTS idx_setlist_artist ON artist_setlist(artist_id, display_order)")
 
+    # One live money row per (gig, artist). Named exactly as PRODUCTION has
+    # it, because production's copy was created by hand and no code in this
+    # repo ever made it: the `_unique`-suffixed index below used to be the
+    # one declared here, and the DROP further down retired it as a
+    # "redundant duplicate" of idx_transactions_gig_artist_status. It is not
+    # a duplicate -- a UNIQUE index is a CONSTRAINT, not a copy of the
+    # non-unique composite beside it -- so that DROP left a fresh database
+    # with no such rule while the live one enforced it, and the gig-790
+    # collision of 2026-12-06 was reproducible only in production.
+    # IF NOT EXISTS makes this a no-op there. Keep the DROP below: with both
+    # names present the two WOULD be real duplicates, doing double writes.
+    # The predicate must stay in step with
+    # gig_cleanup._retire_free_trial_row, which closes a cancelled booking's
+    # preserved audit row out as `payment_cancelled` precisely to leave this
+    # index and free the night for a re-book.
     try:
         c4.execute("""
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_gig_artist_unique
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_gig_artist
             ON transactions(gig_id, artist_id)
             WHERE status NOT IN ('cancelled', 'payment_cancelled')
         """)
-    except Exception:
-        pass
+    except Exception as _uix_err:
+        # A pre-existing duplicate pair would make this fail; say so rather
+        # than swallowing it, since the constraint is what production runs on.
+        import logging as _uix_log
+        _uix_log.getLogger("gigsfill.db").warning(
+            f"idx_transactions_gig_artist not created: "
+            f"{type(_uix_err).__name__}: {_uix_err}"
+        )
 
     # Perf indexes (Jun 2026 — audit fixes):
     # - transactions composite covers door_settle.py WHERE (gig_id, artist_id, status)
@@ -4670,7 +4691,10 @@ def setup_database():
             )
     conn4.commit()
 
-    # Drop the redundant duplicate index (was doing double writes).
+    # Drop the OLD NAME for the unique index created above, which a database
+    # migrated from before 2026-12-07 may still carry. Two indexes with the
+    # same columns and predicate really would be double writes. This does NOT
+    # drop the constraint -- `idx_transactions_gig_artist` is the live name.
     try:
         c4.execute("DROP INDEX IF EXISTS idx_transactions_gig_artist_unique")
         conn4.commit()

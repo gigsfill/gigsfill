@@ -741,6 +741,24 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
                     )
                     db.commit()
             except Exception as _ft_err:
+                # Release the SQLite write lock the failed INSERT is still
+                # holding. SQLAlchemy does NOT invalidate the transaction on a
+                # statement error — the session stays usable for reads and a
+                # later commit() still succeeds — so without this rollback the
+                # write lock is held for the REST of the request, and every
+                # subsequent write on another connection burns the full
+                # busy_timeout (10s, db.py:83) and then fails. On the
+                # countersign path the two booking emails follow, each logging
+                # through _log_email's own short-lived session: 2026-12-07
+                # 00:39 cost the venue 21 seconds and lost both email_log rows.
+                # Nothing of the caller's is discarded — all six
+                # _create_booking_transaction call sites have committed (or
+                # only read) before reaching here, and this function already
+                # commits on its success paths.
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
                 logger.warning(f"[FREE_TRIAL] could not record audit row: {_ft_err}")
             if (free_trial["billing_mode"] or "").strip().lower() == "self_pay":
                 logger.info(
