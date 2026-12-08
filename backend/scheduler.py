@@ -593,6 +593,34 @@ def process_gig_confirmation(cursor, smtp_config):
                     ON CONFLICT(gig_id, notification_key) DO UPDATE SET
                         recipient_count = recipient_count + 1
                 """, (gig_id, venue_id, f"gig_confirmation_a{artist_id}", target_date_str))
+                # Let go of the write lock before the NEXT gig in this loop
+                # sends. `send_email` logs through `_log_email`'s own
+                # short-lived session -- deliberately separate, so a caller
+                # that rolls back cannot erase the record of mail already
+                # sent -- which is therefore exactly what deadlocks against
+                # this still-open write. `_run` commits only once the whole
+                # job returns, so without this the dedup row for gig N was
+                # held across every send for gig N+1, and each of those
+                # burned the full busy_timeout (10s, db.py:83) and lost its
+                # email_log row. Same bug as the availability sweep, found
+                # in the journal at 2026-12-07 20:57 and fixed in
+                # services/availability_reminder.py; this copy is latent
+                # rather than observed, because it needs two gigs drawing
+                # confirmations in one tick.
+                #
+                # Committing per gig is also the right idempotency
+                # boundary: this row is what stops the reminder re-sending
+                # hourly, so losing it to a rollback later in the loop
+                # would spam a venue about mail already delivered.
+                _cgc = getattr(cursor, "connection", None)
+                if _cgc is not None:
+                    try:
+                        _cgc.commit()
+                    except Exception as _cgc_err:
+                        logger.warning(
+                            "[SCHED] commit after gig_confirmation log failed "
+                            "for gig %s artist %s: %s",
+                            gig_id, artist_id, _cgc_err)
 
 
 from backend.services import gig_pay as _gp

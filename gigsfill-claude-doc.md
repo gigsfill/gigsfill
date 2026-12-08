@@ -2,11 +2,50 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** December 7, 2026.
+**Last updated:** December 8, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-12-08 (a deferred commit holds the lock as surely as a failed
+  write, and the scheduler defers by design):** the morning after the
+  free-trial rollback shipped, the same symptom was back in the journal
+  twice — `email_log write failed: database is locked` at 20:57 and
+  22:57 — with no failed write anywhere near it, and
+  `[AVAIL] availability reminders sent: 2` beside ONE lost audit row.
+
+  `run_scheduled_emails`'s `_run` commits once per JOB, so any loop that
+  writes between sends holds that write across every later send in the
+  same job. `send_availability_reminders`' loop is `send_email(...)` then
+  `mark_sent(cursor, ...)`, and nothing in `availability_reminder.py`
+  commits at all — so member 1's bookkeeping sat open while member 2's
+  mail went out, and `_log_email`'s own short-lived session (deliberately
+  separate, so a caller that rolls back cannot erase the record of mail
+  already sent) waited the full `busy_timeout` and lost the row. Hence
+  the signature **"n sent, n−1 logged"**: the first send precedes any
+  write, so it logs fine. The mail was correct throughout, which is why a
+  warning was the only trace.
+
+  Fixed by committing after the write, INSIDE the loop, at both sites —
+  the second being `scheduler.process_gig_confirmation`, whose
+  `gig_email_log` dedup row for gig N was held across gig N+1's sends,
+  latent only because it needs two gigs drawing confirmations in one
+  tick. Committing per item is also the right idempotency boundary: a
+  crash later in either loop used to roll back the bookkeeping for mail
+  already delivered, so the next tick re-sent it.
+
+  `tests/test_the_reminder_sweep_lets_go_of_the_lock.py` (7 tests) pins
+  the rule per LOOP BODY rather than per function, carries a control that
+  fails if its two connections are not really contending, and uses a
+  file-backed database because the `db` fixture is `:memory:` where a
+  second connection is a different, empty database. Its first version
+  **passed the observed bug and caught only the latent one**, so two
+  properties are now load-bearing: it follows one call deep (the real
+  write was inside `mark_sent`, invisible to an inline-`cursor.execute`
+  scan) and it excludes a helper that commits its own write (or every
+  `_claim_once` caller reads as an offender). Doc sections updated:
+  Schedulers, Email system. CLAUDE.md gained the paragraph.
 
 - **2026-12-07 (three feeds could not see the pay ladder, so they quoted
   the flat pay):** `gig_pay` has warned about this at runtime since it was

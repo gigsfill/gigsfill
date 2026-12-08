@@ -771,6 +771,36 @@ database, so there is nothing to contend for and the test passes against
 the bug; build a file-backed engine with the real pragmas, shorten the
 timeout, and assert the second writer SUCCEEDS rather than timing it.
 
+**A write does not have to FAIL to hold the lock — a deferred commit does
+it too, and the scheduler defers by design.** The morning after that
+rollback shipped, the same `email_log write failed: database is locked`
+appeared twice (2026-12-07 20:57 and 22:57), in the *scheduler*, with no
+failed write anywhere near it: `[AVAIL] availability reminders sent: 2`
+beside ONE lost audit row. `run_scheduled_emails`'s `_run` commits once
+per JOB, so a loop that writes between sends holds that write across every
+later send in the same job — and `send_availability_reminders`' loop is
+`send_email(...)` then `mark_sent(cursor, ...)`, with no commit anywhere in
+`availability_reminder.py`. The signature is **"n sent, n−1 logged"**: the
+first send runs before any write and logs fine. Both halves of the fix are
+one line — commit after the write, **inside the loop** — and the second
+reason is as good as the first: a crash later in the loop used to roll back
+the `mark_sent` rows for mail already delivered, so the next tick re-sent
+it. `process_gig_confirmation` had the identical shape (its
+`gig_email_log` dedup row for gig N held across gig N+1's sends), latent
+only because it needs two gigs drawing confirmations in one tick.
+`tests/test_the_reminder_sweep_lets_go_of_the_lock.py` pins the rule
+per **LOOP BODY**, not per function — a commit elsewhere in the function
+says nothing about the lock being released before the next iteration
+sends, the same correction `test_modal_backdrop.py` made on 11-25. Two
+things that sweep must keep doing, because its first version got both
+wrong and **passed the bug that prompted it while catching only the latent
+one**: it has to follow **one call deep**, since the real write was inside
+`mark_sent(cursor, ...)` and an inline-`cursor.execute` scan reads that
+function as clean; and it has to exclude a helper that commits its **own**
+write, or every `_claim_once` caller in `payout_scheduler.py` reads as an
+offender. `mark_sent` does not commit and `_claim_once` does — they are the
+two sides of this rule, not two instances of it.
+
 **A UNIQUE index is not a duplicate of the non-unique one beside it.**
 `idx_transactions_gig_artist` (UNIQUE on `(gig_id, artist_id)` WHERE
 `status NOT IN ('cancelled','payment_cancelled')`) was created in

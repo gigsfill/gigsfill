@@ -309,6 +309,33 @@ def send_availability_reminders(cursor, smtp_config, site_url="https://gigsfill.
         body = render_template(tpl["body"], variables)
         if send_email(smtp_config, m["email"], subject, body):
             mark_sent(cursor, m["user_id"])
+            # Let go of the write lock before the NEXT iteration sends.
+            #
+            # `send_email` logs through `_log_email`'s own short-lived
+            # session, which is deliberately separate so a caller that rolls
+            # back cannot erase the record of mail already sent -- and is
+            # therefore exactly what deadlocks against an uncommitted write
+            # on this shared connection. `_run` in scheduler.py commits only
+            # once the whole job returns, so without this the FIRST
+            # mark_sent held the lock across every later send in the sweep:
+            # the second reminder burned the full busy_timeout (10s,
+            # db.py:83) and lost its email_log row, twice on 2026-12-07
+            # (20:57 and 22:57, "availability reminders sent: 2" with one
+            # "email_log write failed: database is locked" beside it). The
+            # mail itself was fine, which is why only a warning marked it.
+            #
+            # Committing per member is also the more correct idempotency
+            # boundary: a crash later in the loop would otherwise roll back
+            # the mark_sent rows for mail already delivered, and the next
+            # tick would send it all again.
+            _c = getattr(cursor, "connection", None)
+            if _c is not None:
+                try:
+                    _c.commit()
+                except Exception as _c_err:
+                    logger.warning(
+                        "[AVAIL] commit after mark_sent failed for user %s: %s",
+                        m["user_id"], _c_err)
             sent += 1
         else:
             logger.warning("[AVAIL] send failed for user %s", m["user_id"])
