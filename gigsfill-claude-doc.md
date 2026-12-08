@@ -8,6 +8,53 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-08 (and that fix shipped broken, because `transition: all`
+  animates a position JS writes):** the owner, same day: *"check again,
+  i cant see full pulldown menu, and make sure user can click on
+  selections"*.
+
+  `.user-dropdown-menu` had carried `transition: all 0.2s ease` since
+  long before any of this — harmless while `top`/`left` came from the
+  stylesheet, fatal once JS writes them. The positioner parks the menu
+  at its containing block's 0,0 and reads the rect back to learn where
+  that origin is, and mid-transition `getBoundingClientRect` reports
+  where the box IS rather than where it was just sent. So the origin
+  came back overstated by the previous offset, and every open **after
+  the first** placed the menu at roughly the containing block's corner,
+  behind the header with most of it off screen. The first open was
+  perfect, there being no previous offset to travel from — which is
+  exactly why hand-testing it once passed. The transition now names
+  `opacity`, `visibility` and `transform` only, and the measurement
+  sets `transition: none` across itself regardless, so a later `all`
+  cannot resurrect it. jsdom runs no transitions, so nothing can catch
+  this behaviorally; both halves are pinned as source facts.
+
+  Three more from the same pass. The height cap reads
+  **`visualViewport.height` rather than `innerHeight`** — on iOS
+  `innerHeight` is the layout viewport and includes the strip behind the
+  collapsible bottom toolbar, so capping to it puts the end of a long
+  menu, which is Sign Out, under that toolbar. A **scroll whose target
+  is inside the menu** is now skipped: the menu is a scroll container
+  itself, so a finger dragging a long list fired scroll every frame and
+  re-placing it meant parking it at 0,0 and back under the finger.
+  And **nothing in this menu was a touch target**: `mobile.css`'s
+  `(pointer: coarse)` block lists `.btn`, `button.tab` and the form
+  fields, while `.user-dropdown-trigger` is a bare `<button>` with
+  neither class and every row is an anchor — so the trigger measured
+  37px, a menu row 41, and a submenu row (the venue or band name, the
+  thing actually aimed at) 33. All raised to 44 with padding and
+  `line-height`, deliberately not `display: flex` + `align-items:
+  center`, which would silently drop the `text-overflow: ellipsis` the
+  2026-11-19 fixed-width decision rests on.
+
+  The suite grew to 42 checks, and one correction in it is worth
+  keeping: the two clickability checks first passed **vacuously**, since
+  the real click-away handler is registered inside `initUserDropdown`,
+  which the harness never reaches — with no close handler registered at
+  all, "a selection does not close the menu" is true of nothing. It now
+  brace-slices that registration out of the source and runs it. Seven
+  more mutations, all seven caught. `user-dropdown.js` 42 → 43.
+
 - **2026-12-08 (the sideways-scrolling header row clips, and the user
   menu was inside it):** the owner, on an iPhone: *"clicking on name in
   upper right corner pulldown, the pulldown is not on top so it is

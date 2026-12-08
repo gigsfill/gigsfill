@@ -1091,6 +1091,39 @@ overflow past a scroll container's TOP is never scrollable while
 overflow past its inline END is -- so only `top` needed correcting, and
 with `!important`, the offsets being inline on three pages' spans.
 
+**And that fix shipped broken, because `transition: all` animates a
+position JS writes.** The owner came back the same day --
+*"i cant see full pulldown menu"* -- and the cause is the reason the
+origin is read back at all: the rule had carried `transition: all 0.2s
+ease` since long before any of this, harmless while `top`/`left` came
+from the stylesheet and **fatal** once JS writes them. The positioner
+parks the menu at 0,0 and reads the rect, and MID-TRANSITION
+`getBoundingClientRect` reports where the box IS, not where it was just
+sent -- so the origin came back overstated by the previous offset, and
+every open AFTER THE FIRST put the menu at roughly the containing
+block's corner. The first open was perfect, there being no previous
+offset to travel from, which is exactly why testing it once by hand
+passed. The transition now names `opacity`, `visibility` and
+`transform` only, and the measurement sets `transition: none` across
+itself regardless. **jsdom runs no transitions, so nothing can catch
+this behaviorally** -- both halves are pinned as source facts, the same
+shape as a stale `?v=`. Three more from that pass. The height cap reads
+**`visualViewport.height`, not `innerHeight`**: on iOS `innerHeight` is
+the LAYOUT viewport and includes the strip behind the collapsible
+toolbar, so capping to it puts the end of the menu -- Sign Out -- under
+that toolbar. A scroll whose target is INSIDE the menu is skipped,
+since the menu is a scroll container itself and re-placing it mid-drag
+means parking it at 0,0 and back under the finger every frame. And
+**nothing in this menu was a touch target**: `mobile.css`'s
+`(pointer: coarse)` block lists `.btn`, `button.tab` and the form
+fields, while `.user-dropdown-trigger` is a bare `<button>` with
+neither class and the rows are anchors -- so the trigger was 37px, a
+row 41, and a SUBMENU row, which is the venue or band name and the
+thing actually aimed at, 33. Raised to 44 with padding and
+`line-height`, never `display: flex` + `align-items: center`, which
+would silently drop the `text-overflow: ellipsis` that the fixed-width
+decision above rests on.
+
 **A quiet period is silent for the operator and the venue, and NOT for
 an artist.** `services/daily_digest.py` and `venue_digest` both send
 nothing when there is nothing — an email saying "0 and 0" trains you to

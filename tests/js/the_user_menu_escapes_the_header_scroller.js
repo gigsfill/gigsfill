@@ -79,7 +79,7 @@ const ok = (name, cond, extra) => {
   console.log((cond ? 'PASS  ' : 'FAIL  ') + name +
               (extra === undefined ? '' : '  ' + extra));
 };
-const EXPECTED = 24;
+const EXPECTED = 42;
 
 /* ── 1. the menu is FIXED, not absolute ──────────────────────────────── */
 {
@@ -152,7 +152,8 @@ const EXPECTED = 24;
 
 /* ── 4. the arithmetic, against both containing blocks ───────────────── */
 function place({ originX = 0, originY = 0, triggerRight = 360, triggerBottom = 100,
-                 menuW = 300, innerWidth = 390, innerHeight = 844 } = {}) {
+                 menuW = 300, innerWidth = 390, innerHeight = 844,
+                 visualHeight = null } = {}) {
   const dom = new JSDOM(`<!doctype html><html><body>
     <header class="app-header"><div class="header-inner">
       <div class="header-actions"><div class="user-dropdown">
@@ -164,6 +165,12 @@ function place({ originX = 0, originY = 0, triggerRight = 360, triggerBottom = 1
   window.fetch = () => new Promise(() => {});          // the file's init must not run
   Object.defineProperty(window, 'innerWidth', { value: innerWidth, configurable: true });
   Object.defineProperty(window, 'innerHeight', { value: innerHeight, configurable: true });
+  if (visualHeight !== null) {
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: { height: visualHeight, addEventListener() {}, removeEventListener() {} },
+    });
+  }
   window.eval(SRC);
 
   const dd = window.document.querySelector('.user-dropdown');
@@ -189,14 +196,18 @@ function place({ originX = 0, originY = 0, triggerRight = 360, triggerBottom = 1
 
   window.toggleUserDropdown({ stopPropagation() {}, target: trigger });
 
-  return {
+  const read = () => ({
     open: dd.classList.contains('open'),
     viewportTop: originY + parseFloat(menu.style.top),
     viewportLeft: originX + parseFloat(menu.style.left),
     maxHeight: parseFloat(menu.style.maxHeight),
     styleTop: parseFloat(menu.style.top),
     innerHeight,
-  };
+  });
+  return Object.assign(read(), { window, dd, trigger, menu, read,
+                                 retarget: (right, bottom) => {
+    triggerRight = right; triggerBottom = bottom;
+  } });
 }
 
 {
@@ -241,6 +252,163 @@ function place({ originX = 0, originY = 0, triggerRight = 360, triggerBottom = 1
      'maxHeight = ' + landscape.maxHeight + 'px of ' + (390 - 90));
   ok('but never to nothing, however short the screen',
      place({ triggerBottom: 380, innerHeight: 390 }).maxHeight >= 160);
+}
+
+/* ── 5b. POSITION MUST NOT BE ANIMATED ───────────────────────────────── */
+{
+  /* This is the bug the first version of the fix shipped with, and it is
+     the reason the owner came back the same day with *"i cant see full
+     pulldown menu"*. The rule carried `transition: all 0.2s ease` from
+     long before any of this -- harmless while `top`/`left` came from
+     the stylesheet, fatal once JS writes them: the positioner parks the
+     menu at its containing block's 0,0 and READS THE RECT BACK to learn
+     where that origin is, and mid-transition `getBoundingClientRect`
+     reports where the box currently IS, not where it was just sent. So
+     the origin came back overstated by the previous offset and every
+     open after the first put the menu at roughly the containing
+     block's corner, behind the header with most of it off screen. The
+     FIRST open looked perfect, because there was no previous offset to
+     animate away from -- which is why hand-testing it once passed.
+
+     jsdom runs no transitions, so NOTHING here can reproduce that
+     behaviorally. Both halves are pinned as source facts instead. */
+  const css = decomment(SRC);
+  const rule = /\.user-dropdown-menu\s*\{([^}]*)\}/.exec(css);
+  const body = rule ? rule[1] : '';
+  const tr = /transition:\s*([^;]*)/.exec(body);
+  ok('the menu declares a transition', !!tr, tr ? tr[1].trim() : '-');
+  ok('and it is NOT `all` -- that animates the top/left JS writes',
+     tr && !/\ball\b/.test(tr[1]), tr ? tr[1].trim() : '-');
+  ok('and it names neither top nor left',
+     tr && !/\btop\b/.test(tr[1]) && !/\bleft\b/.test(tr[1]), tr ? tr[1].trim() : '-');
+  /* Belt and braces: even if somebody puts `all` back, the measurement
+     itself must not be read through a running transition. */
+  ok('the positioner suppresses transitions across the measurement',
+     /menu\.style\.transition\s*=\s*['"]none['"]/.test(SRC) &&
+     /menu\.style\.transition\s*=\s*wasTransition/.test(SRC));
+}
+
+/* ── 5c. the height follows what is VISIBLE, not the layout viewport ─── */
+{
+  /* iOS Safari's `innerHeight` is the LAYOUT viewport and includes the
+     strip behind the collapsible bottom toolbar. Capping to it puts the
+     end of a long menu under that toolbar -- and the end of this menu
+     is Sign Out. */
+  const r = place({ innerHeight: 844, visualHeight: 500, triggerBottom: 100 });
+  ok('the cap uses visualViewport.height when the browser has one',
+     r.maxHeight === 500 - 104 - 6, 'maxHeight = ' + r.maxHeight);
+  const noVV = place({ innerHeight: 844, triggerBottom: 100 });
+  ok('and falls back to innerHeight where it does not',
+     noVV.maxHeight === 844 - 104 - 6, 'maxHeight = ' + noVV.maxHeight);
+}
+
+/* ── 5d. a scroll INSIDE the menu is not the menu moving ─────────────── */
+{
+  /* The menu is a scroll container itself, so a finger dragging through
+     a long list fires scroll every frame. Re-placing it then means
+     parking it at 0,0 and back, under the finger, on the one surface
+     where that is most likely to be felt. */
+  const r = place({ triggerBottom: 100 });
+  const before = r.read().viewportTop;
+  r.retarget(360, 300);                      // the trigger "moves"
+
+  const inner = new r.window.Event('scroll', { bubbles: false });
+  Object.defineProperty(inner, 'target', { value: r.menu, configurable: true });
+  r.window.dispatchEvent(inner);
+  ok('a scroll whose target is inside the menu does not re-place it',
+     r.read().viewportTop === before, 'stayed at ' + r.read().viewportTop);
+
+  const outer = new r.window.Event('scroll', { bubbles: false });
+  Object.defineProperty(outer, 'target', { value: r.window.document, configurable: true });
+  r.window.dispatchEvent(outer);
+  ok('but a scroll from anywhere else does -- a fixed box does not follow its trigger',
+     r.read().viewportTop === 304, 'moved to ' + r.read().viewportTop);
+}
+
+/* Slice the REAL click-away registration out of the source and run it.
+   It lives inside `initUserDropdown`, which this harness never reaches
+   (it awaits `/api/me`), and without it BOTH checks below pass for the
+   worst possible reason: no close handler exists, so nothing can close
+   the menu and "a selection does not close it" is vacuous. That is how
+   the first draft of this section reported a pass. Sliced by brace
+   matching, never a fixed window, so a change to the predicate is
+   actually caught. */
+function clickAwayRegistration() {
+  const key = 'if (!window._userDropdownClickHandlerAdded) {';
+  const i = SRC.indexOf(key);
+  if (i < 0) return null;
+  let depth = 0;
+  for (let j = i + key.length - 1; j < SRC.length; j++) {
+    if (SRC[j] === '{') depth++;
+    else if (SRC[j] === '}' && --depth === 0) return SRC.slice(i, j + 1);
+  }
+  return null;
+}
+
+/* ── 5e. the selections are clickable ────────────────────────────────── */
+{
+  /* The click-away handler is on `document` and asks whether the click
+     was outside `.user-dropdown`. The menu is still a DOM child of it,
+     so a tap on a row must not read as "outside" -- if it did, every
+     selection would close the menu and cancel its own navigation,
+     which is this tree's dead-button signature. */
+  const r = place();
+  const reg = clickAwayRegistration();
+  ok('the real click-away registration is found in the source', !!reg);
+  r.window.eval(reg);
+
+  const item = r.menu.querySelector('a');
+  const ev = new r.window.MouseEvent('click', { bubbles: true, cancelable: true });
+  item.dispatchEvent(ev);
+  ok('a click on a selection is not swallowed', !ev.defaultPrevented);
+  ok('and it does not close the menu out from under its own navigation',
+     r.dd.classList.contains('open'));
+
+  const away = new r.window.MouseEvent('click', { bubbles: true, cancelable: true });
+  r.window.document.body.dispatchEvent(away);
+  ok('while a click outside still closes it', !r.dd.classList.contains('open'));
+}
+
+/* ── 5f. a finger can hit them ───────────────────────────────────────── */
+{
+  /* mobile.css's coarse-pointer block lists `.btn`, `button.tab` and the
+     form fields; `.user-dropdown-trigger` is a bare <button> with
+     neither class, and the rows are anchors. So none of this menu was
+     covered, and every row was under 44px -- the submenu rows, which are
+     the venue and band NAMES and so the things actually aimed at, were
+     33. Pinned as ARITHMETIC off the declarations, not as literals. */
+  const css = decomment(SRC);
+  const coarse = /@media\s*\(pointer:\s*coarse\)\s*\{([\s\S]*?)\n    \}/.exec(css);
+  ok('the dropdown has its own coarse-pointer block', !!coarse);
+  const body = coarse ? coarse[1] : '';
+  const rowHeight = (sel) => {
+    const m = new RegExp(sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') +
+                         '\\s*\\{([^}]*)\\}').exec(body);
+    if (!m) return 0;
+    const g = (prop) => {
+      const v = new RegExp(prop + ':\\s*(\\d+(?:\\.\\d+)?)px').exec(m[1]);
+      return v ? Number(v[1]) : 0;
+    };
+    return g('padding-top') + g('line-height') + g('padding-bottom');
+  };
+  ok('a menu row reaches 44px on a touch screen',
+     rowHeight('.user-dropdown-menu a') >= 44,
+     rowHeight('.user-dropdown-menu a') + 'px');
+  ok('and so does a SUBMENU row, which is the name you aim at',
+     rowHeight('.user-dropdown-menu .gf-dd-sub a') >= 44,
+     rowHeight('.user-dropdown-menu .gf-dd-sub a') + 'px');
+  ok('the trigger too', /\.user-dropdown-trigger\s*\{[^}]*min-height:\s*44px/.test(body));
+  /* The caret only EXPANDS a section; hitting it by accident instead of
+     the label navigates away. It stretches to the row already, so it
+     needs WIDTH. */
+  ok('and the expand caret is 44 wide, since it stretches to the row already',
+     /\.gf-dd-caret\s*\{[^}]*min-width:\s*44px/.test(body));
+  /* `display: flex` + `align-items: center` is the obvious way to
+     centre these and it would silently drop the ellipsis three rules
+     above depend on: `text-overflow` applies to a block container's
+     inline content and does nothing on a flex container. */
+  ok('the rows are NOT centred with flex, which would kill text-overflow',
+     !/\.user-dropdown-menu a\s*\{[^}]*display:\s*flex/.test(body));
 }
 
 /* ── 6. a stale cache-buster is an inert fix ─────────────────────────── */

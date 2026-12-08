@@ -113,7 +113,20 @@
       opacity: 0;
       visibility: hidden;
       transform: translateY(-8px);
-      transition: all 0.2s ease;
+      /* NOT 'transition: all', which is what this was until 2026-12-08
+         and which broke the fix shipped the same day. 'top' and 'left'
+         are written by JS now, so 'all' animated them -- and the
+         positioner READS the rect back immediately after parking the
+         menu at its containing block's 0,0, to learn where that origin
+         is. Mid-transition, getBoundingClientRect reports where the box
+         currently IS, not where it was just told to go: so the origin
+         came back overstated by the previous offset, and every open
+         after the first placed the menu at roughly the containing
+         block's corner -- behind the header, most of it off screen.
+         The first open looked fine, because there was no previous
+         offset to animate from. Position is not animated here at all;
+         only the fade and the 8px rise are. */
+      transition: opacity 0.2s ease, visibility 0.2s ease, transform 0.2s ease;
       z-index: 9999;
       /* 2026-11-19: was a blanket "overflow: hidden", which silently
          overrode the "overflow-y: auto" above it -- so the "max-height:
@@ -205,6 +218,49 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+
+    /* ── A FINGER, NOT A POINTER (2026-12-08) ──────────────────────────
+       Nothing in this menu was covered by mobile.css's coarse-pointer
+       block, which lists '.btn', 'button.tab' and the form fields --
+       and '.user-dropdown-trigger' is a bare <button> carrying neither
+       class. Added up from the declarations above: the trigger is
+       8+21+8 = 37px, a menu row 10+21+10 = 41, and a SUBMENU row --
+       the venue or band name, which is the thing you actually aim at --
+       7+19+7 = 33. 44 is Apple's figure and the one mobile.css already
+       settled on for everything else.
+
+       Done with padding and line-height, NOT 'display: flex' with
+       'align-items: center'. Three of these rules depend on
+       'text-overflow: ellipsis', which applies to a block container's
+       inline content and does nothing on a flex container -- so
+       centring them that way would silently drop the ellipsis that the
+       2026-11-19 fixed-width decision rests on, and a long band name
+       would blow the row out instead of trailing off.
+
+       The caret gets a width rather than a height: it already stretches
+       to the row ('align-items: stretch'), but at 6+8+14 it was ~28px
+       across, and it is the control that only EXPANDS -- pressing it by
+       accident navigates away instead. */
+    @media (pointer: coarse) {
+      .user-dropdown-trigger { min-height: 44px; }
+      .user-dropdown-menu a {
+        padding-top: 11px;
+        padding-bottom: 11px;
+        line-height: 22px;
+      }
+      .user-dropdown-menu .gf-dd-sub a {
+        padding-top: 12px;
+        padding-bottom: 12px;
+        line-height: 20px;
+      }
+      .user-dropdown-menu .gf-dd-caret {
+        min-width: 44px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+      }
     }
   `;
   document.head.appendChild(styles);
@@ -496,11 +552,22 @@ function positionUserDropdownMenu(dropdown) {
   const t = trigger.getBoundingClientRect();
   const top = t.bottom + GAP;
 
-  /* Fit the menu between the trigger and the bottom of the screen
-     rather than taking the stylesheet's flat 78vh: on a landscape
-     phone 78vh starting below an 86px header runs off the bottom, and
-     the `overflow-y: auto` up there then has nothing to scroll inside. */
-  menu.style.maxHeight = Math.max(160, Math.round(window.innerHeight - top - EDGE)) + 'px';
+  /* Fit the menu between the trigger and the bottom of what is ACTUALLY
+     VISIBLE, rather than taking the stylesheet's flat 78vh: on a
+     landscape phone 78vh measured from below an 86px header runs off
+     the bottom, and the `overflow-y: auto` up there then has nothing to
+     scroll inside, so the last item is simply unreachable.
+
+     `visualViewport.height` and not `window.innerHeight`, because on
+     iOS Safari `innerHeight` is the LAYOUT viewport and includes the
+     strip behind the collapsible bottom toolbar -- roughly 60-90px of
+     it. Capping to that puts the end of the menu under the toolbar,
+     which is Sign Out, on the one browser this was reported from.
+     Positioning stays in layout-viewport terms, since that is what a
+     fixed box is placed against; only the HEIGHT follows the visual
+     viewport. */
+  const visibleH = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+  menu.style.maxHeight = Math.max(160, Math.round(visibleH - top - EDGE)) + 'px';
 
   /* `right` is stated explicitly, not left to the default. A stylesheet
      `right` plus this `left` plus a non-auto `width` is OVER-CONSTRAINED,
@@ -509,6 +576,15 @@ function positionUserDropdownMenu(dropdown) {
      `mobile.css` had exactly that, dropped the same day; this line is
      what stops the next one mattering. */
   menu.style.right = 'auto';
+
+  /* Park the menu at its containing block's 0,0 and read back where
+     that landed. Transitions are suppressed across the measurement --
+     belt and braces against the stylesheet above ever going back to
+     `transition: all`, because mid-transition the rect reports where
+     the box IS rather than where it was just sent, and this whole
+     calculation is then offset by however far it had left to travel. */
+  const wasTransition = menu.style.transition;
+  menu.style.transition = 'none';
   menu.style.top = '0px';
   menu.style.left = '0px';
   const origin = menu.getBoundingClientRect();
@@ -522,6 +598,7 @@ function positionUserDropdownMenu(dropdown) {
 
   menu.style.top = Math.round(top - origin.top) + 'px';
   menu.style.left = Math.round(left - origin.left) + 'px';
+  menu.style.transition = wasTransition;
 }
 
 /* A fixed menu is placed once, so it has to be re-placed when the thing
@@ -534,18 +611,33 @@ function positionUserDropdownMenu(dropdown) {
 let _userDropdownRepositioner = null;
 function bindUserDropdownReposition() {
   unbindUserDropdownReposition();
-  _userDropdownRepositioner = () => {
+  _userDropdownRepositioner = (event) => {
     const dd = document.querySelector('.user-dropdown.open');
     if (!dd) { unbindUserDropdownReposition(); return; }
+    /* A scroll INSIDE the menu is not the menu moving. The menu is a
+       scroll container itself (`overflow-y: auto` plus the max-height
+       above), so a finger dragging through a long list fires scroll on
+       every frame -- and re-placing it mid-drag means parking it at 0,0
+       and back under the finger, 60 times a second, on the one surface
+       where that is most likely to be felt. */
+    if (event && event.target && dd.contains(event.target)) return;
     positionUserDropdownMenu(dd);
   };
   window.addEventListener('scroll', _userDropdownRepositioner, { capture: true, passive: true });
   window.addEventListener('resize', _userDropdownRepositioner);
+  /* The iOS toolbar collapsing changes what is visible without firing a
+     window resize, and the height cap above is measured against it. */
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', _userDropdownRepositioner);
+  }
 }
 function unbindUserDropdownReposition() {
   if (!_userDropdownRepositioner) return;
   window.removeEventListener('scroll', _userDropdownRepositioner, { capture: true });
   window.removeEventListener('resize', _userDropdownRepositioner);
+  if (window.visualViewport) {
+    window.visualViewport.removeEventListener('resize', _userDropdownRepositioner);
+  }
   _userDropdownRepositioner = null;
 }
 
