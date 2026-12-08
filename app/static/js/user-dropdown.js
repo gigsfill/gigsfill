@@ -139,7 +139,14 @@
       overflow-y: auto;
     }
     
-    .user-dropdown.open .user-dropdown-menu {
+    /* '.user-dropdown-menu.open', not '.user-dropdown.open
+       .user-dropdown-menu'. The menu is moved to document.body at init
+       -- see the portal note in initUserDropdown -- so it is no longer
+       a descendant of '.user-dropdown' and a descendant selector would
+       never match again. The ARROW keeps its own '.open' on the
+       dropdown, which is why the arrow still turned while the menu
+       stayed hidden through two attempts at this. */
+    .user-dropdown-menu.open {
       opacity: 1;
       visibility: visible;
       transform: translateY(0);
@@ -302,6 +309,10 @@ async function initUserDropdown() {
     if (!headerActions) return;
     
     // Remove any existing dropdown first (in case we're re-initializing)
+    /* A menu portaled to body by a previous init is not inside the
+       dropdown any more, so removing the dropdown alone would leave it
+       behind -- and then two menus answer `querySelector`. */
+    document.querySelectorAll('body > .user-dropdown-menu').forEach((m) => m.remove());
     const existingDropdown = headerActions.querySelector('.user-dropdown');
     if (existingDropdown) {
       existingDropdown.remove();
@@ -480,15 +491,41 @@ async function initUserDropdown() {
     
     // Append to header actions
     headerActions.appendChild(dropdown);
+
+    /* ── THE PORTAL, and why it is not optional ─────────────────────────
+       The menu is moved OUT of '.header-actions' and parented to
+       document.body, while the trigger stays put.
+
+       '.header-actions' is a sideways scroller below 1024px (that is
+       what holds the header to two rows) and it carries
+       '-webkit-overflow-scrolling: touch'. On iOS that promotes it to a
+       legacy accelerated scrolling layer, and a 'position: fixed'
+       descendant of one of those is clipped to the scroller anyway --
+       the one case where fixed does NOT escape an ancestor's overflow.
+       So the 2026-12-08 fix placed the menu perfectly and iOS cut it
+       off: the owner, on the third report of the same morning, *"the
+       arrow changed but i cant see the menu options at all"*. Correctly
+       positioned, correctly painted, clipped to a 50px-tall row.
+
+       Moving the element is the only version of this that does not rest
+       on how an engine treats fixed-inside-a-scroller. Done ONCE at
+       init rather than on every open, so there is no DOM churn per
+       click; the consequences are that the open class goes on the MENU
+       (see the stylesheet above) and that anything asking "was this
+       click inside the dropdown" has to ask the menu too -- which is
+       what 'closeUserDropdown' and the click-away predicate below are
+       for. A stray menu from a previous init is cleared above. */
+    const _portalMenu = dropdown.querySelector('.user-dropdown-menu');
+    if (_portalMenu) document.body.appendChild(_portalMenu);
     
     // Close dropdown when clicking outside (only add once)
     if (!window._userDropdownClickHandlerAdded) {
       document.addEventListener('click', (e) => {
         const dropdown = document.querySelector('.user-dropdown');
-        if (dropdown && !dropdown.contains(e.target)) {
-          dropdown.classList.remove('open');
-          unbindUserDropdownReposition();
-        }
+        const menu = userDropdownMenuEl();
+        const inside = (dropdown && dropdown.contains(e.target))
+                    || (menu && menu.contains(e.target));
+        if (dropdown && !inside) closeUserDropdown();
       });
       window._userDropdownClickHandlerAdded = true;
     }
@@ -501,15 +538,37 @@ async function initUserDropdown() {
 /**
  * Toggle dropdown open/closed
  */
+/* The menu is parented to document.body (see the portal note in
+   initUserDropdown), so it cannot be reached from the dropdown. There is
+   only ever one per page. */
+function userDropdownMenuEl() {
+  return document.querySelector('.user-dropdown-menu');
+}
+
+/* ONE closer, because the open state now lives in two places -- `.open`
+   on the dropdown drives the arrow, `.open` on the menu drives the menu
+   -- and four menu items used to close it by clearing the dropdown's
+   class alone. After the portal that would have turned the arrow back
+   and left the menu sitting on screen. */
+function closeUserDropdown() {
+  const dd = document.querySelector('.user-dropdown');
+  if (dd) dd.classList.remove('open');
+  const menu = userDropdownMenuEl();
+  if (menu) menu.classList.remove('open');
+  unbindUserDropdownReposition();
+}
+
 function toggleUserDropdown(event) {
   event.stopPropagation();
   const dropdown = event.target.closest('.user-dropdown');
   if (!dropdown) return;
   if (dropdown.classList.toggle('open')) {
+    const menu = userDropdownMenuEl();
+    if (menu) menu.classList.add('open');
     positionUserDropdownMenu(dropdown);
     bindUserDropdownReposition();
   } else {
-    unbindUserDropdownReposition();
+    closeUserDropdown();
   }
 }
 
@@ -544,7 +603,7 @@ function toggleUserDropdown(event) {
  */
 function positionUserDropdownMenu(dropdown) {
   if (!dropdown) return;
-  const menu = dropdown.querySelector('.user-dropdown-menu');
+  const menu = userDropdownMenuEl();
   const trigger = dropdown.querySelector('.user-dropdown-trigger');
   if (!menu || !trigger) return;
 
@@ -620,7 +679,8 @@ function bindUserDropdownReposition() {
        every frame -- and re-placing it mid-drag means parking it at 0,0
        and back under the finger, 60 times a second, on the one surface
        where that is most likely to be felt. */
-    if (event && event.target && dd.contains(event.target)) return;
+    const scrolledMenu = userDropdownMenuEl();
+    if (event && event.target && scrolledMenu && scrolledMenu.contains(event.target)) return;
     positionUserDropdownMenu(dd);
   };
   window.addEventListener('scroll', _userDropdownRepositioner, { capture: true, passive: true });
@@ -1028,7 +1088,7 @@ function injectGlobalModals() {
 // ===== HELP MODAL =====
 function openHelpModal(event) {
   if (event) event.preventDefault();
-  document.querySelector('.user-dropdown')?.classList.remove('open');
+  closeUserDropdown();
   document.getElementById('helpModal').classList.add('open');
   document.getElementById('helpCategory').value = '';
   document.getElementById('helpSubject').value = '';
@@ -1112,7 +1172,7 @@ async function submitHelpTicket() {
 // routing + ticket lifecycle just work — no backend or DB changes.
 function openFeedbackModal(event) {
   if (event) event.preventDefault();
-  document.querySelector('.user-dropdown')?.classList.remove('open');
+  closeUserDropdown();
   document.getElementById('feedbackModal').classList.add('open');
   document.getElementById('feedbackSubject').value = '';
   document.getElementById('feedbackDescription').value = '';
@@ -1310,7 +1370,7 @@ function _invApplyDefaultNote() {
 
 function openRecommendModal(event) {
   if (event) event.preventDefault();
-  document.querySelector('.user-dropdown')?.classList.remove('open');
+  closeUserDropdown();
   document.getElementById('recommendModal').classList.add('open');
   // This modal's markup is injected by this file, so it can miss the gate's
   // initial pass; re-apply so the affiliate block obeys the switch.
@@ -1502,7 +1562,7 @@ function _updateInviteVenueCount() {
 
 function openInviteArtistsModal(event) {
   if (event) event.preventDefault();
-  document.querySelector('.user-dropdown')?.classList.remove('open');
+  closeUserDropdown();
 
   const list = document.getElementById('invVenuesList');
   list.innerHTML = '<div style="color:#6b7280;font-size:0.8rem;">Loading your venues&hellip;</div>';

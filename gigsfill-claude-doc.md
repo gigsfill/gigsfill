@@ -8,6 +8,58 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-08 (`position: fixed` does not escape a legacy iOS
+  scroller, so the menu moved to `document.body`):** third report of the
+  same morning: *"dropdown menu in upper right corner, the arrow
+  changed but i cant see the menu options at all"*.
+
+  `.header-actions` carries `-webkit-overflow-scrolling: touch`, which
+  on iOS promotes it to a legacy accelerated scrolling layer — and a
+  `position: fixed` descendant of one of those IS clipped to the
+  scroller. That is the single case where fixed does not escape an
+  ancestor's overflow, and it is invisible to any amount of positioning
+  arithmetic: the menu was placed correctly, painted, and cut off to a
+  50px-tall row. The arrow turning was the tell that the handler ran
+  fine.
+
+  `initUserDropdown` now **moves the menu to `document.body`**, once at
+  init rather than per open, which depends on nothing about how an
+  engine treats fixed-inside-a-scroller. Three consequences, each of
+  which broke something while being wired up:
+
+  * The visible state must be **`.user-dropdown-menu.open`**, not
+    `.user-dropdown.open .user-dropdown-menu` — the menu is no longer a
+    descendant. Setting only the dropdown's half reproduces the exact
+    reported symptom, and a mutation doing that survived the suite's
+    first draft.
+  * **The open state lives in two places now** (`.open` on the dropdown
+    drives the arrow, `.open` on the menu drives the menu), so the four
+    menu items that closed it by clearing the dropdown's class by hand —
+    Help, Send Feedback, Recommend, Invite Artists — would have turned
+    the arrow back and left the menu on screen. All six close sites go
+    through one `closeUserDropdown()`.
+  * **Anything asking "was this click inside the dropdown" has to ask
+    the menu too**, or the click-away handler reads every selection as
+    an outside click and closes the menu out from under its own
+    navigation. A re-init also clears a stray
+    `body > .user-dropdown-menu`, or two menus answer `querySelector`.
+
+  Side effect worth knowing: as a child of `body` the menu's
+  `z-index: 9999` is now in the ROOT stacking context rather than
+  `.app-header`'s, so it sits above everything including modals — which
+  is harmless because all four modal openers close it first, and it
+  removes any remaining question about the tab bar.
+
+  `-webkit-overflow-scrolling: touch` was deliberately LEFT in place:
+  the portal makes the menu independent of it, and removing it changes
+  scroll feel on a surface that cannot be tested here. Suite grows to 50
+  checks; five more mutations, all five caught (18 across the three
+  rounds). The suite's own correction is the generalisable one — a
+  harness that keeps the menu inside the dropdown passes every one of
+  these checks without exercising any of them, the second vacuous pass
+  this file produced, so it portals the menu exactly as `init` does.
+  `user-dropdown.js` 43 → 44.
+
 - **2026-12-08 (and that fix shipped broken, because `transition: all`
   animates a position JS writes):** the owner, same day: *"check again,
   i cant see full pulldown menu, and make sure user can click on

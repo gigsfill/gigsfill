@@ -1124,6 +1124,35 @@ thing actually aimed at, 33. Raised to 44 with padding and
 would silently drop the `text-overflow: ellipsis` that the fixed-width
 decision above rests on.
 
+**And THAT still did not work, because `fixed` does not escape a legacy
+iOS scroller.** Third report the same morning: *"the arrow changed but
+i cant see the menu options at all"* -- the menu placed perfectly,
+painted, and clipped to a 50px row. `.header-actions` carries
+`-webkit-overflow-scrolling: touch`, which on iOS promotes it to a
+legacy accelerated scrolling layer, and a `position: fixed` descendant
+of one of those **is** clipped to the scroller. That is the one case
+where fixed does not escape an ancestor's overflow, and no amount of
+arithmetic reaches it. **`initUserDropdown` MOVES the menu to
+`document.body`** -- once, at init, not per open -- which rests on
+nothing about how an engine treats fixed-inside-a-scroller. Three
+consequences, each of which broke something on the way: the visible
+state must be **`.user-dropdown-menu.open`** and not
+`.user-dropdown.open .user-dropdown-menu`, since the menu is no longer
+a descendant -- getting only the dropdown's half IS the reported
+symptom, the arrow turning over an invisible menu; **the open state now
+lives in two places**, so the four menu items that closed it by
+clearing the dropdown's class alone (Help, Send Feedback, Recommend,
+Invite Artists) would turn the arrow back and leave the menu on screen,
+hence one `closeUserDropdown()`; and **anything asking "was this click
+inside the dropdown" must ask the menu too**, or the click-away handler
+treats every selection as an outside click and closes the menu out from
+under its own navigation. A re-init also has to clear a stray
+`body > .user-dropdown-menu`, or two menus answer `querySelector`. The
+lesson for the suite is the sharper one: a harness that keeps the menu
+INSIDE the dropdown passes all of this without testing any of it, which
+is the second vacuous pass this one file produced -- it portals the
+menu exactly as `init` does.
+
 **A quiet period is silent for the operator and the venue, and NOT for
 an artist.** `services/daily_digest.py` and `venue_digest` both send
 nothing when there is nothing — an email saying "0 and 0" trains you to

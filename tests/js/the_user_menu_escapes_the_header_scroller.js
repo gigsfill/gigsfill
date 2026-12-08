@@ -79,7 +79,7 @@ const ok = (name, cond, extra) => {
   console.log((cond ? 'PASS  ' : 'FAIL  ') + name +
               (extra === undefined ? '' : '  ' + extra));
 };
-const EXPECTED = 42;
+const EXPECTED = 50;
 
 /* ── 1. the menu is FIXED, not absolute ──────────────────────────────── */
 {
@@ -176,6 +176,12 @@ function place({ originX = 0, originY = 0, triggerRight = 360, triggerBottom = 1
   const dd = window.document.querySelector('.user-dropdown');
   const trigger = dd.querySelector('.user-dropdown-trigger');
   const menu = dd.querySelector('.user-dropdown-menu');
+  /* Mirror the portal `initUserDropdown` performs. Without it the menu
+     is still a descendant of `.user-dropdown`, `dropdown.contains(item)`
+     is true, and the click-away check below passes without ever
+     exercising the predicate the portal made necessary -- the same
+     vacuous shape this file already corrected once. */
+  window.document.body.appendChild(menu);
 
   trigger.getBoundingClientRect = () => ({
     top: triggerBottom - 30, bottom: triggerBottom,
@@ -409,6 +415,52 @@ function clickAwayRegistration() {
      inline content and does nothing on a flex container. */
   ok('the rows are NOT centred with flex, which would kill text-overflow',
      !/\.user-dropdown-menu a\s*\{[^}]*display:\s*flex/.test(body));
+}
+
+/* ── 5g. THE PORTAL, and the two-places-open-state it creates ────────── */
+{
+  /* Third report of the same morning: *"the arrow changed but i cant
+     see the menu options at all"*. `position: fixed` escapes an
+     ancestor's overflow clip -- EXCEPT inside a legacy iOS accelerated
+     scroller, which is what `-webkit-overflow-scrolling: touch` on
+     `.header-actions` makes it. So the menu was placed perfectly,
+     painted, and clipped to a 50px row.
+     `initUserDropdown` therefore MOVES the menu to document.body, which
+     does not depend on how any engine treats fixed-inside-a-scroller.
+
+     That splits the open state in two: `.open` on the dropdown drives
+     the ARROW, `.open` on the menu drives the MENU. Getting only the
+     first is precisely the reported symptom, and a mutation doing
+     exactly that survived this suite's first draft. */
+  const css = decomment(SRC);
+  ok('the visible state is a class ON THE MENU, not a descendant selector',
+     /\.user-dropdown-menu\.open\s*\{/.test(css) &&
+     !/\.user-dropdown\.open\s+\.user-dropdown-menu\s*\{/.test(css));
+  ok('init parents the menu to document.body',
+     /document\.body\.appendChild\(\s*_portalMenu\s*\)/.test(SRC));
+  /* A menu left in body by a previous init is no longer inside the
+     dropdown, so removing the dropdown would not take it with it -- and
+     then two menus answer `querySelector`. */
+  ok('and a stray menu from an earlier init is cleared first',
+     /body\s*>\s*\.user-dropdown-menu/.test(SRC));
+
+  const r = place();
+  ok('opening turns the arrow', r.dd.classList.contains('open'));
+  ok('AND makes the menu itself visible -- the arrow alone is the bug reported',
+     r.menu.classList.contains('open'));
+  ok('the menu really did leave the dropdown, so this is the shipped arrangement',
+     !r.dd.contains(r.menu) && r.menu.parentElement === r.window.document.body);
+
+  /* Four menu items (Help, Send Feedback, Recommend, Invite Artists)
+     used to close this by clearing the dropdown's class by hand. After
+     the portal that turns the arrow back and leaves the menu on screen,
+     so they all go through one closer. */
+  ok('there is ONE closer and no hand-rolled dropdown-only close left',
+     /function closeUserDropdown\s*\(/.test(SRC) &&
+     !/querySelector\('\.user-dropdown'\)\?\.classList\.remove\('open'\)/.test(SRC));
+  r.window.eval('closeUserDropdown()');
+  ok('and it clears BOTH halves',
+     !r.dd.classList.contains('open') && !r.menu.classList.contains('open'));
 }
 
 /* ── 6. a stale cache-buster is an inert fix ─────────────────────────── */
