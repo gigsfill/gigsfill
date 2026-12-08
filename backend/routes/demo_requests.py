@@ -514,7 +514,22 @@ def _send_email_via_smtp(smtp, to_email: str, subject: str, html_body: str,
         from email.utils import formataddr
         import smtplib
 
-        if not smtp or not smtp.get("username") or not smtp.get("password"):
+        # The password is required ONLY if the live transport uses SMTP
+        # auth. Production sends over the Zoho Mail HTTPS API (DO blocks
+        # outbound SMTP), which authenticates with OAuth from .env and
+        # never reads `platform_email_password` -- so that setting is
+        # legitimately EMPTY, and this guard skipped all 21 senders in
+        # this module while the Zoho path below was never reached. The
+        # demo-request admin alert had therefore NEVER been delivered
+        # (request #99010, 2026-12-08: "SMTP not configured -- skipping
+        # demo-request email", and not one row in `email_log` since it
+        # began on 2026-11-13). Fifth copy of the blank-password trap;
+        # see `email_service.transport_needs_password` and the 40-hour
+        # outage of 2026-10-14. The username stays required: it is the
+        # From address, not a credential.
+        from backend.email_service import transport_needs_password
+        if not smtp or not smtp.get("username") or (transport_needs_password()
+                                                    and not smtp.get("password")):
             logger.warning("SMTP not configured — skipping demo-request email")
             return False
 

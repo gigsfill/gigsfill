@@ -2433,7 +2433,15 @@ def test_no_mail_path_still_demands_a_blank_password():
     """
     import pathlib
     import re
-    PW = r"(?:smtp_pass\w*|email_pass\w*|settings\[.password.\]|self\.smtp_password)"
+    # `.get("password")` / `[...]["password"]` on ANY receiver was added
+    # 2026-12-08: four guards spelled it `smtp.get("password")`, which
+    # none of the named forms matched, and all four silently skipped
+    # every send in their module. The AST complement to this sweep is
+    # `test_a_blank_password_is_not_a_broken_mailer.py`, which also sees
+    # a condition split across lines; this one still earns its place by
+    # matching occurrences outside an `if`.
+    PW = (r"(?:smtp_pass\w*|email_pass\w*|settings\[.password.\]"
+          r"|self\.smtp_password|(?:\[|\.get\(\s*)['\"]password['\"])")
     SHAPES = (
         re.compile(r"\bif\s+not\s+[\w\.\[\]'\"]*" + PW),
         re.compile(r"\bor\s+not\s+" + PW),

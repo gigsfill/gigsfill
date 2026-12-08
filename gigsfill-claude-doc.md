@@ -8,6 +8,56 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-08 (a blank SMTP password was skipping every demo-request
+  and contact-form email):** the owner: *"i just created a demo request
+  on homepage. it successfully went through, shows up on admin page. but
+  i did not receive an email alerting me of request"*. The journal said
+  it outright — `SMTP not configured — skipping demo-request email`,
+  beside `[DEMO_REQUEST] new #99010`.
+
+  `platform_email_password` is empty, and that is CORRECT: DigitalOcean
+  blocks outbound SMTP, so production sends over the Zoho Mail HTTPS
+  API, which authenticates with OAuth from `.env` and never reads the
+  setting. Four guards demanded it anyway and returned early, so the
+  Zoho path four lines below was never reached — and the comment right
+  under the offending guard already said production goes over the Zoho
+  API.
+
+  Blast radius: the one guard in `routes/demo_requests.py` sits in
+  `_send_email_via_smtp`, which is the only transport for **all 21
+  senders in that module** (admin alerts, prospect confirmations,
+  declines, reschedules, the pending-demo reminders and the admin
+  digests the scheduler fires). The three in `routes/contact.py` gated
+  the contact-form admin alert, the prospect-reply admin alert, and
+  `_send_reply_email` — the admin's reply to whoever wrote in, which is
+  the only user-facing one. **None of the four had ever delivered a
+  message**: `email_log` begins 2026-11-13 and holds no row from either
+  module. All four now call `email_service.transport_needs_password()`
+  in the same condition; the username stays required unconditionally,
+  being the From address rather than a credential.
+
+  Fifth sighting of this trap (the 40-hour outage of 2026-10-14 was the
+  fourth), and the reason it survived is worth keeping:
+  `test_per_lineup_pay.py` already sweeps for it and is careful about
+  two shapes, but it matches LINES against a pattern naming
+  `smtp_pass*` / `email_pass*` / `settings['password']` /
+  `self.smtp_password`. These four spell it `smtp.get("password")`,
+  which is none of those — and the correct form spans two lines, with
+  the transport check on the first and the password test on the second,
+  so a line sweep cannot see its own exemption either.
+  `tests/test_a_blank_password_is_not_a_broken_mailer.py` reads the AST
+  and takes each `if`'s whole test expression; it also carries the raw
+  source lines, because the one legitimate holdout (`scheduler.py`'s
+  IMAP bounce check — reading a mailbox genuinely needs a credential)
+  states its reason in a TRAILING COMMENT that `get_source_segment` of a
+  test expression does not include. Seven checks: the AST sweep with a
+  presence half, both answers of `transport_needs_password`, and all
+  four senders driven with a blank password and the transport
+  intercepted, so nothing leaves the machine. Both mutations reverting a
+  guard were caught by the sweep AND the behavioral test. The older
+  line sweep's pattern was widened to know the `.get("password")`
+  spelling as well. Both units restarted.
+
 - **2026-12-08 (`position: fixed` does not escape a legacy iOS
   scroller, so the menu moved to `document.body`):** third report of the
   same morning: *"dropdown menu in upper right corner, the arrow

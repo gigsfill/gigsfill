@@ -144,7 +144,19 @@ def _send_admin_notification(smtp, admin_email: str, msg: dict, site_url: str) -
     the sender, AND a branded **Reply in admin panel** button that deep-
     links straight to the reply modal for this message so the whole
     conversation is captured in-app."""
-    if not smtp or not smtp.get("username") or not smtp.get("password"):
+    # The password is required ONLY if the live transport uses SMTP auth.
+    # Production sends over the Zoho Mail HTTPS API (DO blocks outbound
+    # SMTP), which authenticates with OAuth from .env and never reads
+    # `platform_email_password` -- so that setting is legitimately EMPTY,
+    # and a guard demanding it skips every send in this module while the
+    # Zoho path is never reached. That is the blank-password trap, found
+    # in four other places before this one (see
+    # `email_service.transport_needs_password`, and the 40-hour outage of
+    # 2026-10-14). The username is still required unconditionally: it is
+    # the From address, not a credential.
+    from backend.email_service import transport_needs_password
+    if not smtp or not smtp.get("username") or (transport_needs_password()
+                                                and not smtp.get("password")):
         return False
     try:
         import html as _h
@@ -616,7 +628,19 @@ def _send_admin_prospect_reply_notification(smtp, admin_email: str, row: dict,
     """Admin alert when a prospect replies via the branded page. Similar
     shape to the initial 'new contact message' email but leads with
     '{name} replied' and links to the reply modal directly."""
-    if not smtp or not smtp.get("username") or not smtp.get("password"):
+    # The password is required ONLY if the live transport uses SMTP auth.
+    # Production sends over the Zoho Mail HTTPS API (DO blocks outbound
+    # SMTP), which authenticates with OAuth from .env and never reads
+    # `platform_email_password` -- so that setting is legitimately EMPTY,
+    # and a guard demanding it skips every send in this module while the
+    # Zoho path is never reached. That is the blank-password trap, found
+    # in four other places before this one (see
+    # `email_service.transport_needs_password`, and the 40-hour outage of
+    # 2026-10-14). The username is still required unconditionally: it is
+    # the From address, not a credential.
+    from backend.email_service import transport_needs_password
+    if not smtp or not smtp.get("username") or (transport_needs_password()
+                                                and not smtp.get("password")):
         return False
     try:
         import html as _h
@@ -857,7 +881,19 @@ def _send_reply_email(smtp, row: dict, to_email: str, to_name: str,
     prospect's response there lands directly in the message thread
     on the admin panel, keeping the whole conversation logged in-app
     (mirrors venue↔artist messaging behavior)."""
-    if not smtp or not smtp.get("username") or not smtp.get("password"):
+    # The password is required ONLY if the live transport uses SMTP auth.
+    # Production sends over the Zoho Mail HTTPS API (DO blocks outbound
+    # SMTP), which authenticates with OAuth from .env and never reads
+    # `platform_email_password` -- so that setting is legitimately EMPTY,
+    # and a guard demanding it skips every send in this module while the
+    # Zoho path is never reached. That is the blank-password trap, found
+    # in four other places before this one (see
+    # `email_service.transport_needs_password`, and the 40-hour outage of
+    # 2026-10-14). The username is still required unconditionally: it is
+    # the From address, not a credential.
+    from backend.email_service import transport_needs_password
+    if not smtp or not smtp.get("username") or (transport_needs_password()
+                                                and not smtp.get("password")):
         return False
     try:
         import html as _h

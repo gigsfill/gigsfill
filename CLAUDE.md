@@ -946,6 +946,42 @@ spells out `endswith(sfx)` instead of calling the helper. Naming a
 composed key `*_html` is therefore enough; adding it to the named set is
 not required.
 
+**A BLANK SMTP password is the correct production state, so no sender
+may refuse over it.** DigitalOcean blocks outbound SMTP, so production
+sends through the Zoho Mail HTTPS API, which authenticates with OAuth
+from `.env` and never reads `platform_email_password` -- only the SMTP
+fallback does. So that setting is legitimately EMPTY, and a guard
+demanding it skips the send while the path that would have worked is
+never reached. **`email_service.transport_needs_password()` is the one
+answer** and must appear in the same condition; the USERNAME stays
+required unconditionally, being the From address rather than a
+credential. The only legitimate holdout is `scheduler.py`'s IMAP bounce
+check, which says so on the line: reading a mailbox is not sending.
+Found FIVE times now -- the 40-hour outage of 2026-10-14 was the fourth
+-- and the fifth (2026-12-08) is the instructive one. One guard in
+`routes/demo_requests.py` gated ALL 21 senders in that module, and three
+in `routes/contact.py` gated the contact-form admin alert, the
+prospect-reply alert and `_send_reply_email`, which is the admin's REPLY
+to whoever wrote in. **None had ever delivered anything**: `email_log`
+starts 2026-11-13 and holds not one row from either module, and the
+symptom reaching the owner was a demo request that saved, appeared in
+admin, and mailed nobody. **Why the existing sweep missed them is the
+transferable part**: `test_per_lineup_pay.py` already swept for this and
+was careful about two shapes, but it matched LINES against a pattern
+naming `smtp_pass*` / `email_pass*` / `settings['password']` /
+`self.smtp_password` -- and these four spell it `smtp.get("password")`,
+which is none of them, while the CORRECT form spans two lines with the
+transport check on the first and the password test on the second, so a
+line sweep cannot even see its own exemption.
+`tests/test_a_blank_password_is_not_a_broken_mailer.py` reads the AST
+and takes each `if`'s whole test expression, so neither the receiver's
+spelling nor the line breaks matter; it carries the raw source lines
+too, because the IMAP exemption is a TRAILING COMMENT that
+`get_source_segment` of a test expression does not include. Same family
+as the aliased-import blindness in
+`test_every_notification_knows_its_side.py`: a sweep reports full
+coverage of exactly the spellings it can see.
+
 **Automated mail is HELD by default, and the hold is at the transport.**
 `services/dev_mail_hold.py` + `automated_email_mode` (`hold` | `live`):
 in `hold`, every send through `_smtp_send` (and the pooled path) is
