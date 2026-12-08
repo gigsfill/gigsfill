@@ -66,10 +66,41 @@
        width again. max-width is raised from 280px so a real band name
        fits rather than being ellipsised; the ellipsis stays as the cap
        for something unreasonable. */
+    /* 2026-12-08: 'position: FIXED', with 'top'/'left' written by
+       'positionUserDropdownMenu' below from the trigger's own rect. It
+       was 'position: absolute; top: calc(100% + 4px); right: 0' inside
+       '.user-dropdown' -- correct for eighteen months, and then
+       invisible at every width a phone has.
+
+       On 2026-12-07 the header wrap gave '.header-actions'
+       'overflow-x: auto' at <=1024px -- that sideways scroll is what
+       holds the header to two rows instead of letting row 2 wrap. But
+       'overflow-x: auto' beside an 'overflow-y: visible' makes the
+       VISIBLE one compute to 'auto' too, so that row became a scroll
+       container on BOTH axes, and a scroll container clips every
+       descendant whose containing block is inside it. This menu hangs
+       entirely BELOW the row, so on every phone and every iPad in
+       portrait it was clipped away whole -- reachable only by dragging
+       the header row itself upward, with no scrollbar to hint at it
+       ('scrollbar-width: none' three rules down). The owner, 2026-12-08:
+       *"iphone, clicking on name in upper right corner pulldown, the
+       pulldown is not on top so it is hidden under the tabs below it"*
+       -- which is exactly how it looks, the menu stopping dead at the
+       header's bottom edge, where the tab bar begins.
+
+       'z-index' is NOT the fix, and was never the problem: CLIPPING IS
+       NOT STACKING. The 9999 below already won -- '.app-header' is a
+       stacking context at z-index 100 and '.tabs' is 90, so this menu
+       has always painted above the tab bar. What a fixed box buys is
+       that an ancestor's overflow clip does not apply to it, because
+       that ancestor is not in its containing-block chain.
+
+       THE ORIGIN IS MEASURED, NOT ASSUMED -- see the function below for
+       why that is load-bearing rather than fussy. */
     .user-dropdown-menu {
-      position: absolute;
-      top: calc(100% + 4px);
-      right: 0;
+      position: fixed;
+      top: 0;
+      left: 0;
       width: max-content;
       min-width: 200px;
       max-width: min(360px, 92vw);
@@ -400,6 +431,7 @@ async function initUserDropdown() {
         const dropdown = document.querySelector('.user-dropdown');
         if (dropdown && !dropdown.contains(e.target)) {
           dropdown.classList.remove('open');
+          unbindUserDropdownReposition();
         }
       });
       window._userDropdownClickHandlerAdded = true;
@@ -416,9 +448,105 @@ async function initUserDropdown() {
 function toggleUserDropdown(event) {
   event.stopPropagation();
   const dropdown = event.target.closest('.user-dropdown');
-  if (dropdown) {
-    dropdown.classList.toggle('open');
+  if (!dropdown) return;
+  if (dropdown.classList.toggle('open')) {
+    positionUserDropdownMenu(dropdown);
+    bindUserDropdownReposition();
+  } else {
+    unbindUserDropdownReposition();
   }
+}
+
+/**
+ * Place the open menu, in viewport terms, under the right-hand edge of
+ * its own trigger.
+ *
+ * The menu is `position: fixed` (see the stylesheet above for the bug
+ * that made it so), which means somebody has to do the arithmetic the
+ * `absolute; top: 100%; right: 0` used to do for free.
+ *
+ * WHY THE ORIGIN IS READ BACK INSTEAD OF ASSUMED. This file ships on
+ * nine pages and they do not share a base stylesheet. Eight load
+ * `gigsfill.css`; `notifications-all.html` loads `gigsfill-modern.css`
+ * instead, whose `.app-header` carries `backdrop-filter: blur(20px)` --
+ * and a `backdrop-filter` makes that element the containing block for
+ * its fixed-position descendants. So `top: 0` means the VIEWPORT's top
+ * edge on eight pages and the HEADER's on the ninth. Writing viewport
+ * coordinates straight in would be right eight times and silently off
+ * by the header's own offset once, which is the per-page drift a single
+ * shared file exists to prevent. So: park the menu at its containing
+ * block's 0,0, ask the browser where that actually landed, and offset
+ * by the difference. Self-correcting whatever the reason for the
+ * containing block -- and it stays right on a landscape phone, where
+ * `.app-header` is `position: static` and scrolls away with the page.
+ *
+ * Do not re-derive that list by grepping for the sheet's NAME:
+ * `artist-book-gigs`, `venue-create-gigs` and `venue-discovery` all
+ * mention `gigsfill-modern.css` in a COMMENT and link no such sheet, so
+ * a plain `grep -l` reports four pages where only one is real. Match on
+ * `href=` or strip comments first.
+ */
+function positionUserDropdownMenu(dropdown) {
+  if (!dropdown) return;
+  const menu = dropdown.querySelector('.user-dropdown-menu');
+  const trigger = dropdown.querySelector('.user-dropdown-trigger');
+  if (!menu || !trigger) return;
+
+  const GAP = 4, EDGE = 6;
+  const t = trigger.getBoundingClientRect();
+  const top = t.bottom + GAP;
+
+  /* Fit the menu between the trigger and the bottom of the screen
+     rather than taking the stylesheet's flat 78vh: on a landscape
+     phone 78vh starting below an 86px header runs off the bottom, and
+     the `overflow-y: auto` up there then has nothing to scroll inside. */
+  menu.style.maxHeight = Math.max(160, Math.round(window.innerHeight - top - EDGE)) + 'px';
+
+  /* `right` is stated explicitly, not left to the default. A stylesheet
+     `right` plus this `left` plus a non-auto `width` is OVER-CONSTRAINED,
+     and the LTR tie-break silently discards `right` -- so such a rule
+     would look harmless and place the menu correctly by accident.
+     `mobile.css` had exactly that, dropped the same day; this line is
+     what stops the next one mattering. */
+  menu.style.right = 'auto';
+  menu.style.top = '0px';
+  menu.style.left = '0px';
+  const origin = menu.getBoundingClientRect();
+
+  /* Right-aligned to the trigger, then kept on screen. The clamp earns
+     its place on a phone: the trigger sits in a row that scrolls
+     sideways, so its right edge is not necessarily on screen at all. */
+  let left = t.right - origin.width;
+  left = Math.min(left, window.innerWidth - origin.width - EDGE);
+  left = Math.max(EDGE, left);
+
+  menu.style.top = Math.round(top - origin.top) + 'px';
+  menu.style.left = Math.round(left - origin.left) + 'px';
+}
+
+/* A fixed menu is placed once, so it has to be re-placed when the thing
+   it was measured against moves. Capture phase, because the trigger
+   lives INSIDE `.header-actions` -- the very element that scrolls -- and
+   a scroll there does not bubble to window. The handler re-reads the
+   open dropdown each time and unbinds itself when there is none, so the
+   four menu items that close the menu by removing `.open` directly
+   (Help, Send Feedback, Recommend, Invite Artists) need no change. */
+let _userDropdownRepositioner = null;
+function bindUserDropdownReposition() {
+  unbindUserDropdownReposition();
+  _userDropdownRepositioner = () => {
+    const dd = document.querySelector('.user-dropdown.open');
+    if (!dd) { unbindUserDropdownReposition(); return; }
+    positionUserDropdownMenu(dd);
+  };
+  window.addEventListener('scroll', _userDropdownRepositioner, { capture: true, passive: true });
+  window.addEventListener('resize', _userDropdownRepositioner);
+}
+function unbindUserDropdownReposition() {
+  if (!_userDropdownRepositioner) return;
+  window.removeEventListener('scroll', _userDropdownRepositioner, { capture: true });
+  window.removeEventListener('resize', _userDropdownRepositioner);
+  _userDropdownRepositioner = null;
 }
 
 /**

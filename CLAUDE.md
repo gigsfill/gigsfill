@@ -1051,6 +1051,46 @@ browser here and jsdom has no layout engine, so
 order and the overflow ancestry, and says plainly that none of it
 measures rendering.
 
+**That sideways scroll CLIPS, and the user menu was the casualty.**
+`overflow-x: auto` beside an `overflow-y: visible` makes the VISIBLE
+axis compute to `auto` too, so `.header-actions` became a scroll
+container on BOTH axes at <=1024px -- and a scroll container clips every
+descendant whose containing block is inside it. `.user-dropdown-menu`
+hangs entirely BELOW that row, so from 2026-12-07 to 12-08 the whole
+user menu, Sign Out included, was clipped away on every phone and every
+iPad in portrait: reachable only by dragging the header row itself
+upward, and `scrollbar-width: none` two rules up means nothing hinted at
+it. The owner read it as a stacking bug (*"the pulldown is not on top so
+it is hidden under the tabs below it"*) and it is not --
+**clipping is not stacking**: `z-index: 9999` inside `.app-header`, a
+stacking context at 100 against `.tabs`' 90, had always painted above
+the tab bar and still does. The fix is `position: fixed`, which an
+ancestor's overflow does not clip because that ancestor is not in a
+fixed box's containing-block chain. **The origin is MEASURED, not
+assumed**, and that is the half not to tidy away: eight of the nine
+pages carrying `user-dropdown.js` load `gigsfill.css`, while
+`notifications-all.html` loads `gigsfill-modern.css`, whose
+`.app-header` has `backdrop-filter: blur(20px)` -- and a
+`backdrop-filter` makes that element the containing block for its fixed
+descendants. So `top: 0` is the viewport's edge on eight pages and the
+header's on the ninth; `positionUserDropdownMenu` parks the menu at
+0,0, reads back where that landed, and offsets by the difference, which
+is self-correcting and also right on a landscape phone where
+`.app-header` is `position: static`. The naive version -- writing
+`rect.bottom + 4` straight in -- passes eight pages and lands a header's
+height too low on the ninth, which is the mutation
+`tests/js/the_user_menu_escapes_the_header_scroller.js` exists for
+(jsdom has no layout, so it stubs the rects and tests the arithmetic ON
+them, twice, once per origin). Do not re-derive that page list by
+grepping the sheet's NAME: `artist-book-gigs`, `venue-create-gigs` and
+`venue-discovery` all discuss `gigsfill-modern.css` in a COMMENT and
+link no such sheet, so a plain `grep -l` reports four where one is real
+-- match on `href=`. Second casualty of the same rule, far smaller: the
+Messages `.msg-unread-badge` at `top: -4px` lost its top 4px, because
+overflow past a scroll container's TOP is never scrollable while
+overflow past its inline END is -- so only `top` needed correcting, and
+with `!important`, the offsets being inline on three pages' spans.
+
 **A quiet period is silent for the operator and the venue, and NOT for
 an artist.** `services/daily_digest.py` and `venue_digest` both send
 nothing when there is nothing — an email saying "0 and 0" trains you to

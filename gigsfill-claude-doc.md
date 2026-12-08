@@ -8,6 +8,69 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-08 (the sideways-scrolling header row clips, and the user
+  menu was inside it):** the owner, on an iPhone: *"clicking on name in
+  upper right corner pulldown, the pulldown is not on top so it is
+  hidden under the tabs below it"*.
+
+  Caused by the previous day's header wrap. `.header-actions` got
+  `overflow-x: auto` at <=1024px — that sideways scroll is the only
+  thing holding the header to two rows, and `--gf-header-h` has to be a
+  fact because `.tabs`, five sub-tab bars and every container's padding
+  are derived from it. But `overflow-x: auto` beside an
+  `overflow-y: visible` makes the visible axis compute to `auto` as
+  well, so the row became a scroll container on BOTH axes, and a scroll
+  container clips every descendant whose containing block is inside it.
+  `.user-dropdown-menu` hangs entirely below that row, so the whole
+  menu — Sign Out included — was clipped away at every width a phone or
+  an iPad in portrait has, reachable only by dragging the header row
+  itself upward, with `scrollbar-width: none` two rules up to ensure
+  nothing said so.
+
+  **Not a stacking bug**, despite reading as one: `z-index: 9999` inside
+  `.app-header` (a stacking context at 100, against `.tabs`' 90) had
+  always painted this menu above the tab bar. Clipping is not stacking.
+  `.user-dropdown-menu` is `position: fixed` now, which an ancestor's
+  overflow does not clip, because that ancestor is not in a fixed box's
+  containing-block chain.
+
+  The load-bearing half is that `positionUserDropdownMenu` **measures**
+  its origin rather than assuming the viewport: eight of the nine pages
+  loading `user-dropdown.js` use `gigsfill.css`, while
+  `notifications-all.html` uses `gigsfill-modern.css`, whose
+  `.app-header` carries `backdrop-filter: blur(20px)` — and a
+  `backdrop-filter` makes that element the containing block for its
+  fixed descendants. So the function parks the menu at its containing
+  block's 0,0, reads back where that landed in viewport terms, and
+  offsets by the difference; it also clamps the menu on screen (the
+  trigger itself can be scrolled out of that row) and caps its height to
+  the room actually below the trigger, rather than the stylesheet's flat
+  78vh, which overruns a landscape phone. A fixed box does not follow
+  its trigger, so a capture-phase `scroll` listener and a `resize` one
+  re-place it while open — capture, because a scroll of `.header-actions`
+  does not bubble to window.
+
+  Second casualty of the same rule, much smaller: the Messages
+  `.msg-unread-badge`, pinned at `top: -4px` to overhang its button,
+  lost its top 4px. Overflow past a scroll container's TOP is never
+  scrollable while overflow past its inline END is, so only `top` was
+  corrected, with `!important` — those offsets are inline on three
+  pages' spans.
+
+  Cache-busters: `user-dropdown.js` 41 → 42 on its nine pages,
+  `gigsfill.css` 29 → 30 on all 26. New suite
+  `tests/js/the_user_menu_escapes_the_header_scroller.js` (22 checks);
+  jsdom has no layout engine, so it stubs the rects and tests the
+  arithmetic done on them, running every case twice — once per
+  containing-block origin — because the naive fix passes eight pages and
+  fails only the ninth. Five mutations were run against it and all five
+  were caught. Chromium would not start in this environment on the day,
+  so nothing here was screenshotted: the clip itself is reasoned from
+  the overflow spec, and the same clause is already documented in
+  `mobile.css`, where `.ma-subtabs` sets `overflow-y: hidden` on purpose
+  for exactly this reason. Doc sections updated: the header/chrome stack
+  notes.
+
 - **2026-12-08 (a deferred commit holds the lock as surely as a failed
   write, and the scheduler defers by design):** the morning after the
   free-trial rollback shipped, the same symptom was back in the journal

@@ -1216,6 +1216,24 @@ footer {
   .header-actions > * { flex: 0 0 auto; }
   .header-actions .btn { padding: 7px 12px; font-size: 0.78rem; }
 
+  /* The SECOND thing that sideways scroll clips. A scroll container
+     clips its descendants, and overflow past the TOP edge is never
+     scrollable -- only overflow past the end is -- so the Messages
+     unread badge, pinned at `top: -4px` to overhang its button, lost
+     its top 4px at every width this block applies to. The user menu
+     lost rather more and is fixed in `user-dropdown.js`; this one is
+     just the badge dropping inside the row instead of straddling its
+     top edge.
+
+     `right: -4px` is deliberately LEFT ALONE: overflow past the inline
+     END of a scroll container is scrollable, not clipped, and the user
+     menu follows this button in the row anyway -- so those 4px were
+     never lost. Only `top` was. `!important` because the offsets are
+     INLINE on the span in `artist-book-gigs.html`, `artist-edit.html`
+     and `venue-create-gigs.html`, and an inline style beats a
+     stylesheet. 2026-12-08. */
+  .header-actions .msg-unread-badge { top: 0 !important; }
+
   /* The three numbers that were written against a 60px header. Each is
      `!important` because the rule it overrides is. */
   .tabs { top: var(--gf-header-h) !important; }

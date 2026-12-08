@@ -245,8 +245,19 @@
   }
 
   /* ── User Dropdown ── */
+  /* `right: 0 !important` lived here and was dropped 2026-12-08. It
+     described the OLD positioning model -- the menu was `position:
+     absolute` inside `.user-dropdown` and leaned on `right: 0` to
+     align its edge with the trigger's. It is `position: fixed` now,
+     placed by `positionUserDropdownMenu` in `user-dropdown.js`, which
+     writes `left`; see the header-scroller note in CLAUDE.md for why.
+     Left in place it was actively dangerous: `left` + a non-auto
+     `width` + `right` is over-constrained, and the LTR tie-break
+     happens to discard `right` -- so the menu landed correctly for a
+     reason no reader could see, and any later change to that width
+     would have moved it. The min-width is still real: 180 rather than
+     the 200px default buys 20px on a narrow phone. */
   .user-dropdown-menu {
-    right: 0 !important;
     min-width: 180px !important;
   }
 
