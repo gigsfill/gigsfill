@@ -99,6 +99,11 @@
       '.dr-time-select:hover{background-color:#212938 !important;border-color:rgba(255,255,255,0.28) !important;}',
       '.dr-time-select:focus{outline:none !important;border-color:#06b6d4 !important;background-color:#1a1f2e !important;}',
       '.dr-time-select option{background-color:#1a1f2e !important;color:#e5e7eb !important;padding:6px !important;}',
+      // One select replaced the hour/minute/AM-PM triple on 2026-12-09;
+      // it carries a full label like "12:15 PM" so it needs the width of
+      // all three. The .dr-hour/.dr-min/.dr-ampm rules below are kept
+      // because the admin panel's own slot editor still uses them.
+      '.dr-time-select.dr-time{width:104px;}',
       '.dr-time-select.dr-hour{width:60px;}',
       '.dr-time-select.dr-min{width:60px;}',
       '.dr-time-select.dr-ampm{width:60px;margin-left:2px;}',
@@ -418,6 +423,11 @@
         if (stateAnswers && sel.value) { sel.value = ''; }
 
         _tzChosen = r ? r.name : null;
+        // Rebuild the pickers for the zone now in force. Without this the
+        // dropdown keeps the previous zone's numbers, which is the exact
+        // disappointment this change exists to remove.
+        _tzTimes = (r && r.times) || j.times || [];
+        _repopulateTimeSelects();
         if (!r) {
           note.textContent = 'Pick 1-3 options. Choose your timezone above so '
                            + 'we read your times the way you meant them.';
@@ -431,6 +441,58 @@
                          + '. We take demos ' + r.window + '.';
       })
       .catch(function () { /* the server still enforces the window */ });
+  }
+
+  // The bookable starts in `_tzChosen`, as that clock reads them. Served
+  // by GET /api/demo-request/timezones so the dropdown is built from the
+  // same list `_validate_slots` checks against -- it cannot offer a time
+  // that will be refused.
+  var _tzTimes = [];
+  // 10:00 Pacific: one hour into the window, which is where the old
+  // hour/minute picker defaulted.
+  var _DEFAULT_TIME_INDEX = 4;
+
+  function _fillTimeSelect(sel, keepValue) {
+    if (!sel) return;
+    var prev = keepValue || sel.value || '';
+    sel.innerHTML = '';
+    if (!_tzTimes.length) {
+      // The fetch has not landed yet. An empty dropdown reads as a broken
+      // form, so show a placeholder that cannot be submitted -- the submit
+      // guard already refuses a slot with no time.
+      var ph = document.createElement('option');
+      ph.value = '';
+      ph.textContent = 'Loading times…';
+      sel.appendChild(ph);
+      return;
+    }
+    var hasPrev = false;
+    for (var i = 0; i < _tzTimes.length; i++) {
+      var o = document.createElement('option');
+      o.value = _tzTimes[i].value;
+      o.textContent = _tzTimes[i].label;
+      sel.appendChild(o);
+      if (_tzTimes[i].value === prev) hasPrev = true;
+    }
+    // Keep the wall-clock number they picked if this zone still offers it
+    // -- somebody correcting their zone means "1pm MY time", not a
+    // different instant -- and otherwise land on the default.
+    sel.value = hasPrev
+      ? prev
+      : (_tzTimes[Math.min(_DEFAULT_TIME_INDEX, _tzTimes.length - 1)] || _tzTimes[0]).value;
+  }
+
+  function _repopulateTimeSelects() {
+    if (!overlay) return;
+    var sels = overlay.querySelectorAll('select.dr-time');
+    for (var i = 0; i < sels.length; i++) {
+      _fillTimeSelect(sels[i], '');
+      var idx = parseInt(sels[i].getAttribute('data-slot-index'), 10);
+      if (!isNaN(idx)) {
+        slotsState[idx] = slotsState[idx] || {};
+        slotsState[idx].time = sels[i].value || '';
+      }
+    }
   }
 
   function _fillTzSelect() {
@@ -499,123 +561,47 @@
     var timeGroup = document.createElement('div');
     timeGroup.className = 'dr-time-group';
 
-    // Hour options — all twelve, in business-day order (9 through 12,
-    // then 1 through 8). It used to stop at 5, which was right while the
-    // picker meant PACIFIC and our window was 9-5 there: nine labels
-    // covered it exactly. Since 2026-12-09 the picker means the
-    // REQUESTER's clock, and 9 AM - 6 PM Pacific is noon to 9 PM on the
-    // east coast -- so 6, 7 and 8 PM became hours an Eastern venue needs
-    // and could not express. The server still enforces the window (in
-    // Pacific, after converting), and `_refreshTzNote` prints it in the
-    // requester's own clock above the picker, so offering an hour that
-    // will be refused costs a message rather than a wrong booking.
-    var HOUR_ORDER = ['9', '10', '11', '12', '1', '2', '3', '4', '5', '6', '7', '8'];
-    var hourSel = document.createElement('select');
-    hourSel.className = 'dr-time-select dr-hour';
-    HOUR_ORDER.forEach(function (h) {
-      var opt = document.createElement('option');
-      opt.value = h;
-      opt.textContent = h;
-      hourSel.appendChild(opt);
-    });
-    // Seed default: 10 AM. If we have a prior 24h value in state, map back.
-    var initialHour12 = s.hour12 || '10';
-    var initialAmpm   = s.ampm   || 'AM';
-    if (s.hour && !s.hour12) {
-      // Prior state stored 24h — reverse-map
-      var _h24 = parseInt(s.hour, 10);
-      if (_h24 === 0)      { initialHour12 = '12'; initialAmpm = 'AM'; }
-      else if (_h24 < 12)  { initialHour12 = String(_h24); initialAmpm = 'AM'; }
-      else if (_h24 === 12){ initialHour12 = '12'; initialAmpm = 'PM'; }
-      else                 { initialHour12 = String(_h24 - 12); initialAmpm = 'PM'; }
-    }
-    hourSel.value = initialHour12;
-
-    var colon = document.createElement('span');
-    colon.className = 'dr-time-colon';
-    colon.textContent = ':';
-
-    var minSel = document.createElement('select');
-    minSel.className = 'dr-time-select dr-min';
-    ['00', '15', '30', '45'].forEach(function (m) {
-      var mopt = document.createElement('option');
-      mopt.value = m;
-      mopt.textContent = m;
-      minSel.appendChild(mopt);
-    });
-    var initialMinute = s.minute || '00';
-    minSel.value = initialMinute;
-
-    var ampmSel = document.createElement('select');
-    ampmSel.className = 'dr-time-select dr-ampm';
-    ['AM', 'PM'].forEach(function (ap) {
-      var aopt = document.createElement('option');
-      aopt.value = ap;
-      aopt.textContent = ap;
-      ampmSel.appendChild(aopt);
-    });
-    ampmSel.value = initialAmpm;
-    // Not editable — AM/PM is fully determined by the hour in our
-    // 9 AM – 5 PM window. Keeps a native <select> for a11y + consistent
-    // rendering but user can't change it directly.
-    ampmSel.disabled = true;
-    ampmSel.setAttribute('aria-readonly', 'true');
-    ampmSel.setAttribute('tabindex', '-1');
-
-    // Auto-select AM/PM based on hour. Business-day rule for our
-    // 9 AM – 5 PM window: hour 9/10/11 → AM; 12/1/2/3/4/5 → PM.
-    // Fires whenever the hour changes. User can still manually override
-    // the AM/PM after (uncommon; validated on the server if they do).
-    function _autoSetAmpm() {
-      var h = hourSel.value;
-      ampmSel.value = (h === '9' || h === '10' || h === '11') ? 'AM' : 'PM';
-    }
-    if (!s.hour) _autoSetAmpm();  // only auto-adjust on fresh render
-
-    function _to24Hour(h12, ampm) {
-      var h = parseInt(h12, 10);
-      if (ampm === 'AM') return h === 12 ? 0 : h;
-      // PM
-      return h === 12 ? 12 : h + 12;
-    }
+    // ── ONE dropdown, and only the times that are really bookable ──────
+    //
+    // Was an hour select (1-12) + minutes + a disabled AM/PM, which made
+    // sense while the picker meant PACIFIC and our window was 9-5 there:
+    // nine hour labels covered it exactly. It stopped making sense the
+    // moment the picker started meaning the REQUESTER's clock. 9 AM - 6 PM
+    // Pacific is noon to 9 PM Eastern and 7 AM to 4 PM in Hawaii -- so the
+    // valid hours differ per zone, AM/PM is sometimes fixed and sometimes
+    // not, and three selects cannot express that without offering times
+    // that get refused. The owner, 2026-12-09: *"can we only offer the
+    // numbers that match up to my 9-6 pacific? so if user selects eastern,
+    // only show then the numbers 12-9, no weird looking times... now
+    // eastern user sees 9am but then is disappointed when sees the actual
+    // times available"*.
+    //
+    // So: one select, every option a real bookable start, built by the
+    // SERVER (`_allowed_local_times`) from the same list the validator
+    // checks against. The dropdown therefore cannot offer a time that will
+    // be refused, and the DST arithmetic has one home.
+    var timeSel = document.createElement('select');
+    timeSel.className = 'dr-time-select dr-time';
+    timeSel.setAttribute('data-slot-index', String(index));
+    _fillTimeSelect(timeSel, s.time || '');
 
     function _updateSlotTime() {
-      var h24 = _to24Hour(hourSel.value, ampmSel.value);
       slotsState[index] = slotsState[index] || {};
       // dt.value is display "mm/dd/yyyy"; the ISO form lives on data-iso.
-      slotsState[index].date   = dt.getAttribute('data-iso') || _dispToIso(dt.value) || '';
-      slotsState[index].hour12 = hourSel.value;
-      slotsState[index].ampm   = ampmSel.value;
-      slotsState[index].hour   = (h24 < 10 ? '0' + h24 : String(h24));
-      slotsState[index].minute = minSel.value;
-      slotsState[index].time   = slotsState[index].hour + ':' + minSel.value;
+      slotsState[index].date = dt.getAttribute('data-iso') || _dispToIso(dt.value) || '';
+      // LOCAL 24-hour, which is what the server converts at the door.
+      slotsState[index].time = timeSel.value || '';
     }
 
-    hourSel.addEventListener('change', function () {
-      _autoSetAmpm();
-      _updateSlotTime();
-    });
-    minSel.addEventListener('change',  _updateSlotTime);
-    // ampmSel is disabled — no listener; it's a read-only display that
-    // reflects hourSel.value via _autoSetAmpm().
+    timeSel.addEventListener('change', _updateSlotTime);
 
-    timeGroup.appendChild(hourSel);
-    timeGroup.appendChild(colon);
-    timeGroup.appendChild(minSel);
-    timeGroup.appendChild(ampmSel);
+    timeGroup.appendChild(timeSel);
     row.appendChild(timeGroup);
 
-    // Seed slotsState with initial values so an unmodified slot still submits.
-    // dt.value is display format (mm/dd/yyyy); state carries the ISO
-    // yyyy-mm-dd (stored on the input as data-iso attr).
-    var _initH24 = _to24Hour(initialHour12, ampmSel.value);
+    // Seed slotsState so an unmodified slot still submits.
     slotsState[index] = {
-      date:   dt.getAttribute('data-iso') || _dispToIso(dt.value) || initialIso,
-      hour12: initialHour12,
-      ampm:   ampmSel.value,
-      hour:   (_initH24 < 10 ? '0' + _initH24 : String(_initH24)),
-      minute: initialMinute,
-      time:   (_initH24 < 10 ? '0' + _initH24 : String(_initH24)) + ':' + initialMinute,
+      date: dt.getAttribute('data-iso') || _dispToIso(dt.value) || initialIso,
+      time: timeSel.value || '',
     };
 
     wrap.appendChild(row);

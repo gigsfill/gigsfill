@@ -383,6 +383,69 @@ def _local_to_pacific(date_str: str, hh: int, mm: int, tz_name: str | None):
     return pac.strftime("%Y-%m-%d"), pac.hour, pac.minute
 
 
+def _allowed_pacific_starts() -> list:
+    """Every bookable START as (hour, minute), in PACIFIC.
+
+    Hours 9 through 17 at each quarter, plus 18:00 exactly. The old check
+    asked only whether the HOUR was in 9..18, which let 18:45 through -- a
+    demo starting a quarter to seven, when the owner said *"only allow
+    meeting times between 9am and 6pm pacific time"*. Six means six.
+
+    This is also the list the picker is built from, so the dropdown cannot
+    offer a time the validator will refuse.
+    """
+    lo, hi = min(_ALLOWED_START_HOURS), max(_ALLOWED_START_HOURS)
+    out = [(h, m) for h in range(lo, hi) for m in _ALLOWED_MINUTES]
+    out.append((hi, 0))
+    return out
+
+
+def _allowed_local_times(date_str: str, tz_name: str | None) -> list:
+    """The bookable starts as the REQUESTER's own clock reads them.
+
+    `{"value": "13:00", "label": "1:00 PM"}` -- value is LOCAL 24-hour,
+    which is what the picker posts and what `_validate_slots` converts.
+
+    Built here rather than in the browser so the dropdown, the hint above
+    it and the refusal under it all come from one piece of DST arithmetic.
+    The owner, 2026-12-09: *"can we only offer the numbers that match up
+    to my 9-6 pacific? so if user selects eastern, only show then the
+    numbers 12-9, no weird looking times... now eastern user sees 9am but
+    then is disappointed when sees the actual times available"*.
+    """
+    try:
+        base = datetime.strptime(date_str, "%Y-%m-%d")
+    except Exception:
+        return []
+    pac = _zone(_PACIFIC_TZ)
+    target = _zone(tz_name) if tz_name else pac
+    out = []
+    for (h, m) in _allowed_pacific_starts():
+        local = base.replace(hour=h, minute=m, tzinfo=pac).astimezone(target)
+        out.append({"value": local.strftime("%H:%M"),
+                    "label": local.strftime("%-I:%M %p")})
+    return out
+
+
+def _gmt_offset_label(tz_name: str, date_str: str | None = None) -> str:
+    """"(GMT-05:00)" for a zone, on a given date.
+
+    The owner asked for *"the +2 that other sites use, so it looks more
+    familiar"* -- the offset prefix every timezone pulldown carries. It is
+    computed for a real DATE rather than kept in a table, because the
+    offset is a different number half the year.
+    """
+    try:
+        d = datetime.strptime(date_str, "%Y-%m-%d") if date_str else datetime.now()
+        off = d.replace(tzinfo=_zone(tz_name)).utcoffset()
+        total = int(off.total_seconds())
+        sign = "-" if total < 0 else "+"
+        total = abs(total)
+        return f"(GMT{sign}{total // 3600:02d}:{(total % 3600) // 60:02d})"
+    except Exception:
+        return ""
+
+
 def _pacific_window_in_local(date_str: str, tz_name: str | None) -> str:
     """"9:00 AM - 5:00 PM" rendered in the requester's own zone.
 
@@ -545,7 +608,7 @@ def _validate_slots(raw, tz_name: str | None = None) -> list[dict]:
             # refusal naming Pacific hours at somebody who just picked
             # their own local time explains nothing.
             p_date, p_hh, p_mm = _local_to_pacific(date_str, hh, mm, tz_name)
-            if p_hh not in _ALLOWED_START_HOURS:
+            if (p_hh, p_mm) not in _allowed_pacific_starts():
                 raise HTTPException(
                     400,
                     f"Slot #{i+1} is outside our demo hours "
@@ -1538,10 +1601,43 @@ def demo_request_timezones(state: str = "", tz: str = "", date: str = ""):
     about a DST boundary.
     """
     from backend.utils import US_STATE_TIMEZONES
-    zones = sorted(set(US_STATE_TIMEZONES.values()))
+
+    d = (date or "").strip()
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", d):
+        d = datetime.now(_zone(_PACIFIC_TZ)).strftime("%Y-%m-%d")
+
+    # Sorted WEST to EAST by real offset, with the "(GMT-05:00)" prefix
+    # every timezone pulldown carries -- the owner asked for *"the +2 that
+    # other sites use, so it looks more familiar"*. Both are computed for
+    # a date rather than tabulated, because an offset is a different
+    # number half the year.
+    def _off(z):
+        try:
+            return int(datetime.strptime(d, "%Y-%m-%d").replace(
+                tzinfo=_zone(z)).utcoffset().total_seconds())
+        except Exception:
+            return 0
+
+    # One option per LABEL. `America/Denver` and `America/Boise` are both
+    # "Mountain Time", as are two zones labelled "Eastern Time" -- and two
+    # identical rows in a pulldown read as a rendering fault. The keeper is
+    # the zone covering the MOST states, which picks Denver over Boise and
+    # New_York over its neighbours without a second hand-written list to
+    # fall out of step with `US_STATE_TIMEZONES`.
+    _per_zone = {}
+    for _z in US_STATE_TIMEZONES.values():
+        _per_zone[_z] = _per_zone.get(_z, 0) + 1
+    _best = {}
+    for _z in sorted(_per_zone, key=lambda z: (-_per_zone[z], z)):
+        _best.setdefault(_TZ_LABELS.get(_z, _z), _z)
+    zones = sorted(_best.values(), key=lambda z: (_off(z), _TZ_LABELS.get(z, z)))
     out = {
         "states": dict(sorted(US_STATE_TIMEZONES.items())),
-        "zones": [{"name": z, "label": _TZ_LABELS.get(z, z)} for z in zones],
+        "zones": [{
+            "name": z,
+            "label": f"{_gmt_offset_label(z, d)} {_TZ_LABELS.get(z, z)}".strip(),
+            "short": _TZ_LABELS.get(z, z),
+        } for z in zones],
         "pacific": _PACIFIC_TZ,
         "window": [min(_ALLOWED_START_HOURS), max(_ALLOWED_START_HOURS)],
         "minutes": list(_ALLOWED_MINUTES),
@@ -1554,15 +1650,22 @@ def demo_request_timezones(state: str = "", tz: str = "", date: str = ""):
     # under it cannot disagree.
     name = _resolve_requester_tz(state, tz)
     if name:
-        d = (date or "").strip()
-        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d):
-            d = datetime.now(_zone(_PACIFIC_TZ)).strftime("%Y-%m-%d")
         out["resolved"] = {
             "name": name,
             "label": _TZ_LABELS.get(name, name),
             "window": _pacific_window_in_local(d, name),
             "is_pacific": name == _PACIFIC_TZ,
+            # Exactly the starts this requester may pick, in their own
+            # clock. The picker is built from this, so it cannot offer a
+            # time the validator will refuse -- the owner: *"now eastern
+            # user sees 9am but then is disappointed when sees the actual
+            # times available"*.
+            "times": _allowed_local_times(d, name),
         }
+    else:
+        # No zone resolved yet: offer the Pacific starts so the picker is
+        # never empty, and `_refreshTzNote` asks for the zone above it.
+        out["times"] = _allowed_local_times(d, None)
     return out
 
 

@@ -989,10 +989,26 @@ rather than computing it. The state-to-zone map stays in
 `backend/utils.US_STATE_TIMEZONES` alone and reaches the modal through
 `GET /api/demo-request/timezones`; an explicit pulldown value is checked
 against that map's own values rather than trusted, the form being public
-and unauthenticated. One knock-on worth knowing: the hour dropdown used
-to stop at 5 because nine labels covered 9-5 Pacific exactly, and 9 AM -
-6 PM Pacific is **noon to 9 PM Eastern** -- so 6, 7 and 8 PM became
-hours an east-coast venue needs and could not express.
+and unauthenticated. **The picker is ONE dropdown of real bookable
+starts**, not an hour select: three selects cannot express a window whose
+valid hours differ per zone (noon-9 PM Eastern, 7 AM-4 PM Hawaii, which
+spans both meridiems), and the hour list stopping at 5 was the first
+symptom -- an Eastern venue saw 9 AM, picked it, and was refused. The
+options come from **`_allowed_local_times`**, served by the same
+endpoint, built from **`_allowed_pacific_starts()`** -- the one list the
+validator also checks -- so the dropdown cannot offer a time that will
+be refused. That list is hours 9-17 at each quarter **plus 18:00
+exactly**: the old hour-only test let 18:45 through, and six means six.
+The zone pulldown carries the familiar `(GMT-05:00)` prefix, sorted west
+to east, **one row per LABEL** -- Denver and Boise are both "Mountain
+Time" and two identical rows read as a rendering fault, so the keeper is
+the zone covering the most states, which needs no second hand-written
+list. All of it is computed for a DATE rather than tabulated, because an
+offset is a different number half the year. A test that merely greps the
+JS for `_repopulateTimeSelects` passes on the function's own definition,
+so the call is pinned INSIDE `_refreshTzNote` by brace-matched slice --
+a mutation deleting it survived the first draft, and that deletion IS
+the reported bug (the dropdown keeping the previous zone's numbers).
 
 **A BLANK SMTP password is the correct production state, so no sender
 may refuse over it.** DigitalOcean blocks outbound SMTP, so production

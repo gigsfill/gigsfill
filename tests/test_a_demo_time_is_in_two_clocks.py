@@ -240,8 +240,14 @@ def test_the_endpoint_answers_for_a_state_and_for_nobody():
     full = dr.demo_request_timezones()
     assert full["window"] == [9, 18]
     assert full["states"]["MO"] == "America/Chicago"
-    assert {z["name"] for z in full["zones"]} == set(full["states"].values())
+    # The pulldown is deduped by label, so it is a SUBSET of the state
+    # values -- Boise and Detroit are covered by Denver and New_York.
+    assert {z["name"] for z in full["zones"]} <= set(full["states"].values())
     assert all(z["label"] for z in full["zones"]), "every zone needs a label"
+    # but every state must still resolve to a loadable zone
+    from zoneinfo import ZoneInfo
+    for st, z in full["states"].items():
+        assert ZoneInfo(z), st
 
     mo = dr.demo_request_timezones(state="MO", date=WINTER)["resolved"]
     assert mo["label"] == "Central Time" and mo["is_pacific"] is False
@@ -265,12 +271,125 @@ def test_the_picker_no_longer_claims_pacific():
     assert "timezone: _tzChosen" in js, "the picked zone is not sent"
 
 
-def test_the_hour_list_covers_the_hours_a_local_window_needs():
-    """9 AM - 6 PM Pacific is noon to 9 PM Eastern, so 6, 7 and 8 PM
-    became hours an east-coast venue needs. The list stopped at 5."""
+def test_the_picker_offers_only_bookable_times():
+    """The owner: *"can we only offer the numbers that match up to my 9-6
+    pacific? so if user selects eastern, only show then the numbers 12-9,
+    no weird looking times... now eastern user sees 9am but then is
+    disappointed when sees the actual times available"*.
+
+    An hour select plus a disabled AM/PM cannot express this: the valid
+    hours differ per zone, and in Hawaii the window spans both meridiems.
+    So it is ONE select, built from the server's own list."""
     js = MODAL.read_text()
-    import re
-    m = re.search(r"var HOUR_ORDER = \[([^\]]*)\]", js)
-    assert m, "HOUR_ORDER not found"
-    hours = {int(x.strip().strip("'\"")) for x in m.group(1).split(",") if x.strip()}
-    assert hours == set(range(1, 13)), f"hour list is {sorted(hours)}"
+    assert "HOUR_ORDER" not in js, "the hour/AM-PM picker is still there"
+    assert "dr-time-select dr-time" in js, "no single time select"
+    assert "_fillTimeSelect" in js and "_repopulateTimeSelects" in js, \
+        "the select is not built from the served list"
+
+    # ...and the rebuild has to happen INSIDE the zone handler, or the
+    # dropdown keeps the previous zone's numbers -- the exact
+    # disappointment reported. A file-wide search for the call passes on
+    # its own definition, which is how a mutation deleting this survived
+    # the first draft; so the handler's own body is sliced out, by brace
+    # matching rather than to the next `function` (this tree's rule).
+    body = _js_fn(js, "_refreshTzNote")
+    assert body, "_refreshTzNote not found"
+    assert "_repopulateTimeSelects(" in body, \
+        "the time dropdown is not rebuilt when the zone changes"
+    assert "_tzTimes" in body, "the served list is never stored"
+
+
+def _js_fn(src, name):
+    """The body of `function name(...) { ... }`, brace-matched."""
+    i = src.find("function " + name + "(")
+    if i < 0:
+        return ""
+    j = src.find("{", i)
+    if j < 0:
+        return ""
+    depth = 0
+    for k in range(j, len(src)):
+        if src[k] == "{":
+            depth += 1
+        elif src[k] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[j:k + 1]
+    return ""
+
+
+def test_the_bookable_starts_stop_at_six_exactly():
+    """"Between 9am and 6pm" means a demo may START at 6 and not quarter
+    past. The old hour-only check let 18:45 through."""
+    starts = dr._allowed_pacific_starts()
+    assert starts[0] == (9, 0)
+    assert starts[-1] == (18, 0)
+    assert (18, 45) not in starts and (18, 15) not in starts
+    assert (17, 45) in starts
+    assert len(starts) == 9 * 4 + 1 == 37
+    with pytest.raises(Exception):
+        dr._validate_slots([{"date": WINTER, "time": "18:45"}])
+    assert dr._validate_slots([{"date": WINTER, "time": "18:00"}])
+
+
+def test_the_offered_times_are_the_requesters_own_numbers():
+    east = dr._allowed_local_times(WINTER, "America/New_York")
+    assert [t["label"] for t in east][:2] == ["12:00 PM", "12:15 PM"]
+    assert east[-1]["label"] == "9:00 PM"
+    assert east[-1]["value"] == "21:00", "the value posted is LOCAL 24-hour"
+    assert len(east) == len(dr._allowed_pacific_starts())
+    # Hawaii spans both meridiems, which is why three selects could not do it
+    hi = [t["label"] for t in dr._allowed_local_times(WINTER, "Pacific/Honolulu")]
+    assert hi[0] == "7:00 AM" and hi[-1] == "4:00 PM"
+    # Pacific is the identity
+    pac = [t["label"] for t in dr._allowed_local_times(WINTER, None)]
+    assert pac[0] == "9:00 AM" and pac[-1] == "6:00 PM"
+    # and every offered time really is accepted by the validator
+    for t in east:
+        assert dr._validate_slots([{"date": WINTER, "time": t["value"]}],
+                                  "America/New_York")
+
+
+@pytest.mark.parametrize("date_", [WINTER, SUMMER])
+@pytest.mark.parametrize("tz", ["America/New_York", "America/Chicago",
+                                "Pacific/Honolulu", "America/Phoenix"])
+def test_every_offered_time_converts_back_into_the_allowed_set(date_, tz):
+    """The invariant the two lists share: an offered LOCAL time must land
+    on an allowed PACIFIC start. Asserted directly rather than through
+    `_validate_slots`, because a DST date is past the 45-day booking cap
+    from any winter today and the date policy would mask the question.
+    A summer date is where a hand-built list drifts from the validator."""
+    allowed = set(dr._allowed_pacific_starts())
+    offered = dr._allowed_local_times(date_, tz)
+    assert offered, (date_, tz)
+    for t in offered:
+        hh, mm = (int(x) for x in t["value"].split(":"))
+        _, p_hh, p_mm = dr._local_to_pacific(date_, hh, mm, tz)
+        assert (p_hh, p_mm) in allowed, f"{t} -> {p_hh}:{p_mm:02d} PT"
+
+
+def test_the_zone_pulldown_looks_like_everybody_elses():
+    """The owner: *"lets add the +2 that other sites use, so it looks more
+    familiar"*. Offsets are computed for a date, not tabulated, because
+    they are a different number half the year."""
+    zones = dr.demo_request_timezones(date=WINTER)["zones"]
+    labels = [z["label"] for z in zones]
+    assert all(l.startswith("(GMT") for l in labels), labels
+    assert "(GMT-05:00) Eastern Time" in labels
+    assert "(GMT-08:00) Pacific Time" in labels
+    # July: Eastern is -4 and Arizona still -7
+    summer = [z["label"] for z in dr.demo_request_timezones(date=SUMMER)["zones"]]
+    assert "(GMT-04:00) Eastern Time" in summer
+    assert "(GMT-07:00) Arizona (no DST)" in summer
+    # Sorted west to east, and ONE row per label -- Denver and Boise are
+    # both "Mountain Time", and two identical rows read as a fault.
+    import re as _re
+    offs = [int(_re.match(r"\(GMT([+-]\d\d):", l).group(1)) for l in labels]
+    assert offs == sorted(offs), labels
+    assert len(labels) == len(set(labels)), labels
+    # the keeper is the zone covering the most states
+    by_label = {z["label"]: z["name"] for z in zones}
+    assert by_label["(GMT-07:00) Mountain Time"] == "America/Denver"
+    assert by_label["(GMT-05:00) Eastern Time"] == "America/New_York"
+    # ...while the STATE map still resolves to the exact zone
+    assert dr._resolve_requester_tz("ID") == "America/Boise"

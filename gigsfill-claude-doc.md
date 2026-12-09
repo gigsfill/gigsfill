@@ -8,6 +8,49 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-09 (the picker offers only the times that are really
+  bookable, and the zone pulldown looks like everybody else's):** the
+  owner: *"time dropdown, can we only offer the numbers that match up to
+  my 9-6 pacific? so if user selects eastern, only show then the numbers
+  12-9, no weird looking times... now eastern user sees 9am but then is
+  disappointed when sees the actual times available"*, and *"timezone
+  dropdown, lets add the +2 that other sites use, so it looks more
+  familiar"*.
+
+  The hour select + minutes + disabled AM/PM made sense while the picker
+  meant Pacific and the window was 9–5 there: nine hour labels covered it
+  exactly. It stopped making sense the moment the picker meant the
+  requester's clock — 9 AM–6 PM Pacific is noon to 9 PM Eastern and 7 AM
+  to 4 PM in Hawaii, which spans both meridiems — so the valid hours
+  differ per zone and three selects cannot express that without offering
+  times that get refused.
+
+  It is now ONE select, every option a real bookable start in the
+  requester's own clock, built from `_allowed_local_times` and served by
+  the same endpoint. That is derived from **`_allowed_pacific_starts()`**,
+  the single list `_validate_slots` also checks against, so the dropdown
+  cannot offer a time the server will refuse. Defining that list
+  explicitly fixed a second thing: it is hours 9–17 at each quarter plus
+  **18:00 exactly**, where the old hour-only check let 18:45 through — a
+  demo starting at a quarter to seven.
+
+  The zone pulldown gained the `(GMT-05:00)` prefix, sorted west to east,
+  with **one row per label** — `America/Denver` and `America/Boise` are
+  both "Mountain Time" and two identical rows read as a rendering fault,
+  so the keeper is the zone covering the most states, which needs no
+  second hand-written list to drift from `US_STATE_TIMEZONES`. The state
+  map still resolves to the exact zone (ID → Boise). Offsets and labels
+  are computed for a DATE rather than tabulated, since an offset is a
+  different number half the year.
+
+  Suite now 39 checks. One correction in it worth keeping: a test that
+  greps the JS for `_repopulateTimeSelects` passes on the function's own
+  definition, so a mutation deleting the call from `_refreshTzNote`
+  survived — and that deletion is exactly the reported bug, the dropdown
+  keeping the previous zone's numbers. It is pinned inside the handler by
+  brace-matched slice now. Five mutations re-run, all five caught; 194
+  demo-request tests pass. `demo-request-modal.js` 24 → 25.
+
 - **2026-12-09 (a demo time is read on two clocks, and the picker now
   means the requester's):** the owner: *"i tested a venue from Missouri,
   central time, requested 1pm meeting. i live in California, pacific
