@@ -8,6 +8,55 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-09 (the admin demo card on a phone, and the Teams app link
+  that could not work there):** the owner, from an iPhone: *"admin page
+  for accepted demo looks bad"* (with the card's text pasted, the seven
+  actions running together as one line), then *"open teams button, i get
+  error, safari cant open because address is invalid"*.
+
+  Three faults, and the first was made the day before by the dual-clock
+  change.
+
+  **The slot row could not break.** It is `display:flex` with no
+  `flex-wrap`, and its right-hand group is `flex-shrink:0` holding two
+  `white-space:nowrap` links plus the "Scheduled" marker. That fitted
+  while the date read *"Sat, Dec 12 - 12:00 PM"*; it reads *"Sat, Dec 12
+  - 12:00 PM CST (10:00 AM PST)"* now, about 70% wider, and on a 390px
+  screen the row could neither fit nor wrap. A longer string is a layout
+  change.
+
+  **Seven 26px buttons spaced by `margin-right`.** A margin cannot space
+  ROWS, so the instant they wrapped the lines touched. The footer is a
+  `flex-wrap` row with a `gap` now and the per-button margins are deleted
+  rather than left beside it. Every control took one of four classes and
+  `mobile.css`'s coarse-pointer block raises them to 44px -- with
+  `!important` on every declaration, since the style being beaten is
+  INLINE on the element. The outcome pill is exempt (1px padding by
+  design, and only on completed/no_show rows) and named with its reason.
+
+  **`msteams://` is hidden on a coarse pointer.** iOS answers an
+  unclaimed custom scheme with *"Safari cannot open the page because the
+  address is invalid"*, so on an iPhone without Teams installed that
+  button is a dead end rather than a shortcut, and no page can ask
+  whether an app is present. Nothing is lost: the https link beside it is
+  a universal link, so an iPhone WITH Teams opens the app from it and one
+  without opens the web client. Hidden in CSS rather than behind a
+  `matchMedia` branch, so desktop behaviour is untouched and one place
+  decides. Marked by its own `isApp` argument and never inferred from the
+  solid/outline flag.
+
+  Changed: `app/static/js/admin-demos.js` (`?v=31`),
+  `app/static/css/mobile.css` (`?v=13` on all 28 pages),
+  `tests/js/the_admin_demo_card_fits_a_phone.js` (new, 31 checks).
+  Fifteen mutations run; **two survived the first draft**: a file-wide
+  `!important` search that passed while any one rule still had it (it is
+  per RULE now, the same correction `test_modal_backdrop.py` made), and a
+  bare-`mobile.css` check that matched the sheet's NAME inside an HTML
+  comment in `venue-interest.html` rather than an `href=`.
+
+  Not measured: there is no browser in the suite, so nothing above
+  checks a rendered pixel, a wrap or a tap.
+
 - **2026-12-09 (the timezone pulldown is mandatory while it shows, and a
   timeless pick is refused):** the owner: *"make sure timezone dropdown is
   mandatory if showing"*.

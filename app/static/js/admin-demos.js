@@ -118,7 +118,7 @@
         );
       }
       return (
-        '<button onclick="window._demosAccept(' + reqId + ', ' + i + ')" ' +
+        '<button class="ad-accept-btn" onclick="window._demosAccept(' + reqId + ', ' + i + ')" ' +
         'style="display:block;text-align:left;width:100%;padding:6px 10px;background:rgba(139,92,246,0.06);border:1px solid rgba(139,92,246,0.3);border-radius:5px;color:#e5e7eb;font-size:0.75rem;cursor:pointer;margin-bottom:4px;transition:all 0.15s;font-family:inherit;" ' +
         'onmouseover="this.style.background=\'linear-gradient(135deg,rgba(139,92,246,0.15),rgba(6,182,212,0.15))\';this.style.borderColor=\'#06b6d4\';" ' +
         'onmouseout="this.style.background=\'rgba(139,92,246,0.06)\';this.style.borderColor=\'rgba(139,92,246,0.3)\';">' +
@@ -138,7 +138,13 @@
       // means writing the marker before the buttons — backwards from how it
       // reads. `margin-left:auto` on the right-hand group says it directly.
       return (
-        '<div style="display:flex;align-items:center;gap:8px;padding:5px 10px;background:' + bg + ';border:1px solid ' + bd + ';border-radius:5px;color:#e5e7eb;font-size:0.75rem;margin-bottom:4px;opacity:' + opac + ';">' +
+        // `flex-wrap` is load-bearing on a phone. The right-hand group is
+        // `flex-shrink:0` with `white-space:nowrap` links inside it, and
+        // since 2026-12-09 the date beside it carries BOTH clocks ("12:00
+        // PM CST (10:00 AM PST)") -- so on a 390px screen the row cannot
+        // fit and, without wrapping, cannot break either. `gap` sets the
+        // row gap too, so the wrapped line is not jammed against this one.
+        '<div class="ad-slot-row" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:5px 10px;background:' + bg + ';border:1px solid ' + bd + ';border-radius:5px;color:#e5e7eb;font-size:0.75rem;margin-bottom:4px;opacity:' + opac + ';">' +
         '<span style="font-size:0.62rem;text-transform:uppercase;letter-spacing:0.05em;color:#94a3b8;flex-shrink:0;">#' + (i + 1) + '</span>' +
         '<span>' + _esc(slotHuman) + '</span>' +
         (isScheduled
@@ -156,6 +162,21 @@
   // hands straight to the app; the https link is the fallback for a machine
   // without it. Teams URLs only — a dead scheme link on a Zoom meeting would
   // be pure confusion.
+  //
+  // 2026-12-09: the app link is HIDDEN on a touch device (`.ad-join-app`,
+  // `mobile.css`'s coarse-pointer block). The owner, on an iPhone: *"open
+  // teams button, i get error, safari cant open because address is
+  // invalid"* — which is iOS's message for a custom scheme no installed
+  // app claims, so the button is a DEAD END there rather than a
+  // shortcut, and nothing in the page can ask whether Teams is
+  // installed. The https link is not a worse answer on a phone: it is a
+  // universal link, so an iPhone WITH Teams opens the app from it
+  // anyway, and one without opens the web client. The scheme link only
+  // ever earned its place on a desktop, where it saves the
+  // "Open Microsoft Teams?" click and a missing app degrades quietly.
+  // Hidden rather than dropped, and in CSS rather than behind a
+  // `matchMedia` branch, so the desktop behaviour is untouched and there
+  // is one place that decides.
   function _joinButtonsHtml(r) {
     if (r.status !== 'scheduled') return '';
     var url = (r.meeting_url && r.meeting_url.trim()) || (_platformMeetingUrl || '');
@@ -164,9 +185,14 @@
     var isTeams = low.indexOf('teams.live.com') !== -1 ||
                   low.indexOf('teams.microsoft.com') !== -1;
     var appUrl = isTeams ? 'msteams://' + url.split('://').pop() : '';
-    var btn = function (href, label, solid, newTab) {
+    // `isApp` is its own argument and not inferred from `solid`: the
+    // solid/outline choice is styling, and hanging "hide this on a
+    // phone" off it means restyling the browser button would silently
+    // hide the one link that always works.
+    var btn = function (href, label, solid, newTab, isApp) {
       return '<a href="' + _esc(href) + '"' +
         (newTab ? ' target="_blank" rel="noopener"' : '') +
+        ' class="ad-join-btn' + (isApp ? ' ad-join-app' : '') + '"' +
         ' style="display:inline-block;padding:3px 10px;border-radius:5px;' +
         'font-size:0.66rem;font-weight:700;text-decoration:none;white-space:nowrap;' +
         (solid
@@ -175,8 +201,8 @@
         '">' + label + '</a>';
     };
     return '<span style="display:inline-flex;gap:6px;vertical-align:middle;">' +
-      (appUrl ? btn(appUrl, 'Open in Teams App', true, false) : '') +
-      btn(url, 'Open in Browser', false, true) + '</span>';
+      (appUrl ? btn(appUrl, 'Open in Teams App', true, false, true) : '') +
+      btn(url, 'Open in Browser', false, true, false) + '</span>';
   }
 
   function _renderCard(r) {
@@ -222,11 +248,11 @@
     // that already have admin_notes show them.
     var nameEsc = _esc(r.name || '?').replace(/\'/g, "\\'");
     var deleteBtn =
-      '<button onclick="window._demosDelete(' + r.id + ', \'' + nameEsc + '\')" ' +
-      'style="padding:4px 10px;background:transparent;border:1px solid rgba(239,68,68,0.35);border-radius:5px;color:#fca5a5;font-size:0.68rem;cursor:pointer;font-family:inherit;margin-left:6px;" ' +
+      '<button class="ad-act-btn" onclick="window._demosDelete(' + r.id + ', \'' + nameEsc + '\')" ' +
+      'style="padding:4px 10px;background:transparent;border:1px solid rgba(239,68,68,0.35);border-radius:5px;color:#fca5a5;font-size:0.68rem;cursor:pointer;font-family:inherit;" ' +
       'title="Permanently delete this request">🗑 Delete</button>';
     var declineBtn = isPending
-      ? '<button onclick="window._demosDeclineOpen(' + r.id + ')" style="padding:4px 10px;background:transparent;border:1px solid rgba(239,68,68,0.35);border-radius:5px;color:#fca5a5;font-size:0.68rem;cursor:pointer;font-family:inherit;">Decline instead</button>'
+      ? '<button class="ad-act-btn" onclick="window._demosDeclineOpen(' + r.id + ')" style="padding:4px 10px;background:transparent;border:1px solid rgba(239,68,68,0.35);border-radius:5px;color:#fca5a5;font-size:0.68rem;cursor:pointer;font-family:inherit;">Decline instead</button>'
       : '';
     var isScheduled = r.status === 'scheduled';
     // Meeting URL status pill for scheduled rows. Green if a URL is
@@ -245,16 +271,16 @@
     var mtgColor = effectiveUrl ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.4)';
     var mtgFg = effectiveUrl ? '#86efac' : '#fcd34d';
     var meetingBtn = isScheduled
-      ? '<button onclick="window._demosSetMeetingUrl(' + r.id + ')" ' +
-        'style="padding:4px 10px;background:transparent;border:1px solid ' + mtgColor + ';border-radius:5px;color:' + mtgFg + ';font-size:0.68rem;cursor:pointer;font-family:inherit;margin-right:6px;" ' +
+      ? '<button class="ad-act-btn" onclick="window._demosSetMeetingUrl(' + r.id + ')" ' +
+        'style="padding:4px 10px;background:transparent;border:1px solid ' + mtgColor + ';border-radius:5px;color:' + mtgFg + ';font-size:0.68rem;cursor:pointer;font-family:inherit;" ' +
         'title="Set a custom Teams / Zoom / Meet URL for this specific demo (overrides platform default)">' + mtgLabel + '</button>'
       : '';
     // 2026-10-07: the join link is resolved at send time, so changing it
     // fixes every future email but not the one already in the prospect's
     // inbox. This re-sends the confirmation with whatever URL is current.
     var resendBtn = isScheduled
-      ? '<button onclick="window._demosResendConfirmation(' + r.id + ')" ' +
-        'style="padding:4px 10px;background:transparent;border:1px solid rgba(56,189,248,0.4);border-radius:5px;color:#7dd3fc;font-size:0.68rem;cursor:pointer;font-family:inherit;margin-right:6px;" ' +
+      ? '<button class="ad-act-btn" onclick="window._demosResendConfirmation(' + r.id + ')" ' +
+        'style="padding:4px 10px;background:transparent;border:1px solid rgba(56,189,248,0.4);border-radius:5px;color:#7dd3fc;font-size:0.68rem;cursor:pointer;font-family:inherit;" ' +
         'title="Email the prospect their confirmation again, using the meeting link that is set now">\u21bb Resend link</button>'
       : '';
     // 2026-10-07: demo message thread. Shown on every row, not just
@@ -269,17 +295,17 @@
       ? '\uD83D\uDCAC ' + msgUnread + ' new'
       : (msgN ? '\uD83D\uDCAC Messages (' + msgN + ')' : '\uD83D\uDCAC Message');
     var messagesBtn =
-      '<button onclick="window._demosOpenMessages(' + r.id + ')" ' +
-      'style="padding:4px 10px;background:transparent;border:1px solid ' + msgBorder + ';border-radius:5px;color:' + msgFg + ';font-size:0.68rem;cursor:pointer;font-family:inherit;margin-right:6px;" ' +
+      '<button class="ad-act-btn" onclick="window._demosOpenMessages(' + r.id + ')" ' +
+      'style="padding:4px 10px;background:transparent;border:1px solid ' + msgBorder + ';border-radius:5px;color:' + msgFg + ';font-size:0.68rem;cursor:pointer;font-family:inherit;" ' +
       'title="Read and reply to messages with this prospect">' + msgLabel + '</button>';
     var changeBtn = isScheduled
-      ? '<button onclick="window._demosChangeTime(' + r.id + ')" ' +
-        'style="padding:4px 10px;background:transparent;border:1px solid rgba(139,92,246,0.4);border-radius:5px;color:#c4b5fd;font-size:0.68rem;cursor:pointer;font-family:inherit;margin-right:6px;" ' +
+      ? '<button class="ad-act-btn" onclick="window._demosChangeTime(' + r.id + ')" ' +
+        'style="padding:4px 10px;background:transparent;border:1px solid rgba(139,92,246,0.4);border-radius:5px;color:#c4b5fd;font-size:0.68rem;cursor:pointer;font-family:inherit;" ' +
         'title="Revert to pending so you can pick a different slot">↻ Change time</button>'
       : '';
     var cancelBtn = isScheduled
-      ? '<button onclick="window._demosCancel(' + r.id + ')" ' +
-        'style="padding:4px 10px;background:transparent;border:1px solid rgba(239,68,68,0.35);border-radius:5px;color:#fca5a5;font-size:0.68rem;cursor:pointer;font-family:inherit;margin-right:6px;" ' +
+      ? '<button class="ad-act-btn" onclick="window._demosCancel(' + r.id + ')" ' +
+        'style="padding:4px 10px;background:transparent;border:1px solid rgba(239,68,68,0.35);border-radius:5px;color:#fca5a5;font-size:0.68rem;cursor:pointer;font-family:inherit;" ' +
         'title="Cancel this demo and email the prospect">✗ Cancel demo</button>'
       : '';
     // 2026-10-07: the thread, inline on the card. Reading two lines should
@@ -316,7 +342,7 @@
           'onkeydown="if(event.key===\'Enter\'){event.preventDefault();window._demosInlineSend(' + r.id + ');}" ' +
           'style="flex:1;min-width:0;padding:7px 9px;border-radius:5px;border:1px solid rgba(255,255,255,0.14);' +
           'background:#0f172a;color:#e2e8f0;font-family:inherit;font-size:0.76rem;">' +
-          '<button onclick="window._demosInlineSend(' + r.id + ')" ' +
+          '<button class="ad-act-btn" onclick="window._demosInlineSend(' + r.id + ')" ' +
           'style="padding:7px 14px;background:#8b5cf6;border:0;border-radius:5px;color:#fff;' +
           'font-size:0.72rem;font-weight:600;cursor:pointer;font-family:inherit;">Send</button>' +
         '</div></div>';
@@ -336,7 +362,9 @@
       declineNote +
       outcomeNote +
       messagesBlock +
-      '<div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06);text-align:right;">' +
+      '<div class="ad-row-actions" style="margin-top:10px;padding-top:8px;' +
+      'border-top:1px solid rgba(255,255,255,0.06);display:flex;flex-wrap:wrap;' +
+      'gap:8px;align-items:center;justify-content:flex-end;">' +
         messagesBtn + meetingBtn + resendBtn + changeBtn + cancelBtn + declineBtn + deleteBtn +
       '</div>';
 

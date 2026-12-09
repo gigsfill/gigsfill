@@ -576,4 +576,61 @@
     min-height: 44px;
   }
   html body textarea { min-height: 66px; }
+
+  /* ── the admin Demo Requests card ───────────────────────────────────
+     2026-12-09, reported from an iPhone looking at a scheduled demo.
+     Every control on that card is a bare <button> or <a> carrying inline
+     styles, so NONE of them is reached by the `.btn` rule above and
+     every property here has to beat an inline declaration -- hence the
+     `!important`s, which are about specificity and not emphasis.
+
+     Measured from the source: the row of seven actions was 4px padding
+     at 0.68rem, about 26px tall, and the two join links on the scheduled
+     slot line 3px at 0.66rem, about 24. They also wrapped with no row
+     gap, because the spacing was a `margin-right` on each button and a
+     margin cannot space ROWS; the container is a `flex-wrap` row with a
+     `gap` now, which does both.
+
+     Padding plus `line-height` rather than `display: flex` +
+     `align-items: center`, the same choice the user menu's rows make and
+     for the same reason: the flex form silently drops `text-overflow`,
+     and these labels are long enough to want it later. */
+  html body .ad-act-btn,
+  html body .ad-accept-btn {
+    min-height: 44px !important;
+    padding: 10px 14px !important;
+    font-size: 0.8rem !important;
+  }
+  html body .ad-join-btn {
+    min-height: 44px !important;
+    padding: 12px 14px !important;
+    line-height: 20px !important;
+    font-size: 0.74rem !important;
+  }
+  /* ── the "Open in Teams App" link is a dead end on a phone ──────────
+     `msteams://` is a custom scheme, and iOS answers an unclaimed one
+     with *"Safari cannot open the page because the address is
+     invalid"* -- reported from the owner's iPhone on 2026-12-09. No
+     page can ask whether an app is installed, so the only safe move is
+     not to offer the link on a device where the failure is
+     unrecoverable.
+
+     Nothing is lost: the https link beside it is a universal link, so
+     an iPhone WITH Teams opens the app from it and one without opens
+     the web client. The scheme link only ever earned its place on a
+     desktop, where it skips the "Open Microsoft Teams?" prompt and a
+     missing app degrades quietly.
+
+     `display: none` and not `visibility`, so it takes no space in the
+     flex row either. */
+  html body .ad-join-app {
+    display: none !important;
+  }
+
+  /* A wrapped right-aligned row leaves its ragged edge on the LEFT,
+     which reads as a column that failed to line up. At this size a phone
+     gets three rows of these, so on a finger they start at the left. */
+  html body .ad-row-actions {
+    justify-content: flex-start !important;
+  }
 }

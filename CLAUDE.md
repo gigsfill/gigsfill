@@ -1289,6 +1289,36 @@ INSIDE the dropdown passes all of this without testing any of it, which
 is the second vacuous pass this one file produced -- it portals the
 menu exactly as `init` does.
 
+**A longer string is a layout change, and a custom scheme is a dead end
+on a phone.** The admin Demo Requests card (`admin-demos.js`) renders
+every control as a bare `<button>`/`<a>` with INLINE styles, so none is
+reached by `mobile.css`'s `(pointer: coarse)` list (`.btn`, `button.tab`,
+the form fields) and every rule aimed at one needs `!important` to beat
+the element's own style. Reported from an iPhone on 2026-12-09 and two
+separate faults. (1) The scheduled slot row is `display:flex` with **no
+`flex-wrap`** and a `flex-shrink:0` right-hand group of `nowrap` links --
+fine while the date read *"Sat, Dec 12 - 12:00 PM"*, impossible once the
+dual-clock change made it *"...12:00 PM CST (10:00 AM PST)"*, about 70%
+wider, on a 390px screen: it could neither fit nor break. (2) Seven
+~26px buttons spaced by **`margin-right`, which cannot space ROWS**, so
+the moment they wrapped the lines touched; the footer is a `flex-wrap`
+row with a `gap` now and the margins are GONE rather than kept beside it
+(gap plus margin is double on one axis and still nothing on the other).
+Four classes carry the 44px rules, and the sweep in
+`tests/js/the_admin_demo_card_fits_a_phone.js` is per CONTROL -- a new
+button added without one ships at 26px and nobody notices, which is how
+all seven got there. The outcome PILL is the one exemption, named with
+its reason. **And `msteams://` is hidden on a coarse pointer**: iOS
+answers an unclaimed custom scheme with *"Safari cannot open the page
+because the address is invalid"*, nothing in a page can ask whether an
+app is installed, and the https link beside it is a universal link that
+reaches the app anyway -- so the scheme link only ever earned its place
+on a desktop. It is marked by its OWN `isApp` argument, never inferred
+from the solid/outline styling flag, or restyling the browser button
+would silently hide the one link that always works. The rule must name
+`.ad-join-app` and not `.ad-join-btn`, which would leave a phone with no
+way into the meeting at all.
+
 **A quiet period is silent for the operator and the venue, and NOT for
 an artist.** `services/daily_digest.py` and `venue_digest` both send
 nothing when there is nothing — an email saying "0 and 0" trains you to
