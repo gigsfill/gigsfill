@@ -8,6 +8,52 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-09 (the timezone pulldown is mandatory while it shows, and a
+  timeless pick is refused):** the owner: *"make sure timezone dropdown is
+  mandatory if showing"*.
+
+  It was optional in both halves. The browser let the form submit with the
+  pulldown on screen and empty, and `_validate_slots` then read the picked
+  times as **Pacific** — `_local_to_pacific` short-circuits on a falsy
+  zone — so a requester whose state the form could not place picked 1 PM
+  meaning their own clock and got 1 PM Pacific. That is the same wrong
+  answer the Missouri report was about, surviving in the one case the
+  conversion could not see.
+
+  Server: `_validate_slots` refuses a slot carrying a `time` when no zone
+  is given. A legacy `bucket` slot is a half-day rather than a clock time,
+  so it needs no zone and is not refused. `admin_decline_from_panel` now
+  passes `_PACIFIC_TZ` **explicitly** — the admin types Pacific, so the
+  conversion is the same no-op it always was, and spelling it out is the
+  only thing that frees a MISSING zone to mean "the requester never told
+  us" instead of "probably Pacific". The refusal names the state as the
+  other way out, because the pulldown is invisible whenever a state was
+  given, and a refusal naming a control the reader cannot see is a dead
+  end.
+
+  Browser: the label carries the same red asterisk as every other required
+  field, `sel.required` / `aria-required` track the field's visibility
+  (the one state in which the zone is optional is the one in which it is
+  not shown), and `_submit` blocks with the field focused. **The guard
+  asks the FIELD's visibility, not `_tzChosen`** — that is also null when
+  the `/timezones` lookup merely failed, and blocking on it would make the
+  form unsubmittable over a network hiccup when the state could still
+  answer it server-side. Fails open in the browser, refuses on the server.
+
+  Three existing tests had PINNED the old behaviour (`_validate_slots`
+  with no zone == Pacific) and were repointed to say `_PACIFIC_TZ` out
+  loud rather than worked around — the `test_review_gate.py` lesson, where
+  a test pinning the bug broke when the bug was fixed.
+
+  Changed: `backend/routes/demo_requests.py`,
+  `app/static/js/demo-request-modal.js` (`?v=26` on `index.html` and
+  `admin.html`), `tests/test_a_demo_time_is_in_two_clocks.py` (+5 tests,
+  46 total), `CLAUDE.md`. Ten mutations run; **two survived the first
+  draft** and both are now caught: a `or _PACIFIC_TZ` hidden in the
+  caller's `tz_name` two lines above the call (the AST sweep reads the
+  whole function now), and an assertion whose second arm (`"payload" in
+  body`) made it unfailable.
+
 - **2026-12-09 (the zone pulldown has one row per clock, not one per
   name):** the owner: *"timezone list, lose duplicates...Central,
   Eastern, Pacific etc"*.

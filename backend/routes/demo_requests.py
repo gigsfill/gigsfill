@@ -595,8 +595,21 @@ def _validate_slots(raw, tz_name: str | None = None) -> list[dict]:
     `tz_name` is the zone the incoming times are WRITTEN IN -- the
     requester's own, since 2026-12-09. Slots come back converted to naive
     PACIFIC, which is what the column stores and what every reader of it
-    assumes. Admin-entered slots pass no zone: the admin picks in Pacific
-    already, so the conversion is correctly a no-op for them.
+    assumes.
+
+    A `time` slot with NO zone is REFUSED (2026-12-09). It used to be read
+    as Pacific, which is the silent-wrong answer this whole conversion
+    exists to end: a requester whose state the form could not place picked
+    1 PM meaning their own clock and got 1 PM Pacific, the exact confusion
+    the owner reported from Missouri. The browser makes the pulldown
+    mandatory whenever it is on screen; this is the half that cannot be
+    skipped by posting around the form. Every ADMIN caller passes
+    `_PACIFIC_TZ` outright -- the admin types Pacific, so the conversion is
+    a no-op either way, and saying so explicitly is what lets a MISSING
+    zone mean "nobody told us" rather than "probably Pacific".
+
+    A legacy `bucket` slot needs no zone and is not refused: it stores a
+    half-day, not a clock time, so there is nothing to misread.
     """
     if not isinstance(raw, list) or not raw:
         raise HTTPException(400, "Please pick at least one preferred time slot.")
@@ -630,6 +643,13 @@ def _validate_slots(raw, tz_name: str | None = None) -> list[dict]:
             _m = re.match(r"^(\d{1,2}):(\d{2})$", time_str)
             if not _m:
                 raise HTTPException(400, f"Slot #{i+1} has an invalid time (need HH:MM).")
+            # No zone, no reading. See the docstring: assuming Pacific here
+            # is how a Missouri 1 PM became a Pacific 1 PM.
+            if not tz_name:
+                raise HTTPException(
+                    400,
+                    "Please choose your timezone (or enter your state) so "
+                    "we can read your preferred times correctly.")
             hh, mm = int(_m.group(1)), int(_m.group(2))
             if mm not in _ALLOWED_MINUTES:
                 raise HTTPException(400, f"Slot #{i+1} minutes must be 00, 15, 30, or 45.")
@@ -2154,7 +2174,10 @@ def admin_decline_from_panel(req_id: int, data: dict, admin=Depends(check_admin)
     suggested_slots = []
     if raw_slots:
         try:
-            suggested_slots = _validate_slots(raw_slots)
+            # Pacific explicitly, not by omission: the admin types Pacific,
+            # so this is the same no-op conversion it always was, and it is
+            # what frees a MISSING zone to mean "the requester never said".
+            suggested_slots = _validate_slots(raw_slots, _PACIFIC_TZ)
         except HTTPException:
             # Re-raise with clearer admin-facing wording so the decline
             # modal knows this is about counter-slots, not the prospect's.

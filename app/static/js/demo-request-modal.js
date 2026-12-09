@@ -420,6 +420,11 @@
         // The state answers it -> no pulldown. It does not -> ask.
         var stateAnswers = !!(st && j.states && j.states[st]);
         field.style.display = stateAnswers ? 'none' : '';
+        // Mandatory exactly while it is on screen. Tracked here rather
+        // than declared in the markup, because the one state in which it
+        // is optional is the one in which it is not shown at all.
+        sel.required = !stateAnswers;
+        sel.setAttribute('aria-required', stateAnswers ? 'false' : 'true');
         if (stateAnswers && sel.value) { sel.value = ''; }
 
         _tzChosen = r ? r.name : null;
@@ -429,8 +434,9 @@
         _tzTimes = (r && r.times) || j.times || [];
         _repopulateTimeSelects();
         if (!r) {
-          note.textContent = 'Pick 1-3 options. Choose your timezone above so '
-                           + 'we read your times the way you meant them.';
+          note.textContent = 'Pick 1-3 options. Choose your timezone above '
+                           + '(required) so we read your times the way you '
+                           + 'meant them.';
           return;
         }
         // A Pacific requester needs no second clock; everybody else is
@@ -690,6 +696,21 @@
       return _showError('Please tell us if you\'re a venue, artist, or other.');
     if (!slotsState.length)
       return _showError('Please pick at least one preferred time slot.');
+    // The zone pulldown is mandatory whenever it is SHOWING, which is
+    // precisely when the State field could not answer -- so an empty one
+    // means nobody has said which clock the picked times are written in.
+    // Asked of the FIELD's visibility and not of `_tzChosen`, which is
+    // also null when the lookup simply failed: a network hiccup must not
+    // make the form unsubmittable when the state can still answer it
+    // server-side. The server refuses a timeless zone either way.
+    var tzField = overlay.querySelector('#drTzField');
+    var tzSel = overlay.querySelector('#drTzSelect');
+    if (tzField && tzSel && tzField.style.display !== 'none'
+        && !(tzSel.value || '').trim()) {
+      try { tzSel.focus(); } catch (e) {}
+      return _showError('Please choose your timezone so we read your '
+                      + 'preferred times the way you meant them.');
+    }
 
     var payload = {
       name: name,
@@ -834,7 +855,7 @@
           // to one, shown when it does not -- the owner: *"if they dont
           // put a state in, we show a pulldown 'choose your timezone'"*.
           '<div class="dr-field" id="drTzField" style="display:none;">' +
-            '<label>Your timezone</label>' +
+            '<label class="dr-req">Your timezone</label>' +
             '<select id="drTzSelect"><option value="">Choose your timezone…</option></select>' +
           '</div>' +
           '<div id="drTzNote" style="font-size:11px;color:#94a3b8;margin:0 0 12px;text-transform:none;letter-spacing:0;font-weight:400;">Pick 1-3 options.</div>' +

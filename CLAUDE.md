@@ -963,7 +963,28 @@ check), so re-basing the column would have to move all of them at once
 and would leave every existing row ambiguous. **Convert at the door,
 once**: `_local_to_pacific` on the two PROSPECT write paths (submit and
 reschedule), and never on an admin-entered time, since the admin types
-Pacific already. `demo_requests.timezone` records the resolved IANA
+Pacific already.
+**The zone is MANDATORY, in both halves.** A timed slot with no zone is
+refused by `_validate_slots` (2026-12-09) -- it used to be read as
+Pacific, which is the silent-wrong answer the whole conversion exists to
+end, and is exactly how the owner's Missouri 1 PM became a Pacific 1 PM.
+The browser makes the pulldown required *while it is on screen*, which is
+precisely when the State field could not answer; the guard asks the
+FIELD's visibility and **not `_tzChosen`**, which is also null when the
+lookup merely failed -- keying on it makes the form unsubmittable over a
+network hiccup the server could have resolved from the state. So the
+refusal names the state as the other way out, since the pulldown is
+invisible whenever a state was given. Every ADMIN caller now passes
+`_PACIFIC_TZ` **out loud**: the conversion is the same no-op either way,
+and saying so is the only thing that frees a MISSING zone to mean
+"nobody told us". A legacy `bucket` slot is a half-day and needs no zone,
+so it is not refused. Two test traps: the sweep must read the WHOLE
+calling function, because `tz_name = _resolve_requester_tz(...) or
+_PACIFIC_TZ` two lines above the call restores the bug while every call
+site still passes a zone (that mutation survived the first draft); and
+three existing tests PINNED the old omission-means-Pacific behaviour and
+were repointed, not worked around.
+`demo_requests.timezone` records the resolved IANA
 name; NULL means "ask the state", which is right for every older row
 because the stored instant converts correctly however it was picked --
 so `_row_tz` falls back to the state and a query that forgets the column

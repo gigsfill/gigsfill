@@ -101,10 +101,16 @@ def test_the_pick_is_the_requesters_clock_and_the_store_is_pacific():
 
 
 def test_an_admin_entered_time_is_not_converted():
-    """The admin types Pacific already; passing no zone must be a no-op,
-    or his own panel would shift every slot he enters."""
-    assert dr._validate_slots([{"date": WINTER, "time": "13:00"}]) == \
-        [{"date": WINTER, "time": "13:00"}]
+    """The admin types Pacific already, so his slots must come back
+    untouched or his own panel would shift every time he enters one.
+
+    He says PACIFIC rather than saying nothing (repointed 2026-12-09): the
+    conversion is the same no-op either way, and spelling it out is what
+    frees a MISSING zone to mean "the requester never told us" instead of
+    "probably Pacific". The old form of this test asserted the omission,
+    which is now the thing being refused."""
+    assert dr._validate_slots([{"date": WINTER, "time": "13:00"}],
+                              dr._PACIFIC_TZ) == [{"date": WINTER, "time": "13:00"}]
 
 
 def test_a_california_requester_is_also_a_no_op():
@@ -128,8 +134,11 @@ def test_the_window_is_nine_to_eighteen_pacific():
     ("America/Chicago",  "11:00", True),    # 11 AM CT =  9 AM PT
     ("Pacific/Honolulu", "16:00", True),    # 4 PM HST =  6 PM PT
     ("America/Los_Angeles", "08:00", False),
-    (None, "09:00", True),
-    (None, "19:00", False),
+    # Pacific said OUT LOUD, not by omission -- a missing zone is its own
+    # refusal now (`test_a_timed_slot_with_no_zone_is_refused`), so a None
+    # row here would pass for the wrong reason.
+    ("America/Los_Angeles", "09:00", True),
+    ("America/Los_Angeles", "19:00", False),
 ])
 def test_the_window_is_enforced_after_conversion(tz, time_, ok):
     slot = [{"date": WINTER, "time": time_}]
@@ -328,8 +337,8 @@ def test_the_bookable_starts_stop_at_six_exactly():
     assert (17, 45) in starts
     assert len(starts) == 9 * 4 + 1 == 37
     with pytest.raises(Exception):
-        dr._validate_slots([{"date": WINTER, "time": "18:45"}])
-    assert dr._validate_slots([{"date": WINTER, "time": "18:00"}])
+        dr._validate_slots([{"date": WINTER, "time": "18:45"}], dr._PACIFIC_TZ)
+    assert dr._validate_slots([{"date": WINTER, "time": "18:00"}], dr._PACIFIC_TZ)
 
 
 def test_the_offered_times_are_the_requesters_own_numbers():
@@ -460,3 +469,112 @@ def test_the_fingerprint_tells_a_no_dst_zone_apart():
     assert dr._zone_year_fingerprint("Not/AZone", 2027) == ("Not/AZone",)
     assert dr._zone_year_fingerprint("Not/AZone", 2027) \
         != dr._zone_year_fingerprint("Other/Junk", 2027)
+
+
+# ── the zone is mandatory whenever it is the only thing that can answer ──
+
+def test_a_timed_slot_with_no_zone_is_refused():
+    """A pick with no zone used to be read as Pacific -- the silent-wrong
+    answer this whole conversion exists to end. The owner's Missouri 1 PM
+    became a Pacific 1 PM exactly this way."""
+    with pytest.raises(Exception) as e:
+        dr._validate_slots([{"date": WINTER, "time": "13:00"}], None)
+    msg = str(getattr(e.value, "detail", e.value)).lower()
+    assert "timezone" in msg, msg
+    # ...and it names the OTHER way out, because the pulldown is only on
+    # screen when the state is blank: a refusal that names a control the
+    # reader cannot see is a dead end.
+    assert "state" in msg, msg
+    with pytest.raises(Exception):
+        dr._validate_slots([{"date": WINTER, "time": "13:00"}], "")
+
+
+def test_a_bucket_slot_needs_no_zone():
+    """A legacy bucket stores a half-day, not a clock time, so there is
+    nothing to misread and nothing to refuse."""
+    assert dr._validate_slots([{"date": WINTER, "bucket": "morning"}], None) == \
+        [{"date": WINTER, "bucket": "morning"}]
+
+
+def test_only_the_admin_call_site_assumes_pacific():
+    """The gate above is worth nothing if a caller quietly fills the zone
+    in. Every `_validate_slots` call states its zone, and `_PACIFIC_TZ` is
+    the answer at exactly ONE of them -- the admin's own suggested slots.
+    A prospect path that fell back to Pacific would pass every behavioral
+    test in this file while restoring the bug."""
+    tree = ast.parse(MOD.read_text())
+    found = {}
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        calls = [n for n in ast.walk(fn)
+                 if isinstance(n, ast.Call)
+                 and getattr(n.func, "id", "") == "_validate_slots"]
+        if not calls:
+            continue
+        # The WHOLE function, not just the call node: `tz_name =
+        # _resolve_requester_tz(...) or _PACIFIC_TZ` two lines above the
+        # call restores the bug while every call site still "states its
+        # zone". That mutation survived the first version of this test.
+        names = [n.id for n in ast.walk(fn) if isinstance(n, ast.Name)]
+        found[fn.name] = (min(len(c.args) for c in calls),
+                          names.count("_PACIFIC_TZ"))
+    assert found, "no _validate_slots call sites found -- sweep is broken"
+    for name, (nargs, pacifics) in found.items():
+        assert nargs >= 2, f"{name} relies on the zone defaulting"
+        if pacifics:
+            assert "admin" in name, (
+                f"{name} names _PACIFIC_TZ: a prospect path may not decide "
+                f"that an unanswered clock is Pacific. If this is a new and "
+                f"legitimate use, read the gate in _validate_slots first.")
+    assert any(p for _, p in found.values()), \
+        "nothing names _PACIFIC_TZ -- the admin no-op is gone"
+
+
+def test_the_browser_makes_the_pulldown_mandatory_while_it_shows():
+    """The owner: *"make sure timezone dropdown is mandatory if showing"*.
+    Asked of the FIELD's visibility, not of the resolved zone: `_tzChosen`
+    is also null when the lookup merely failed, and blocking on that makes
+    the form unsubmittable over a network hiccup when the state could
+    still answer it server-side."""
+    js = MODAL.read_text()
+    body = _js_fn(js, "_submit")
+    assert body, "could not slice _submit -- the sweep below is vacuous"
+    assert "drTzField" in body, "the submit path never looks at the field"
+    assert "display !== 'none'" in body, \
+        "the guard must ask whether the field is SHOWING"
+    # The guard runs BEFORE the payload is built, and must not consult
+    # `_tzChosen` there: that is the fail-open half, and `"payload" in
+    # body` as a second arm would make this assertion unfailable.
+    assert "var payload" in body, "could not find the payload split point"
+    # Comments stripped first: the guard's own comment EXPLAINS why it does
+    # not read `_tzChosen`, and this repo has been bitten twice by a sweep
+    # matching the prose describing the fix.
+    guards = "\n".join(
+        l.split("//")[0] for l in body.split("var payload")[0].splitlines())
+    assert "_tzChosen" not in guards, \
+        "the guard keys on the resolved zone, so a failed lookup blocks submit"
+
+    # the label carries the same red asterisk every other required field has
+    assert '\'<label class="dr-req">Your timezone</label>\'' in js, \
+        "the timezone label is not marked required"
+
+    # ...and `required` tracks visibility rather than being declared once
+    note = _js_fn(js, "_refreshTzNote")
+    assert note, "could not slice _refreshTzNote"
+    assert "sel.required = !stateAnswers" in note, note[-400:]
+    assert "aria-required" in note
+
+
+def test_the_modal_cache_buster_moved_with_it():
+    """A JS fix is not live until every page's `?v=` moves."""
+    pages = sorted((pathlib.Path(__file__).resolve().parent.parent / "app")
+                   .glob("*.html"))
+    vs = set()
+    for f in pages:
+        for m in __import__("re").finditer(
+                r"demo-request-modal\.js\?v=(\d+)", f.read_text()):
+            vs.add(int(m.group(1)))
+    assert vs, "no page loads the modal -- the sweep is broken"
+    assert len(vs) == 1, f"pages disagree about the modal version: {vs}"
+    assert max(vs) >= 26, f"the mandatory-timezone change needs a bump: {vs}"
