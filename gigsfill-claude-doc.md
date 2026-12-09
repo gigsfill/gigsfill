@@ -8,6 +8,54 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-09 (the zone pulldown has one row per clock, not one per
+  name):** the owner: *"timezone list, lose duplicates...Central,
+  Eastern, Pacific etc"*.
+
+  The list shipped that morning deduped on the LABEL, which caught
+  `America/Boise` (already labelled "Mountain Time") and nothing else.
+  Six of the fourteen zones a US state resolves to are another zone under
+  a different name, and three of those carry their own label, so the
+  pulldown still held rows that repeated the row above them: *"(GMT-05:00)
+  Eastern Time"* beside *"(GMT-05:00) Indiana (Eastern)"*, and two
+  Chamorro rows for Guam and the Northern Marianas, which are the same
+  zone.
+
+  `_zone_year_fingerprint(tz, year)` is the new key — a zone's twelve
+  monthly UTC offsets — and the pulldown keeps one zone per fingerprint,
+  down from 12 rows to **10**. `America/Indiana/Indianapolis` has
+  followed `America/New_York` since 2006, `America/Detroit` always has,
+  `Pacific/Saipan` is `Pacific/Guam`; the keeper is still the zone
+  covering the most states, so Denver and New York win, and the STATE map
+  resolves to the exact zone as before — an Indiana or Idaho requester is
+  read on their own clock, and only the pulldown (which nobody who gave a
+  state ever sees) is collapsed. The merged Chamorro row is relabelled
+  *"Chamorro Time (Guam / N. Mariana Is.)"* while `Pacific/Saipan` keeps
+  its own label, which is what an MP requester is shown back.
+
+  **The fingerprint spans the year on purpose.** `America/Phoenix`
+  carries Mountain's offset every January and its own every July, so a
+  key measured on the requested date collapses Arizona into Mountain for
+  half the year and books an Arizona requester an hour out. The two
+  Phoenix/Denver assertions are the ones to keep: a mutation narrowing
+  the sample to one month fails three tests.
+
+  **The label filter is deleted rather than left beside the new one.** A
+  mutation removing it passed all 41 tests — the fingerprint already
+  catches every label collision in the live data — so it was a filter
+  that read as the thing keeping the list clean, which this tree has
+  been bitten by before (`roster_only_sql`). A duplicate label can now
+  only come from a hand-written mistake in `_TZ_LABELS`, which is a label
+  to fix and not a row to hide, and
+  `test_the_pulldown_has_one_row_per_clock` fails on one (verified by
+  mislabelling Phoenix "Mountain Time").
+
+  Changed: `backend/routes/demo_requests.py` (`_zone_year_fingerprint`,
+  the `demo_request_timezones` dedupe, the `Pacific/Guam` label),
+  `tests/test_a_demo_time_is_in_two_clocks.py` (+2 tests, 41 total),
+  `CLAUDE.md`. No JS change — the list is served, so no cache-buster
+  moves. Four mutations run, all four caught.
+
 - **2026-12-09 (the picker offers only the times that are really
   bookable, and the zone pulldown looks like everybody else's):** the
   owner: *"time dropdown, can we only offer the numbers that match up to

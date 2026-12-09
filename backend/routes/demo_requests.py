@@ -446,6 +446,37 @@ def _gmt_offset_label(tz_name: str, date_str: str | None = None) -> str:
         return ""
 
 
+def _zone_year_fingerprint(tz_name: str, year: int) -> tuple:
+    """A zone's UTC offsets across a whole YEAR, as a comparable key.
+
+    Two zones with the same fingerprint are the same clock at every moment
+    a demo can be booked, so offering both is two pulldown rows that mean
+    one thing -- `America/Indiana/Indianapolis` has followed
+    `America/New_York` since 2006, `America/Detroit` always has, and
+    `Pacific/Saipan` is `Pacific/Guam`.
+
+    Taken across the year and NOT for one date, which is the whole point:
+    `America/Phoenix` matches Mountain every winter and differs every
+    summer, so a same-day comparison would collapse the one pair whose
+    distinction is real and silently book an Arizona requester an hour out
+    for half the year. Twelve samples rather than two, so a zone whose
+    rules differ in a single month is still told apart; it runs once per
+    request on fourteen zones.
+    """
+    from zoneinfo import ZoneInfo
+    try:
+        z = ZoneInfo(tz_name)
+    except Exception:
+        return (tz_name,)
+    try:
+        return tuple(
+            int(datetime(year, m, 15, 12, 0, tzinfo=z).utcoffset().total_seconds())
+            for m in range(1, 13)
+        )
+    except Exception:
+        return (tz_name,)
+
+
 def _pacific_window_in_local(date_str: str, tz_name: str | None) -> str:
     """"9:00 AM - 5:00 PM" rendered in the requester's own zone.
 
@@ -1578,7 +1609,10 @@ _TZ_LABELS = {
     "America/Anchorage": "Alaska Time",
     "Pacific/Honolulu": "Hawaii Time",
     "America/Puerto_Rico": "Atlantic Time (PR / USVI)",
-    "Pacific/Guam": "Chamorro Time (Guam)",
+    # The pulldown's Chamorro row is ONE row (same zone rules), so its
+    # label names both territories; `Pacific/Saipan` keeps its own, which
+    # is what a requester who picked MP is shown back.
+    "Pacific/Guam": "Chamorro Time (Guam / N. Mariana Is.)",
     "Pacific/Saipan": "Chamorro Time (N. Mariana Is.)",
     "Pacific/Pago_Pago": "Samoa Time",
 }
@@ -1618,19 +1652,45 @@ def demo_request_timezones(state: str = "", tz: str = "", date: str = ""):
         except Exception:
             return 0
 
-    # One option per LABEL. `America/Denver` and `America/Boise` are both
-    # "Mountain Time", as are two zones labelled "Eastern Time" -- and two
-    # identical rows in a pulldown read as a rendering fault. The keeper is
-    # the zone covering the MOST states, which picks Denver over Boise and
-    # New_York over its neighbours without a second hand-written list to
-    # fall out of step with `US_STATE_TIMEZONES`.
+    # One row per CLOCK. The owner: *"timezone list, lose
+    # duplicates...Central, Eastern, Pacific etc"*. Six of the fourteen
+    # zones a state can resolve to are another zone under a different
+    # name: `America/Boise` IS Denver, `America/Detroit` and
+    # `America/Indiana/Indianapolis` (since 2006) ARE New York,
+    # `Pacific/Saipan` IS Guam.
+    #
+    # Deduping on the LABEL instead catches only the first kind -- Boise
+    # is already labelled "Mountain Time", while Indiana and Saipan carry
+    # labels of their own and would still each add a row saying what the
+    # row above it says. That filter was here and is gone rather than left
+    # beside this one doing nothing; a duplicate label can now only come
+    # from a hand-written mistake in `_TZ_LABELS`, which is a label to fix
+    # and not a row to hide, and the suite fails on one.
+    #
+    # What must NOT be swept: `America/Phoenix` carries Mountain's offset
+    # all winter and its own all summer, so the fingerprint is taken over
+    # the whole YEAR. Measured on the request's own date it matches
+    # Mountain every January, Arizona loses its row, and an Arizona
+    # requester books an hour out for half the year.
+    #
+    # The keeper is the zone covering the MOST states -- Denver over
+    # Boise, New_York over Indianapolis -- which needs no second
+    # hand-written list to fall out of step with `US_STATE_TIMEZONES`.
+    # The STATE map still resolves to the exact zone either way, so an
+    # Idaho or Indiana requester is read on their own, and only the
+    # PULLDOWN (which nobody with a state ever sees) is collapsed.
     _per_zone = {}
     for _z in US_STATE_TIMEZONES.values():
         _per_zone[_z] = _per_zone.get(_z, 0) + 1
-    _best = {}
+    _year = int(d[:4])
+    _seen_clock, zones = set(), []
     for _z in sorted(_per_zone, key=lambda z: (-_per_zone[z], z)):
-        _best.setdefault(_TZ_LABELS.get(_z, _z), _z)
-    zones = sorted(_best.values(), key=lambda z: (_off(z), _TZ_LABELS.get(z, z)))
+        _fp = _zone_year_fingerprint(_z, _year)
+        if _fp in _seen_clock:
+            continue
+        _seen_clock.add(_fp)
+        zones.append(_z)
+    zones.sort(key=lambda z: (_off(z), _TZ_LABELS.get(z, z)))
     out = {
         "states": dict(sorted(US_STATE_TIMEZONES.items())),
         "zones": [{

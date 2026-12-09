@@ -1000,11 +1000,26 @@ validator also checks -- so the dropdown cannot offer a time that will
 be refused. That list is hours 9-17 at each quarter **plus 18:00
 exactly**: the old hour-only test let 18:45 through, and six means six.
 The zone pulldown carries the familiar `(GMT-05:00)` prefix, sorted west
-to east, **one row per LABEL** -- Denver and Boise are both "Mountain
-Time" and two identical rows read as a rendering fault, so the keeper is
+to east, **one row per CLOCK** -- `_zone_year_fingerprint`, the zone's
+twelve monthly UTC offsets, because six of the fourteen zones a state
+resolves to ARE another zone under a different name (Boise is Denver;
+Detroit and Indiana are New York; Saipan is Guam) and a pulldown row
+that repeats the row above it reads as a rendering fault. The keeper is
 the zone covering the most states, which needs no second hand-written
-list. All of it is computed for a DATE rather than tabulated, because an
-offset is a different number half the year. A test that merely greps the
+list, and the STATE map still resolves to the exact zone -- only the
+pulldown, which nobody who gave a state ever sees, is collapsed.
+Deduping on the LABEL was the first version and is **deleted rather than
+left beside this one**: it caught Boise (already labelled "Mountain
+Time") and neither Indiana nor Saipan, and a mutation proved the
+fingerprint subsumed it entirely, so it was a filter reading as the
+thing keeping the list clean. A duplicate label can now only come from a
+mistake in `_TZ_LABELS`, which is a label to fix rather than a row to
+hide, and the suite fails on one. The fingerprint spans the YEAR and not
+the requested date, which is the whole point: `America/Phoenix` carries
+Mountain's offset every January and its own every July, so a same-day
+key collapses Arizona for half the year and books an Arizona requester
+an hour out. All of it is computed for a DATE rather than tabulated,
+because an offset is a different number half the year. A test that merely greps the
 JS for `_repopulateTimeSelects` passes on the function's own definition,
 so the call is pinned INSIDE `_refreshTzNote` by brace-matched slice --
 a mutation deleting it survived the first draft, and that deletion IS

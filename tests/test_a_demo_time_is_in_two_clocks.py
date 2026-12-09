@@ -393,3 +393,70 @@ def test_the_zone_pulldown_looks_like_everybody_elses():
     assert by_label["(GMT-05:00) Eastern Time"] == "America/New_York"
     # ...while the STATE map still resolves to the exact zone
     assert dr._resolve_requester_tz("ID") == "America/Boise"
+
+
+def test_the_pulldown_has_one_row_per_clock():
+    """The owner: *"timezone list, lose duplicates...Central, Eastern,
+    Pacific etc"*. A zone with a label of its own can still BE another
+    zone -- Indiana has followed New York since 2006 and Saipan is Guam --
+    so the label filter alone leaves rows that repeat themselves.
+
+    Arizona is the pair that must survive: it carries Mountain's offset
+    all winter and its own all summer, so a fingerprint taken on the
+    request's own DATE sweeps it away for half the year and books an
+    Arizona requester an hour out."""
+    for date_ in (WINTER, SUMMER):
+        zones = dr.demo_request_timezones(date=date_)["zones"]
+        names = [z["name"] for z in zones]
+        shorts = [z["short"] for z in zones]
+
+        # no two rows are the same clock, which is the new half
+        year = int(date_[:4])
+        prints = [dr._zone_year_fingerprint(n, year) for n in names]
+        assert len(prints) == len(set(prints)), (date_, shorts)
+        assert len(shorts) == len(set(shorts)), (date_, shorts)
+
+        # the four that merge away, each for one of the two reasons
+        for gone in ("America/Indiana/Indianapolis", "Pacific/Saipan",
+                     "America/Boise", "America/Detroit"):
+            assert gone not in names, (date_, gone, names)
+
+        # ...and the one that must not
+        assert "America/Phoenix" in names, (date_, names)
+        assert "America/Denver" in names, (date_, names)
+        assert "Arizona (no DST)" in shorts, (date_, shorts)
+
+        # one row apiece for the names the owner listed
+        for want in ("Pacific Time", "Mountain Time", "Central Time",
+                     "Eastern Time"):
+            assert shorts.count(want) == 1, (date_, want, shorts)
+
+    # The merged Chamorro row names both territories, while a requester
+    # who picked MP is still shown the zone they are actually in.
+    guam = [z for z in dr.demo_request_timezones(date=WINTER)["zones"]
+            if z["name"] == "Pacific/Guam"]
+    assert guam and "N. Mariana" in guam[0]["short"], guam
+    assert dr._resolve_requester_tz("MP") == "Pacific/Saipan"
+    assert dr.demo_request_timezones(state="MP")["resolved"]["label"] \
+        == "Chamorro Time (N. Mariana Is.)"
+    assert dr._resolve_requester_tz("IN") == "America/Indiana/Indianapolis"
+
+
+def test_the_fingerprint_tells_a_no_dst_zone_apart():
+    """Phoenix and Denver agree every January and differ every July, which
+    is exactly why the key is the YEAR and not a date. Honolulu and
+    Pago_Pago never move and are still an hour apart, so a fingerprint
+    that only looked at DST transitions would merge them."""
+    for year in (2026, 2027):
+        fp = lambda z: dr._zone_year_fingerprint(z, year)
+        assert fp("America/Phoenix") != fp("America/Denver"), year
+        assert fp("Pacific/Honolulu") != fp("Pacific/Pago_Pago"), year
+        # the three the dedupe is allowed to merge really are identical
+        assert fp("America/Indiana/Indianapolis") == fp("America/New_York")
+        assert fp("America/Detroit") == fp("America/New_York")
+        assert fp("Pacific/Saipan") == fp("Pacific/Guam")
+        assert fp("America/Boise") == fp("America/Denver")
+    # an unloadable name is its own key, never a silent match
+    assert dr._zone_year_fingerprint("Not/AZone", 2027) == ("Not/AZone",)
+    assert dr._zone_year_fingerprint("Not/AZone", 2027) \
+        != dr._zone_year_fingerprint("Other/Junk", 2027)
