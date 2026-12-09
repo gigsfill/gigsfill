@@ -4094,6 +4094,14 @@ def setup_database():
             c4.execute("ALTER TABLE demo_requests ADD COLUMN history_json TEXT")
         if "slots_version" not in _dr_cols:
             c4.execute("ALTER TABLE demo_requests ADD COLUMN slots_version INTEGER DEFAULT 1")
+        # Dec 9 2026: the IANA zone the requester picked their times IN.
+        # The stored times themselves stay naive PACIFIC -- nine readers
+        # depend on that -- so this is for display and for the one case the
+        # state cannot answer: a requester who gave no state and chose a
+        # zone from the pulldown. NULL means "ask the state", which is
+        # correct for every row written before this column existed.
+        if "timezone" not in _dr_cols:
+            c4.execute("ALTER TABLE demo_requests ADD COLUMN timezone TEXT")
     except Exception:
         pass
     c4.execute("CREATE INDEX IF NOT EXISTS idx_demo_requests_status ON demo_requests(status, created_at)")

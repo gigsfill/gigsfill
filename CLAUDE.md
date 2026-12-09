@@ -946,6 +946,54 @@ spells out `endswith(sfx)` instead of calling the helper. Naming a
 composed key `*_html` is therefore enough; adding it to the named set is
 not required.
 
+**A demo time is read on two clocks, and the stored one is always
+PACIFIC.** The picker's hint said *"Times shown in Pacific"*, so a venue
+in Missouri choosing 1:00 PM booked 1pm PACIFIC -- 3pm its own time --
+and every email read "1:00 PM PT" back at it. Nothing was mis-stored:
+the requester was being asked to do the arithmetic, and no email ever
+showed their clock. Since 2026-12-09 a picked time means the
+**REQUESTER's wall clock**, resolved from the state they select or, when
+the state cannot answer, from a *"Choose your timezone"* pulldown the
+form then shows -- and **the stored value is still naive Pacific**. That
+split is the design, not an accident: nine things rest on "a stored demo
+time is naive Pacific" (`_slot_is_past`, `_build_ics`'s
+`TZID=America/Los_Angeles`, `_build_calendar_links`' `ctz`,
+`scheduled_at`, both reminder sweeps, the admin digest, the imminent
+check), so re-basing the column would have to move all of them at once
+and would leave every existing row ambiguous. **Convert at the door,
+once**: `_local_to_pacific` on the two PROSPECT write paths (submit and
+reschedule), and never on an admin-entered time, since the admin types
+Pacific already. `demo_requests.timezone` records the resolved IANA
+name; NULL means "ask the state", which is right for every older row
+because the stored instant converts correctly however it was picked --
+so `_row_tz` falls back to the state and a query that forgets the column
+degrades instead of rendering Pacific at everybody.
+**`_fmt_slot_human(slot, tz_name)` is the ONE renderer** for all 36
+sites -- subjects, bodies, landing pages and the admin panel -- and
+`tests/test_a_demo_time_is_in_two_clocks.py` sweeps the AST for a call
+that forgot its second argument, because the renderer is the easy half
+and a single stale site prints Pacific at whoever reads it. Same clock
+means **one** clock, tested by UTC OFFSET and not by name: a California
+requester is the obvious case, but `_zone()` forgivingly falls back to
+Pacific for a name it cannot load, and comparing the string shipped
+*"1:00 PM PST (1:00 PM PST)"* -- the number repeated beside itself. The
+collapsed form carries the REQUESTER's abbreviation (Phoenix in July is
+MST while Pacific is PDT: same number, different name), and only a zone
+we genuinely do not know keeps the generic `" PT"`. **The window is the
+ADMIN's**, 9 AM - 6 PM Pacific (`_ALLOWED_START_HOURS`, widened from 9-5
+on 2026-12-09), so it is enforced AFTER conversion and quoted back
+through `_pacific_window_in_local` -- refusing a 9 AM Eastern pick while
+naming Pacific hours explains nothing, and that helper is the only
+spelling of the arithmetic, which is why the browser FETCHES the hint
+rather than computing it. The state-to-zone map stays in
+`backend/utils.US_STATE_TIMEZONES` alone and reaches the modal through
+`GET /api/demo-request/timezones`; an explicit pulldown value is checked
+against that map's own values rather than trusted, the form being public
+and unauthenticated. One knock-on worth knowing: the hour dropdown used
+to stop at 5 because nine labels covered 9-5 Pacific exactly, and 9 AM -
+6 PM Pacific is **noon to 9 PM Eastern** -- so 6, 7 and 8 PM became
+hours an east-coast venue needs and could not express.
+
 **A BLANK SMTP password is the correct production state, so no sender
 may refuse over it.** DigitalOcean blocks outbound SMTP, so production
 sends through the Zoho Mail HTTPS API, which authenticates with OAuth

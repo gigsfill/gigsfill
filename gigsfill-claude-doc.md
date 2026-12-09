@@ -8,6 +8,59 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-09 (a demo time is read on two clocks, and the picker now
+  means the requester's):** the owner: *"i tested a venue from Missouri,
+  central time, requested 1pm meeting. i live in California, pacific
+  time. so lets tweak these emails to include the users timecode, based
+  on the state they select ... then always put in parenthesis the pacific
+  timezone time as well ... so we dont get meeting times confused"*, then
+  *"if user fills out a state, we auto adjust the timezone to mean their
+  own ... if they dont put a state in, we show a pulldown 'choose your
+  timezone'"*, and *"only allow meeting times between 9am and 6pm pacific
+  time"*.
+
+  The premise needed correcting first: the picker's hint read *"Times
+  shown in Pacific"*, so that Missouri venue booked 1pm PACIFIC — 3pm its
+  own time. Nothing was mis-stored; the requester was being asked to do
+  the arithmetic, and no email ever showed their clock.
+
+  A picked time now means the REQUESTER's wall clock, and **the stored
+  value is still naive Pacific**. Nine readers depend on that invariant,
+  so the conversion happens at the door — `_local_to_pacific` on the two
+  prospect write paths, never on an admin-entered time. New column
+  `demo_requests.timezone` holds the resolved IANA name; NULL means "ask
+  the state", correct for every older row because a stored Pacific
+  instant converts properly however it was picked.
+
+  `_fmt_slot_human(slot, tz_name)` renders both clocks, requester first,
+  across all 36 sites. Same clock collapses to one, tested by UTC offset
+  rather than by name — comparing the string shipped *"1:00 PM PST (1:00
+  PM PST)"*, since `_zone()` falls back to Pacific for an unloadable
+  name. The collapsed form keeps the requester's abbreviation (Phoenix in
+  July is MST while Pacific is PDT), and only a genuinely unknown zone
+  keeps the generic `" PT"`.
+
+  The window widened to 9 AM – 6 PM Pacific and is enforced AFTER
+  conversion, because it is the admin's working day; refusals quote it
+  back through `_pacific_window_in_local`, the single spelling of that
+  arithmetic, which the browser FETCHES rather than recomputing so the
+  hint above the picker and the error under it cannot disagree across a
+  DST boundary. `GET /api/demo-request/timezones` serves the
+  state-to-zone map so `backend/utils.US_STATE_TIMEZONES` stays the only
+  copy, and an explicit pulldown value is validated against that map
+  rather than trusted. Knock-on: the hour dropdown stopped at 5 (nine
+  labels covered 9–5 Pacific exactly) and 9–6 Pacific is noon to 9 PM
+  Eastern, so 6, 7 and 8 PM became hours an east-coast venue needed and
+  could not express — it offers all twelve now.
+
+  `tests/test_a_demo_time_is_in_two_clocks.py`, 28 checks, including an
+  AST sweep for a render site that forgot its second argument (with a
+  presence half) — the renderer is the easy half, and one stale site
+  prints Pacific at whoever reads it. Seven mutations run, all seven
+  caught. 183 existing demo-request tests still pass. Both units
+  restarted; `demo-request-modal.js` 23 → 24. Doc sections updated: the
+  demo-request flow.
+
 - **2026-12-08 (a blank SMTP password was skipping every demo-request
   and contact-form email):** the owner: *"i just created a demo request
   on homepage. it successfully went through, shows up on admin page. but

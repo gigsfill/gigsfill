@@ -66,7 +66,13 @@ _BUCKETS = {
     "evening":   {"label": "Evening (4:00 – 7:00 PM PT)",        "start_hour": 17},
 }
 
-_ALLOWED_START_HOURS = tuple(range(9, 18))  # 9 AM – 5 PM inclusive
+# 2026-12-09, the owner: *"only allow meeting times between 9am and 6pm
+# pacific time"*. Last START is 6 PM (a demo is 30 minutes or less, so it
+# runs to 6:30) -- the same reading as the old comment, where range(9, 18)
+# meant "9 AM - 5 PM" with 17:00 the last start. These are the ADMIN's
+# hours and stay PACIFIC whatever zone the requester picks in; see
+# `_pacific_window_in_local` for saying them in the requester's clock.
+_ALLOWED_START_HOURS = tuple(range(9, 19))  # 9 AM – 6 PM inclusive, Pacific
 _ALLOWED_MINUTES = (0, 15, 30, 45)
 
 
@@ -278,28 +284,226 @@ def _get_site_url(db) -> str:
     return "https://gigsfill.com"
 
 
-def _fmt_slot_human(slot: dict) -> str:
-    """Render a slot for display in emails / admin panel.
+# ──────────── the requester's clock, and the platform's ────────────────
+#
+# 2026-12-09. The picker was labelled *"Times shown in Pacific"*, so a venue
+# in Missouri choosing 1:00 PM booked 1pm PACIFIC -- 3pm its own time -- and
+# every email then read "1:00 PM PT" back at it. The owner: *"if user fills
+# out a state, we auto adjust the timezone to mean their own, then we adjust
+# it to pacific for me? if they dont put a state in, we show a pulldown
+# 'choose your timezone'. then we use that to adjust everything"*.
+#
+# So a picked time now means the REQUESTER's wall clock -- and the STORED
+# value is still naive Pacific. That split is the whole design. Nine other
+# things rest on "a stored demo time is naive Pacific": `_slot_is_past`,
+# `_build_ics` (TZID=America/Los_Angeles), `_build_calendar_links`
+# (ctz=America/Los_Angeles), `scheduled_at`, both reminder sweeps, the admin
+# digest and the imminent-demo check. Re-basing the column would have to
+# move all of them together and leave every row already in the table
+# ambiguous. Converting at the door keeps ONE invariant and ONE conversion.
+#
+# `demo_requests.timezone` records the resolved IANA name. It is NOT needed
+# to render a row -- the state resolves the same zone, and a stored Pacific
+# instant converts correctly however it was picked -- so a NULL degrades to
+# the state and only the pulldown case (no state at all) truly depends on
+# the column.
+_PACIFIC_TZ = "America/Los_Angeles"
 
-    New shape `{date, time: "HH:MM"}` → 'Mon, Jul 20 · 1:15 PM PT'
-    Legacy   `{date, bucket}`         → 'Mon, Jul 20 · Morning (9:00 AM – 12:00 PM PT)'
+
+def _zone(tz_name: str | None):
+    """ZoneInfo for a name, falling back to Pacific. Never raises."""
+    from zoneinfo import ZoneInfo
+    try:
+        return ZoneInfo(tz_name or _PACIFIC_TZ)
+    except Exception:
+        return ZoneInfo(_PACIFIC_TZ)
+
+
+def _known_tz_names() -> set:
+    """The zones the pulldown may legitimately send.
+
+    Taken from `US_STATE_TIMEZONES`' own values rather than written out, so
+    the two lists cannot drift -- and so this public, unauthenticated form
+    cannot be made to stash an arbitrary string in the column.
+    """
+    from backend.utils import US_STATE_TIMEZONES
+    return set(US_STATE_TIMEZONES.values())
+
+
+def _resolve_requester_tz(state: str | None, explicit: str | None = None) -> str | None:
+    """The IANA zone for whoever filled the form, or None if unknowable.
+
+    An EXPLICIT choice wins: the pulldown is shown precisely when the state
+    is blank, so if a zone arrives alongside no state it is the only answer
+    there is. It is validated rather than trusted.
+    """
+    from backend.utils import US_STATE_TIMEZONES
+    name = (explicit or "").strip()
+    if name and name in _known_tz_names():
+        return name
+    st = (state or "").strip().upper()
+    return US_STATE_TIMEZONES.get(st) or None
+
+
+def _row_tz(row) -> str | None:
+    """The requester's zone for a demo_requests row (dict, Row, or None).
+
+    Falls back to the STATE, which is right rather than merely convenient:
+    the stored instant is Pacific whichever label the picker wore when it
+    was chosen, so converting it to the state's zone is accurate for old
+    rows too. A query that forgets to select `timezone` therefore degrades
+    to the state instead of silently rendering Pacific at everybody.
+    """
+    if row is None:
+        return None
+
+    def _get(key):
+        try:
+            if isinstance(row, dict):
+                return row.get(key)
+            return row[key]
+        except Exception:
+            return None
+
+    return _resolve_requester_tz(_get("state"), _get("timezone"))
+
+
+def _local_to_pacific(date_str: str, hh: int, mm: int, tz_name: str | None):
+    """A wall-clock time in `tz_name` -> the same instant, as naive Pacific.
+
+    Returns `(date_str, hh, mm)`. With no zone, or with Pacific itself, the
+    input already IS Pacific and comes back untouched -- so this is a no-op
+    for a California requester and for every legacy caller.
+    """
+    if not tz_name or tz_name == _PACIFIC_TZ:
+        return date_str, hh, mm
+    local = datetime.strptime(date_str, "%Y-%m-%d").replace(
+        hour=hh, minute=mm, tzinfo=_zone(tz_name))
+    pac = local.astimezone(_zone(_PACIFIC_TZ))
+    return pac.strftime("%Y-%m-%d"), pac.hour, pac.minute
+
+
+def _pacific_window_in_local(date_str: str, tz_name: str | None) -> str:
+    """"9:00 AM - 5:00 PM" rendered in the requester's own zone.
+
+    The bookable window is the ADMIN's working day, 9-5 Pacific, because the
+    demo is his to give. Said in the requester's clock it is a different
+    pair of numbers -- noon to 8 PM on the east coast -- and a refusal that
+    quotes Pacific at somebody picking their own local time explains
+    nothing.
     """
     try:
-        d = datetime.strptime(slot["date"], "%Y-%m-%d")
-        date_str = d.strftime("%a, %b %d")
+        lo = min(_ALLOWED_START_HOURS)
+        hi = max(_ALLOWED_START_HOURS)
+        pac = _zone(_PACIFIC_TZ)
+        base = datetime.strptime(date_str, "%Y-%m-%d")
+        a = base.replace(hour=lo, tzinfo=pac).astimezone(_zone(tz_name))
+        b = base.replace(hour=hi, tzinfo=pac).astimezone(_zone(tz_name))
+        return (f"{a.strftime('%-I:%M %p')} - {b.strftime('%-I:%M %p')} "
+                f"{b.strftime('%Z')}")
     except Exception:
-        date_str = slot.get("date") or "?"
-    if slot.get("time"):
-        hh, mm = _slot_hour_minute(slot)
+        return "9:00 AM - 5:00 PM PT"
+
+
+def _fmt_slot_human(slot: dict, tz_name: str | None = None) -> str:
+    """Render a slot for an email, a subject line, or the admin panel.
+
+    The stored time is naive PACIFIC (see the timezone note above). With the
+    requester's zone known and different, both clocks are printed -- theirs
+    first, Pacific in parentheses:
+
+        Mon, Dec 15 · 3:00 PM CST (1:00 PM PST)
+
+    With no zone, or with Pacific itself, the old single-clock form is
+    returned unchanged -- `1:00 PM PT` -- so a California requester and
+    every legacy caller read exactly what they always did, and nobody gets
+    a parenthetical repeating the number beside it.
+
+    BOTH clocks on BOTH sides' mail, deliberately. The owner asked for it
+    *"on all demo request emails for user and me, admin so we dont get
+    meeting times confused"*, and one ordering everywhere beats flipping
+    per recipient: a reader learns where to look once. The abbreviations
+    come from `%Z` on an aware datetime, so they are DST-correct of their
+    own accord -- CST in December, CDT in July, and no table to maintain.
+
+    The DATE is taken from the converted time rather than the stored one.
+    Inside a 9 AM - 6 PM Pacific window no US zone crosses midnight, so it
+    never actually differs today; it is derived anyway, because the day a
+    time belongs to is a property of the clock it is being read on, and the
+    window is a constant somebody may widen.
+    """
+    raw_date = slot.get("date") or "?"
+    if not slot.get("time"):
+        # Legacy `{date, bucket}` -- a named part of the day, nothing to
+        # convert, and no browser has sent one since Jul 2026.
+        try:
+            date_str = datetime.strptime(raw_date, "%Y-%m-%d").strftime("%a, %b %d")
+        except Exception:
+            date_str = raw_date
+        bucket = _BUCKETS.get(slot.get("bucket"), {"label": slot.get("bucket") or "?"})
+        return f"{date_str} · {bucket['label']}"
+
+    hh, mm = _slot_hour_minute(slot)
+
+    def _plain():
+        try:
+            date_str = datetime.strptime(raw_date, "%Y-%m-%d").strftime("%a, %b %d")
+        except Exception:
+            date_str = raw_date
         h12 = hh - 12 if hh > 12 else (12 if hh == 0 else hh)
         ampm = "AM" if hh < 12 else "PM"
         return f"{date_str} · {h12}:{mm:02d} {ampm} PT"
-    bucket = _BUCKETS.get(slot.get("bucket"), {"label": slot.get("bucket") or "?"})
-    return f"{date_str} · {bucket['label']}"
+
+    if not tz_name:
+        return _plain()
+    try:
+        # STRICT about the name here, unlike `_zone`, which forgivingly
+        # falls back to Pacific so a conversion never raises. A name we
+        # cannot load means we do not know this reader's clock, and
+        # labelling it "PST" would be a guess dressed as a fact -- so it
+        # takes the generic form instead.
+        from zoneinfo import ZoneInfo
+        local_zone = ZoneInfo(tz_name)
+    except Exception:
+        return _plain()
+    try:
+        pac = datetime.strptime(raw_date, "%Y-%m-%d").replace(
+            hour=hh, minute=mm, tzinfo=_zone(_PACIFIC_TZ))
+        local = pac.astimezone(local_zone)
+        # Same clock -> one clock. Compared by OFFSET, not by name: a
+        # requester in California is the obvious case, but `_zone()` also
+        # falls back to Pacific for a name it cannot load, and comparing
+        # the string let that through as "1:00 PM PST (1:00 PM PST)" --
+        # the number repeated beside itself, which is the one thing this
+        # format exists to avoid.
+        if local.utcoffset() == pac.utcoffset():
+            # One clock, labelled in THEIR zone rather than ours. Phoenix
+            # in July is the interesting case: Arizona keeps MST and
+            # Pacific is on PDT, so the two agree on the number and
+            # disagree on the name -- "11:00 AM MST" is right for the
+            # requester and the same number the admin reads. The generic
+            # " PT" of `_plain()` is kept only for a row whose zone we do
+            # not know, where committing to an abbreviation would be a
+            # guess.
+            return (f"{local.strftime('%a, %b %d')} · "
+                    f"{local.strftime('%-I:%M %p %Z')}")
+        return (f"{local.strftime('%a, %b %d')} · "
+                f"{local.strftime('%-I:%M %p %Z')} "
+                f"({pac.strftime('%-I:%M %p %Z')})")
+    except Exception:
+        # A broken zone must not cost the reader the time itself.
+        return _plain()
 
 
-def _validate_slots(raw) -> list[dict]:
-    """Normalize + validate up to 3 slot dicts. Raises 400 on any issue."""
+def _validate_slots(raw, tz_name: str | None = None) -> list[dict]:
+    """Normalize + validate up to 3 slot dicts. Raises 400 on any issue.
+
+    `tz_name` is the zone the incoming times are WRITTEN IN -- the
+    requester's own, since 2026-12-09. Slots come back converted to naive
+    PACIFIC, which is what the column stores and what every reader of it
+    assumes. Admin-entered slots pass no zone: the admin picks in Pacific
+    already, so the conversion is correctly a no-op for them.
+    """
     if not isinstance(raw, list) or not raw:
         raise HTTPException(400, "Please pick at least one preferred time slot.")
     if len(raw) > 3:
@@ -333,13 +537,24 @@ def _validate_slots(raw) -> list[dict]:
             if not _m:
                 raise HTTPException(400, f"Slot #{i+1} has an invalid time (need HH:MM).")
             hh, mm = int(_m.group(1)), int(_m.group(2))
-            if hh not in _ALLOWED_START_HOURS:
-                raise HTTPException(400, f"Slot #{i+1} start hour must be between 9 AM and 5 PM PT.")
             if mm not in _ALLOWED_MINUTES:
                 raise HTTPException(400, f"Slot #{i+1} minutes must be 00, 15, 30, or 45.")
-            norm_time = f"{hh:02d}:{mm:02d}"
-            key = (date_str, norm_time)
-            out.append({"date": date_str, "time": norm_time})
+            # The pick is in the REQUESTER's clock; the window is the
+            # ADMIN's. So convert first and test the Pacific hour -- and
+            # quote the window back in the requester's own clock, because a
+            # refusal naming Pacific hours at somebody who just picked
+            # their own local time explains nothing.
+            p_date, p_hh, p_mm = _local_to_pacific(date_str, hh, mm, tz_name)
+            if p_hh not in _ALLOWED_START_HOURS:
+                raise HTTPException(
+                    400,
+                    f"Slot #{i+1} is outside our demo hours "
+                    f"({_pacific_window_in_local(date_str, tz_name)}).")
+            norm_time = f"{p_hh:02d}:{p_mm:02d}"
+            # Keyed on the PACIFIC pair: two different local times that land
+            # on the same Pacific instant are the same slot.
+            key = (p_date, norm_time)
+            out.append({"date": p_date, "time": norm_time})
         elif bucket:
             if bucket not in _BUCKETS:
                 raise HTTPException(400, f"Slot #{i+1} has an invalid time bucket.")
@@ -851,7 +1066,7 @@ def _build_admin_email_html(req_row: dict, slots: list[dict], site_url: str,
           <tr>
             <td style="background:#0f172a;border:1px solid rgba(139,92,246,0.35);border-radius:8px;padding:16px 18px;">
               <div style="font-size:12px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:4px;">Preferred #{i+1}</div>
-              <div style="font-size:16px;color:#e5e7eb;font-weight:600;margin-bottom:12px;">{_h.escape(_fmt_slot_human(slot))}</div>
+              <div style="font-size:16px;color:#e5e7eb;font-weight:600;margin-bottom:12px;">{_h.escape(_fmt_slot_human(slot, _row_tz(req_row)))}</div>
               <a href="{accept_url}"
                  style="display:inline-block;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;padding:10px 22px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">
                 ✓ Accept this slot
@@ -986,7 +1201,7 @@ def _build_prospect_confirmation_html(req_row: dict, slot: dict, site_url: str =
     footer so the loop can keep going.
     """
     import html as _h
-    slot_human = _fmt_slot_human(slot)
+    slot_human = _fmt_slot_human(slot, _row_tz(req_row))
     if not site_url:
         site_url = "https://gigsfill.com"
     reschedule_tok = _sign_reschedule_token(int(req_row["id"]))
@@ -1015,7 +1230,7 @@ def _build_prospect_confirmation_html(req_row: dict, slot: dict, site_url: str =
     # panel as the admin confirmation email for visual consistency.
     prior_html = ""
     if prior_slot and mode in ("admin_changed", "prospect_changed"):
-        prior_human = _fmt_slot_human(prior_slot)
+        prior_human = _fmt_slot_human(prior_slot, _row_tz(req_row))
         prior_html = f"""
   <div style="background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.3);border-radius:8px;padding:14px 20px;margin:0 0 12px;">
     <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:#fca5a5;margin-bottom:4px;">Was scheduled for</div>
@@ -1104,7 +1319,7 @@ def _build_admin_confirmation_html(req_row: dict, slot: dict, site_url: str,
     their calendar.
     """
     import html as _h
-    slot_human = _fmt_slot_human(slot)
+    slot_human = _fmt_slot_human(slot, _row_tz(req_row))
     cal_links = _build_calendar_links(req_row, slot, site_url, meeting_url=meeting_url)
     cal_buttons = _build_calendar_buttons_html(cal_links)
 
@@ -1123,7 +1338,7 @@ def _build_admin_confirmation_html(req_row: dict, slot: dict, site_url: str,
 
     prior_html = ""
     if prior_slot and mode in ("admin_changed", "prospect_changed"):
-        prior_human = _fmt_slot_human(prior_slot)
+        prior_human = _fmt_slot_human(prior_slot, _row_tz(req_row))
         prior_html = f"""
   <div style="background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.3);border-radius:8px;padding:12px 18px;margin:0 0 12px;text-align:center;">
     <div style="font-size:11px;color:#fca5a5;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:2px;">Was scheduled for</div>
@@ -1237,7 +1452,7 @@ def _build_decline_email_html(req_row: dict, message: str, site_url: str = "",
           <tr>
             <td style="background:#0f172a;border:1px solid rgba(16,185,129,0.35);border-radius:8px;padding:14px 18px;">
               <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:4px;">Option {i+1}</div>
-              <div style="font-size:16px;color:#e5e7eb;font-weight:600;margin-bottom:10px;">{_h.escape(_fmt_slot_human(slot))}</div>
+              <div style="font-size:16px;color:#e5e7eb;font-weight:600;margin-bottom:10px;">{_h.escape(_fmt_slot_human(slot, _row_tz(req_row)))}</div>
               <a href="{accept_url}"
                  style="display:inline-block;background:linear-gradient(135deg,#10b981,#06b6d4);color:#fff;padding:9px 20px;border-radius:5px;text-decoration:none;font-size:14px;font-weight:600;">
                 ✓ Book this time
@@ -1283,6 +1498,74 @@ def _build_decline_email_html(req_row: dict, message: str, site_url: str = "",
 
 # ─────────────────────────── endpoints ───────────────────────────
 
+# Labels for the zones a US state can resolve to. Keyed by IANA name, so
+# this is a presentation layer over `US_STATE_TIMEZONES` rather than a
+# second list of zones -- adding a state cannot leave a hole here, and
+# anything unlabelled falls back to its own IANA name.
+_TZ_LABELS = {
+    "America/Los_Angeles": "Pacific Time",
+    "America/Denver": "Mountain Time",
+    "America/Boise": "Mountain Time",
+    "America/Phoenix": "Arizona (no DST)",
+    "America/Chicago": "Central Time",
+    "America/New_York": "Eastern Time",
+    "America/Detroit": "Eastern Time",
+    "America/Indiana/Indianapolis": "Indiana (Eastern)",
+    "America/Kentucky/Louisville": "Eastern Time",
+    "America/Anchorage": "Alaska Time",
+    "Pacific/Honolulu": "Hawaii Time",
+    "America/Puerto_Rico": "Atlantic Time (PR / USVI)",
+    "Pacific/Guam": "Chamorro Time (Guam)",
+    "Pacific/Saipan": "Chamorro Time (N. Mariana Is.)",
+    "Pacific/Pago_Pago": "Samoa Time",
+}
+
+
+@router.get("/api/demo-request/timezones")
+def demo_request_timezones(state: str = "", tz: str = "", date: str = ""):
+    """Public — the state-to-zone map the picker needs, from the server.
+
+    The browser has to label the requester's zone and offer a pulldown when
+    no state was given, which needs the same map `_resolve_requester_tz`
+    uses. Shipping it from here rather than pasting it into the modal keeps
+    ONE copy: `backend/utils.US_STATE_TIMEZONES`. This repo has paid for the
+    other arrangement -- a taxonomy list pasted into four JS files took six
+    edits to change one entry.
+
+    `window` is the ADMIN's bookable hours in PACIFIC, which is what the
+    server enforces; the browser converts it into the requester's clock for
+    display rather than being told the answer, so the two cannot disagree
+    about a DST boundary.
+    """
+    from backend.utils import US_STATE_TIMEZONES
+    zones = sorted(set(US_STATE_TIMEZONES.values()))
+    out = {
+        "states": dict(sorted(US_STATE_TIMEZONES.items())),
+        "zones": [{"name": z, "label": _TZ_LABELS.get(z, z)} for z in zones],
+        "pacific": _PACIFIC_TZ,
+        "window": [min(_ALLOWED_START_HOURS), max(_ALLOWED_START_HOURS)],
+        "minutes": list(_ALLOWED_MINUTES),
+    }
+
+    # Optionally resolve one zone and say the window IN it. The browser asks
+    # for this rather than computing it, so the DST arithmetic has exactly
+    # one implementation -- the same `_pacific_window_in_local` the refusal
+    # quotes, which is the only way the hint above the picker and the error
+    # under it cannot disagree.
+    name = _resolve_requester_tz(state, tz)
+    if name:
+        d = (date or "").strip()
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d):
+            d = datetime.now(_zone(_PACIFIC_TZ)).strftime("%Y-%m-%d")
+        out["resolved"] = {
+            "name": name,
+            "label": _TZ_LABELS.get(name, name),
+            "window": _pacific_window_in_local(d, name),
+            "is_pacific": name == _PACIFIC_TZ,
+        }
+    return out
+
+
 @router.post("/api/demo-request")
 @limiter.limit("3/hour")
 async def submit_demo_request(request: Request, data: dict, db=Depends(get_db)):
@@ -1316,18 +1599,23 @@ async def submit_demo_request(request: Request, data: dict, db=Depends(get_db)):
     if entity_type and entity_type not in ("venue", "artist", "other"):
         raise HTTPException(400, "Entity type must be venue, artist, or other.")
 
-    slots = _validate_slots(data.get("preferred_slots"))
+    # The picker now collects the REQUESTER's wall clock, so the zone has
+    # to be resolved before the times are read. An explicit `timezone` is
+    # the pulldown the form shows when no state was given.
+    tz_name = _resolve_requester_tz(state, data.get("timezone"))
+    slots = _validate_slots(data.get("preferred_slots"), tz_name)
 
     # Insert
     now_iso = datetime.utcnow().isoformat(timespec="seconds")
     result = db.execute(
         text("""INSERT INTO demo_requests
                 (name, first_name, last_name, email, phone, entity_type, entity_name,
-                 city, state, notes, preferred_slots_json, status, created_at)
-                VALUES (:n, :fn, :ln, :e, :p, :et, :en, :c, :s, :nt, :sl, 'pending', :ca)"""),
+                 city, state, notes, preferred_slots_json, status, created_at, timezone)
+                VALUES (:n, :fn, :ln, :e, :p, :et, :en, :c, :s, :nt, :sl, 'pending', :ca, :tz)"""),
         {"n": name, "fn": first_name or None, "ln": last_name or None,
          "e": email, "p": phone, "et": entity_type, "en": entity_name,
-         "c": city, "s": state, "nt": notes, "sl": json.dumps(slots), "ca": now_iso}
+         "c": city, "s": state, "nt": notes, "sl": json.dumps(slots), "ca": now_iso,
+         "tz": tz_name}
     )
     # 2026-07-25 bug fix: pull id from the result cursor BEFORE commit.
     # Previously called `SELECT last_insert_rowid()` after commit, but
@@ -1343,6 +1631,8 @@ async def submit_demo_request(request: Request, data: dict, db=Depends(get_db)):
         "email": email, "phone": phone,
         "entity_type": entity_type, "entity_name": entity_name,
         "city": city, "state": state, "notes": notes,
+        # carried so the admin email renders both clocks without re-reading
+        "timezone": tz_name,
     }
 
     # Fire the admin email async-ish (best-effort, don't hold the client)
@@ -1405,7 +1695,7 @@ def accept_via_link(token: str, request: Request, db=Depends(get_db)):
     # sat in the inbox past the requested time.
     if _slot_is_past(slot):
         return HTMLResponse(_brand_page("⏰", "#f59e0b", "That time has passed",
-            f"The {_fmt_slot_human(slot)} slot is now in the past. Reply to the request "
+            f"The {_fmt_slot_human(slot, _row_tz(row))} slot is now in the past. Reply to the request "
             f"email or use the admin panel to counter-propose new times."))
 
     # Already-scheduled? Idempotent behavior — show the confirmation page for
@@ -1413,7 +1703,7 @@ def accept_via_link(token: str, request: Request, db=Depends(get_db)):
     if row["status"] == "scheduled" and row.get("scheduled_slot_index") is not None:
         already_slot = slots[int(row["scheduled_slot_index"])] if row["scheduled_slot_index"] < len(slots) else slot
         return HTMLResponse(_brand_page("✓", "#10b981", "Already scheduled",
-            f"You already accepted the {_fmt_slot_human(already_slot)} slot for this request. "
+            f"You already accepted the {_fmt_slot_human(already_slot, _row_tz(row))} slot for this request. "
             f"The prospect has been emailed."))
     if row["status"] == "declined":
         return HTMLResponse(_brand_page("↩︎", "#f59e0b", "Already declined",
@@ -1468,13 +1758,13 @@ def accept_via_link(token: str, request: Request, db=Depends(get_db)):
         }.get(confirm_mode, "[Demo Confirmed]")
         _send_email_via_smtp(
             smtp, row["email"],
-            f"{subj_prefix} — {_fmt_slot_human(slot)}",
+            f"{subj_prefix} — {_fmt_slot_human(slot, _row_tz(row))}",
             prospect_html,
             attachments=[("gigsfill-demo.ics", "text/calendar", ics)]
         )
         _send_email_via_smtp(
             smtp, admin_email,
-            f"{admin_subj_prefix} {row.get('name','A prospect')} — {_fmt_slot_human(slot)}",
+            f"{admin_subj_prefix} {row.get('name','A prospect')} — {_fmt_slot_human(slot, _row_tz(row))}",
             admin_html,
             attachments=[("gigsfill-demo.ics", "text/calendar", ics)]
         )
@@ -1493,7 +1783,7 @@ def accept_via_link(token: str, request: Request, db=Depends(get_db)):
     logger.info(f"[DEMO_REQUEST] accepted #{req_id} slot={slot_index} mode={confirm_mode}")
     return HTMLResponse(_brand_page(
         "🎉", "#10b981", "Demo scheduled!",
-        f"You accepted the <strong>{_fmt_slot_human(slot)}</strong> slot for "
+        f"You accepted the <strong>{_fmt_slot_human(slot, _row_tz(row))}</strong> slot for "
         f"<strong>{row.get('name','')}</strong>. A confirmation email + calendar invite "
         f"was just sent to {row.get('email','')}.",
         cta_html=f'<a href="/app/admin.html?tab=demos" style="display:inline-block;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;padding:12px 26px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;margin-top:16px;">View all demo requests →</a>'
@@ -1518,7 +1808,7 @@ def admin_list_demo_requests(status: str = "all", admin=Depends(check_admin), db
     #   3. Everything else (completed / no_show / declined / cancelled)
     #      by created_at DESC — most recent first.
     rows = db.execute(text(f"""
-        SELECT id, name, email, phone, entity_type, entity_name, city, state,
+        SELECT id, name, email, phone, entity_type, entity_name, city, state, timezone,
                notes, preferred_slots_json, status, scheduled_slot_index,
                scheduled_at, admin_notes, created_at, responded_at,
                meeting_url, admin_suggested_slots_json, outcome_notes
@@ -1535,7 +1825,7 @@ def admin_list_demo_requests(status: str = "all", admin=Depends(check_admin), db
         d = dict(r)
         try:
             d["preferred_slots"] = json.loads(d.pop("preferred_slots_json") or "[]")
-            d["preferred_slots_human"] = [_fmt_slot_human(s) for s in d["preferred_slots"]]
+            d["preferred_slots_human"] = [_fmt_slot_human(s, _row_tz(d)) for s in d["preferred_slots"]]
             # 2026-07-25: expose per-slot is_past so admin UI can grey out
             # slots whose datetime has already passed. Prevents accidentally
             # accepting a slot that's now in the past.
@@ -1546,7 +1836,7 @@ def admin_list_demo_requests(status: str = "all", admin=Depends(check_admin), db
             d["preferred_slots_past"] = []
         try:
             d["admin_suggested_slots"] = json.loads(d.pop("admin_suggested_slots_json") or "[]")
-            d["admin_suggested_slots_human"] = [_fmt_slot_human(s) for s in d["admin_suggested_slots"]]
+            d["admin_suggested_slots_human"] = [_fmt_slot_human(s, _row_tz(d)) for s in d["admin_suggested_slots"]]
             d["admin_suggested_slots_past"] = [_slot_is_past(s) for s in d["admin_suggested_slots"]]
         except Exception:
             d["admin_suggested_slots"] = []
@@ -1650,13 +1940,13 @@ def admin_accept_from_panel(req_id: int, data: dict, request: Request,
         }.get(confirm_mode, "[Demo Confirmed]")
         _send_email_via_smtp(
             smtp, row["email"],
-            f"{subj_prefix} — {_fmt_slot_human(slot)}",
+            f"{subj_prefix} — {_fmt_slot_human(slot, _row_tz(row))}",
             prospect_html,
             attachments=[("gigsfill-demo.ics", "text/calendar", ics)]
         )
         _send_email_via_smtp(
             smtp, admin_email,
-            f"{admin_subj_prefix} {row.get('name','A prospect')} — {_fmt_slot_human(slot)}",
+            f"{admin_subj_prefix} {row.get('name','A prospect')} — {_fmt_slot_human(slot, _row_tz(row))}",
             admin_html,
             attachments=[("gigsfill-demo.ics", "text/calendar", ics)]
         )
@@ -1778,7 +2068,7 @@ def _build_admin_side_cancel_email_html(req_row: dict, prior_slot: dict | None,
             '<div style="background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.3);border-radius:8px;'
             'padding:16px 20px;margin:0 0 20px;text-align:center;">'
             '<div style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:#fca5a5;margin-bottom:4px;">Was scheduled for</div>'
-            f'<div style="font-size:18px;font-weight:600;color:#e5e7eb;text-decoration:line-through;opacity:0.75;">{_h.escape(_fmt_slot_human(prior_slot))}</div>'
+            f'<div style="font-size:18px;font-weight:600;color:#e5e7eb;text-decoration:line-through;opacity:0.75;">{_h.escape(_fmt_slot_human(prior_slot, _row_tz(req_row)))}</div>'
             '</div>'
         )
     msg_block = ""
@@ -2187,7 +2477,7 @@ def admin_resend_confirmation(req_id: int,
         ics = _build_ics(row, slot, meeting_url=meeting_url)
         _send_email_via_smtp(
             smtp, row["email"],
-            f"Your GigsFill demo — {_fmt_slot_human(slot)}",
+            f"Your GigsFill demo — {_fmt_slot_human(slot, _row_tz(row))}",
             prospect_html,
             attachments=[("gigsfill-demo.ics", "text/calendar", ics)]
         )
@@ -2324,7 +2614,7 @@ def _build_admin_cancel_alert_html(req_row: dict, prior_slot: dict | None,
     if prior_slot:
         prior_slot_line = (
             f"<div style='margin:6px 0;'><strong>Was scheduled for:</strong> "
-            f"{_h.escape(_fmt_slot_human(prior_slot))}</div>"
+            f"{_h.escape(_fmt_slot_human(prior_slot, _row_tz(req_row)))}</div>"
         )
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8"></head>
 <body style="margin:0;padding:0;background:#0f1419;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
@@ -2401,7 +2691,7 @@ def _build_admin_reschedule_alert_html(req_row: dict, prior_slot: dict | None,
         prior_slot_line = (
             f"<div style='margin:0 0 12px;color:#94a3b8;font-size:13px;'>"
             f"Was scheduled for: <strong style='color:#e5e7eb;'>"
-            f"{_h.escape(_fmt_slot_human(prior_slot))}</strong> — that time has been released.</div>"
+            f"{_h.escape(_fmt_slot_human(prior_slot, _row_tz(req_row)))}</strong> — that time has been released.</div>"
         )
 
     slot_cards_html = ""
@@ -2412,7 +2702,7 @@ def _build_admin_reschedule_alert_html(req_row: dict, prior_slot: dict | None,
           <tr>
             <td style="background:#0f172a;border:1px solid rgba(139,92,246,0.35);border-radius:8px;padding:16px 18px;">
               <div style="font-size:12px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:4px;">New preferred #{i+1}</div>
-              <div style="font-size:16px;color:#e5e7eb;font-weight:600;margin-bottom:12px;">{_h.escape(_fmt_slot_human(slot))}</div>
+              <div style="font-size:16px;color:#e5e7eb;font-weight:600;margin-bottom:12px;">{_h.escape(_fmt_slot_human(slot, _row_tz(req_row)))}</div>
               <a href="{accept_url}"
                  style="display:inline-block;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;padding:10px 22px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">
                 ✓ Accept this slot
@@ -2540,7 +2830,7 @@ def prospect_accept_admin_slot(token: str, db=Depends(get_db)):
         except Exception:
             already = slot
         return HTMLResponse(_brand_page("✓", "#10b981", "Already scheduled",
-            f"You already booked the {_fmt_slot_human(already)} slot. A confirmation email was sent to you and our team."))
+            f"You already booked the {_fmt_slot_human(already, _row_tz(row))} slot. A confirmation email was sent to you and our team."))
     if row["status"] == "cancelled":
         return HTMLResponse(_brand_page("✗", "#ef4444", "Demo cancelled",
             "This demo was cancelled after the decline. Please request a new one from the homepage."))
@@ -2597,13 +2887,13 @@ def prospect_accept_admin_slot(token: str, db=Depends(get_db)):
         ics = _build_ics(fresh, slot, meeting_url=meeting_url)
         _send_email_via_smtp(
             smtp, fresh["email"],
-            f"Your GigsFill demo is confirmed — {_fmt_slot_human(slot)}",
+            f"Your GigsFill demo is confirmed — {_fmt_slot_human(slot, _row_tz(fresh))}",
             prospect_html,
             attachments=[("gigsfill-demo.ics", "text/calendar", ics)]
         )
         _send_email_via_smtp(
             smtp, admin_email,
-            f"[Demo Confirmed] {fresh.get('name','A prospect')} — {_fmt_slot_human(slot)}",
+            f"[Demo Confirmed] {fresh.get('name','A prospect')} — {_fmt_slot_human(slot, _row_tz(fresh))}",
             admin_html,
             attachments=[("gigsfill-demo.ics", "text/calendar", ics)]
         )
@@ -2613,7 +2903,7 @@ def prospect_accept_admin_slot(token: str, db=Depends(get_db)):
     logger.info(f"[DEMO_REQUEST] prospect_accepted_admin_suggestion #{req_id} slot_index={slot_index}")
     return HTMLResponse(_brand_page(
         "🎉", "#10b981", "You're booked!",
-        f"Your GigsFill demo is scheduled for <strong>{_fmt_slot_human(slot)}</strong>. A confirmation email + calendar invite are on the way to <strong>{fresh.get('email','')}</strong>.",
+        f"Your GigsFill demo is scheduled for <strong>{_fmt_slot_human(slot, _row_tz(fresh))}</strong>. A confirmation email + calendar invite are on the way to <strong>{fresh.get('email','')}</strong>.",
         cta_html='<a href="https://gigsfill.com" style="display:inline-block;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;padding:12px 26px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;margin-top:8px;">Back to gigsfill.com</a>'
     ))
 
@@ -2742,7 +3032,7 @@ def prospect_cancel_landing(token: str, db=Depends(get_db)):
             '<div style="background:#0f172a;border:1px solid rgba(255,255,255,0.08);'
             'border-radius:8px;padding:16px 18px;margin:0 auto 20px;max-width:360px;">'
             '<div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:4px;">Currently scheduled for</div>'
-            f'<div style="font-size:16px;color:#e5e7eb;font-weight:600;">{_h_escape(_fmt_slot_human(prior_slot))}</div>'
+            f'<div style="font-size:16px;color:#e5e7eb;font-weight:600;">{_h_escape(_fmt_slot_human(prior_slot, _row_tz(row)))}</div>'
             '</div>'
         )
     cta_html = (
@@ -2855,7 +3145,7 @@ def prospect_reschedule_context(token: str, db=Depends(get_db)):
             "notes": row.get("notes") or "",
         },
         "current_status": row.get("status"),
-        "prior_slot_human": _fmt_slot_human(prior_slot) if prior_slot else None,
+        "prior_slot_human": _fmt_slot_human(prior_slot, _row_tz(row)) if prior_slot else None,
     }
 
 
@@ -2879,7 +3169,12 @@ async def prospect_reschedule_submit(request: Request, token: str, data: dict,
     # Cancelled + declined rows are both allowed — see prospect_reschedule_context
     # for the rationale (keeps prospect in one row, one thread).
 
-    new_slots = _validate_slots(data.get("preferred_slots"))
+    # A reschedule pick is in the requester's clock too. An explicitly sent
+    # state or pulldown choice wins over what the row remembers, since the
+    # prefilled form lets them correct it; otherwise the row's own zone.
+    tz_name = (_resolve_requester_tz(data.get("state"), data.get("timezone"))
+               or _row_tz(row))
+    new_slots = _validate_slots(data.get("preferred_slots"), tz_name)
     new_notes = (data.get("notes") or "").strip()[:2000] or row.get("notes")
     new_phone = (data.get("phone") or "").strip()[:40] or row.get("phone")
 
@@ -2909,10 +3204,11 @@ async def prospect_reschedule_submit(request: Request, token: str, data: dict,
                            reminder_sent_at = NULL,
                            responded_at = NULL,
                            notes = :nt,
-                           phone = :ph
+                           phone = :ph,
+                           timezone = :tz
                        WHERE id = :id"""),
                {"sl": json.dumps(new_slots), "sv": new_version,
-                "nt": new_notes, "ph": new_phone, "id": req_id})
+                "nt": new_notes, "ph": new_phone, "tz": tz_name, "id": req_id})
     _append_history(db, req_id, {
         "action": hist_action,
         "actor": "prospect_link",
@@ -2967,7 +3263,7 @@ def _build_prospect_reminder_html(req_row: dict, slot: dict, local_tz_label: str
     email carries so if something comes up last-minute prospect can act
     without hunting for the older email."""
     import html as _h
-    slot_human = _fmt_slot_human(slot)
+    slot_human = _fmt_slot_human(slot, _row_tz(req_row))
     if not site_url:
         site_url = "https://gigsfill.com"
     cal_links = _build_calendar_links(req_row, slot, site_url, meeting_url=meeting_url)
@@ -3039,7 +3335,7 @@ def _build_admin_reminder_html(req_row: dict, slot: dict, site_url: str,
     add-to-calendar buttons in case admin never actioned the original
     'Demo Confirmed' email."""
     import html as _h
-    slot_human = _fmt_slot_human(slot)
+    slot_human = _fmt_slot_human(slot, _row_tz(req_row))
     cal_links = _build_calendar_links(req_row, slot, site_url or "https://gigsfill.com",
                                         meeting_url=meeting_url)
     cal_buttons = _build_calendar_buttons_html(cal_links)
@@ -3480,8 +3776,8 @@ def send_pending_demo_reminders(cursor) -> int:
             meeting_url = (row.get("meeting_url") or "").strip() or platform_meeting_url
             p_html = _build_prospect_reminder_html(row, slot, tz_name, site_url, meeting_url)
             a_html = _build_admin_reminder_html(row, slot, site_url, meeting_url)
-            p_subj = f"Your GigsFill demo is today — {_fmt_slot_human(slot)}"
-            a_subj = f"[Demo Today] {row.get('name','')} — {_fmt_slot_human(slot)}"
+            p_subj = f"Your GigsFill demo is today — {_fmt_slot_human(slot, _row_tz(row))}"
+            a_subj = f"[Demo Today] {row.get('name','')} — {_fmt_slot_human(slot, _row_tz(row))}"
 
             p_ok = _send_email_via_smtp(smtp, row["email"], p_subj, p_html)
             a_ok = _send_email_via_smtp(smtp, admin_email, a_subj, a_html)
@@ -3609,7 +3905,7 @@ def send_admin_pending_demo_digest(cursor) -> int:
             is_past = _slot_is_past(slot)
             if not is_past:
                 any_future = True
-            slot_label = _h.escape(_fmt_slot_human(slot))
+            slot_label = _h.escape(_fmt_slot_human(slot, _row_tz(row)))
             if is_past:
                 slot_cards += f"""
         <div style="margin:0 0 8px;padding:10px 14px;background:#0b0d12;border:1px solid rgba(255,255,255,0.06);border-radius:6px;color:#4b5563;font-size:13px;">
@@ -3725,6 +4021,11 @@ def admin_create_direct_demo(data: dict, request: Request,
     email = (data.get("email") or "").strip()[:200]
     date = (data.get("date") or "").strip()[:10]
     time_str = (data.get("time") or "").strip()[:5]
+    # The ADMIN typed this time, so it is already Pacific and must NOT be
+    # converted at the door the way a prospect's pick is. The prospect's
+    # zone is still resolved, because the confirmation email goes to THEM
+    # and has to read in their clock with Pacific beside it.
+    _direct_tz = _resolve_requester_tz(data.get("state"), data.get("timezone"))
 
     if not name or len(name) < 2:
         raise HTTPException(400, "Who's the demo with?")
@@ -3748,10 +4049,10 @@ def admin_create_direct_demo(data: dict, request: Request,
     db.execute(text("""
         INSERT INTO demo_requests
             (name, first_name, last_name, email, phone, entity_type, entity_name,
-             city, state, notes, preferred_slots_json, status,
+             city, state, timezone, notes, preferred_slots_json, status,
              scheduled_slot_index, scheduled_at, responded_at)
         VALUES (:name, :first_name, :last_name, :email, :phone, :entity_type, :entity_name,
-                :city, :state, :notes, :slots, 'scheduled', 0, :sat, :ra)
+                :city, :state, :tz, :notes, :slots, 'scheduled', 0, :sat, :ra)
     """), {
         "name": name, "first_name": first_name or None, "last_name": last_name or None,
         "email": email,
@@ -3760,6 +4061,7 @@ def admin_create_direct_demo(data: dict, request: Request,
         "entity_name": (data.get("entity_name") or "").strip()[:200] or None,
         "city": (data.get("city") or "").strip()[:100] or None,
         "state": (data.get("state") or "").strip()[:2] or None,
+        "tz": _direct_tz,
         "notes": (data.get("notes") or "").strip()[:2000] or None,
         "slots": json.dumps([slot]),
         "sat": scheduled_at, "ra": now_iso,
@@ -3788,12 +4090,12 @@ def admin_create_direct_demo(data: dict, request: Request,
         ics = _build_ics(row, slot, meeting_url=meeting_url)
         _send_email_via_smtp(
             smtp, email,
-            f"Your GigsFill demo is confirmed — {_fmt_slot_human(slot)}",
+            f"Your GigsFill demo is confirmed — {_fmt_slot_human(slot, _direct_tz)}",
             prospect_html,
             attachments=[("gigsfill-demo.ics", "text/calendar", ics)])
         _send_email_via_smtp(
             smtp, admin_email,
-            f"[Demo Booked] {name} — {_fmt_slot_human(slot)}",
+            f"[Demo Booked] {name} — {_fmt_slot_human(slot, _direct_tz)}",
             admin_html,
             attachments=[("gigsfill-demo.ics", "text/calendar", ics)])
     except Exception as e:
@@ -3820,9 +4122,9 @@ def admin_create_direct_demo(data: dict, request: Request,
     except Exception:
         pass
 
-    logger.info(f"[DEMO] booked directly with {name} <{email}> for {_fmt_slot_human(slot)}")
+    logger.info(f"[DEMO] booked directly with {name} <{email}> for {_fmt_slot_human(slot, _direct_tz)}")
     return {"ok": True, "id": req_id, "slot": slot, "email_sent": sent,
-            "message": (f"Booked with {name} for {_fmt_slot_human(slot)}."
+            "message": (f"Booked with {name} for {_fmt_slot_human(slot, _direct_tz)}."
                         if sent else
-                        f"Booked with {name} for {_fmt_slot_human(slot)}, "
+                        f"Booked with {name} for {_fmt_slot_human(slot, _direct_tz)}, "
                         "but the confirmation email didn't send — use Resend link.")}

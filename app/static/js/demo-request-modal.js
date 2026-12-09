@@ -358,6 +358,94 @@
   window.drMaxIso    = _maxIso;
 
   // ─── modal state ─────────────────────────────────────────────────
+  // ── the requester's clock ───────────────────────────────────────────
+  //
+  // 2026-12-09. The hint under the picker used to read *"Times shown in
+  // Pacific"*, so a venue in Missouri choosing 1:00 PM booked 1pm PACIFIC
+  // -- 3pm its own time -- and every email then read "1:00 PM PT" back at
+  // it. The owner: *"if user fills out a state, we auto adjust the
+  // timezone to mean their own, then we adjust it to pacific for me? if
+  // they dont put a state in, we show a pulldown 'choose your timezone'."*
+  //
+  // So the picked time now means THIS zone. `timezone` rides on the
+  // payload and the server converts to Pacific at the door.
+  //
+  // The state-to-zone map and the bookable window come from
+  // GET /api/demo-request/timezones rather than being pasted in here:
+  // `backend/utils.US_STATE_TIMEZONES` stays the only copy, and the window
+  // string is rendered by the same helper the server's refusal quotes, so
+  // the hint above the picker and the error under it cannot disagree about
+  // a DST boundary.
+  var _tzData = null;      // the map + zone list, fetched once
+  var _tzChosen = null;    // the IANA name the picked times are written in
+
+  function _loadTzData() {
+    if (_tzData) return Promise.resolve(_tzData);
+    return fetch('/api/demo-request/timezones', { credentials: 'omit' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { if (j) _tzData = j; return _tzData; })
+      .catch(function () { return null; });
+  }
+
+  // Ask the server what zone a state resolves to, and what our hours are
+  // in it. Also drives whether the pulldown is needed.
+  function _refreshTzNote() {
+    if (!overlay) return;
+    var note = overlay.querySelector('#drTzNote');
+    var field = overlay.querySelector('#drTzField');
+    var sel = overlay.querySelector('#drTzSelect');
+    if (!note || !field || !sel) return;
+
+    var st = ((overlay.querySelector('#drState') || {}).value || '').trim().toUpperCase();
+    var picked = (sel.value || '').trim();
+    var firstDate = '';
+    for (var i = 0; i < slotsState.length; i++) {
+      if (slotsState[i] && slotsState[i].date) { firstDate = slotsState[i].date; break; }
+    }
+
+    var qs = '?state=' + encodeURIComponent(st) +
+             '&tz=' + encodeURIComponent(picked) +
+             '&date=' + encodeURIComponent(firstDate);
+    fetch('/api/demo-request/timezones' + qs, { credentials: 'omit' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j) return;
+        _tzData = j;
+        var r = j.resolved || null;
+        // The state answers it -> no pulldown. It does not -> ask.
+        var stateAnswers = !!(st && j.states && j.states[st]);
+        field.style.display = stateAnswers ? 'none' : '';
+        if (stateAnswers && sel.value) { sel.value = ''; }
+
+        _tzChosen = r ? r.name : null;
+        if (!r) {
+          note.textContent = 'Pick 1-3 options. Choose your timezone above so '
+                           + 'we read your times the way you meant them.';
+          return;
+        }
+        // A Pacific requester needs no second clock; everybody else is
+        // told our hours in their own, which is a different pair of
+        // numbers (noon to 9 on the east coast).
+        note.textContent = 'Pick 1-3 options, in ' + r.label
+                         + (r.is_pacific ? '' : ' (your local time)')
+                         + '. We take demos ' + r.window + '.';
+      })
+      .catch(function () { /* the server still enforces the window */ });
+  }
+
+  function _fillTzSelect() {
+    if (!overlay || !_tzData || !_tzData.zones) return;
+    var sel = overlay.querySelector('#drTzSelect');
+    if (!sel || sel.options.length > 1) return;
+    for (var i = 0; i < _tzData.zones.length; i++) {
+      var z = _tzData.zones[i];
+      var o = document.createElement('option');
+      o.value = z.name;
+      o.textContent = z.label;
+      sel.appendChild(o);
+    }
+  }
+
   var overlay = null;
   var slotsState = [];  // [{date, bucket}]
   var errorEl = null;
@@ -395,6 +483,9 @@
       dt.setAttribute('data-iso', iso);
       slotsState[index] = slotsState[index] || {};
       slotsState[index].date = iso;
+      // Our hours in the requester's clock shift by an hour across a DST
+      // boundary, and the note is quoted for the first slot's date.
+      if (index === 0) _refreshTzNote();
     });
     row.appendChild(dt);
     // Attach the custom picker with today/max bounds.
@@ -408,10 +499,17 @@
     var timeGroup = document.createElement('div');
     timeGroup.className = 'dr-time-group';
 
-    // Hour options — 12h labels 9,10,11,12,1,2,3,4,5. Value == label so
-    // the DOM state is trivial to read; conversion happens in the
-    // sync function below.
-    var HOUR_ORDER = ['9', '10', '11', '12', '1', '2', '3', '4', '5'];
+    // Hour options — all twelve, in business-day order (9 through 12,
+    // then 1 through 8). It used to stop at 5, which was right while the
+    // picker meant PACIFIC and our window was 9-5 there: nine labels
+    // covered it exactly. Since 2026-12-09 the picker means the
+    // REQUESTER's clock, and 9 AM - 6 PM Pacific is noon to 9 PM on the
+    // east coast -- so 6, 7 and 8 PM became hours an Eastern venue needs
+    // and could not express. The server still enforces the window (in
+    // Pacific, after converting), and `_refreshTzNote` prints it in the
+    // requester's own clock above the picker, so offering an hour that
+    // will be refused costs a message rather than a wrong booking.
+    var HOUR_ORDER = ['9', '10', '11', '12', '1', '2', '3', '4', '5', '6', '7', '8'];
     var hourSel = document.createElement('select');
     hourSel.className = 'dr-time-select dr-hour';
     HOUR_ORDER.forEach(function (h) {
@@ -614,6 +712,11 @@
       email: email, phone: phone,
       entity_type: entType, entity_name: entName,
       city: city, state: state, notes: notes,
+      // The picked times are in THIS zone, not Pacific. The server
+      // re-resolves it from the state and only trusts this value when the
+      // state cannot answer -- so a stale or absent field cannot move a
+      // meeting, it just falls back to the state.
+      timezone: _tzChosen || '',
       _hp: hp,
       preferred_slots: slotsState.filter(function (s) { return s && s.date && s.time; }),
     };
@@ -741,7 +844,14 @@
             '<textarea id="drNotes" placeholder="e.g. I book weekly live music at my brewery and want to see how the booking flow works" maxlength="2000"></textarea>' +
           '</div>' +
           '<label class="dr-req" style="display:block;margin:8px 0 4px;">Choose a start time for a 30 minutes or less demo presentation</label>' +
-          '<div style="font-size:11px;color:#94a3b8;margin:0 0 12px;text-transform:none;letter-spacing:0;font-weight:400;">Pick 1-3 options. Times shown in Pacific.</div>' +
+          // The zone pulldown. Hidden whenever the State field resolves
+          // to one, shown when it does not -- the owner: *"if they dont
+          // put a state in, we show a pulldown 'choose your timezone'"*.
+          '<div class="dr-field" id="drTzField" style="display:none;">' +
+            '<label>Your timezone</label>' +
+            '<select id="drTzSelect"><option value="">Choose your timezone…</option></select>' +
+          '</div>' +
+          '<div id="drTzNote" style="font-size:11px;color:#94a3b8;margin:0 0 12px;text-transform:none;letter-spacing:0;font-weight:400;">Pick 1-3 options.</div>' +
           '<div id="drSlotsContainer"></div>' +
           '<button type="button" class="dr-add-slot" id="drAddSlotBtn">+ Add another preferred time (1/3)</button>' +
           // Honeypot — bots fill visible-looking fields; humans don\'t see this
@@ -792,6 +902,20 @@
         if (pf.notes)       q('#drNotes').value      = pf.notes;
       } catch (_) {}
     }
+
+    // Zone wiring. The note is refreshed on open, whenever the State
+    // field changes (city autocomplete writes it too, which fires no
+    // `input` event, hence the `change` listener as well), and whenever
+    // the pulldown is used.
+    _loadTzData().then(function () { _fillTzSelect(); _refreshTzNote(); });
+    var _stateEl = overlay.querySelector('#drState');
+    if (_stateEl) {
+      _stateEl.addEventListener('input', _refreshTzNote);
+      _stateEl.addEventListener('change', _refreshTzNote);
+      _stateEl.addEventListener('blur', _refreshTzNote);
+    }
+    var _tzSel = overlay.querySelector('#drTzSelect');
+    if (_tzSel) _tzSel.addEventListener('change', _refreshTzNote);
 
     overlay.querySelector('#drAddSlotBtn').addEventListener('click', function () {
       if (slotsState.length >= 3) return;
