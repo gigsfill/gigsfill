@@ -175,3 +175,42 @@ def test_a_non_teams_link_gets_no_scheme_button(cur):
 ])
 def test_app_link_only_built_for_teams(url, expected):
     assert dr._teams_app_link(url) == expected
+
+
+# ------------------------------------- the join panel on a non-Teams link
+
+def test_the_support_line_is_not_a_teams_feature():
+    """2026-12-09: the platform moved to Google Meet, because Microsoft
+    does not support joining a Teams meeting from ANY mobile browser --
+    the link sends a phone to "Get Teams" with no way to continue, so a
+    prospect tapping their invite met an app install instead of a demo.
+
+    Everything Teams-specific in the panel is correctly gated and stays
+    gated. `trouble_line` was gated with it and should not have been: a
+    Meet confirmation carried a Join button and no way to say it had not
+    worked."""
+    meet = dr._fmt_meeting_line("https://meet.google.com/abc-defg-hij")
+    assert "Join the demo" in meet
+    assert "support@gigsfill.com" in meet, "no way to report a bad link"
+    # ...and none of the Teams apparatus leaks onto it
+    assert "iPhone / iPad" not in meet, "the Teams app nudge is Teams-only"
+    assert "Passcode" not in meet
+    assert "msteams://" not in meet
+    assert "apps.apple.com" not in meet
+
+
+def test_a_teams_link_keeps_everything_it_had():
+    """The gate is on the URL, not on the era: paste a Teams link and the
+    app nudge, the manual Meeting ID and the support line all come back."""
+    teams = dr._fmt_meeting_line("https://teams.live.com/meet/9378123?p=AbC123")
+    for want in ("Join the demo", "Passcode", "9378123", "AbC123",
+                 "iPhone / iPad", "apps.apple.com", "support@gigsfill.com"):
+        assert want in teams, want
+
+
+def test_no_url_is_still_no_panel():
+    """Empty is the production state of `demo_meeting_url` now, so this
+    is the common path rather than an edge case -- the callers promise the
+    link separately and the panel must not render as an empty box."""
+    assert dr._fmt_meeting_line("") == ""
+    assert dr._fmt_meeting_line(None) == ""

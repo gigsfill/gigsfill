@@ -8,6 +8,53 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-09 (demos move to Google Meet, because Teams cannot be
+  joined from a phone at all):** following the iPhone report, the owner:
+  *"yes lets switch to Meet. we already have the ability for me to add
+  custom url for meeting link, keep that but we can get rid of the
+  permanent link that wont work now with meet."*
+
+  The *"address is invalid"* error was never ours and not really about
+  the app link either. **Microsoft does not support joining a Teams
+  meeting from ANY mobile browser** — its own support page says so, a
+  Microsoft-hosted page lists Safari among browsers that cannot do Teams
+  calls, and on a phone the link redirects to "Get Teams" with no option
+  to continue. So the https link we called the safe fallback sent every
+  phone to an App Store page: a venue owner tapping the invite for a
+  demo they had already agreed to met an app install instead of a sales
+  call. `_fmt_meeting_line`'s docstring records an Aug 2026 pass that
+  tried a landing page and Copy-link / Open-in-Chrome fallbacks for this
+  exact error and reverted them, which is the evidence it is not
+  fixable from our side.
+
+  `platform_settings.demo_meeting_url` is now **EMPTY in production**
+  (it held a permanent `teams.live.com` room), and a Meet link is set
+  PER DEMO through `admin_set_meeting_url` — the per-row override the
+  owner asked to keep. Nothing needed building for the empty case:
+  every caller already promises the link separately, `_build_ics` and
+  `_build_calendar_links` fall back to *"Video call (link sent before
+  the demo)"*, the row's button renders amber *"Set URL"*, and
+  `#demoMeetingUrlWarn` says it on the settings page. The placeholder in
+  that field is a Meet URL now instead of a Teams one.
+
+  **Nothing Teams-specific was deleted**, because none of it is dead:
+  `is_teams` gates the app nudge, the Meeting ID / Passcode block and
+  `_teams_app_link`, all on the URL rather than on an era, so pasting a
+  Teams link brings them back. One thing was wrongly inside that gate —
+  **`trouble_line`**, the *"reply if you cannot get in"* line, which is
+  true of every platform. A Meet confirmation would have carried a Join
+  button and no way to report that it had not worked. Ungated.
+
+  Worth knowing: a REUSABLE Meet code does exist (Meet's "create a
+  meeting for later"), so pasting one into the same setting restores the
+  one-step flow without going back to Teams.
+
+  Changed: `backend/routes/demo_requests.py`, `app/admin.html`
+  (placeholder only), `tests/test_demo_imminent_reminder.py` (+3 tests,
+  25 total), `CLAUDE.md`, and the `demo_meeting_url` row. Two mutations
+  run, both caught: re-gating the support line, and leaking the Teams
+  nudge onto every URL.
+
 - **2026-12-09 (the admin demo card on a phone, and the Teams app link
   that could not work there):** the owner, from an iPhone: *"admin page
   for accepted demo looks bad"* (with the card's text pasted, the seven

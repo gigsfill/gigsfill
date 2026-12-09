@@ -697,7 +697,20 @@ def _get_admin_email(db) -> str:
 
 def _get_platform_meeting_url(db) -> str:
     """Platform-wide default video-call URL (Teams / Zoom / Meet).
-    Returned as-is; validation happens in the settings PUT handler."""
+    Returned as-is; validation happens in the settings PUT handler.
+
+    2026-12-09: EMPTY in production, deliberately. It held a permanent
+    `teams.live.com` room, and Microsoft does not support joining a Teams
+    meeting from ANY mobile browser -- the link redirects a phone to the
+    "Get Teams" page with no way to continue, so a prospect tapping their
+    demo invite on a phone met an app install instead of a sales call. The
+    platform moved to Google Meet, which joins in mobile Safari with no
+    app, and a Meet link is set PER DEMO through
+    `admin_set_meeting_url`. Every caller already handles "" by promising
+    the link separately, and `#demoMeetingUrlWarn` in the admin panel says
+    so on screen. A reusable Meet code (Meet's "create a meeting for
+    later") can be pasted here to get the one-step flow back.
+    """
     try:
         row = db.execute(text(
             "SELECT setting_value FROM platform_settings WHERE setting_key='demo_meeting_url'"
@@ -752,7 +765,15 @@ def _fmt_meeting_line(meeting_url: str, req_id: int | None = None,
     is_teams = ("teams.microsoft.com" in _mu_low) or ("teams.live.com" in _mu_low)
     apple_note = ""
     manual_join = ""
-    trouble_line = ""
+    # Not Teams-specific: "reply if you cannot get in" is true of every
+    # platform, and gating it meant a Google Meet confirmation carried a
+    # button and no way to say it had not worked (2026-12-09).
+    trouble_line = (
+        '<div style="margin-top:8px;font-size:12px;color:#94a3b8;">'
+        'Having trouble joining? Reply to this email or reach us at '
+        '<a href="mailto:support@gigsfill.com" style="color:#7dd3fc;text-decoration:underline;">support@gigsfill.com</a>.'
+        '</div>'
+    )
     if is_teams:
         # Extract "Meet Now" style Meeting ID + Passcode so the prospect
         # can join manually from the Teams app if the auto-launch
@@ -780,12 +801,6 @@ def _fmt_meeting_line(meeting_url: str, req_id: int | None = None,
             'style="display:inline-block;padding:2px 10px;background:#fbbf24;color:#0f172a;'
             'border-radius:4px;text-decoration:none;font-weight:700;">Teams App</a> '
             'before your meeting.'
-            '</div>'
-        )
-        trouble_line = (
-            '<div style="margin-top:8px;font-size:12px;color:#94a3b8;">'
-            'Having trouble joining? Reply to this email or reach us at '
-            '<a href="mailto:support@gigsfill.com" style="color:#7dd3fc;text-decoration:underline;">support@gigsfill.com</a>.'
             '</div>'
         )
     return (

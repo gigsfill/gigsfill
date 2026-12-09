@@ -1289,6 +1289,29 @@ INSIDE the dropdown passes all of this without testing any of it, which
 is the second vacuous pass this one file produced -- it portals the
 menu exactly as `init` does.
 
+**A Teams meeting cannot be joined from a phone browser, which is why
+demos are on Google Meet.** Microsoft supports no mobile browser for
+joining; a phone following the link lands on "Get Teams" with no way to
+continue. So `platform_settings.demo_meeting_url` is **deliberately
+EMPTY** in production (it held a permanent `teams.live.com` room) and a
+Meet link is set PER DEMO via `admin_set_meeting_url` — the per-row
+override, which the owner kept. The empty case was already designed for:
+callers promise the link separately, `_build_ics` says *"Video call (link
+sent before the demo)"*, the row's button goes amber *"Set URL"*, and
+`#demoMeetingUrlWarn` states it on the settings page; a reusable Meet
+code pasted back into that setting restores the one-step flow. **Nothing
+Teams-specific is dead and none of it was deleted** — `is_teams` gates
+the App Store nudge, the Meeting ID / Passcode block and
+`_teams_app_link` on the URL rather than on an era, so a pasted Teams
+link brings them all back. The one thing wrongly inside that gate was
+`trouble_line`, the *"reply if you cannot get in"* line, which is true of
+every platform: a Meet confirmation carried a Join button and no way to
+say it had not worked. `_fmt_meeting_line`'s docstring records an Aug
+2026 pass that tried a landing page and Copy-link / Open-in-Chrome
+fallbacks for this same iOS error and reverted them — *"most iPhone users
+don't have Chrome installed, so those workarounds just moved the
+problem"* — which is the evidence that it is not fixable from this side.
+
 **A longer string is a layout change, and a custom scheme is a dead end
 on a phone.** The admin Demo Requests card (`admin-demos.js`) renders
 every control as a bare `<button>`/`<a>` with INLINE styles, so none is
