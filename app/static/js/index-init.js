@@ -238,21 +238,38 @@ function showForgotPasswordModal() {
   }, 100);
 }
 
+// A modal opened from inside a footer handler is closed by the handler's
+// own caller. `modals.js` wires every footer button as
+// `onClick(); closeModal();`, so this dialog is already closing the moment
+// it is pressed, and anything this function opens BEFORE its first `await`
+// is opened inside that same call stack -- `_renderModal` removes the
+// dialog and appends the alert, then the caller's `closeModal()` finds the
+// alert, because it is now the dynamic modal, and closes that instead. The
+// empty-email warning flashed and vanished, which is the dead-button
+// failure this tree has shipped twice (see the gf-modals rule in
+// CLAUDE.md). `_afterClose` defers by one tick so the alert is built after
+// that `closeModal()` has run; the caller's 200ms removal timer holds the
+// element it captured, which is the old dialog, so the new one survives.
+function _afterClose(fn) { setTimeout(fn, 0); }
+
 async function sendPasswordReset() {
-  const email = document.getElementById('resetEmail')?.value;
-  
+  const email = (document.getElementById('resetEmail')?.value || '').trim();
+
+  // No inline error row exists in this dialog -- and it could not be shown
+  // if it did, the dialog being on its way out -- so the alert is the only
+  // way to say this.
   if (!email) {
-    // Show error inside the modal, not behind it
-    const errEl = document.getElementById('resetEmailError');
-    if (errEl) { errEl.textContent = 'Please enter your email address'; errEl.style.display = 'block'; }
-    else showError('Please enter your email address');
+    _afterClose(() => showError('Please enter your email address'));
     return;
   }
 
-  // Disable button while sending
-  const sendBtn = document.querySelector('#modalOverlay .btn.primary');
-  if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = 'Sending...'; }
-
+  // No "Sending..." state: the dialog is already gone by the time this
+  // runs, so there is no button left to disable. The code that tried was
+  // reaching for `#modalOverlay`, an id this page does not have -- the
+  // dynamic modal is `.modal-overlay[data-legacy-modal]` -- so it had never
+  // done anything either way. Deleted rather than repointed, because a
+  // re-aimed lookup would still have nothing to disable and would read as
+  // the thing providing feedback.
   try {
     await fetch('/api/forgot-password', {
       method: 'POST',
@@ -260,12 +277,13 @@ async function sendPasswordReset() {
       body: JSON.stringify({ email })
     });
 
-    // Close modal first, then show success below it
+    // Past the first `await`, so the caller's `closeModal()` has long since
+    // run and this alert is safe to open directly.
     closeModal();
     showSuccess('If an account exists with that email, a password reset link has been sent.');
   } catch (error) {
     console.error('Reset error:', error);
-    if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = 'Send Reset Link'; }
+    closeModal();
     showError('An error occurred. Please try again.');
   }
 }

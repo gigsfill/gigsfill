@@ -33,6 +33,31 @@ BLAST_OFF_DEFAULTS = frozenset({
     'venue_open_gig_2w',
 })
 
+# Mail a person is BLOCKED without, which no preference may suppress.
+#
+# `send_notification_email` consults `user_has_email_enabled` before it even
+# looks for a template, so a stored `enabled = 0` row silently drops the
+# send and the endpoint still answers "a reset link has been sent" -- the
+# account is then unrecoverable, by its owner and by support, with no trace
+# but an INFO line. Nobody has one of these switched off today, which is why
+# it has never bitten; it is one row in `email_preferences` away.
+#
+# Deliberately NOT `dev_mail_hold.ALWAYS_LIVE`, which holds the same three
+# keys today for a reason that only LOOKS the same. That list answers "do
+# not divert this to the admin while the hold is on" -- an operational
+# question about a developer setting. This one answers "a user may not turn
+# this off" -- a product question about recovery. They coincide now and are
+# free to diverge: a send urgent enough to escape the dev hold (a
+# cancellation, say) is not therefore one a user may never decline. Keeping
+# one list would make the next addition to either silently change the other.
+# `tests/test_a_reset_email_cannot_be_switched_off.py` pins the overlap that
+# does matter -- every recovery key belongs to both.
+MANDATORY_NOTIFICATIONS = frozenset({
+    'password_reset',
+    'email_verification',
+    'verify_email',
+})
+
 # "No price set yet", as every surface renders it. Defined in
 # `services.gig_pay` beside the three-state rule (NULL = unknown, 0 = free,
 # else a figure); imported here because `render_template` has to recognize
@@ -668,6 +693,12 @@ class EmailService:
         from sqlalchemy import text
         
         # v97: Fixed table name - was checking user_email_preferences but should be email_preferences
+        # Account recovery is not a preference. Asked BEFORE the lookup so no
+        # stored row, and no later edit to the defaults below, can strand
+        # somebody outside their own account. See MANDATORY_NOTIFICATIONS.
+        if notification_type in MANDATORY_NOTIFICATIONS:
+            return True
+
         result = self.db.execute(
             text("""
                 SELECT enabled 

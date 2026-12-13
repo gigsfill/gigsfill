@@ -8,6 +8,55 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-13 (the way back into an account: an alert that erased
+  itself, and a preference that could lock somebody out):** prompted by
+  a user-log report — a real artist hitting the sign-in screen over two
+  weeks. The investigation found nothing stopping him (he has **zero**
+  failed login attempts and has never requested a reset; his 7-day
+  session simply lapsed around Dec 7 and he left rather than signing in
+  again), and the platform-wide picture is healthy: 107 `auth_bounce`
+  events ever, of which 50 are bots and 11 internal, leaving 46 real
+  ones from 14 people — and **36 of those 46 were followed by a
+  successful login within 30 minutes**. But reading the recovery path
+  turned up two real defects.
+
+  **`modals.js` closes a dialog out from under its own handler.** Every
+  footer button is wired `onClick(); closeModal();`, so a handler runs
+  inside the stack already closing its dialog, and anything it opens
+  before its first `await` is removed by that caller — `_renderModal`
+  swaps the alert in for the dialog, and the pending `closeModal()` then
+  closes the alert. `sendPasswordReset`'s empty-email branch is entirely
+  pre-`await`, so *Send Reset Link* with an empty box flashed an
+  explanation and erased it. `_afterClose` defers by one tick. This is
+  the OPPOSITE of the `gf-modals.js` contract, where a Promise keeps the
+  dialog open — see the new CLAUDE.md passage; applying one system's rule
+  to the other is the error. The same function also reached for
+  `#modalOverlay`, which `index.html` does not have (third sighting of
+  the one-page-id rule); guarded, so it never threw, and the dead
+  "Sending…" code was deleted rather than repointed, the dialog being
+  gone by then. `index-init.js?v=11`.
+  `tests/js/a_reset_dialog_keeps_its_own_alert.js` runs the real
+  `modals.js`, 19 checks; mutation-verified.
+
+  **A preference could make an account unrecoverable.**
+  `send_notification_email` consults `user_has_email_enabled` before it
+  looks for a template, and `/api/forgot-password` reports success either
+  way by design, so one `email_preferences` row with `enabled = 0` would
+  drop every reset silently — for the owner and for support alike.
+  Nobody has one today; the hole was one row wide.
+  `email_service.MANDATORY_NOTIFICATIONS` closes it in the resolver
+  rather than the call site, because `scheduler.py` has inline gates on
+  the same constants. Kept separate from `dev_mail_hold.ALWAYS_LIVE`
+  on purpose — same three keys, different questions, free to diverge.
+  `tests/test_a_reset_email_cannot_be_switched_off.py`, 6 checks; both
+  halves mutation-verified.
+
+  Verified healthy while there: the reset path delivers end to end (a
+  real send to the owner's own address, `email_log` 348, via Zoho in
+  about a second), the `password_reset` template is present and active,
+  and the login page's *Forgot Password?* control is legible at 390px.
+  Sections updated: Auth, Email system, CLAUDE.md.
+
 - **2026-12-09 (demos move to Google Meet, because Teams cannot be
   joined from a phone at all):** following the iPhone report, the owner:
   *"yes lets switch to Meet. we already have the ability for me to add

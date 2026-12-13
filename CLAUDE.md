@@ -722,6 +722,58 @@ in it, which is how seven more shipped. The behavioral half is
 `gf-modals.js` rather than the `showConfirm` stub every other dialog suite
 here installs, and fails if that contract ever changes under it.
 
+**There are TWO modal systems and their contracts are OPPOSITE.**
+`gf-modals.js` keeps a dialog OPEN when a handler returns a Promise (above);
+`modals.js` — the older one, on `index.html`, `signup-new.html` and the
+other pre-login pages — wires every footer button as
+`onClick(); closeModal();`, unconditionally and without awaiting. So a
+handler there is running INSIDE the call stack that is already closing its
+own dialog, and **anything it opens before its first `await` is destroyed
+by its own caller**: `_renderModal` removes the dialog and appends the
+alert, then that `closeModal()` runs, finds the alert — which is now the
+dynamic modal — and closes THAT. `sendPasswordReset`'s empty-email branch
+is entirely pre-`await`, so pressing *Send Reset Link* with an empty box
+flashed an explanation and erased it (found 2026-12-13, while checking
+whether anything could stop a real artist getting back in). `_afterClose`
+is the one-tick deferral; past the first `await` the caller has long since
+run and an alert opens safely. Note the caller's 200ms removal timer holds
+the element it CAPTURED, so the new dialog survives it. Reaching for the
+`gf-modals` rule here is the error that matters: the fix for one system is
+the bug in the other. `tests/js/a_reset_dialog_keeps_its_own_alert.js` runs
+the REAL `modals.js` for the same reason its sibling does, and its first
+case fails if `_renderModal` ever stops auto-closing — which would make
+every later case vacuously green.
+The same function also reached for **`#modalOverlay`**, a third sighting of
+the one-page-id rule: `index.html` has no such element and the dynamic
+modal is `.modal-overlay[data-legacy-modal]`. It was a `querySelector`
+assigned and then guarded, so nothing threw and the "Sending…" state simply
+never appeared — DELETED rather than repointed, because the dialog is
+already gone by then and a re-aimed lookup would have nothing to disable
+while reading as the thing providing feedback.
+
+**Account recovery is not a preference.** `send_notification_email` asks
+`user_has_email_enabled(user_id, type)` BEFORE it looks for a template, and
+`/api/forgot-password` answers *"If an account exists with that email, a
+reset link has been sent"* either way by design — so a single
+`email_preferences` row with `enabled = 0` makes an account unrecoverable
+by its owner AND by support, with no trace but an INFO line.
+`email_service.MANDATORY_NOTIFICATIONS` is the carve-out and it lives in
+the RESOLVER, not at the call site, because `scheduler.py` carries inline
+gates reading these same constants — a carve-out at one call site is one
+caller deep. Deliberately **not** `dev_mail_hold.ALWAYS_LIVE`, which holds
+the same three keys today for a reason that only looks the same: that list
+answers *"do not divert this while the dev hold is on"*, an operational
+question, and this one answers *"a user may not switch this off"*, a
+recovery one. A send urgent enough to escape the hold is not therefore one
+a person may never decline, so merging them would make the next addition to
+either silently rewrite the other.
+`tests/test_a_reset_email_cannot_be_switched_off.py` pins the overlap that
+DOES matter (every recovery key on both lists), that the two are not the
+same object, that an ordinary type still honours its switch — or the
+carve-out is a blanket repeal — and that the route still sends a type the
+list covers, since renaming the key in `forgot_password` alone puts the
+hole straight back.
+
 **Never interleave `_claim_once` with an open ORM session.** `_claim_once` writes through the raw sqlite connection; `create_notification` writes through a `SessionLocal` that holds its transaction until the commit. Claiming inside a loop that is also writing notifications means the session blocks the next claim, SQLite returns "database is locked", and `_claim_once` answers False — so the work is silently skipped with only a WARNING. Claim everything first, then open the session. See `_warn_artists_on_upcoming_gigs`.
 
 **A swallowed write still holds the write lock, and SQLAlchemy will not
