@@ -8,6 +8,41 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-13b (a bounce that could only give one reason, and a zero
+  that was the instrument):** follow-up to the same user-log report, the
+  owner: *"i see lots of these entries from other people...concerning
+  that something is wrong?"*
+
+  `auth.guard.js` redirected to the sign-in screen on a 401, a 5xx, a
+  network error and an unreadable body, and reported `no_session` for
+  every one -- which the admin trail prints as *"not signed in"*. A 502
+  during an API restart and a phone losing signal both read as somebody
+  logged out, about a session that was almost certainly fine, because
+  `session_token` is httpOnly and nothing in this file can clear it.
+  The reasons are now `no_session` (401/403 only), `network`, `timeout`,
+  `server_<status>` and `bad_payload`, rendered as distinct sentences by
+  `traffic_trails.describe`. Behavior is unchanged -- every arm still
+  redirects, since the pre-paint hide makes a non-navigating failure a
+  blank screen. `auth.guard.js?v=6` on all 13 pages.
+
+  Two findings worth more than the fix. **The `timeout` column reading
+  zero was an artifact, not evidence**: `_ctrl.abort()` fires at 10s and
+  `_guard_timeout` at 12s, so the abort always won and its rejection was
+  labelled `no_session` -- that column could not have held anything
+  else. And **the two `document.cookie` deletions here were inert**
+  (httpOnly; no `user_id` cookie is ever set), so a blip cannot destroy
+  a valid session -- removed from the guard and from `logout`, where
+  `POST /api/logout` is what actually ends it.
+
+  The population, for the record: 107 `auth_bounce` rows ever, 50 bots,
+  11 internal, 46 real from 14 people, **36 of those followed by a
+  successful login within 30 minutes**. Read `is_bot` / `is_internal`
+  before quoting any `public_activity` count.
+  `tests/js/a_bounce_says_why_it_bounced.js` (18 checks, real guard) and
+  `tests/test_a_bounce_says_why_it_bounced.py` (12 checks, reads the
+  reasons out of the guard); three mutations run, all caught.
+  Sections updated: Auth, Analytics, CLAUDE.md.
+
 - **2026-12-13 (the way back into an account: an alert that erased
   itself, and a preference that could lock somebody out):** prompted by
   a user-log report — a real artist hitting the sign-in screen over two

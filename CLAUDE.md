@@ -774,6 +774,47 @@ carve-out is a blanket repeal — and that the route still sends a type the
 list covers, since renaming the key in `forgot_password` alone puts the
 hole straight back.
 
+**A guard that gives one reason for every failure cannot be read, and the
+ZERO in its other column was the instrument, not the world.**
+`auth.guard.js` bounced to the sign-in screen on a 401, on a 5xx, on a
+network error and on an unreadable body, and reported **`no_session`** for
+all of them — which `traffic_trails.describe` prints as *"not signed in"*.
+So a 502 during one of this droplet's frequent restarts, and a phone losing
+signal mid-navigation, were both filed as somebody who was not logged in,
+about a session that was almost certainly intact. The owner read a page of
+those rows on 2026-12-13 and asked whether people could get back into their
+accounts at all; they could — 107 `auth_bounce` rows ever, **50 bots and 11
+internal**, and 36 of the 46 real ones followed by a successful login inside
+30 minutes. **Check `is_bot` and `is_internal` before reading any count off
+`public_activity`**, the same correction the artist-calendar pass needed for
+`is_test`. The reasons are now `no_session` (401/403 only), `network`,
+`timeout`, `server_<status>` and `bad_payload`, and **the renderer drops an
+unmapped `why` silently** — no clause at all, not a raw value — so a reason
+added in the browser and not in `traffic_trails` just quietly stops
+explaining itself. `tests/test_a_bounce_says_why_it_bounced.py` reads the
+reasons OUT OF the guard and fails if one renders nothing, if two render the
+same sentence, or if anything but `no_session` says *"not signed in"*; its
+rows name a page `APP_PAGE_NAMES` does not know, because with a real page
+the *"tried their profile"* half keeps the detail non-empty and a mutation
+deleting the whole `server_*` arm survives. The sweep must slice each
+`_why =` to its SEMICOLON, not read its line: the assignment is a ternary
+split across two lines and a line scan reported `no_session` as having
+disappeared.
+Two things worth keeping from the dig. **`timeout` reading zero was an
+artifact**: `_ctrl.abort()` fires at 10s and `_guard_timeout` at 12s, so the
+abort always won and its rejection was labelled `no_session` — the column
+could not have been anything but zero, which is the shape of a vacuous test
+wearing a number. And **the two `document.cookie` deletions in this file
+were inert** — `session_token` is `httponly=True` and nothing in the tree
+has ever SET a `user_id` cookie (only `clear_session_cookie` names it, for a
+pre-2026 browser) — so a blip or a restart CANNOT destroy a valid session,
+which is why those people are nearly all signed in again a minute later.
+Deleted rather than left reading as load-bearing, in the guard and in
+`logout`, where `POST /api/logout` is what actually ends the session.
+Behavior is unchanged in every arm: each one still redirects, because the
+pre-paint script hides `<html>` and a failure that does not navigate is a
+blank screen. `auth.guard.js` is **`?v=6` on all thirteen pages**.
+
 **Never interleave `_claim_once` with an open ORM session.** `_claim_once` writes through the raw sqlite connection; `create_notification` writes through a `SessionLocal` that holds its transaction until the commit. Claiming inside a loop that is also writing notifications means the session blocks the next claim, SQLite returns "database is locked", and `_claim_once` answers False — so the work is silently skipped with only a WARNING. Claim everything first, then open the session. See `_warn_artists_on_upcoming_gigs`.
 
 **A swallowed write still holds the write lock, and SQLAlchemy will not

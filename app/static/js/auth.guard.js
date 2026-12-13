@@ -106,22 +106,59 @@ function __gfAuthBounce(to, why) {
     window.location.href = `/app/index.html?redirect=${_ret}`;
   }, 12000);
 
+  // Why this bounce happened, set by whichever arm actually failed.
+  //
+  // Every arm below still redirects -- behavior is unchanged, and must be:
+  // the pre-paint script hides <html>, so a failure that does NOT navigate
+  // leaves a blank screen. Only the REPORTED reason changes.
+  //
+  // It changes because the reason was a guess. Every failure here reported
+  // `no_session`, which the admin trail prints as "not signed in" -- so a
+  // 502 while the API restarts, or a phone losing signal mid-navigation,
+  // was recorded as somebody who was not logged in. Reading those rows on
+  // 2026-12-13 raised "can people get back into their accounts?" about a
+  // population that was mostly bots and mostly signed straight back in.
+  //
+  // The `timeout` count being zero was the same artifact, not good news:
+  // `_ctrl.abort()` fires at 10s and `_guard_timeout` at 12s, so the abort
+  // ALWAYS wins and its rejection was labelled `no_session`. A real hung
+  // request could not be reported as one.
+  let _why = null;
+
   try {
     const _ctrl = ('AbortController' in window) ? new AbortController() : null;
     if (_ctrl) setTimeout(() => { try { _ctrl.abort(); } catch (_) {} }, 10000);
-    const res = await fetch("/api/me", {
-      credentials: "include",
-      signal: _ctrl ? _ctrl.signal : undefined
-    });
+    let res;
+    try {
+      res = await fetch("/api/me", {
+        credentials: "include",
+        signal: _ctrl ? _ctrl.signal : undefined
+      });
+    } catch (netErr) {
+      // Never reached the server, so nothing was learned about the session.
+      _why = (netErr && netErr.name === 'AbortError') ? 'timeout' : 'network';
+      throw netErr;
+    }
     clearTimeout(_guard_timeout);
 
     if (!res.ok) {
+      // 401/403 is the only status that means "not signed in". Anything
+      // else is the server failing, and the session may be perfectly good.
+      _why = (res.status === 401 || res.status === 403)
+        ? 'no_session' : ('server_' + res.status);
       throw new Error("Not authenticated");
     }
 
-    const user = await res.json();
+    let user;
+    try {
+      user = await res.json();
+    } catch (bodyErr) {
+      _why = 'bad_payload';
+      throw bodyErr;
+    }
 
     if (!user || !user.id) {
+      _why = 'bad_payload';
       throw new Error("Invalid user");
     }
 
@@ -149,23 +186,33 @@ function __gfAuthBounce(to, why) {
     _hideOverlay();
     console.warn("Auth failed — redirecting", err);
 
-    // Clear session cookies
-    document.cookie = "session_token=; Max-Age=0; path=/";
-    document.cookie = "user_id=; Max-Age=0; path=/";
+    // The two `document.cookie` deletions that used to sit here were both
+    // inert and are gone rather than left looking load-bearing.
+    // `session_token` is set `httponly=True` (routes/auth.py), so script
+    // cannot read or clear it; and nothing in the tree has ever SET a
+    // `user_id` cookie -- only `clear_session_cookie` names it, for a
+    // browser that might still hold a pre-2026 one. That is the good news
+    // in this file: a network blip or a restart cannot destroy a valid
+    // session, which is why the people in these rows are almost all signed
+    // in again a minute later.
 
     // Preserve current URL so login can redirect back. pathname+search+hash
     // only (same reason as the timeout path above): _safeRedirect on the
     // login page requires the decoded value to start with /app/.
     const returnUrl = encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
-    __gfAuthBounce("login", "no_session");
+    __gfAuthBounce("login", _why || 'no_session');
     window.location.href = `/app/index.html?redirect=${returnUrl}`;
   }
 })();
   
 
 async function logout() {
+  // `/api/logout` is what actually ends the session: `clear_session_cookie`
+  // expires `session_token` AND the legacy `user_id`, server-side. The two
+  // `document.cookie` deletions that used to follow could not have helped
+  // if it failed -- `session_token` is httpOnly, and nothing in this tree
+  // has ever SET a `user_id` cookie -- so they were inert while reading as
+  // the thing logging you out.
   await fetch("/api/logout", { method: "POST" });
-  document.cookie = "session_token=; Max-Age=0; path=/";
-  document.cookie = "user_id=; Max-Age=0; path=/";
   window.location.href = "/app/index.html";
 }

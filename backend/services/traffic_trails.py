@@ -371,9 +371,24 @@ def describe(row):
         target = {"login": "the sign-in screen",
                   "verify_email": "the verify-your-email wall"}.get(
                       data.get("to"), "a wall")
+        # Why the guard gave up, and these are NOT interchangeable: only
+        # `no_session` means the visitor was not logged in. Until
+        # 2026-12-13 every failure reported that one, so a 502 during an
+        # API restart and a phone losing signal both read here as "not
+        # signed in" -- which is how a page of mostly-bot traffic came to
+        # look like real people locked out of their accounts. An unmapped
+        # reason renders as no clause at all, so a new value added to
+        # `auth.guard.js` belongs here too.
+        _why_raw = (data.get("why") or "")
         why = {"no_session": "not signed in",
+               "network": "couldn't reach the server",
                "timeout": "session check timed out",
-               "unverified": "email never verified"}.get(data.get("why"))
+               "bad_payload": "server sent an unusable reply",
+               "unverified": "email never verified"}.get(_why_raw)
+        if why is None and _why_raw.startswith("server_"):
+            # The session may have been perfectly good -- say so plainly
+            # rather than letting it read as a sign-in failure.
+            why = "server error (" + _why_raw[7:] + ")"
         head = f"Turned away to {target}"
         bits = [b for b in [f"tried {where}" if where else None, why] if b]
         return head, " · ".join(bits) or None
