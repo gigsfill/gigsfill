@@ -393,11 +393,20 @@ def test_the_payments_tab_quotes_a_rate_not_the_venues_share():
 
 def test_the_banner_has_no_stray_percent_sign_left_in_the_markup():
     """The span now carries its own '%', and the rate may be followed by a
-    minimum — '10% ($5 minimum)%.' was the first attempt."""
+    minimum — '10% ($5 minimum)%.' was the first attempt.
+
+    2026-12-15: the first assertion used to require a FULL STOP straight
+    after the span, which pinned the punctuation of the sentence rather
+    than the rule. The sentence now continues ("…, then pay the artist
+    automatically the next day") because the old one conflated the two
+    sides of the money — the artist receives the Gig Pay, the venue is
+    charged the Gig Pay plus the fee. The rule being tested is that the
+    span follows "service fee of" and is not trailed by a stray '%', and
+    that is what it checks now."""
     from pathlib import Path
     html = (Path(__file__).resolve().parents[1]
             / "app/venue-create-gigs.html").read_text()
-    assert 'service fee of <span id="venueFeePercent">…</span>.' in html
+    assert 'service fee of <span id="venueFeePercent">…</span>' in html
     assert 'id="venueFeePercent">…</span>%' not in html
 
 

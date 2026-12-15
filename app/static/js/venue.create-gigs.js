@@ -2040,6 +2040,40 @@ document.addEventListener("DOMContentLoaded", async () => {
       // Make sure the inline error is visible + draw the eye.
       _updateLiveBandSlotError(invalidRow, true);
       invalidRow.classList.add('slot-locked');
+      /* SAY WHY THE TAP DID NOTHING (2026-12-15). The owner: *"venue
+         page, create gig, Hold Gig option is blackened out, not sure
+         why"*.
+
+         Nothing greys that pill -- measured, all three master pills
+         compute identically -- and nothing in this file even names
+         `.hold-master-pill`; the "stays muted/inactive" comment further
+         up describes a gate that was never built. What is really
+         happening is THIS lock. And it lands on the three pills
+         especially hard: they are <label>s wrapping a hidden checkbox,
+         so `preventDefault()` on mousedown cancels the label's own
+         activation and the pill simply does not toggle, while a real
+         <button> elsewhere still gets its `click`. So the form looks
+         alive and one control looks dead.
+
+         The shake and the inline red line were the whole explanation,
+         and both live ON THE SLOT -- which on a phone or an iPad is
+         usually scrolled out of view behind the modal, so the only
+         thing the venue sees is a pill that ignores them. `#slotError`
+         is the modal-level `role="alert"` surface that already exists
+         for slot problems, and it is announced rather than merely
+         drawn.
+
+         The sentence is READ BACK OUT of the inline element rather
+         than composed again here: `_updateLiveBandSlotError` just
+         wrote it, in the display order of the three pill groups, and a
+         second spelling of "what is missing" is how the two come to
+         disagree about which gap to name first. */
+      try {
+        var _n = rows.indexOf(invalidRow) + 1;
+        var _inline = invalidRow.querySelector('.slot-pill-error');
+        var _why = _inline ? (_inline.textContent || '').trim() : '';
+        if (_why) showSlotError('Slot ' + _n + ' needs finishing first \u2014 ' + _why);
+      } catch (_) { /* the shake is still the fallback */ }
       // Replay shake (restart the animation by toggling the class).
       invalidRow.classList.remove('slot-shake');
       void invalidRow.offsetWidth;  // force reflow so the animation re-runs
@@ -2055,6 +2089,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     rows.forEach(row => {
       if (!row.contains(e.target)) _updateLiveBandSlotError(row, true);
     });
+    /* Nothing is locked any more, so the modal-level line must go --
+       otherwise "Slot 1 needs finishing first" sits above a form that
+       is now fine, which is the same read-as-broken failure inverted. */
+    if (!invalidRow) clearSlotError();
     _refreshSlotLockHighlight();
   }, true);  // capture phase — runs before bubble-phase listeners on other elements
   
