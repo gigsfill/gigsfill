@@ -1385,14 +1385,27 @@ menu exactly as `init` does.
 **A Teams meeting cannot be joined from a phone browser, which is why
 demos are on Google Meet.** Microsoft supports no mobile browser for
 joining; a phone following the link lands on "Get Teams" with no way to
-continue. So `platform_settings.demo_meeting_url` is **deliberately
-EMPTY** in production (it held a permanent `teams.live.com` room) and a
-Meet link is set PER DEMO via `admin_set_meeting_url` — the per-row
-override, which the owner kept. The empty case was already designed for:
-callers promise the link separately, `_build_ics` says *"Video call (link
-sent before the demo)"*, the row's button goes amber *"Set URL"*, and
-`#demoMeetingUrlWarn` states it on the settings page; a reusable Meet
-code pasted back into that setting restores the one-step flow. **Nothing
+continue. `platform_settings.demo_meeting_url` held a permanent
+`teams.live.com` room and was emptied on 2026-12-09, leaving the per-demo
+`admin_set_meeting_url` override — which the owner kept — as the only way
+in; **a reusable Meet code went back into the setting on 2026-12-15**, so
+the one-step flow is live again and the per-row override still wins over
+it. Keep knowing the EMPTY case, because it is one paste away and is a
+designed state rather than a fault: callers promise the link separately,
+`_build_ics` says *"Video call (link sent before the demo)"*, the row's
+button goes amber *"Set URL"*, and `#demoMeetingUrlWarn` states it on the
+settings page. Two things about the value that is in there. It came from
+Meet's *"create a meeting for later"*, whose expiry Google documents
+inconsistently — an idle code may quietly stop working and this side
+cannot tell — which is survivable ONLY because the empty case above is
+designed: the worst outcome is a reversion to promising the link
+separately, not a broken demo, and a link on a **recurring Google
+Calendar event** carries no such risk and is what to paste if this one
+dies. And it must be stored with **no `?authuser=N`**, which Meet and
+Calendar both append when a link is copied from a signed-in browser: that
+parameter names a position in the COPIER's account list, so it forces
+whichever account is first for the RECIPIENT — the wrong one at any venue
+with two Google logins. **Nothing
 Teams-specific is dead and none of it was deleted** — `is_teams` gates
 the App Store nudge, the Meeting ID / Passcode block and
 `_teams_app_link` on the URL rather than on an era, so a pasted Teams

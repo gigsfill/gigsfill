@@ -705,11 +705,26 @@ def _get_platform_meeting_url(db) -> str:
     "Get Teams" page with no way to continue, so a prospect tapping their
     demo invite on a phone met an app install instead of a sales call. The
     platform moved to Google Meet, which joins in mobile Safari with no
-    app, and a Meet link is set PER DEMO through
-    `admin_set_meeting_url`. Every caller already handles "" by promising
-    the link separately, and `#demoMeetingUrlWarn` in the admin panel says
-    so on screen. A reusable Meet code (Meet's "create a meeting for
-    later") can be pasted here to get the one-step flow back.
+    app, and a Meet link may still be set PER DEMO through
+    `admin_set_meeting_url`, which always wins over this default. Every
+    caller handles "" by promising the link separately, and
+    `#demoMeetingUrlWarn` in the admin panel says so on screen.
+
+    2026-12-15: a reusable Meet code IS set again, so the one-step flow is
+    back. Two things about that value. It was obtained from Meet's "create
+    a meeting for later", whose expiry Google documents
+    inconsistently -- a code left idle long enough may quietly stop
+    working, and the failure is silent on this side. That is tolerable only
+    because of the two lines above it: the per-demo override still works,
+    and an empty default is an already-designed state, so the worst case is
+    a reversion to promising the link separately rather than a broken
+    demo. A link attached to a RECURRING Google Calendar event does not
+    carry that risk and is the better value to paste here if this one ever
+    dies. And the link must be stored WITHOUT Meet's `?authuser=N` query
+    parameter, which Calendar and Meet both append when copied from a
+    signed-in browser: it names a position in the COPIER's account list,
+    so it forces whichever account happens to be first for the recipient,
+    which on a venue with two Google logins is the wrong one.
     """
     try:
         row = db.execute(text(

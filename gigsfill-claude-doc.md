@@ -8,6 +8,43 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-15 (the demo link is one step again, and `?authuser` is not
+  part of it):** `platform_settings.demo_meeting_url` was set to a Google
+  Meet code, ending the per-demo-only state the Teams removal left behind
+  on 2026-12-09. The one-step flow is back: `_fmt_meeting_line` renders a
+  single Join button, `_build_ics` carries the link in `LOCATION`, `URL`
+  and `DESCRIPTION`, `_teams_app_link` returns `""` so the App Store
+  nudge and the Meeting ID / Passcode block stay off, and the per-row
+  `admin_set_meeting_url` override still wins. The amber *"Set URL"*
+  button becomes *"Set Custom URL"* and `#demoMeetingUrlWarn` hides
+  itself, both purely from the value being non-empty -- no code change
+  was needed for either.
+
+  Two things recorded rather than discovered in code.
+  The value came from Meet's *"create a meeting for later"*, whose expiry
+  Google documents inconsistently, so an idle code may stop working with
+  no signal on this side. That is acceptable only because the empty
+  default is a DESIGNED state and not a fault -- the worst case is a
+  reversion to promising the link separately -- and a link attached to a
+  **recurring Google Calendar event** does not carry the risk and is the
+  better value to paste if this one dies.
+  And the link is stored with **no `?authuser=N`**: Meet and Calendar both
+  append it when a link is copied from a signed-in browser, and it names a
+  position in the COPIER's account list, so it forces whichever Google
+  account happens to be first for the RECIPIENT -- the wrong one at any
+  venue with two logins. The pasted link carried `?authuser=0` and it was
+  stripped before storing.
+
+  Also: the demo row that prompted last week's urgency (99011, Dec 14
+  12:00 PM Central) was the owner's own test address and the scheduler
+  auto-completed it, so the dead `teams.live.com` link in its
+  confirmation reached nobody real.
+
+  Doc sections updated: `_get_platform_meeting_url` docstring (which had
+  recommended "create a meeting for later" without the expiry caveat),
+  and the CLAUDE.md Teams/Meet passage, which still said the setting was
+  "deliberately EMPTY".
+
 - **2026-12-13b (a bounce that could only give one reason, and a zero
   that was the instrument):** follow-up to the same user-log report, the
   owner: *"i see lots of these entries from other people...concerning
