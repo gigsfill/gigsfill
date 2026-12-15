@@ -2,6 +2,29 @@
 // Generated for CSP compliance (Phase 5)
 
 let contractData = null;
+/* WHERE TO SEND SOMEBODY AFTER THEY SIGN.
+   ──────────────────────────────────────────────────────────────────
+   `artist-book-gigs.html` reads `artist_id` off `location.search` as
+   its THIRD statement and, with none, alerts "No artist selected" and
+   `return`s -- aborting the module before anything paints, which reads
+   to the user as a broken login. So a calendar link that does not name
+   the act is not degraded, it is DEAD.
+
+   Both artist redirects on this page were bare
+   `/app/artist-book-gigs.html` (2026-12-15): sign your contract, or
+   upload a signed PDF, and land on a dead page. The VENUE countersign
+   redirect below has always carried `?venue_id=`, so the pattern was
+   known and applied to one of the three -- the same shape as the eight
+   server-built links found on 12-05.
+
+   `contractData` is the `gc.*` row, so `artist_id` is already here.
+   Where it genuinely cannot be known, go to the site root rather than
+   a page that will bounce. */
+function _calendarHomeForArtist() {
+  const aid = contractData && contractData.artist_id;
+  return aid ? ('/app/artist-book-gigs.html?artist_id=' + encodeURIComponent(aid)) : '/';
+}
+
 let gigId = null;
 let contractId = null;
 
@@ -174,7 +197,7 @@ async function signContract() {
     
     document.getElementById('signStatus').textContent = '✓ Signed successfully!';
     document.getElementById('signStatus').style.color = '#22c55e';
-    setTimeout(() => { window.location.href = '/app/artist-book-gigs.html'; }, 1500);
+    setTimeout(() => { window.location.href = _calendarHomeForArtist(); }, 1500);
   } catch (e) {
     btn.disabled = false;
     btn.textContent = 'Sign Contract';
@@ -208,7 +231,7 @@ async function uploadSignedPdf() {
     
     statusEl.textContent = '✓ Signed contract uploaded!';
     statusEl.style.color = '#22c55e';
-    setTimeout(() => { window.location.href = '/app/artist-book-gigs.html'; }, 1500);
+    setTimeout(() => { window.location.href = _calendarHomeForArtist(); }, 1500);
   } catch (e) {
     statusEl.textContent = '✗ ' + e.message;
     statusEl.style.color = '#ef4444';
@@ -274,7 +297,9 @@ async function submitCountersign() {
     status.style.color = '#22c55e';
     status.textContent = '✓ Contract countersigned! Booking confirmed.';
     btn.style.display = 'none';
-    setTimeout(() => { window.location.href = '/app/venue-create-gigs.html?venue_id=' + (contractData.venue_id || ''); }, 2000);
+    setTimeout(() => { window.location.href = contractData.venue_id
+      ? ('/app/venue-create-gigs.html?venue_id=' + encodeURIComponent(contractData.venue_id))
+      : '/'; }, 2000);
   } catch (e) {
     btn.disabled = false;
     btn.textContent = 'Countersign & Confirm Booking';

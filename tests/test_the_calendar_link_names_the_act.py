@@ -453,3 +453,96 @@ def test_the_one_bare_base_really_is_stamped():
         r"artist_booking_url\s*=\s*f?[\"']\{booking_url\}\?artist_id=", src), (
         "booking_url is exempt in BASES because a caller stamps the act "
         "onto it -- that caller is gone")
+
+
+# ── The same rule, on the FRONTEND ────────────────────────────────────
+#
+# Everything above walks `backend/` and nothing else, so the browser's
+# own links to this page were never swept -- and on 2026-12-15 two of
+# them were bare: `contract-sign-init.js` sent an artist to
+# `/app/artist-book-gigs.html` with no query after they signed their
+# contract AND after they uploaded a signed PDF. The contract flow is
+# the one an act cannot skip, so the dead page sat at the end of the
+# most important path on the site.
+#
+# The tell that it was the same mistake, not a different one: the VENUE
+# countersign redirect in that very file has always carried
+# `?venue_id=`. Somebody knew the pattern and applied it to one of the
+# three redirects -- exactly the shape of the eight server-built links
+# found on 12-05, and of `contracts.py` patching one of four call sites
+# of the sign-email guard.
+#
+# A sweep covers exactly the directory it walks.
+
+JS_DIR = os.path.join(ROOT, "app/static/js")
+
+
+def _js_files():
+    for name in sorted(os.listdir(JS_DIR)):
+        if name.endswith(".js"):
+            yield os.path.join(JS_DIR, name)
+
+
+def _statement_around(src, idx):
+    """The smallest run of code the link is built in.
+
+    Backwards to the nearest `;{}` and forwards to the next `;`. A fixed
+    character window either truncates a template literal spanning three
+    lines or reaches into the next statement and borrows its
+    `artist_id`; this file already records both failures in its Python
+    half.
+    """
+    start = max(src.rfind(c, 0, idx) for c in ";{}")
+    end = src.find(";", idx)
+    return src[start + 1 if start >= 0 else 0: end if end >= 0 else len(src)]
+
+
+def test_every_frontend_link_to_the_artist_calendar_names_the_act():
+    bad = []
+    for path in _js_files():
+        rel = os.path.relpath(path, ROOT)
+        src = _strip_js(open(path, encoding="utf-8").read())
+        for m in re.finditer(r"artist-book-gigs\.html", src):
+            stmt = _statement_around(src, m.start())
+            if "artist_id" not in stmt:
+                bad.append(f"{rel}: {stmt.strip()[:120]}")
+    assert not bad, (
+        "a calendar URL built in the browser that does not name the act "
+        "-- artist.book-gigs.js alerts 'No artist selected' and aborts "
+        "the module, so the page is dead, not degraded:\n  "
+        + "\n  ".join(bad))
+
+
+def test_the_frontend_sweep_can_see_the_links_it_checks():
+    """A presence half, because four absence assertions over an empty
+    scan pass for free -- and `_strip_js` removing too much would do
+    exactly that.
+    """
+    hits = 0
+    for path in _js_files():
+        src = _strip_js(open(path, encoding="utf-8").read())
+        hits += len(re.findall(r"artist-book-gigs\.html", src))
+    assert hits >= 5, (
+        f"only {hits} calendar links found in app/static/js -- the "
+        "comment stripper is eating code, so the sweep above is vacuous")
+
+
+def test_the_contract_page_sends_each_side_to_its_own_calendar():
+    """The specific regression, pinned by behaviour of the source.
+
+    Both artist redirects and the venue one must name their entity, and
+    an id that cannot be resolved must NOT produce a bare `?artist_id=`
+    or `?venue_id=` -- a parameter present and empty is read by the page
+    as absent, which is the dead end again with a longer URL.
+    """
+    src = _strip_js(open(os.path.join(JS_DIR, "contract-sign-init.js"),
+                         encoding="utf-8").read())
+    assert "'/app/artist-book-gigs.html'" not in src, (
+        "a bare artist-calendar redirect is back in the contract flow")
+    assert re.search(r"artist_id=['\"]\s*\+\s*encodeURIComponent", src), (
+        "the artist redirect no longer names the act")
+    assert re.search(r"venue_id=['\"]\s*\+\s*encodeURIComponent", src), (
+        "the venue countersign redirect no longer names the venue")
+    # The fallback: no id -> the site root, never a half-built query.
+    assert "(contractData.venue_id || '')" not in src, (
+        "`?venue_id=` with an empty value is a dead end, not a fallback")

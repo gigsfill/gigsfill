@@ -311,14 +311,19 @@ async function executeDeleteAccount() {
       alert(detail || 'Failed to delete account. Please try again.');
     }
   } catch (e) {
-    // Same re-lock behavior on network-error path.
+    /* Same re-lock behavior on network-error path -- and it really is
+       the same now. A stray `btn.style.opacity = '1'` sat two lines
+       below the '0.4', so on THIS path alone the button came back
+       `disabled` but fully opaque: it looked pressable and did
+       nothing, which is the dead-button failure this tree keeps
+       shipping (2026-12-15). The sibling branch above has always been
+       correct, which is how the comment stayed true-looking. */
     const _confirmInput = document.getElementById('deleteConfirmInput');
     if (_confirmInput) _confirmInput.value = '';
     btn.textContent = 'Delete Account';
     btn.disabled = true;
     btn.style.opacity = '0.4';
     btn.style.cursor = 'not-allowed';
-    btn.style.opacity = '1';
     if (typeof window.showErrorModal === 'function') {
       window.showErrorModal('Delete Account Failed', (e && e.message) || 'Network error. Please try again.');
     } else {

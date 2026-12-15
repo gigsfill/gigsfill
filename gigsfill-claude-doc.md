@@ -8,6 +8,56 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-15d (a deep dive off the back of it: a sweep covers exactly
+  the directory it walks):** three more faults of the same families,
+  found by sweeping for them rather than by a report.
+
+  **The contract flow ended on a dead page.**
+  `contract-sign-init.js` redirected to a bare
+  `/app/artist-book-gigs.html` after an artist signs AND after they
+  upload a signed PDF. That page reads `artist_id` off the query string
+  as its third statement and, with none, alerts *"No artist selected"*
+  and aborts the module -- so the end of the one flow an act cannot skip
+  was a dead end that reads as a broken login. The tell that it is the
+  same mistake as the 12-05 sweep, not a new one: the VENUE countersign
+  redirect in that very file has always carried `?venue_id=`. Somebody
+  knew the pattern and applied it to one of three redirects, exactly as
+  `contracts.py` once patched one of four call sites of the sign-email
+  guard. **`tests/test_the_calendar_link_names_the_act.py` walked
+  `backend/` and nothing else**, which is why the browser's own links
+  were never covered; it sweeps `app/static/js` now, with a presence
+  half so a comment-stripper eating code cannot make it vacuous, and the
+  statement slice goes backwards to the nearest `;{}` and forwards to
+  the next `;` rather than taking a fixed window (which truncates a
+  template literal or borrows a neighbour's `artist_id` -- both failures
+  this file already records on its Python side). A bare `?venue_id=`
+  with an empty value is pinned as a dead end too, not a fallback: a
+  parameter present and empty reads to the page as absent.
+
+  **A `disabled` button that renders fully opaque.**
+  `user-profile-init.js`'s Delete Account catch branch set
+  `opacity = '0.4'` and then `opacity = '1'` two lines later, under a
+  comment reading *"Same re-lock behavior on network-error path"*. It
+  was not the same: on that path alone the button came back `disabled`
+  but looking pressable -- today's bug inverted. The sibling branch has
+  always been correct, which is how the comment stayed true-looking.
+
+  **What was checked and left alone**, so the next pass need not redo
+  it: the two `pointerEvents = 'none'` sites (a drag row, a modal
+  mid-transition) are correct; every other dimmed control pairs the dim
+  with `btn.disabled = true` AND a visible reason (the Delete Account
+  confirm input, `venue-lineup.js`'s draft row, which spells
+  *"DRAFT - PUBLISH FIRST"* in words beside the greyed checkbox, and
+  `venue.create-gigs.js`'s *"Confirm - 0 slots"*, whose label is the
+  reason); and the generic sweep for a style property assigned twice in
+  a row produced one real hit (above) out of fourteen, the rest being
+  fade-outs inside `setTimeout` and try/catch branches. One
+  **unfixed** instance is recorded deliberately: `my-artists.js`'s
+  *"Rate Artist"* placeholder carries its reason only in a `title`,
+  which no touch device shows. It reads as unavailable rather than
+  broken, so it is a smaller fault than the ones above, but it is the
+  same family.
+
 - **2026-12-15c (the pill that was still blackened out: a composite is
   not a declaration, and explaining a refusal is not lifting it):**
   reported back from a meeting with a venue -- *"Hold gig is still
