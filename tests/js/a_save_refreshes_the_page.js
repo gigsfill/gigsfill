@@ -50,20 +50,33 @@ function check(name, cond, extra) {
   if (cond) console.log('  ok   ' + name);
   else { failures++; console.log('  FAIL ' + name + (extra ? '  -- ' + extra : '')); }
 }
-const MIN_CHECKS = 22;
+const MIN_CHECKS = 32;
 
 /* A fresh module per case: it installs a `window.fetch` wrapper, and
    reusing one across cases would stack wrappers. */
-function harness() {
-  const state = { reloads: 0 };
+function harness(opts) {
+  opts = opts || {};
+  const state = { reloads: 0, replaced: [], assigned: [] };
   const win = {
-    location: { reload: () => { state.reloads++; } },
+    location: {
+      href: opts.href || 'https://gigsfill.com/app/venue-create-gigs.html?venue_id=21',
+      reload: () => { state.reloads++; },
+      replace: (u) => { state.replaced.push(u); },
+      assign: (u) => { state.assigned.push(u); },
+    },
     fetch: (u, i) => (i && i.fail
       ? Promise.resolve({ ok: false, status: 409 })
       : Promise.resolve({ ok: true, status: 200 })),
   };
-  new Function('window', 'setTimeout', 'clearTimeout', SRC)(
-    win, setTimeout, clearTimeout);
+  /* `activePanel` is the id of the `.tab-content.active` element -- the
+     only place the current tab is recorded, since `switchTab` never
+     writes it to the URL. `null` stands for a page that has no tabs. */
+  const doc = {
+    querySelector: (sel) => (sel === '.tab-content.active' && opts.activePanel
+      ? { id: opts.activePanel } : null),
+  };
+  new Function('window', 'document', 'setTimeout', 'clearTimeout', SRC)(
+    win, doc, setTimeout, clearTimeout);
   state.win = win;
   return state;
 }
@@ -75,7 +88,17 @@ async function fires(url, init) {
   const h = harness();
   await h.win.fetch(url, init).catch(() => {});
   await wait(SETTLE);
-  return h.reloads > 0;
+  return h.reloads > 0 || h.replaced.length > 0;
+}
+
+/* Same, but hands back what the module actually DID, for the cases
+   about where the refresh lands rather than whether it happens. */
+async function after(opts, url, init) {
+  const h = harness(opts);
+  await h.win.fetch(url || '/api/venues/21/lineup/pick',
+                    init || { method: 'POST' }).catch(() => {});
+  await wait(SETTLE);
+  return h;
 }
 
 (async () => {
@@ -120,6 +143,69 @@ async function fires(url, init) {
     ['marking messages read', '/api/gigs/790/messages/read', { method: 'PUT' }],
   ]) {
     check(label + ' does not refresh', !(await fires(url, init)));
+  }
+
+  console.log('\n-- and it comes back to the tab you were on --');
+  /* 2026-12-15, the owner: *"im on My Artists tab ... we have site
+     autofresh on and this happens and takes me back to calendar page"*.
+     `switchTab` never writes the tab into the URL, so a plain
+     `location.reload()` always landed on the page's default tab. */
+  {
+    const h = await after({ activePanel: 'artists-tab' });
+    check('a save on My Artists names that tab in the URL',
+          h.replaced.length === 1 && /[?&]tab=artists(&|$)/.test(h.replaced[0]),
+          'replaced=' + JSON.stringify(h.replaced));
+    check('and carries venue_id through',
+          h.replaced.length === 1 && /[?&]venue_id=21(&|$)/.test(h.replaced[0]),
+          'the page aborts without it');
+    check('and does NOT also plain-reload',
+          h.reloads === 0, 'reloads=' + h.reloads);
+    check('a refresh adds no history entry',
+          h.assigned.length === 0,
+          'location.assign would leave Back pointing at this same screen');
+  }
+  {
+    /* The inverse of `switchTab`, which looks up `tabName + "-tab"`.
+       `?tab=tax` is a real dead link in this tree precisely because the
+       panel is `#taxes-tab`; a derived name cannot drift into that. */
+    const h = await after({ activePanel: 'taxes-tab' });
+    check('the name is derived from the panel id, so taxes-tab -> tab=taxes',
+          h.replaced.length === 1 && /[?&]tab=taxes(&|$)/.test(h.replaced[0]),
+          'replaced=' + JSON.stringify(h.replaced));
+    check('and never the shortened tab=tax that 404s the panel lookup',
+          h.replaced.length === 1 && !/[?&]tab=tax(&|$)/.test(h.replaced[0]));
+  }
+  {
+    const h = await after({
+      activePanel: 'artists-tab',
+      href: 'https://gigsfill.com/app/venue-create-gigs.html?venue_id=21&tab=artists',
+    });
+    check('already on the right tab: a plain reload, no navigation',
+          h.reloads === 1 && h.replaced.length === 0,
+          'reloads=' + h.reloads + ' replaced=' + JSON.stringify(h.replaced));
+  }
+  {
+    const h = await after({ activePanel: null });
+    check('a page with no tabs still refreshes',
+          h.reloads === 1 && h.replaced.length === 0,
+          'the fallback must not be silence');
+  }
+  {
+    /* The Finalize report's Close button goes through this door, and it
+       has to keep the tab for the same reason. */
+    const h = harness({ activePanel: 'artists-tab' });
+    h.win.gfReloadNow();
+    await wait(50);
+    check('gfReloadNow keeps the tab too',
+          h.replaced.length === 1 && /[?&]tab=artists(&|$)/.test(h.replaced[0]),
+          'replaced=' + JSON.stringify(h.replaced));
+  }
+  {
+    const h = harness({ activePanel: 'calendar-tab' });
+    h.win.gfSuppressReload();
+    await wait(SETTLE);
+    check('gfSuppressReload still suppresses everything',
+          h.reloads === 0 && h.replaced.length === 0);
   }
 
   console.log('\n-- a report must survive long enough to be read --');

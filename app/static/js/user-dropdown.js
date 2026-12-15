@@ -180,11 +180,41 @@
       display: flex;
       align-items: stretch;
     }
+    /* 2026-12-15, from an iPad: *"clicking upper far right pulldown menu
+       for user, My Artists and My Venues is blank, i just see the arrow,
+       click arrow and they come back"*. Only these two rows were blank --
+       My Profile, Help and Sign Out render fine -- and the only thing
+       separating them is this rule, which was the one place in the menu
+       where a label could collapse to NOTHING instead of merely being
+       cramped.
+
+       'min-width: 0' is what permitted that. A flex item's automatic
+       minimum size is its MIN-CONTENT width, which is the floor that
+       stops a label vanishing; 'min-width: 0' removes the floor, and the
+       item is then free to resolve to zero width inside a container whose
+       own width is indefinite ('width: max-content' on the menu). With
+       'overflow: hidden' over the top, a zero-width label does not
+       overflow visibly -- it renders as nothing, which is exactly the
+       report. Tapping the caret forces a reflow that resolves it again,
+       which is why the words "come back".
+
+       Chromium does NOT reproduce it: measured at 820px with this
+       block's coarse-pointer rules forced on, the label box is 190px for
+       a 61px word. So this is a WebKit/Chromium disagreement about an
+       under-specified case, and the fix is to REMOVE the collapse
+       mechanism rather than to tune it -- a width that cannot reach zero
+       cannot disappear on either engine.
+
+       Safe to remove because truncation was never needed here. Every
+       '.gf-dd-row > a' in the tree is one of exactly two fixed strings,
+       "My Artists" or "My Venues" (see 'entitySection', the only thing
+       that builds this row, on both of its return paths), and the menu
+       carries 'min-width: 200px'. The long, user-supplied names are the
+       ENTITY rows in '.gf-dd-sub a', which keep their own ellipsis -- so
+       the 2026-11-19 fixed-width decision is untouched. 'flex: 1 1 auto'
+       stays, so the caret still sits against the right edge. */
     .user-dropdown-menu .gf-dd-row > a {
       flex: 1 1 auto;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
       white-space: nowrap;
     }
     .user-dropdown-menu .gf-dd-caret {

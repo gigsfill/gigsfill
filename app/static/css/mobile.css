@@ -577,6 +577,100 @@
   }
   html body textarea { min-height: 66px; }
 
+  /* ── and a 44px box is not the same as a centred label ──────────────
+     2026-12-15, reported from an iPad looking at the venue calendar
+     header: *"where Venue Profile button is, Messages and Pulldown are
+     a little lower, all should be on same line"*. They ARE on one line
+     -- all four live in `.header-actions`, which is `flex-wrap: nowrap`
+     below 1024px, so they cannot be on different rows. What differed
+     was where each one drew its TEXT inside an identical 44px box.
+
+     `.btn` is `display: inline-block` with `line-height: 1`, and
+     `min-height` on an inline-block grows the box WITHOUT moving the
+     content: the label stays at the top, just under the padding. A
+     native <button> centres its own content, and
+     `.user-dropdown-trigger` is `display: flex; align-items: center`.
+     So "Venue Profile" and "Edit Venue Profile" (both <a class="btn">)
+     sat ~9px above "Messages" (<button class="btn">) and the user menu,
+     and the rule that made them all 44px tall is what exposed it --
+     before this block there was no spare vertical space to sit wrong
+     in. Desktop never showed it: with no `min-height`, every box is
+     content-height and `align-items: center` on `.header-actions`
+     lines the labels up for free.
+
+     `inline-flex` rather than a `line-height` matched to the box,
+     which is the house fix next door in `user-dropdown.js`: that one
+     has to be re-derived from the padding, and `.btn`'s padding is
+     8px here but 7px under `.header-actions` below 1024px -- two
+     numbers, so a padding edit would silently de-centre the label
+     again. This is padding-independent.
+
+     The `text-overflow: ellipsis` hazard recorded for the user-menu
+     rows does NOT apply: no `.btn` rule in this tree sets
+     `text-overflow` (checked), and `.btn` is `white-space: nowrap`
+     with nothing to truncate. `justify-content` is safe for the same
+     kind of reason -- a shrink-to-fit button has nothing to
+     distribute, and every full-width `.btn` in the tree is a <button>,
+     which the UA already centres. There are no full-width `.btn`
+     anchors. */
+  html body .btn,
+  html body button.tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* ── the PRO licensing rows, which could not fit four columns ───────
+     2026-12-15, same iPad: *"PUBLIC PERFORMANCE LICENSING section, on
+     ipad, upload button overlaps with date field a little"*.
+
+     Each `.pro-license-row` in `venue-edit.html` is
+     `grid-template-columns: 90px 1fr 1fr auto` -- name, licence
+     number, expiry date, Upload. A `1fr` track carries an implicit
+     `min-width: auto`, so it will NOT shrink below its item's
+     min-content width, and the coarse-pointer rules above push both
+     inputs to `font-size: 16px` (iOS zooms the page otherwise) with a
+     44px minimum height. A native `input[type="date"]` at 16px has a
+     wide min-content size on WebKit, so the two flexible tracks stop
+     yielding, the row grows past the card, and the `auto` column --
+     Upload -- is the one driven into the date field.
+
+     Fixed by STRUCTURE rather than by tuning widths, so a collision is
+     not possible at any width: the date and the button get their own
+     grid cells on a second line, separated by the row's own 10px
+     column gap. `minmax(0, 1fr)` is the explicit form of the
+     `min-width: 0` that `.logo` needs in `gigsfill.css` for the same
+     reason -- without it a grid item refuses to shrink and the track
+     is flexible in name only.
+
+     Every declaration is `!important` because the four rows carry
+     `grid-template-columns` INLINE, and the Upload buttons are bare
+     <button>s with inline padding -- so they are not reached by the
+     `.btn` rule above and were ~26px tall, the same miss as the admin
+     Demo Requests card below. That is about specificity, not emphasis.
+
+        row 1:  [ ASCAP ] [ licence number .................... ]
+        row 2:  [       ] [ expiry date ......... ] [ Upload ]            */
+  html body .pro-license-row {
+    grid-template-columns: 90px minmax(0, 1fr) auto !important;
+    row-gap: 10px !important;
+  }
+  html body .pro-license-row > span:first-child {
+    grid-area: 1 / 1 / 3 / 2 !important;
+    align-self: center !important;
+  }
+  html body .pro-license-row > input[type="text"] {
+    grid-area: 1 / 2 / 2 / 4 !important;
+  }
+  html body .pro-license-row > input[type="date"] {
+    grid-area: 2 / 2 / 3 / 3 !important;
+  }
+  html body .pro-license-row > button {
+    grid-area: 2 / 3 / 3 / 4 !important;
+    min-height: 44px !important;
+    padding: 4px 16px !important;
+  }
+
   /* ── the admin Demo Requests card ───────────────────────────────────
      2026-12-09, reported from an iPhone looking at a scheduled demo.
      Every control on that card is a bare <button> or <a> carrying inline

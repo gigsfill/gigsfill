@@ -88,11 +88,62 @@
     } catch (e) { return ''; }
   }
 
+  /* ── a refresh must come back to the tab you were on ───────────────
+     2026-12-15, the owner: *"venue page, im on My Artists tab... we have
+     site autofresh on and this happens and takes me back to calendar
+     page... annoying"*.
+
+     `location.reload()` reloads the CURRENT URL, and `switchTab` never
+     writes the tab into it -- the active tab lives only as
+     `.tab-content.active` in the DOM. So every refresh landed on
+     whichever tab the page opens by default, and on both calendar pages
+     that is the calendar. The save worked; it just looked like being
+     thrown out of the room.
+
+     Fixed by naming the tab in the URL before reloading rather than by
+     refreshing less. The owner's own suggestion was to run the refresh
+     only on the calendar page, but the refresh exists because *"the
+     modal closes but the calendar doesn't refresh ... so it looks like
+     nothing happened"*, and that is just as true of My Artists -- so
+     narrowing it would trade this complaint back for the original one.
+
+     The tab NAME is derived from the active panel's id by stripping
+     `-tab`, which is the exact inverse of what `switchTab` does
+     (`getElementById(tabName + '-tab')`). Deriving it rather than
+     keeping a second list is what keeps the two in step -- note
+     `#taxes-tab` is reached by `?tab=taxes` and not `?tab=tax`, a
+     mismatch that has already produced one dead link, and an inverse of
+     the real lookup cannot drift into that. `#lineup-tab` does not
+     exist, so the alias can never be read back out of the DOM here.
+
+     `location.replace`, not `assign`: a refresh is not a place you
+     navigated to, so it must not add a history entry and leave Back
+     pointing at the same screen. Everything else in the query --
+     `venue_id` / `artist_id` above all, which these pages abort without
+     -- is carried because the URL is built from the current href. Any
+     failure falls through to the plain reload it used to do. */
+  function _reloadKeepingTab() {
+    try {
+      var active = document.querySelector('.tab-content.active');
+      var id = active && active.id;
+      if (id && /-tab$/.test(id)) {
+        var name = id.replace(/-tab$/, '');
+        var u = new URL(window.location.href);
+        if (u.searchParams.get('tab') !== name) {
+          u.searchParams.set('tab', name);
+          window.location.replace(u.toString());
+          return;
+        }
+      }
+    } catch (e) { /* fall through to the plain reload */ }
+    window.location.reload();
+  }
+
   function _schedule() {
     if (_timer) clearTimeout(_timer);
     _timer = setTimeout(function () {
       _timer = null;
-      try { window.location.reload(); } catch (e) { /* nothing else to try */ }
+      try { _reloadKeepingTab(); } catch (e) { /* nothing else to try */ }
     }, DELAY_MS);
   }
 
@@ -101,7 +152,7 @@
      reads the report and the page refreshes when they are done with it. */
   window.gfReloadNow = function () {
     if (_timer) { clearTimeout(_timer); _timer = null; }
-    try { window.location.reload(); } catch (e) {}
+    try { _reloadKeepingTab(); } catch (e) {}
   };
 
   /* Opt out for one call, for a handler that navigates itself or that
