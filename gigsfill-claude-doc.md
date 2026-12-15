@@ -2,11 +2,118 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** December 8, 2026.
+**Last updated:** December 15, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-12-15c (the pill that was still blackened out: a composite is
+  not a declaration, and explaining a refusal is not lifting it):**
+  reported back from a meeting with a venue -- *"Hold gig is still
+  blackend out"* -- after 12-15b had shipped a fix and closed it. Two
+  faults, and the earlier pass found one.
+
+  **The lock is LIFTED for the three master pills, not merely explained.**
+  12-15b made the capture-phase mousedown lock write its reason to
+  `#slotError`; the pill still did not toggle. *Save as Draft*, *Hold
+  Gig* and *Recurring* configure the gig being built -- none of them
+  saves, submits or discards anything -- so the lock has nothing to
+  protect there, and `validateSlots` is still the gate on the way out.
+  The exemption keys on the shared `.recurring-master-pill` class, not on
+  the one pill reported: they are the same control in three colours, and
+  the `<label>`-wrapped-checkbox shape is exactly what `preventDefault()`
+  on mousedown kills, so exempting one would leave the other two
+  arbitrarily dead. *Save as Draft* is the sharper case of the three --
+  a draft is EXPLICITLY an incomplete gig, and the lock made it
+  impossible to park a half-filled Live Band slot and come back to it.
+
+  **And the pill really was DISABLED, by a gate two passes said did not
+  exist.** `_updateHoldPillState()` sets `opacity: 0.4`,
+  `cursor: not-allowed` and `pointer-events: none` on the pill whenever
+  `_gigReadyForHold()` is false -- and a freshly-opened Create Gig modal
+  has ONE EMPTY SLOT, so that is false the instant the modal opens. The
+  pill was dead on arrival, every time, for every venue, and
+  `pointer-events: none` means the element never receives the event at
+  all, so the capture-phase exemption above could not have reached it
+  either. Its only explanation was `pill.title`, a hover tooltip that a
+  TOUCH DEVICE NEVER SHOWS -- and all three reports came from an iPad.
+
+  The gate now picks a SENTENCE instead of taking the control away. The
+  pill only opens a panel; `validateSlots()` / `validateSlotArtistTypes()`
+  still gate `createSingleGig`, and the offer goes out only when the gig
+  is saved -- so a venue can line up a hold while still pricing the
+  night, which is what the existing `_wireHoldReadinessWatchers`
+  re-render was already built for. `_holdReadinessGaps()` is the one
+  definition ("ready" is "no gaps", so the pill state and the sentence
+  cannot disagree) and `#holdReadinessNote` draws it inside the panel,
+  where a finger can read it. The checkbox is also no longer force-
+  unticked: editing the pay of a gig you had already set a hold on used
+  to drop the hold silently.
+
+  **Two things the un-blocking exposed, both fixed with it.** (1) The
+  gig modal could not be CLOSED under the capture-phase slot lock:
+  `#cancelGig` lives in the modal footer, outside `#slotList`, so
+  picking "Live Band" and changing your mind left no way out -- the
+  backdrop is outside the row too and there is no global Escape handler
+  for `#gigModal`. `_ipStaysLive` (the Gig In Progress lock) had always
+  kept a way out and is where the by-id-AND-by-word shape is copied
+  from. A validation lock you cannot walk away from is not a validation
+  lock. (2) The hold picker's type filter opens with
+  `if (!slot.artist_type) return false`, so a slot whose type is
+  unchosen filtered out EVERY artist and the empty state read *"None of
+  your preferred artists match the artist type set on the slot(s)
+  above"* -- about a slot with no type set at all, an accurate-sounding
+  sentence saying the opposite of the truth. That was unreachable while
+  the pill was dead and is reachable now, so an unfiltered slot means
+  NOT NARROWED, exactly as the existing no-slots line already did.
+
+  **Two measurements cleared this wrongly, and both mistakes generalise.**
+  (1) A computed-style comparison in a real Chromium reported
+  `opacity: 1, pointer-events: auto` -- taken on a STATIC harness page
+  with no slots and no JS running, so the gate never executed. A
+  stylesheet measurement says nothing about what JS writes to `.style`
+  at runtime. (2) A source sweep for `hold-master-pill` reported the
+  file clean, because the gate reaches the pill through
+  `holdCheckbox.closest('.recurring-master-pill')` -- the shared class.
+  A sweep reports coverage of exactly the spellings it can see, and a
+  comment asserting "no such gate exists" was written on the strength of
+  that passing assertion. Both the comment and the assertion are
+  corrected in place, and the assertion now says what it really proves.
+
+  **Contrast, separately.** Even undisabled, the resting pills were too
+  faint: all three declare the same structure -- same alphas,
+  `opacity: 1`, no `filter` -- and COMPOSITE differently over the modal
+  card `rgb(21,27,40)`. Violet at `0.05` lands on `rgb(26,31,51)`, a
+  chroma spread of **25** that still reads blue; amber at `0.06` lands
+  on `rgb(34,35,38)`, a spread of **4** -- flat grey. The amber pill was
+  the **brighter** of the two by luminance and still read as a hole, so
+  luminance is not the test; **chroma is**. A low-alpha warm tint over a
+  cool dark surface is the shape to distrust. Resting fills are raised
+  on all three (violet `0.18`, amber `0.15`), taking amber's spread from
+  4 to 19. Raising the resting state meant ticked needed a second cue --
+  on/off had been an alpha step on a tint, which collapses entirely on
+  the amber-vs-violet axis, and the owner is colour-blind -- so ticked
+  is now a real luminance step AND carries a `::after` tick glyph,
+  declared once on the shared class so a per-theme copy cannot lose it.
+
+
+  **`tests/js/the_hold_pill_is_never_dead.js` is the new guard**, and it
+  RUNS the real function bodies (brace-matched out of the IIFE, driven
+  in jsdom) rather than asserting source facts -- source facts are
+  precisely what missed this. It pins that no slot state disables or
+  dims the pill, that an incomplete gig does not un-tick it, that the
+  reason is drawn in the PANEL and not only in a `title`, and that
+  repeated refreshes keep exactly one note. Four mutations run and
+  caught. `tests/js/a_blocked_tap_says_why.js` grew from 17 checks to 30: the
+  exemption is part of the blocking condition (computed-but-unused is
+  the inert-fix shape this tree keeps shipping), the resting composite
+  keeps chroma, neither pill is far brighter than its neighbour, and
+  ticked carries a glyph. The composites are COMPUTED in the test from
+  the alpha read out of the page's own rule, so it pins the rule and not
+  the hexes, and the rule lookup skips the `min-width` and media-query
+  blocks that name the same selector. Four mutations run and caught.
+  `venue.create-gigs.js` is `?v=352`.
 
 - **2026-12-15b (an iPad session: nine reports, and three controls that
   were never disabled):** all from one sitting on an iPad, plus two copy
@@ -27,13 +134,14 @@ The list below tracks meaningful changes after the initial sync from the codebas
   container and render as nothing. The 44px caret added on 12-08 was the
   first hypothesis and was WRONG -- measured, Chromium gives that label
   a 190px box for a 61px word before and after -- so the collapse
-  mechanism was removed rather than tuned. -- And *Hold Gig* was never
-  styled dead at all: the three master pills compute identically, and
-  nothing in `venue.create-gigs.js` names `.hold-master-pill`. The
-  capture-phase mousedown lock was swallowing the tap, and it singles
+  mechanism was removed rather than tuned. -- And *Hold Gig* -- **half
+  right, corrected the same day in 2026-12-15c below.** The
+  capture-phase mousedown lock WAS swallowing the tap, and it singles
   out these three controls because each is a `<label>` wrapping a hidden
   checkbox: cancelling the mousedown cancels the label's own activation,
-  while a real `<button>` still gets its `click`.
+  while a real `<button>` still gets its `click`. But "the three master
+  pills compute identically" was the wrong test, and the pill really did
+  look dead -- see the next entry.
 
   **Also fixed.** The PRO licensing row could not fit four columns once
   touch forced both inputs to 16px/44px (a `1fr` track carries an

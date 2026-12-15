@@ -77,7 +77,8 @@ function check(name, cond, extra) {
   if (cond) console.log('  ok   ' + name);
   else { failures++; console.log('  FAIL ' + name + (extra ? '  -- ' + extra : '')); }
 }
-const MIN_CHECKS = 17;
+const MIN_CHECKS = 35;
+const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 
 /* Brace-matched slice from an anchor to the end of its block. A fixed
    window truncates or overruns silently; a cut to the next `function`
@@ -98,12 +99,29 @@ function sliceFrom(anchor) {
   check('no rule anywhere disables or dims the hold pill',
         !/\.hold-master-pill[^{]*\{[^}]*(opacity|filter|pointer-events)/.test(PAGE),
         'if one is ever added, this test is the wrong fix for it');
-  check('and no JS touches that class',
+  /* THIS CHECK WAS READ AS "nothing disables the pill" AND IS NOT THAT.
+     The readiness gate reaches the pill by the SHARED class
+     (`closest('.recurring-master-pill')`), so it was invisible to a
+     sweep for this name -- and a comment asserting no gate existed was
+     written on the strength of exactly this assertion passing. All it
+     says is that the amber class itself is styling only.
+     `tests/js/the_hold_pill_is_never_dead.js` is what actually holds
+     the pill usable, by running the gate. */
+  check('the amber class is styling only, not a JS handle',
         !/hold-master-pill/.test(SRC_CODE),
-        'a muted-pill gate would belong here, and there is none');
+        'NB: a gate can still reach the pill via .recurring-master-pill');
+  check('and the behavioural guard that covers that exists',
+        fs.existsSync(path.join(ROOT, 'tests/js/the_hold_pill_is_never_dead.js')),
+        'without it this file reads as proof of something it never tested');
+  /* The sanity half has to anchor on a string that lives ONLY in a
+     comment. It used to use `hold-master-pill`, which stopped appearing
+     in this file at all once the 12-15 comments were rewritten -- so the
+     check would have failed for a reason unrelated to what it tests.
+     "blackened out" is the owner's own phrase and is comment-only. */
   check('(the stripper really is removing comments, not everything)',
         SRC_CODE.length > SRC.length * 0.4
-        && /hold-master-pill/.test(SRC) && SRC_CODE.includes('showSlotError'),
+        && /blackened out/.test(SRC) && !/blackened out/.test(SRC_CODE)
+        && SRC_CODE.includes('showSlotError'),
         'an absence assertion over an empty string passes for free');
 
   /* The capture-phase handler. Anchored on its own comment so a renamed
@@ -163,6 +181,127 @@ function sliceFrom(anchor) {
           /if \(!_vcgEmptyReason\)/.test(AF),
           '"No artists within 20 miles of Orange" is the more useful sentence');
   }
+
+  console.log('\n-- the three master pills are exempt from the lock --');
+  /* 2026-12-15, after the explanation shipped: *"yes exempt it ... i had
+     meeting with Aztec, Hold gig is still blackend out"*. Explaining a
+     refusal is not the same as lifting it. Save as Draft, Hold Gig and
+     Recurring configure the gig being built -- none of them saves,
+     submits or discards -- so the lock has nothing to protect there, and
+     a draft is EXPLICITLY an incomplete gig. */
+  check('the lock lets a master pill through',
+        /_cfgPill/.test(LOCK) && /closest\('\.recurring-master-pill'\)/.test(LOCK),
+        'blocking them is what made Hold Gig unresponsive');
+  check('and the exemption is part of the blocking condition',
+        /invalidRow && !invalidRow\.contains\(e\.target\) && !_cfgPill/.test(LOCK),
+        'computed but never consulted is the inert-fix shape');
+  check('all three pills, not just the one asked about',
+        !/hold-master-pill|gigSaveAsDraft/.test(
+          LOCK.replace(/\/\*[\s\S]*?\*\//g, '')),
+        'the exemption keys on the shared class, so none is left dead');
+  check('Save / Create is still blocked',
+        /e\.preventDefault\(\)/.test(LOCK) && /e\.stopPropagation\(\)/.test(LOCK),
+        'the lock still exists; only the config pills step out of it');
+  check('and a blocked tap still says why',
+        /showSlotError\(/.test(LOCK));
+
+  console.log('\n-- a lock you cannot walk away from is not a lock --');
+  /* `#cancelGig` is the gig modal's Close button and lives in the
+     FOOTER, outside `#slotList`, so the lock blocked it like everything
+     else: pick "Live Band", change your mind, and the modal could not
+     be shut at all -- the backdrop is outside the row too, and there is
+     no global Escape handler for `#gigModal`. `_ipStaysLive` (the Gig
+     In Progress lock) had this right from the start and is where the
+     by-id-AND-by-word shape is copied from. */
+  check('the lock lets the Close button through',
+        /_wayOut/.test(LOCK) && /cancelGig/.test(LOCK),
+        'otherwise an incomplete slot traps the venue in the modal');
+  check('and the way out is part of the blocking condition',
+        /&& !_wayOut\) \{/.test(LOCK),
+        'computed but never consulted is the inert-fix shape');
+  check('it recognises a close control by WORD as well as by id',
+        /'close'/.test(LOCK) && /\\u00d7|\u00d7/.test(LOCK),
+        'the modals this file builds by hand carry an unnamed glyph');
+  check('the Close button really is outside the slot list',
+        PAGE.indexOf('id="cancelGig"') > PAGE.indexOf('id="slotList"'),
+        'if it moved inside, this exemption is dead weight');
+  check('finding the way out cannot throw out of the handler',
+        /try \{[\s\S]*_wayOut[\s\S]*catch/.test(LOCK),
+        'an exception here would kill the shake and the message too');
+
+  console.log('\n-- a resting pill must not composite to grey --');
+  /* THE OTHER HALF of the same report, and the half a computed-style
+     comparison cleared. All three pills declare the same structure --
+     same opacity, no filter -- and composite differently over the card:
+     amber at 0.06 over rgb(21,27,40) lands on rgb(34,35,38), a 4-point
+     chroma spread, which is flat grey. The purple pills' rgb(26,31,51)
+     keeps 25 and still reads blue. Amber was the BRIGHTER of the two by
+     luminance and still read as a hole, so luminance is not the test:
+     CHROMA is. Pin the rule, not the hexes. */
+  const CARD = [21, 27, 40];           // --card, the modal surface
+  function composite(rgb, a) {
+    return rgb.map((c, i) => Math.round(a * c + (1 - a) * CARD[i]));
+  }
+  const chroma = (c) => Math.max(...c) - Math.min(...c);
+
+  /* Read the alpha straight out of the page's own rule, so this cannot
+     pass against a stylesheet that was reverted. Brace-matched, because
+     a fixed window silently truncates. */
+  const BG_RE =
+    /background:\s*rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([\d.]+)\)/;
+  /* A selector appears in SEVERAL rules here -- `.hold-master-pill` is
+     also in the shared `min-width: 170px` rule and in the <=640px media
+     query -- so take the first block that actually declares a
+     background, not the first textual match. */
+  function bgAlpha(selector) {
+    let from = 0;
+    for (;;) {
+      const i = PAGE.indexOf(selector + ' {', from);
+      if (i < 0) break;
+      const end = PAGE.indexOf('}', i);
+      const m = PAGE.slice(i, end).match(BG_RE);
+      if (m) return parseFloat(m[1]);
+      from = end;
+    }
+    throw new Error('no rgba background found for ' + selector);
+  }
+
+  const AMBER = [245, 158, 11], VIOLET = [124, 107, 255];
+  const amberRest  = bgAlpha('.hold-master-pill');
+  const violetRest = bgAlpha('.recurring-master-pill');
+
+  check('the amber pill keeps real chroma at rest',
+        chroma(composite(AMBER, amberRest)) >= 12,
+        'alpha=' + amberRest + ' -> rgb(' + composite(AMBER, amberRest)
+        + ') chroma=' + chroma(composite(AMBER, amberRest))
+        + '; at 0.06 it was 4, which renders as black');
+  check('and so does the violet one',
+        chroma(composite(VIOLET, violetRest)) >= 12,
+        'alpha=' + violetRest);
+  check('neither pill is far brighter than its neighbour',
+        Math.abs(lum(composite(AMBER, amberRest))
+                 - lum(composite(VIOLET, violetRest))) < 12,
+        'one pill reading as the only live control is the same bug mirrored');
+
+  console.log('\n-- ticked vs unticked does not ride on the hue --');
+  /* The owner is colour-blind. Amber-vs-violet is precisely the axis
+     that collapses, so on/off needs a second cue that is not colour. */
+  check('ticked is a real luminance step above resting',
+        lum(composite(AMBER, bgAlpha('.hold-master-pill:has(input:checked)')))
+          - lum(composite(AMBER, amberRest)) >= 10,
+        'an alpha nudge alone is not a state anyone can read');
+  check('and ticked carries a glyph, not just a tint',
+        /\.recurring-master-pill:has\(input:checked\)::after\s*\{[^}]*content:/
+          .test(PAGE),
+        'colour is the second cue here, never the only one');
+  check('the cue is on the SHARED class, so both pills get it',
+        !/\.hold-master-pill:has\(input:checked\)::after/.test(PAGE),
+        'a per-theme copy is how one of them loses it');
+
+  check('the page still ships a bumped cache-buster for the handler',
+        /venue\.create-gigs\.js\?v=(\d+)/.test(PAGE)
+        && parseInt(PAGE.match(/venue\.create-gigs\.js\?v=(\d+)/)[1], 10) >= 351,
+        'the exemption is inert behind a stale script');
 
   console.log('');
   if (ran < MIN_CHECKS) {

@@ -2103,9 +2103,9 @@
     height: 30px;
     padding: 0 16px;
     border-radius: 999px;
-    border: 1.5px solid rgba(124, 107, 255, 0.30);
-    background: rgba(124, 107, 255, 0.05);
-    color: rgba(168, 139, 250, 0.85);
+    border: 1.5px solid rgba(124, 107, 255, 0.55);
+    background: rgba(124, 107, 255, 0.18);
+    color: rgba(196, 181, 253, 0.95);
     font-size: 0.82rem;
     font-weight: 600;
     line-height: 1;
@@ -2127,13 +2127,22 @@
     -webkit-appearance: none !important;
   }
   .recurring-master-pill:hover {
-    background: rgba(124, 107, 255, 0.12);
-    border-color: rgba(124, 107, 255, 0.5);
+    background: rgba(124, 107, 255, 0.25);
+    border-color: rgba(124, 107, 255, 0.70);
   }
   .recurring-master-pill:has(input:checked) {
-    background: rgba(124, 107, 255, 0.22);
-    border-color: rgba(124, 107, 255, 0.65);
-    color: #c4b5fd;
+    background: rgba(124, 107, 255, 0.34);
+    border-color: rgba(124, 107, 255, 0.95);
+    color: #ddd6fe;
+    font-weight: 700;
+  }
+  /* ON/OFF MUST NOT RIDE ON THE HUE (2026-12-15). The owner is
+     colour-blind, and the only thing separating ticked from unticked
+     was an alpha step on a tint. The tick mark is the second cue, and
+     it is the same glyph on both themes of pill. */
+  .recurring-master-pill:has(input:checked)::after {
+    content: '\2713';
+    font-weight: 700;
   }
   /* Hold Gig pill — same dimensions as Recurring (height, padding,
      font, min-width) but amber theme. Both pills get a min-width so
@@ -2153,18 +2162,18 @@
     }
   }
   .hold-master-pill {
-    border-color: rgba(245, 158, 11, 0.30);
-    background: rgba(245, 158, 11, 0.06);
-    color: rgba(252, 211, 77, 0.85);
+    border-color: rgba(245, 158, 11, 0.34);
+    background: rgba(245, 158, 11, 0.15);
+    color: rgba(252, 211, 77, 0.95);
   }
   .hold-master-pill:hover {
-    background: rgba(245, 158, 11, 0.14);
-    border-color: rgba(245, 158, 11, 0.55);
+    background: rgba(245, 158, 11, 0.22);
+    border-color: rgba(245, 158, 11, 0.46);
   }
   .hold-master-pill:has(input:checked) {
-    background: rgba(245, 158, 11, 0.24);
-    border-color: rgba(245, 158, 11, 0.70);
-    color: #fcd34d;
+    background: rgba(245, 158, 11, 0.30);
+    border-color: rgba(245, 158, 11, 0.60);
+    color: #fde68a;
   }
 
   /* Custom dark date picker — the native input[type=date] popup couldn't
@@ -5356,7 +5365,7 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=350"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=353"></script>
 <script src="/app/static/js/venue-lineup.js?v=49"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=11" defer></script>

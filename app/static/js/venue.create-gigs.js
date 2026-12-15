@@ -207,13 +207,18 @@ document.addEventListener("DOMContentLoaded", async () => {
   window._holdArtistMap = {};
   window._holdArtistOrder = [];
 
-  // ── Disabled-state check (Jun 2026) ──
-  // The Hold Gig pill stays muted/inactive until the gig has enough
-  // info to be a real offer. "Enough info" = at least one slot with
-  // start, end, pay (or door guarantee), AND artist_type set.
-  // Without this, venues could open the panel before they've typed
-  // anything, see no matching artists (Phase 4 type-filter), and
-  // get confused.
+  // ── Disabled-state check (Jun 2026) — THE GATE IS REAL. ──
+  // It is `_updateHoldPillState()`, a little way below, and it reaches
+  // the pill through `holdCheckbox.closest('.recurring-master-pill')`
+  // — the SHARED class. That spelling is why a 2026-12-15 sweep for
+  // `hold-master-pill` reported this file clean and a comment was
+  // written here asserting no such gate existed. It did, it was
+  // disabling the pill on every modal open, and the wrong note stood
+  // for several hours. A sweep reports coverage of exactly the
+  // spellings it can see.
+  // What the gate does now is pick a SENTENCE, never take the control
+  // away — see the long note on `_updateHoldPillState`. The paragraph
+  // below still records what hold mode genuinely requires.
   // Hold mode requires EVERY slot to be fully filled out — venue is
   // pre-offering the gig as-is. A half-configured slot would mean the
   // accepting artist sees garbage fields in their offer email. Required
@@ -426,6 +431,47 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
+  /* WHAT IS STILL MISSING BEFORE THIS GIG CAN BE OFFERED, in words.
+     One definition: `_gigReadyForHold()` is "no gaps", so the pill
+     state and the sentence shown to the venue cannot disagree about
+     what is wrong. Returns [] when the gig is ready. */
+  function _holdReadinessGaps() {
+    const rows = Array.from(document.querySelectorAll('#slotList .slot-row'));
+    if (rows.length === 0) return ['Add at least one time slot.'];
+    const gaps = [];
+    rows.forEach((row, i) => {
+      const n = rows.length > 1 ? ('Slot ' + (i + 1) + ': ') : '';
+      const start = _slot24Get(row.querySelector('.slot-start'));
+      const end = _slot24Get(row.querySelector('.slot-end'));
+      const type = row.querySelector('.slot-artist-type')?.value;
+      const doorOn = !!row.querySelector('.slot-door-checkbox')?.checked;
+      const pay = parseFloat((row.querySelector('.slot-pay-amount')?.value || '0').replace(/,/g, '')) || 0;
+      const guarRaw = parseFloat((row.querySelector('.slot-door-guarantee')?.value || '0').replace(/,/g, '')) || 0;
+      const doorPctRaw = parseInt(row.querySelector('.slot-door-pct')?.value || '0', 10) || 0;
+      if (!start || !end) gaps.push(n + 'set the start and end time.');
+      if (!type) gaps.push(n + 'choose an artist type.');
+      if (doorOn ? !(guarRaw > 0 && doorPctRaw > 0) : !(pay > 0)) {
+        gaps.push(n + (doorOn
+          ? 'enter both a guarantee and a % of the door.'
+          : 'enter the pay.'));
+      }
+      if (type === 'Live Band') {
+        if (!row.querySelectorAll('.slot-lineup-cb:checked').length) {
+          gaps.push(n + 'pick a lineup.');
+        }
+        if (!row.querySelectorAll('.slot-style-cb:checked').length) {
+          gaps.push(n + 'pick at least one style.');
+        }
+        // Same guard as the save path: no pills on screen, no requirement.
+        if (row.querySelector('.slot-rep-cb')
+            && !row.querySelectorAll('.slot-rep-cb:checked').length) {
+          gaps.push(n + 'pick a repertoire.');
+        }
+      }
+    });
+    return gaps;
+  }
+
   // Returns false on the first incomplete slot encountered.
   function _gigReadyForHold() {
     const rows = document.querySelectorAll('#slotList .slot-row');
@@ -455,28 +501,73 @@ document.addEventListener("DOMContentLoaded", async () => {
     return true;
   }
 
+  /* THE PILL IS NEVER DISABLED (2026-12-15).
+     ────────────────────────────────────────────────────────────────
+     This function used to set `opacity: 0.4`, `cursor: not-allowed`
+     and `pointer-events: none` on the pill whenever the gig was not
+     yet complete. A freshly-opened Create Gig modal has ONE EMPTY
+     SLOT, so `_gigReadyForHold()` is false the moment the modal opens
+     and the pill was dead on arrival, every time, for every venue.
+     That is the whole of the owner's report, made three times:
+     *"Hold Gig option is blackened out, not sure why"*, then
+     *"Hold gig is still blackend out"*, then *"it doesn't do
+     anything"*.
+
+     Its only explanation was `pill.title` -- a hover tooltip, which a
+     TOUCH DEVICE NEVER SHOWS, and every one of those reports came
+     from an iPad. A refusal that explains nothing reads as a broken
+     screen; a refusal that explains itself only on a device the
+     person is not using is the same thing.
+
+     `pointer-events: none` also means the element never receives the
+     event at all, so no handler -- including the capture-phase slot
+     lock's exemption -- can reach it.
+
+     The pill only OPENS A PANEL. Nothing is committed by ticking it:
+     `validateSlots()` / `validateSlotArtistTypes()` still gate
+     `createSingleGig`, and the offer only goes out when the gig is
+     saved. So the readiness check now PICKS THE SENTENCE rather than
+     taking the control away, and the venue can set a hold up while
+     still pricing the night -- `_wireHoldReadinessWatchers` already
+     re-renders the picker as the slot is filled in.
+
+     Nor is the checkbox force-unticked any more: editing the pay of a
+     gig you had already set a hold on used to silently drop the hold. */
   function _updateHoldPillState() {
     if (!holdCheckbox) return;
     const pill = holdCheckbox.closest('.recurring-master-pill');
     if (!pill) return;
-    const ready = _gigReadyForHold();
-    if (ready) {
-      pill.style.opacity = '';
-      pill.style.cursor = 'pointer';
-      pill.style.pointerEvents = '';
-      pill.title = '';
-    } else {
-      // Muted + non-interactive
-      pill.style.opacity = '0.4';
-      pill.style.cursor = 'not-allowed';
-      pill.style.pointerEvents = 'none';
-      pill.title = 'Set the time, pay, and artist type on at least one slot first.';
-      // Force-off if it was enabled before
-      if (holdCheckbox.checked) {
-        holdCheckbox.checked = false;
-        if (holdPanel) holdPanel.style.display = 'none';
-      }
+    const gaps = _holdReadinessGaps();
+    // Never muted, never inert -- see the note above.
+    pill.style.opacity = '';
+    pill.style.cursor = 'pointer';
+    pill.style.pointerEvents = '';
+    pill.title = gaps.length
+      ? ('You can set this up now. Still to fill in: ' + gaps.join(' '))
+      : '';
+    _renderHoldReadinessNote(gaps);
+  }
+
+  /* The sentence the venue actually reads, inside the panel, where a
+     tooltip cannot go. Drawn only while the panel is open. */
+  function _renderHoldReadinessNote(gaps) {
+    if (!holdPanel) return;
+    let note = document.getElementById('holdReadinessNote');
+    if (!gaps || !gaps.length) {
+      if (note) note.remove();
+      return;
     }
+    if (!note) {
+      note = document.createElement('p');
+      note.id = 'holdReadinessNote';
+      note.style.cssText = 'font-size:0.74rem;color:#fcd34d;'
+        + 'background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.35);'
+        + 'border-radius:6px;padding:8px 10px;margin:6px 0 12px;line-height:1.45;';
+      holdPanel.insertBefore(note, holdPanel.firstChild);
+    }
+    note.innerHTML = '<b>You can line this up now.</b> The offer goes out '
+      + 'when you save the gig &mdash; still to fill in: '
+      + _escHtml(gaps.join(' '));
   }
 
   // Re-check whenever slot fields change. Delegated listener handles
@@ -645,6 +736,21 @@ document.addEventListener("DOMContentLoaded", async () => {
   function _artistMatchesAnySlot(artist) {
     const slots = (typeof getSlotData === 'function' ? getSlotData() : []);
     if (!slots.length) return true;  // no slots yet → show all
+    /* NOT NARROWED YET is not the same as NOTHING MATCHES (2026-12-15).
+       `_artistMatchesSlot` opens with `if (!slot.artist_type) return
+       false`, so a slot whose type has not been chosen filters out
+       EVERY artist -- and the empty state then reads "None of your
+       preferred artists match the artist type set on the slot(s)
+       above" about a slot that has no type set at all: an
+       accurate-sounding sentence saying the opposite of the truth,
+       which is the worst shape of this failure.
+
+       It was unreachable while the Hold pill was disabled until the
+       gig was complete. The pill is live from the start now, so the
+       unfiltered case has to mean "not narrowed", exactly as the
+       no-slots line above already does. Once ANY slot names a type the
+       filter applies as before, and the empty message becomes true. */
+    if (!slots.some(s => s.artist_type)) return true;
     return slots.some(s => _artistMatchesSlot(artist, s));
   }
 
@@ -789,6 +895,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     holdCheckbox.addEventListener('change', async () => {
       if (holdCheckbox.checked) {
         holdPanel.style.display = 'block';
+        /* The panel is the one surface a touch device can read, so the
+           "still to fill in" line is drawn on open as well as on every
+           later slot edit. */
+        _renderHoldReadinessNote(_holdReadinessGaps());
         // Sync the series-mode hint based on whether Recurring is also
         // currently on (the hint sits inside the Hold panel, so it
         // only matters when the panel is open).
@@ -2033,7 +2143,54 @@ document.addEventListener("DOMContentLoaded", async () => {
     // Find FIRST invalid Live-Band slot (the one we'll lock to).
     const invalidRow = rows.find(row => !_isLiveBandSlotValid(row));
 
-    if (invalidRow && !invalidRow.contains(e.target)) {
+    /* THE THREE MASTER PILLS ARE EXEMPT (2026-12-15). Save as Draft,
+       Hold Gig and Recurring configure the gig being built; none of
+       them saves, submits or discards anything, so there is nothing
+       for this lock to protect. Blocking them was the whole of the
+       "Hold Gig is blackened out" report -- and Save as Draft is the
+       sharper case, because a draft is EXPLICITLY an incomplete gig
+       and the lock made it impossible to park a half-filled Live Band
+       slot and come back to it.
+
+       All three, not just the one asked about: they are the same
+       control in three colours, and the <label>-wrapped-checkbox shape
+       is exactly what `preventDefault()` on mousedown kills, so
+       exempting one would leave the other two arbitrarily dead.
+
+       Save / Create and everything else stay locked -- `validateSlots`
+       is still the gate on the way out, and the inline slot errors are
+       still refreshed by the fall-through below. */
+    const _cfgPill = (e.target && e.target.closest)
+      ? e.target.closest('.recurring-master-pill') : null;
+
+    /* AND THERE IS ALWAYS A WAY OUT (2026-12-15).
+       `#cancelGig` is the modal's Close button and lives in the FOOTER,
+       outside `#slotList` -- so until now, picking "Live Band" and then
+       changing your mind left the venue unable to shut the modal at
+       all: Close was preventDefault()ed like everything else, the
+       backdrop too, and there is no global Escape handler for
+       `#gigModal`. A validation lock you cannot walk away from is not a
+       validation lock.
+
+       `_ipStaysLive` (the Gig In Progress lock, further down this file)
+       had this right from the start and is where the shape is copied
+       from -- by id AND by word, since the modals this file builds by
+       hand carry an unnamed close glyph and `#cancelGig` is itself
+       relabelled on the booked paths. */
+    let _wayOut = null;
+    try {
+      const _btn = e.target && e.target.closest
+        ? e.target.closest('button, a') : null;
+      if (_btn) {
+        const _t = (_btn.textContent || '').trim().toLowerCase();
+        if (_btn.id === 'cancelGig' || _btn.id === 'closeGigModal'
+            || _t === 'close' || _t === '\u00d7' || _t === 'x') {
+          _wayOut = _btn;
+        }
+      }
+    } catch (_) { /* no way out found; the lock still holds */ }
+
+    if (invalidRow && !invalidRow.contains(e.target) && !_cfgPill && !_wayOut) {
       // Block the click outright.
       e.preventDefault();
       e.stopPropagation();
@@ -2044,16 +2201,34 @@ document.addEventListener("DOMContentLoaded", async () => {
          page, create gig, Hold Gig option is blackened out, not sure
          why"*.
 
-         Nothing greys that pill -- measured, all three master pills
-         compute identically -- and nothing in this file even names
-         `.hold-master-pill`; the "stays muted/inactive" comment further
-         up describes a gate that was never built. What is really
-         happening is THIS lock. And it lands on the three pills
+         TWO causes, and the first pass found only one of them.
+
+         (a) THIS LOCK, which lands on the three master pills
          especially hard: they are <label>s wrapping a hidden checkbox,
          so `preventDefault()` on mousedown cancels the label's own
          activation and the pill simply does not toggle, while a real
          <button> elsewhere still gets its `click`. So the form looks
-         alive and one control looks dead.
+         alive and one control looks dead. The three pills are EXEMPT
+         now (see above) -- that is the half that makes Hold Gig work.
+
+         (b) It really did LOOK dead -- and the cause was NEITHER of
+         the two things first blamed. `_updateHoldPillState()` was
+         setting `opacity: 0.4` and `pointer-events: none` on it
+         directly, on every modal open; see that function. Two
+         measurements cleared it wrongly, and both mistakes are worth
+         knowing: a computed-style comparison was taken on a STATIC
+         page where the gate never ran, and "all three compute
+         identically" is in any case the wrong test. They are identical in
+         STRUCTURE -- same alphas, opacity 1, no filter -- and they
+         COMPOSITE differently: amber at 0.06 over the blue-dark card
+         rgb(21,27,40) lands on rgb(34,35,38), a 4-point chroma spread,
+         i.e. flat grey, while the purple pills' rgb(26,31,51) keeps 25
+         and still reads blue. Amber was the BRIGHTER of the two by
+         luminance and still read as a hole, which is why a
+         computed-style comparison cleared it. Fixed in the page's
+         stylesheet by raising the resting fill on all three.
+
+         Measure the COMPOSITE, not the declaration.
 
          The shake and the inline red line were the whole explanation,
          and both live ON THE SLOT -- which on a phone or an iPad is
