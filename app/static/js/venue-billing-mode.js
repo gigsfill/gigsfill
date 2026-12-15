@@ -60,9 +60,88 @@
       "</label>";
   }
 
+  /* ── the two notices ABOVE this panel describe one arrangement each ──
+     2026-12-15, the owner, about a venue that pays its artists directly:
+     *"Payments tab, wording is a little off: How Payments Work: The
+     artist is paid automatically the day after the gig is completed.
+     The payment includes the Gig Pay plus a GigsFill service fee..."*.
+
+     Two things were wrong with that sentence and only one of them was
+     about self-pay. It also CONFLATED the two sides of the money: the
+     artist receives the Gig Pay, while the venue is CHARGED the Gig Pay
+     plus the fee -- so "the payment includes ... plus a service fee"
+     read, to a venue, as though the fee were being handed to the act.
+     The static copy now states the full-service case correctly, which
+     is also the platform default, so a venue whose panel never loads
+     still reads something true.
+
+     For a self-pay venue the first notice was simply false -- GigsFill
+     touches none of that money -- and the SECOND notice was worse than
+     false, because it is tax copy a venue may act on. Its "Good news:
+     you do not need to file 1099-NEC forms" is written for payments
+     made THROUGH GigsFill, and it does say so; but when a venue pays
+     every artist directly, the carve-out at the end ("payments made
+     outside GigsFill ... are still your responsibility") is the whole
+     of their situation, in small italics, under a green headline
+     telling them the opposite. It is reworded rather than hidden: a
+     venue still needs to know where it stands, and silence on a tax
+     question reads as "nothing to do here".
+
+     Deliberately NOT a sentence written in this file for both arms. The
+     self-pay price comes from `state.self_pay.summary`, the same string
+     the option card below prints and the same one
+     `platform_fees.self_pay_summary` gives the admin screen and the
+     monthly biller -- a second spelling of a price is how two of them
+     come to disagree. The full-service rate stays in `#venueFeePercent`,
+     filled by `venue-stripe-payment.js` from `/api/pricing`.
+
+     Runs BEFORE the `changeable` early-return below: a venue GigsFill
+     has locked to one arrangement still has one, and is the last venue
+     that should be told the wrong thing about it. */
+  function paintPaymentNotices(st) {
+    st = st || state;
+    if (!st) return;
+    var how = document.getElementById("venuePaymentsHow");
+    var tax = document.getElementById("venueTaxNote");
+    var taxHead = document.getElementById("venueTaxNoteHead");
+    if (st.mode !== "self_pay") return;   // static copy is already right
+
+    var sp = st.self_pay || {};
+    if (how) {
+      how.textContent =
+        "You pay your artists directly, so GigsFill never handles the gig "
+        + "pay \u2014 settle with them however you like. We bill only the "
+        + "booking fee"
+        + (sp.summary ? " (" + sp.summary + ")" : "")
+        + (sp.billing_day
+            ? ", once a month on the " + ordinal(sp.billing_day)
+            : ", once a month")
+        + " rather than per gig.";
+    }
+    if (taxHead) {
+      taxHead.textContent = "\ud83e\uddfe Year-End Tax Reporting:";
+    }
+    if (tax) {
+      tax.textContent =
+        "Because you pay your artists directly, those payments do not go "
+        + "through GigsFill or Stripe, so no Form 1099-K is issued for "
+        + "them and reporting them is your responsibility \u2014 check with "
+        + "your accountant which forms apply to you. What we invoice you "
+        + "for is the booking fee, and those receipts are in your billing "
+        + "history.";
+    }
+  }
+
+  /* Exported because it is a pure function of the state object: the two
+     notices live ABOVE this panel in the page, so anything that learns
+     the arrangement can repaint them, and a test can drive it without
+     reaching into this closure for `state` and `render`. */
+  window.gfPaintPaymentNotices = paintPaymentNotices;
+
   function render() {
     var box = document.getElementById("venueBillingModeBody");
     if (!box || !state) return;
+    paintPaymentNotices(state);
 
     if (!state.changeable) {
       box.innerHTML = '<div class="gf-bill-locked">' +

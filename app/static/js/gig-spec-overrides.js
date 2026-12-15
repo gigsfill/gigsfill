@@ -203,6 +203,20 @@
       syncDeps();
     });
     prefill();
+    /* The four yesno controls become toggle buttons (2026-12-15). Called
+       AFTER `prefill`, so each button paints from the value already
+       written rather than from the markup's first <option>; the module
+       also intercepts later `.value` writes, so a second prefill still
+       repaints. Behind a `typeof` guard because this panel must keep
+       working as plain dropdowns if the script is missing -- and the
+       page's own `?v=` is what makes the guard resolve, which is how a
+       guarded fix has shipped inert here before. */
+    try {
+      if (window.gfYesNoToggle
+          && typeof window.gfYesNoToggle.scan === 'function') {
+        window.gfYesNoToggle.scan(host);
+      }
+    } catch (e) { console.warn('gig spec: yes/no toggles skipped', e); }
   }
 
   // Copy the venue's current answers in. Called on mount and whenever the box

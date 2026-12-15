@@ -2957,6 +2957,7 @@
      was the root cause of door deals showing as just the guarantee
      amount on the venue calendar's gig modal. -->
 <script src="/app/static/js/api-globals.js?v=19"></script>
+<script src="/app/static/js/gf-yesno-toggle.js?v=1"></script>
 <script src="/app/static/js/event-delegate.js?v=1"></script>
 <script src="/app/static/js/timezone-utils.js?v=4"></script>
 <script src="/app/static/js/auth.guard.js?v=6"></script>
@@ -4175,18 +4176,18 @@
 
   <!-- Stripe Card Notice -->
   <div style="margin-bottom: 16px; padding: 14px 18px; border-radius: 8px; background: rgba(99, 91, 255, 0.1); border: 1px solid rgba(99, 91, 255, 0.3); font-size: 0.8rem; line-height: 1.6; color: var(--text-gray); text-align: left;">
-    <strong style="color: #635bff;">💳 How Payments Work:</strong> The artist is paid automatically the day after the gig is completed. The payment includes the Gig Pay plus a GigsFill service fee of <span id="venueFeePercent">…</span>.
+    <strong style="color: #635bff;">💳 How Payments Work:</strong> <span id="venuePaymentsHow">After the gig we charge your saved payment method for the Gig Pay plus a GigsFill service fee of <span id="venueFeePercent">…</span>, then pay the artist automatically the next day.</span>
   </div>
 
   <!-- Jul 2026: TPSO / 1099-NEC exception callout — venues are NOT required
        to file 1099-NECs for payments processed through GigsFill/Stripe. -->
   <div style="margin-bottom: 16px; padding: 12px 18px; border-radius: 8px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); font-size: 0.78rem; line-height: 1.55; color: var(--text-gray); text-align: left;">
-    <strong style="color: #10b981;">🧾 Year-End Tax Reporting — Good news:</strong>
-    Because GigsFill processes artist payments through Stripe (a Third-Party Settlement Organization),
+    <strong style="color: #10b981;" id="venueTaxNoteHead">🧾 Year-End Tax Reporting — Good news:</strong>
+    <span id="venueTaxNote">Because GigsFill processes artist payments through Stripe (a Third-Party Settlement Organization),
     <b>you do not need to file 1099-NEC forms</b> for artists paid via GigsFill. Stripe issues a
     <b>Form 1099-K</b> directly to each artist and files it with the IRS. Save the receipts we send you and
     you're done. <em>(Payments made outside GigsFill — e.g. cash for a walk-in — are still your
-    responsibility to report normally.)</em>
+    responsibility to report normally.)</em></span>
   </div>
 
   <!-- Payment Card Setup -->
@@ -5333,7 +5334,7 @@
 <script src="https://js.stripe.com/v3/" async></script>
 <script src="/app/static/js/ach-verify-panel.js?v=1" defer></script>
 <script src="/app/static/js/venue-stripe-payment.js?v=33" defer></script>
-<script src="/app/static/js/venue-billing-mode.js?v=4" defer></script>
+<script src="/app/static/js/venue-billing-mode.js?v=5" defer></script>
 <script src="/app/static/js/venue-payment-guard.js?v=6" defer></script>
 <script src="/app/static/js/onboarding-checklist.js?v=13" defer></script>
 <script src="/app/static/js/messages.js?v=17"></script>
@@ -5345,7 +5346,7 @@
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/gf-modals.js?v=15"></script>
 <script src="/app/static/js/hold-mgmt.js?v=17"></script>
-<script src="/app/static/js/gig-spec-overrides.js?v=9"></script>
+<script src="/app/static/js/gig-spec-overrides.js?v=10"></script>
 <!-- Per-lineup pay in the gig editor (2026-11-15). Prefills a slot's pay
      from the venue's rate card when the act type or lineup changes, and
      grows one input per lineup when a Live Band slot accepts more than one.
@@ -5355,7 +5356,7 @@
      artist page deliberately does not load it. -->
 <script src="/app/static/js/venue-relineup.js?v=2"></script>
 <script src="/app/static/js/gf-taxonomy.js?v=1"></script>
-<script src="/app/static/js/venue.create-gigs.js?v=348"></script>
+<script src="/app/static/js/venue.create-gigs.js?v=349"></script>
 <script src="/app/static/js/venue-lineup.js?v=49"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/venue.contracts.js?v=11" defer></script>

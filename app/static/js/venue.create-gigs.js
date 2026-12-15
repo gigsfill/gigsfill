@@ -9875,8 +9875,22 @@ function initializeArtistSearch(venueId, venueData) {
       .map(btn => btn.dataset.style);
     const _liveBandBlocked = liveBandActive && (activeBandFormats.length === 0 || activeStyles.length === 0);
 
-    // Zero active types → empty result (matches Search Gigs)
+    /* Zero active types -> empty result (matches Search Gigs).
+       2026-12-15, the owner, having worked out his own blank panel:
+       *"all categories are defaulted unchecked so nothing to see ...
+       maybe add a note saying choose what you are searching for"*. The
+       rule stays; what was missing is that it was the ONE empty result
+       with nothing to say for itself, so it read as a fault rather than
+       as a question waiting to be answered.
+
+       Only when nothing better is already set: an empty `narrowed`
+       leaves the pills untouched and so lands here too, and
+       *"No artists within 20 miles of Orange"* is the more useful of
+       the two sentences. */
     if (activeTypes.length === 0) {
+      if (!_vcgEmptyReason) {
+        _vcgEmptyReason = 'Choose an Artist Type above to see who is available.';
+      }
       filteredArtists = [];
       displayArtists();
       return;
@@ -10102,9 +10116,45 @@ function initializeArtistSearch(venueId, venueData) {
     );
   };
   
-  // v90: Initialize
-  loadCities();
-  loadArtists();
+  /* FILTER ON LOAD (2026-12-15). The owner: *"we default fill out venue
+     city and have 20 mile radius filled in, but we dont auto filter when
+     page loads ... we should"*.
+
+     It was switched off on purpose -- `loadArtists` still carries
+     *"Don't apply filters initially, just wait for user to click Apply"*
+     with the call commented out -- but there is no Apply button any more
+     (v96 moved every narrowing input to filter as you type), so the
+     opening state was a pre-filled city, a pre-filled radius, and an
+     empty panel that looked broken.
+
+     BOTH feeds first, which is the whole reason this is a `Promise.all`
+     and not a line after each call. `applyFilters` places the city
+     through the `cities` list, so running it before that resolves finds
+     no coordinates and silently takes the one path the 2026-12-04 fix
+     was about -- a national list, or a bare name match on the city
+     string. The two were already fire-and-forget, so the ordering was
+     whatever the network did.
+
+     This also populates the TYPE pills, which is what actually puts
+     artists on screen: they hard-filter to empty when none is active,
+     and `_vcgAutoPopulateFromArtists` is the only thing that ever
+     switches them on. It runs here because the city is pre-filled, so
+     the branch requiring `artistNameFilter || cityFilter` is satisfied
+     -- the same path a venue gets today by typing a city by hand. */
+  Promise.all([loadCities(), loadArtists()])
+    .then(() => {
+      /* Both loaders SWALLOW their own errors -- they log, set the list
+         to [] and return normally -- so `Promise.all` resolves on a dead
+         API just as it does on a live one, and the `catch` below cannot
+         be relied on to notice. Filtering an empty list would replace
+         `loadArtists`'s own rendering with "Choose an Artist Type
+         above", which blames the venue for the server being down. An
+         empty list is the loader's story to tell. */
+      if (allArtists.length > 0) applyFilters();
+    })
+    .catch((e) => {
+      console.error('artist search: initial filter skipped', e);
+    });
   // Expose refresh so My Artists can sync banned state after ban/unban
   window.refreshSearchArtistsBanned = async function() {
     await loadPreferredArtists();
