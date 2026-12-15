@@ -1022,12 +1022,35 @@ class MyArtists {
      * two rows lined up. A disabled twin keeps the row rigid AND answers
      * the question the gap raised -- the eligibility rule is real
      * (`reviews.has_completed_gig`, which the POST enforces), so saying
-     * why beats leaving a hole. `disabled` plus `pointer-events` on the
-     * title, because a disabled button swallows hover in some browsers
-     * and the tooltip is the whole point of showing it. */
+     * why beats leaving a hole. It is a <span> rather than a disabled
+     * <button> because a disabled button swallows hover in some
+     * browsers and the explanation has to survive.
+     *
+     * DO NOT "FIX" THE TOOLTIP FOR TOUCH -- it already works, and on
+     * 2026-12-15 it was wired a second time before that was checked.
+     * `gf-tooltip.js` (loaded on this page) promotes every `[title]`
+     * element and carries its own `touchstart` arm precisely so a
+     * phone can tap to read; verified in jsdom -- the tap builds a
+     * `.gf-tooltip` carrying this sentence and strips the `title`
+     * while it shows. Adding an onclick that opens a dialog gives the
+     * tap TWO explanations at once.
+     *
+     * This differs from the Hold Gig pill of the same day, which was
+     * genuinely unreachable: `pointer-events: none` stops an element
+     * receiving ANY event, the tooltip's touchstart included.
+     *
+     * `tabindex="0"` is the one thing that was missing: a bare <span>
+     * is not focusable, so gf-tooltip's `focusin` arm -- its keyboard
+     * route to the same sentence -- could never reach this element.
+     *
+     * The greyed look, the hover text and the WIDTH are owner
+     * decisions and none of them changes. The width matters: a longer,
+     * self-explaining label (this tree's usual answer, cf. "Confirm -
+     * 0 slots") would bring back the misalignment this placeholder
+     * exists to prevent. */
     const _canRate = (artist && artist.has_completed_gig === true)
       ? `<button onclick="event.stopPropagation(); openReviewModal({ artistId: ${_aid_safe}, artistName: '${_aname_a}' })" class="btn ghost _rateArtistBtn" data-artist-id="${_aid_safe}" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500; color:#f59e0b; border-color:rgba(245,158,11,0.3);" title="Leave a review for this artist">Rate Artist</button>`
-      : `<span class="_rateArtistPlaceholder" title="You can&#39;t rate this artist until they&#39;ve played at your venue." style="display:inline-flex; align-items:center; padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500; border-radius: 6px; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.07); color: rgba(255,255,255,0.22); cursor: not-allowed; white-space: nowrap; user-select: none;">Rate Artist</span>`;
+      : `<span class="_rateArtistPlaceholder" tabindex="0" title="You can&#39;t rate this artist until they&#39;ve played at your venue." style="display:inline-flex; align-items:center; padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500; border-radius: 6px; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.07); color: rgba(255,255,255,0.22); cursor: not-allowed; white-space: nowrap; user-select: none;">Rate Artist</span>`;
     const _city_h  = _ma_esc(artist.artist_city || '');
     const _state_h = _ma_esc(artist.artist_state || '');
     return `

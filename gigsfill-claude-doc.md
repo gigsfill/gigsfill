@@ -8,6 +8,62 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-15e (the Rate Artist refusal was already reachable, and
+  checking that took three tries):** the instance 12-15d had listed as
+  deliberately unfixed, raised by the owner's *"fix rate artist too"* --
+  and the honest outcome is that it needed almost nothing, because the
+  diagnosis behind listing it was wrong.
+
+  **`gf-tooltip.js` already answers a tap.** It is loaded on
+  `venue-create-gigs.html`, it promotes every `[title]` and
+  `[data-tooltip]` element, and it carries `touchstart` and `focusin`
+  arms with a comment saying exactly why: *"on first touch (so phone
+  users can tap to read, since hover doesn't exist on touch)"*. Verified
+  in jsdom against the real module -- the tap builds a `.gf-tooltip`
+  carrying the sentence and strips the `title` while it shows. So the
+  greyed placeholder was never mute on a tablet.
+
+  A second route (an `onclick` opening `showAlert`) was written, tested
+  and **backed out** before commit: two explanations firing on one tap
+  is worse than one. What survives is `tabindex="0"` -- a bare `<span>`
+  is not focusable, so gf-tooltip's `focusin` arm, its keyboard route to
+  the same sentence, could never reach this element. The greyed look,
+  the hover text and the WIDTH are unchanged; all three are owner
+  decisions from 2026-11-21, and the width is why a longer
+  self-explaining label is **wrong** here even though that is this
+  tree's usual answer (cf. *"Confirm - 0 slots"*,
+  *"DRAFT - PUBLISH FIRST"*) -- it brings back the misalignment the
+  placeholder exists to prevent.
+
+  **The distinction worth keeping**, since 12-15d filed these as one
+  family and they are not: a `title`-only explanation is fine HERE
+  because gf-tooltip promotes it, while the Hold Gig pill was genuinely
+  unreachable -- `pointer-events: none` stops an element receiving ANY
+  event, the tooltip's own touchstart included. "Explained only on
+  hover" and "cannot be touched at all" look identical in a report and
+  need opposite fixes.
+
+  `tests/js/a_refusal_reaches_a_finger.js` therefore pins the
+  DEPENDENCY rather than the placeholder: that the page still loads
+  `gf-tooltip.js`, that it still promotes plain `[title]` and not only
+  `[data-tooltip]`, and that both arms survive. Nothing was guarding
+  that script tag, and dropping it from a page silently un-explains
+  every greyed control on it. Five mutations run and caught, including
+  removing the script tag and re-adding the duplicate dialog.
+  `my-artists.js` is `?v=24`.
+
+  **One tooling finding from the attempt, worth keeping.** The
+  char-scanning `stripComments` copied across several JS suites treats
+  `/` followed by a quote as the start of a string, so a REGEX LITERAL
+  like `/'/g` -- `_ma_attr` has two -- opens a bogus string and
+  everything after it desynchronises; that is how a "this sentence
+  appears once" assertion reported two copies of a sentence appearing
+  once. Telling a regex literal from a division needs a real parser.
+  Measured on `venue.create-gigs.js` the char version still keeps 86.4%
+  and every landmark survives, so the sibling suites' desyncs are local
+  and their assertions stand on independent evidence -- but a new
+  absence assertion written against that stripper needs a presence half.
+
 - **2026-12-15d (a deep dive off the back of it: a sweep covers exactly
   the directory it walks):** three more faults of the same families,
   found by sweeping for them rather than by a report.
@@ -52,11 +108,10 @@ The list below tracks meaningful changes after the initial sync from the codebas
   reason); and the generic sweep for a style property assigned twice in
   a row produced one real hit (above) out of fourteen, the rest being
   fade-outs inside `setTimeout` and try/catch branches. One
-  **unfixed** instance is recorded deliberately: `my-artists.js`'s
-  *"Rate Artist"* placeholder carries its reason only in a `title`,
-  which no touch device shows. It reads as unavailable rather than
-  broken, so it is a smaller fault than the ones above, but it is the
-  same family.
+  **unfixed** instance was recorded here -- `my-artists.js`'s *"Rate
+  Artist"* placeholder, filed as the same family on the grounds that its
+  reason lived only in a `title`. That grounds turned out to be wrong:
+  `gf-tooltip.js` promotes `[title]` and handles touch. See 2026-12-15e.
 
 - **2026-12-15c (the pill that was still blackened out: a composite is
   not a declaration, and explaining a refusal is not lifting it):**
