@@ -8,6 +8,58 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-15b (an iPad session: nine reports, and three controls that
+  were never disabled):** all from one sitting on an iPad, plus two copy
+  asks. The through-line is this tree's own rule -- *a refusal that
+  explains nothing reads as a broken screen* -- arriving three separate
+  times.
+
+  **Three "disabled" controls that were not.** The header's *Venue
+  Profile* / *Edit Venue Profile* labels sat ~9px above *Messages* and
+  the user menu: `min-height: 44px` grows an `inline-block`'s box
+  without moving its content, while a native `<button>` and the flex
+  `.user-dropdown-trigger` centre theirs. Fixed with `inline-flex`
+  rather than a line-height matched to the padding, because `.btn` has
+  two paddings (8px, and 7px under `.header-actions` below 1024px). --
+  *My Artists* / *My Venues* rendered BLANK with only the arrow
+  showing: `min-width: 0` plus `overflow: hidden` on `.gf-dd-row > a`
+  let the label resolve to ZERO width inside a `width: max-content`
+  container and render as nothing. The 44px caret added on 12-08 was the
+  first hypothesis and was WRONG -- measured, Chromium gives that label
+  a 190px box for a 61px word before and after -- so the collapse
+  mechanism was removed rather than tuned. -- And *Hold Gig* was never
+  styled dead at all: the three master pills compute identically, and
+  nothing in `venue.create-gigs.js` names `.hold-master-pill`. The
+  capture-phase mousedown lock was swallowing the tap, and it singles
+  out these three controls because each is a `<label>` wrapping a hidden
+  checkbox: cancelling the mousedown cancels the label's own activation,
+  while a real `<button>` still gets its `click`.
+
+  **Also fixed.** The PRO licensing row could not fit four columns once
+  touch forced both inputs to 16px/44px (a `1fr` track carries an
+  implicit `min-width: auto`), so the date and Upload now get their own
+  cells on a second line -- a collision prevented by structure rather
+  than by tuning widths. A save no longer throws you off your tab: the
+  tab name is written into the URL first, DERIVED by stripping `-tab`
+  from the active panel so it cannot drift into the `?tab=tax` /
+  `#taxes-tab` mismatch. Thirteen Yes/No dropdowns became toggle
+  buttons, as an ENHANCEMENT over the live `<select>` because the
+  thirteen disagree about their values (`"true"`/`"false"` vs
+  `"0"`/`"1"`) and are read by ~40 sites. Search Artists opens filtered.
+  And the Payments tab stopped telling a self-pay venue that GigsFill
+  pays its artists -- including the 1099 note, whose *"Good news"*
+  headline is written for money moving through GigsFill.
+
+  **Two things worth keeping about verification.** The full `chrome`
+  binary at `/root/.cache/ms-playwright/chromium-1243/` HANGS here even
+  on a `data:` URL; `chromium_headless_shell-1243/
+  chrome-headless-shell-linux64/chrome-headless-shell` works, and is
+  what measured the pills and the dropdown. `--touch-events=enabled`
+  does NOT produce `pointer: coarse`, so the coarse rules were unwrapped
+  out of their media query with `css-tree` and applied unconditionally.
+  And a `pytest ... | tail` reports the exit code of **tail**: the suite
+  came back "exit 0" with one real failure in it.
+
 - **2026-12-15 (the demo link is one step again, and `?authuser` is not
   part of it):** `platform_settings.demo_meeting_url` was set to a Google
   Meet code, ending the per-demo-only state the Teams removal left behind
