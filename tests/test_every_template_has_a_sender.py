@@ -81,6 +81,39 @@ def _templates():
     return out
 
 
+def _code_only(path):
+    """Source with comments and docstrings blanked, line count preserved.
+
+    Load-bearing for the sender check, not a nicety: `venue_ach_processing`
+    is named SEVEN times across payout_scheduler, sms_service and
+    stripe_connect and every one is prose -- its sender was removed and the
+    comments explaining the removal survive. A raw-text scan reports that
+    template as sent. This repo's oldest sweep trap, recorded five times in
+    CLAUDE.md.
+    """
+    src = open(path, encoding="utf-8", errors="replace").read()
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return src
+    lines = src.split("\n")
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef,
+                             ast.AsyncFunctionDef, ast.ClassDef)):
+            body = getattr(node, "body", None)
+            if (body and isinstance(body[0], ast.Expr)
+                    and isinstance(body[0].value, ast.Constant)
+                    and isinstance(body[0].value.value, str)):
+                for i in range(body[0].lineno - 1, body[0].end_lineno):
+                    lines[i] = ""
+    out = []
+    for line in lines:
+        stripped = line.lstrip()
+        out.append("" if stripped.startswith("#")
+                   else re.sub(r"\s+#\s.*$", "", line))
+    return "\n".join(out)
+
+
 def _backend_sources():
     for root, dirs, files in os.walk(BACKEND):
         dirs[:] = [d for d in dirs if d != "__pycache__"]
@@ -89,7 +122,7 @@ def _backend_sources():
                 path = os.path.join(root, fn)
                 if path == TEMPLATES_FILE:
                     continue
-                yield path, open(path, encoding="utf-8", errors="replace").read()
+                yield path, _code_only(path)
 
 
 @pytest.fixture(scope="module")
@@ -102,11 +135,24 @@ def templates():
 def test_every_template_is_sent_by_something(templates):
     """Presence half is the count assertion in the fixture.
 
-    A key is 'sent' if any module under backend/ names it at all -- lists of
+    A key is 'sent' if any module under backend/ names it IN CODE -- lists of
     keys, MANDATORY_NOTIFICATIONS and ALWAYS_LIVE all count, because a key in
     one of those is reachable by a sender even when the call site composes it.
-    Deliberately generous: the point is to catch a template NOTHING anywhere
-    mentions, which is unambiguous, not to audit each send path.
+    Deliberately generous about WHERE, strict about comments: the point is to
+    catch a template nothing mentions, not to audit each send path.
+
+    WHAT THIS CANNOT REACH -- the production database. The file is canonical
+    and the DB is runtime, but `_populate_email_templates` only ever INSERTs
+    and UPDATEs, so a template deleted from the file keeps its DB row for
+    ever, and the admin dropdown is built from `GET /api/email-templates`,
+    i.e. the DB. On 2026-12-16 production carried 93 rows against this file's
+    91: `venue_unfinalized_picks`, left by the deliberate 2026-12-06 deletion
+    of `payout_scheduler.remind_unfinalized_picks`, and `venue_ach_processing`,
+    whose sender went earlier. Both are in the dropdown and neither is here.
+    Worse, `_export_email_templates_to_disk` rewrites THIS FILE from every DB
+    row, so the next admin template edit promotes both back into it -- at
+    which point this test starts naming them, which is the right outcome and
+    not a regression. Deleting a template properly means the file AND the row.
     """
     sources = list(_backend_sources())
     orphans = []

@@ -8,6 +8,63 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-16e (the dropdown has THREE dead templates, and two are not in
+  the file at all):** following 12-16d's single orphan, the row count gave
+  the rest away -- production's `email_templates` holds **93** rows against
+  the file's **91**. The file is canonical and the DB is runtime, but
+  `_populate_email_templates` only ever INSERTs and UPDATEs, so **a template
+  deleted from the file keeps its DB row for ever**, and the admin dropdown
+  is built from `GET /api/email-templates`, i.e. the DB. The two extras are
+  **`venue_unfinalized_picks`**, whose `updated_at` is 2026-12-06 18:15 --
+  the day `payout_scheduler.remind_unfinalized_picks` was deleted, so it is
+  that removal's exact residue -- and **`venue_ach_processing`**, whose
+  sender went earlier. Both are selectable and editable by admin and neither
+  can be reached by any test, because they are production DATA.
+  **And the loop closes the wrong way**:
+  `_export_email_templates_to_disk` rewrites `email_templates.py` from EVERY
+  DB row, and a template PUT auto-exports -- so the next admin template edit
+  promotes both dead templates back INTO the canonical file. Deleting one
+  properly therefore means the file AND the row, in that order; deleting it
+  from the file alone is undone by the next edit. Reported rather than done:
+  it is a prod DB write on the owner's copy.
+
+  **`venue_ach_processing` also exposed a hole in the sweep shipped one hour
+  earlier.** It is named SEVEN times in `payout_scheduler`, `sms_service` and
+  `stripe_connect` and **every one is prose** -- the comments explaining why
+  its sender was removed outlived the sender. `test_every_template_has_a_sender`
+  searched raw source, so it would have reported that template as SENT the
+  moment the export put it in the file. It strips comments and docstrings via
+  `ast` now, and the mutation proving it is the sharp one: inject
+  `venue_ach_processing` into the file and the sweep reports it; remove the
+  stripping and the same template is excused. Fifth recorded instance of this
+  trap, and the first where the prose was *about the removal being checked
+  for*.
+
+  **One self-inflicted incident worth recording in full.** Restoring
+  `email_templates.py` after that mutation with `git checkout --` **as root**
+  left it `root:root` -- which is the trap CLAUDE.md names, on exactly the
+  file it names it about: the app writes this file back on every admin
+  template save, the export swallows its own failure, so a root-owned copy
+  means admin edits appear to save and vanish on the next restart.
+  `tests/test_app_written_files_stay_writable.py` exists for this and went
+  red; `chown www-data:www-data` fixed it and the test is green. The lesson is
+  not "remember to chown" but that the guard test earns its place: a sweep
+  that mutates source files WILL hit this, and the only reason it was caught
+  in minutes is that something asserts ownership.
+
+  **Also checked and clean, recorded so it is not re-run.** `backend/models.py`
+  is kept in sync with the schema BY HAND, so it was compared column by
+  column against the live schema: **50 tables declared, 0 tables and 0
+  columns that the schema does not have**. Note the method error in that
+  check -- `setup_database()` takes NO path argument, so a first attempt to
+  build a throwaway schema fell through to running it against PRODUCTION.
+  Harmless (it is `CREATE TABLE IF NOT EXISTS` plus an additive
+  `_add_columns()`, and it runs on every boot anyway; `PRAGMA
+  integrity_check` = ok and every row count intact afterwards), but it means
+  that comparison was models-vs-production, not models-vs-fresh, and the
+  known index divergence documented at 2026-12-07 was therefore not re-tested
+  by it.
+
 - **2026-12-16d (an opt-out link that was not a link, and the one template
   nothing sends):** the third turn of the same question -- *does the thing
   this names exist* -- aimed at email templates. The decisive fact is a
