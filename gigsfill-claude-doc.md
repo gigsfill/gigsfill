@@ -8,6 +8,92 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-16d (an opt-out link that was not a link, and the one template
+  nothing sends):** the third turn of the same question -- *does the thing
+  this names exist* -- aimed at email templates. The decisive fact is a
+  renderer asymmetry worth knowing on its own: **`render_template` substitutes
+  a placeholder only for keys PRESENT in `variables` and leaves every other
+  `{{var}}` in the body AS WRITTEN**, while a `{{#var}}` SECTION does the
+  opposite and deletes its whole block when the var is absent (the documented
+  *"a missing var deletes the sentence"*). So the variable worth sweeping is
+  the BARE one, and a bare one nothing supplies reaches a real inbox with its
+  braces on.
+
+  **Two live emails were in that state.** `artist_payment_arrangement_changed`
+  (*"Email settings"*) and `venue_payment_arrangement_reminder` (*"Turn these
+  off"*), both sent from `billing_mode`, each carried
+  `<a href="{{unsubscribe_url}}">` and **nothing supplied it** -- so the
+  rendered HTML really was `href="{{unsubscribe_url}}"`, a dead opt-out on the
+  one line that is supposed to always work. They also got the APPENDED footer,
+  because `send_notification_email`'s already-has-one test looks for
+  `/api/unsubscribe/` and an unsubstituted placeholder is not that: each
+  message shipped two opt-outs, one of them broken. Note there are **two
+  unsubscribe systems** and only one is right here -- `artist_blast`'s
+  `/api/public/showcase-unsubscribe` is keyed on (artist, email) for COLD
+  pitch contacts, while `routes/unsubscribe.sign_unsubscribe_token(user_id,
+  notification_type)` is the one for users, and `email_service` was already
+  minting it for the List-Unsubscribe header. The fix moves that mint ABOVE
+  the render and supplies `unsubscribe_url` as a variable, so the two
+  templates work as written and the duplicate footer stops -- in the
+  RESOLVER, not at the two call sites, for the `MANDATORY_NOTIFICATIONS`
+  reason: a carve-out at one call site is one caller deep and a third
+  template using the variable would be broken again. **It renders from a
+  COPY of the caller's dict**, which is load-bearing: `billing_mode` builds
+  one `variables` and reuses it for every user on the entity, so writing the
+  token into it would hand the whole venue or band the FIRST recipient's
+  link -- an opt-out that unsubscribes somebody else, worse than the dead
+  link it replaced.
+
+  **And the inverse of the owner's rule, which nothing covered.** His rule is
+  *"all communications to users should be in email templates so I can always
+  see what is going out"*, and CLAUDE.md records the two ways an email
+  ESCAPES it; this is a template IN the dropdown that **nothing sends**.
+  **`hold_accept_venue`**, orphaned by a DELIBERATE removal -- on 2026-12-01
+  `_notify_venue_accept` was deleted because one acceptance gave the venue
+  two emails and two Activity Center rows (*"Only need 1. don't need this
+  one, the hold email ... the actual booked email is good"*). The sender
+  went, the template stayed, and `_populate_email_templates` re-INSERTs it
+  on every startup. **Not deleted**: the sync is
+  `INSERT..ON CONFLICT DO UPDATE` and **never prunes**, so removing it means
+  the runtime DB row as well as the file, and the body is the owner's copy
+  to dispose of. It is exempted BY NAME in the new test, which also fails if
+  a sender ever appears for it -- and the exemption records that its two
+  remaining bare vars (`remaining_slots_note`, `slot_info_phrase`) would mail
+  literal braces the moment somebody wires one. 90 of 91 templates have a
+  sender; it is the only one.
+
+  **Two notes on the sweeps themselves, both corrections to my own first
+  pass.** `tests/test_every_template_has_a_sender.py` first carried a
+  resolver for f-string-composed dict keys (`f"{prefix}_label"` with
+  `prefix='pays'`, which is how `billing_mode.disclosure_vars` supplies
+  `pays_label` / `pays_artist` / `pays_venue` -- names that appear as a
+  literal key NOWHERE). I reported that resolver as the thing clearing those
+  three and it was not: they live inside their own `{{#pays_artist}}`
+  sections, so the section-stripping pass already removed them and the
+  resolver never fired once. **Deleted** rather than kept beside the thing
+  that works, because unexercised code reads as the thing keeping a sweep
+  correct; the blindness is now stated as a LIMITATION in
+  `_suppliable_names`, same family as the aliased `create_notification as
+  _cn` imports. Second, the bare-variable test first excused any name that
+  was a section ANYWHERE in the same template, which would also have excused
+  a second, bare use of it outside the block -- the one that really would
+  mail braces. It is the stripped-body test alone now, and a mutation
+  removing the strip is what proves it.
+  `tests/test_the_opt_out_link_is_a_link.py` drives the REAL
+  `send_notification_email` with `_smtp_send` intercepted and reads the MIME
+  body, because the bug is what the BODY says and a stub at the sender
+  cannot see it; its fixture needs a NON-EMPTY password purely to get past
+  the enablement check, since with no Zoho OAuth in a test process
+  `transport_needs_password()` is True -- in production the blank is the
+  correct state. Nine mutations verified across the two files.
+
+  **A fixture trap worth repeating**: `email_templates` in the test database
+  has NO UNIQUE constraint on `template_key`, so `ON CONFLICT` raises
+  *"does not match any PRIMARY KEY or UNIQUE constraint"*. `conftest` builds
+  tables from `PRAGMA table_info` alone, so no index `setup_database()`
+  creates ever reaches a test -- the same divergence that makes two sibling
+  suites build `idx_transactions_gig_artist` by hand.
+
 - **2026-12-16c (the same question one layer out: a link must point at
   something that exists, and an invoice's only button 404'd):** the sibling
   sweep to 12-16b, and the costlier half -- these links are reached by

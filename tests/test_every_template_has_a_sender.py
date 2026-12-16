@@ -1,0 +1,233 @@
+"""The admin dropdown must be what GOES OUT, in both directions.
+
+The owner's rule (2026-11-19) is *"all communications to users should be in
+email templates so I can always see what is going out to all the users of
+gigsfill."* CLAUDE.md records the two ways an email ESCAPES that -- not a
+template at all, or a template the dropdown cannot select -- and both have
+their own tests. This file pins the INVERSE, which nothing covered: a template
+sitting in the dropdown that **nothing sends**. Admin reads that list as the
+set of live communications, so a dead entry is a message somebody can word
+carefully and nobody will ever receive.
+
+Found 2026-12-16: `hold_accept_venue`, orphaned by a DELIBERATE removal. On
+2026-12-01 `_notify_venue_accept` was deleted because one acceptance gave the
+venue two emails and two Activity Center rows -- the owner, on both: *"Only
+need 1. don't need this one, the hold email ... the actual booked email is
+good"*. The sender went; the template stayed, and `_populate_email_templates`
+re-INSERTs it into the runtime DB on every startup. It is exempted BY NAME
+below rather than deleted, because removing it means a prod DB row as well as
+the file (the sync is INSERT..ON CONFLICT DO UPDATE and never prunes) and the
+body is the owner's copy to dispose of.
+
+The second half here is sharper than it looks. `EmailService.render_template`
+replaces a placeholder only for keys PRESENT in `variables`, so an unsupplied
+`{{var}}` is left LITERALLY in the sent body -- braces and all, in a real
+inbox. A `{{#var}}` SECTION behaves oppositely: an absent var deletes the
+whole block, which is the documented "a missing var deletes the sentence".
+So the variable worth sweeping is the BARE one.
+"""
+
+import ast
+import os
+import re
+
+import pytest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BACKEND = os.path.join(REPO, "backend")
+TEMPLATES_FILE = os.path.join(BACKEND, "email_templates.py")
+
+# ── exemptions, each with the decision behind it ─────────────────────────────
+NO_SENDER = {
+    "hold_accept_venue":
+        "Orphaned by the deliberate 2026-12-01 removal of _notify_venue_accept "
+        "(one acceptance was sending the venue two emails and two Activity "
+        "Center rows). A successful booking is a BOOKING, so notify_gig_booked "
+        "+ send_booking_emails cover it -- see the docstring on "
+        "gig_hold.respond_to_hold_offer. Still in the file and so still in the "
+        "admin dropdown; deleting it is a content call plus a DB row. NOTE: its body still has two BARE vars nothing supplies (remaining_slots_note, slot_info_phrase), so wiring a sender without supplying them would mail literal braces -- which is why the bare-variable sweep below skips it rather than passing it.",
+}
+
+# A bare {{var}} nothing supplies would mail literal braces. These are the ones
+# a reader of this file must not 'tidy up': they ARE supplied, by a key this
+# sweep's literal-key scan cannot see.
+_COMPUTED_KEY_NOTE = (
+    "If one of these is in fact supplied by a key composed at runtime -- the\n"
+    "shape billing_mode.disclosure_vars uses, f\"{prefix}_label\" -- this sweep\n"
+    "cannot see it. Check before widening anything; see _suppliable_names."
+)
+
+
+def _templates():
+    """{key: subject + body} for every real template in the file."""
+    src = open(TEMPLATES_FILE, encoding="utf-8").read()
+    out = {}
+    for node in ast.walk(ast.parse(src)):
+        if not isinstance(node, ast.Dict):
+            continue
+        for k, v in zip(node.keys, node.values):
+            if not (isinstance(k, ast.Constant) and isinstance(k.value, str)
+                    and isinstance(v, ast.Dict)):
+                continue
+            inner = {x.value for x in v.keys if isinstance(x, ast.Constant)}
+            if not ({"subject", "body"} & inner):
+                continue
+            text = ""
+            for kk, vv in zip(v.keys, v.values):
+                if (isinstance(kk, ast.Constant) and kk.value in ("subject", "body")
+                        and isinstance(vv, ast.Constant)):
+                    text += vv.value + "\n"
+            out[k.value] = text
+    return out
+
+
+def _backend_sources():
+    for root, dirs, files in os.walk(BACKEND):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for fn in sorted(files):
+            if fn.endswith(".py"):
+                path = os.path.join(root, fn)
+                if path == TEMPLATES_FILE:
+                    continue
+                yield path, open(path, encoding="utf-8", errors="replace").read()
+
+
+@pytest.fixture(scope="module")
+def templates():
+    t = _templates()
+    assert len(t) >= 85, f"only {len(t)} templates parsed out of email_templates.py"
+    return t
+
+
+def test_every_template_is_sent_by_something(templates):
+    """Presence half is the count assertion in the fixture.
+
+    A key is 'sent' if any module under backend/ names it at all -- lists of
+    keys, MANDATORY_NOTIFICATIONS and ALWAYS_LIVE all count, because a key in
+    one of those is reachable by a sender even when the call site composes it.
+    Deliberately generous: the point is to catch a template NOTHING anywhere
+    mentions, which is unambiguous, not to audit each send path.
+    """
+    sources = list(_backend_sources())
+    orphans = []
+    for key in sorted(templates):
+        if any(key in code for _, code in sources):
+            continue
+        if key in NO_SENDER:
+            continue
+        orphans.append(key)
+    assert not orphans, (
+        "these templates are in the admin dropdown and nothing sends them:\n"
+        + "\n".join(f"  {k}" for k in orphans)
+        + "\n\nEither wire a sender, or delete the template AND its runtime DB "
+          "row (_populate_email_templates never prunes), or add it to "
+          "NO_SENDER with the decision behind it.")
+
+
+def test_the_exemptions_are_still_unsent(templates):
+    """An exemption must keep earning its place.
+
+    If somebody wires a sender for hold_accept_venue, the entry here becomes a
+    false statement about the codebase -- which is how an exemption list stops
+    being read. It also guards the reverse of the whole file: a stale name in
+    NO_SENDER would silently excuse a real orphan if the key were ever reused.
+    """
+    sources = list(_backend_sources())
+    for key, why in NO_SENDER.items():
+        assert key in templates, (
+            f"NO_SENDER names '{key}', which is no longer a template -- delete "
+            f"the exemption. Recorded reason: {why}")
+        senders = [os.path.relpath(p, REPO) for p, code in sources if key in code]
+        assert not senders, (
+            f"'{key}' IS sent now, by {senders} -- remove it from NO_SENDER. "
+            f"Recorded reason it was exempt: {why}")
+
+
+def _suppliable_names():
+    """Every variable name anything under backend/ could put in a vars dict.
+
+    Deliberately broad -- literal dict keys, item assignment, any keyword
+    argument -- because the assertion it feeds is an ABSENCE and a narrow
+    scan would manufacture orphans.
+
+    KNOWN BLIND SPOT, stated rather than defended against: a key COMPOSED at
+    runtime is invisible here. `billing_mode.disclosure_vars` builds
+    f"{prefix}_label" with prefix='pays', so pays_label / pays_artist /
+    pays_venue appear as a literal key nowhere in the tree. A resolver for
+    that shape was written and then DELETED, because it turned out to catch
+    nothing: those three live inside their own {{#pays_artist}} sections and
+    the section-stripping below already removes them, so the resolver was
+    unexercised code reading as the thing keeping this sweep correct -- which
+    is worse than not having it. If a future BARE variable is supplied by a
+    composed key, this sweep will report it as an orphan and the right
+    response is to look, not to widen the net. Same family as the aliased
+    `create_notification as _cn` imports and smtp.get("password").
+    """
+    names = set()
+    key_lit = re.compile(r"""['"]([a-zA-Z_]\w*)['"]\s*:""")
+    item_set = re.compile(r"""\[\s*['"]([a-zA-Z_]\w*)['"]\s*\]\s*=""")
+    kwarg = re.compile(r"""\b([a-zA-Z_]\w*)\s*=""")
+    for path, code in _backend_sources():
+        names |= set(key_lit.findall(code))
+        names |= set(item_set.findall(code))
+        names |= set(kwarg.findall(code))
+    return names
+
+
+def test_no_bare_template_variable_is_supplied_by_nothing(templates):
+    """A bare {{var}} nothing supplies mails LITERAL BRACES to a real inbox.
+
+    Only bare ones: render_template leaves an unsupplied placeholder in place,
+    while an unsupplied {{#var}} section deletes its whole block instead. So a
+    variable that appears only inside its own section is safe by construction
+    -- email_verification's {{intro_note}} is exactly that shape and is not a
+    finding.
+
+    WHAT THIS DOES NOT CHECK, and the gap is real: it asks whether ANYTHING
+    under backend/ could supply the name, not whether THIS template's own
+    sender does. There are four renderers in this tree (email_service,
+    scheduler.render_template, gig_hold._render, payout_scheduler._render_vars)
+    and a variable supplied by one is invisible to the others -- so a template
+    naming {{unsubscribe_url}} and sent through `scheduler.render_template`
+    would pass here while mailing braces, because email_service supplies that
+    key. Mapping template -> sender -> variables statically is the thing this
+    cannot do. The behavioral half for the case that prompted it is
+    tests/test_the_opt_out_link_is_a_link.py, which renders the real body.
+    """
+    suppliable = _suppliable_names()
+    assert len(suppliable) >= 2000, (
+        f"only {len(suppliable)} suppliable names found -- the scanner is "
+        "broken and this assertion is vacuous")
+
+    var = re.compile(r"\{\{\s*([a-zA-Z_]\w*)\s*\}\}")
+    section = re.compile(r"\{\{#(\w+)\}\}(.*?)\{\{/\1\}\}", re.DOTALL)
+
+    orphans = {}
+    total_bare = 0
+    for key, text in templates.items():
+        if key in NO_SENDER:
+            # Nothing sends it, so nothing can mail its braces. Its two bare
+            # vars (remaining_slots_note, slot_info_phrase) went with the
+            # sender; they are a consequence of the exemption above, not a
+            # second finding, and would become one the moment it is wired.
+            continue
+        # Strip each section's BODY, so a var used only INSIDE its own
+        # section is not bare. Deliberately not "is this name ever a section
+        # in this template", which would also excuse a second, bare use of it
+        # outside the block -- and that one really would mail braces.
+        stripped = section.sub("", text)
+        for m in var.finditer(stripped):
+            name = m.group(1)
+            total_bare += 1
+            if name in suppliable:
+                continue
+            orphans.setdefault(name, set()).add(key)
+
+    assert total_bare >= 200, (
+        f"only {total_bare} bare template variables seen -- check the regex")
+    assert not orphans, (
+        "a bare {{variable}} that nothing under backend/ can supply; "
+        "render_template leaves it in the body as literal braces:\n"
+        + "\n".join(f"  {{{{{n}}}}}  in: {', '.join(sorted(ks))}"
+                    for n, ks in sorted(orphans.items()))
+        + "\n\n" + _COMPUTED_KEY_NOTE)

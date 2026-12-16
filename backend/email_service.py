@@ -864,13 +864,6 @@ class EmailService:
                     (variables or {}).get("artist_name"), user_email)
                 user_email = _redirect
 
-        # Render template
-        subject = self.render_template(template['subject'], variables)
-        body = self.render_template(template['body'], variables)
-        if _demo_label:
-            # After the render, or the prefix goes through the escaper.
-            subject = _demo_label + subject
-        
         # Jul 2026 audit (E-H2): RFC 8058 one-click unsubscribe. Mint a
         # per-(user, notification_type) HMAC-signed token so the header
         # link is verifiable server-side without a DB lookup, valid for
@@ -878,6 +871,21 @@ class EmailService:
         # visible footer link so recipients whose client doesn't fire
         # the one-click POST still have an obvious out — Gmail/Yahoo
         # bulk-sender rules (Feb 2024) require both.
+        #
+        # MINTED BEFORE THE RENDER since 2026-12-16, so `{{unsubscribe_url}}`
+        # is a variable a template body may use. Two live templates already
+        # did -- `artist_payment_arrangement_changed` ("Email settings") and
+        # `venue_payment_arrangement_reminder` ("Turn these off") -- and
+        # nothing supplied it, so the rendered body carried
+        # `href="{{unsubscribe_url}}"` LITERALLY: render_template replaces a
+        # placeholder only for keys present in `variables`, and leaves the
+        # braces in place otherwise. Both emails therefore shipped a dead
+        # opt-out link AND the appended footer below, because the "body
+        # already has one" test looks for `/api/unsubscribe/` and the
+        # unsubstituted placeholder is not that. Supplied HERE rather than at
+        # the two call sites for the reason MANDATORY_NOTIFICATIONS lives in
+        # the resolver: a carve-out at one call site is one caller deep, and
+        # this is the only place that knows the recipient AND the type.
         try:
             from backend.routes.unsubscribe import sign_unsubscribe_token
             _unsub_token = sign_unsubscribe_token(user_id, notification_type)
@@ -895,6 +903,21 @@ class EmailService:
         except Exception:
             pass
         _unsub_url = f"{_base_url}/api/unsubscribe/{_unsub_token}" if _unsub_token else None
+
+        # Render template
+        #
+        # A COPY, never the caller's dict: `billing_mode` builds one
+        # `variables` and reuses it for every user on the entity, so mutating
+        # it would give the whole venue or band the FIRST recipient's token --
+        # an opt-out link that unsubscribes somebody else.
+        _render_vars = dict(variables or {})
+        if _unsub_url:
+            _render_vars["unsubscribe_url"] = _unsub_url
+        subject = self.render_template(template['subject'], _render_vars)
+        body = self.render_template(template['body'], _render_vars)
+        if _demo_label:
+            # After the render, or the prefix goes through the escaper.
+            subject = _demo_label + subject
 
         # Inject a visible footer link into the body — placed just
         # before </body> if present, otherwise appended. Idempotent:
