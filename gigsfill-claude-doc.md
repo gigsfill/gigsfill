@@ -8,6 +8,86 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-16g (a star badge is a cache nobody refreshed, and the one
+  Delete a venue can press was the one that skipped it):** `artists.avg_rating`
+  / `review_count` are DENORMALIZED over `artist_reviews`, and the refresh had
+  been hand-copied into three of the nine write paths. Found by asking
+  production rather than the code: artists 1 and 2 both carried
+  `avg_rating = 5.0, review_count = 1` with **zero** visible review rows. The
+  six that never refreshed include `delete_artist_review`
+  (`DELETE /api/venues/{vid}/artists/{aid}/review`) -- the live **Delete
+  Review** button in `review-modal.js` -- so a venue could withdraw a rating
+  and leave the act advertised at five stars on every card. The failure is
+  invisible by construction: `GET /api/artists/{id}/reviews/summary` computes
+  the average LIVE off the table, so the act's own profile said *"No reviews"*
+  while `starBadge(avg_rating, review_count)` kept printing a rating in artist
+  search, the venue's Search Artists list and the gig modal's line-up rows --
+  **two surfaces, one true, neither erroring**.
+  **`services/review_rating.py` is the one body**, with the
+  SQLAlchemy/DB-API pair this tree always needs
+  (`recompute_artist_rating` / `_raw`, same split as
+  `gig_visibility.stored_calendar_radius`), and **four names now delegate to
+  it** -- `reviews._recompute_venue_rating`, `_recompute_artist_rating` and
+  `_refresh_venue_stats`, which was a FOURTH hand-written copy whose name the
+  new sweep did not know, so it reported a correct handler as an offender.
+  Wired into every door: the PUT, both DELETEs, `review_links`' token submit
+  (**both directions**, which had never refreshed anything, so a review
+  submitted from a settlement email reached no card at all),
+  `delete_gig_completely`, `delete_recurring_gigs` and both account-delete
+  paths. Three of those had to read the ids **before** the write -- once the
+  rows are gone there is nothing left to ask whose average moved -- and
+  `me.delete_account`'s refresh runs after Step 4's commit, never inside it,
+  because the helpers commit their own write and everything above that line is
+  one transaction. Production repaired (2 artists, 0 venues).
+  Two things the dig turned up beside it. **Production's `venue_reviews` has
+  no UNIQUE constraint**, although `db.py` declares one: the table predates
+  that line and `CREATE TABLE IF NOT EXISTS` never rewrites an existing one
+  (the same trap the `gig_id` comment on `artist_reviews` records, and the
+  mirror image of `idx_transactions_gig_artist`, which production HAS and no
+  code here creates). So `review_links.submit_review_via_token`'s
+  `ON CONFLICT(gig_id, venue_id, artist_id)` raised
+  *"does not match any PRIMARY KEY or UNIQUE constraint"* -- the artist's
+  review OF the venue, from the link in a settlement email, 500'd, and the
+  token was never marked used, so it failed identically on every retry.
+  Reproducible only in production, and never exercised: that direction has
+  minted no token since Mar 2026. Declared now as the NAMED index
+  `idx_venue_reviews_pair`, the only form that reaches a table already in
+  existence, with the clause taken OUT of the CREATE in the same change so no
+  database ends up with two unique indexes on the same three columns.
+  And **the Jul 2026 "preserve the authored review" policy has never once
+  taken effect**: `reviewer_user_id` is NOT NULL in `db.py` and in
+  production, so account delete's `SET reviewer_user_id = NULL` raises every
+  time and the hard-delete fallback beside it is the only path. Relaxing that
+  needs a table rebuild, which is a schema decision and is left to the owner;
+  what changed is that the OTHER people's cached ratings now stay true
+  afterwards. `tests/test_a_star_badge_is_not_a_cache_nobody_refreshes.py`
+  pins all of it -- the sweep per FUNCTION, not per file, plus the half that
+  keeps the sweep honest: every name on its accept-list must be a single
+  delegating call, or a name it certifies could grow the arithmetic back.
+
+- **2026-12-16f (the venue review editor that was already finished, twice):**
+  12-16c corrected `artist-reviews.js:_submitReviewEdit`, which had two
+  independent reasons it could not work, and reported that wiring an entry
+  point for it was a feature call. **It was not: the feature exists and
+  `review-modal.js` is it.** `openReviewModal` fetches the venue's existing
+  review, retitles itself *"Edit Your Review"*, pre-fills the text, offers
+  *"Update Review"* and carries its own Delete Review button, while
+  `_checkAndMarkArtistReviewed` turns every `._rateArtistBtn` into
+  *"Edit Review"*; its entry points are My Artists, the gig modal's per-slot
+  control and the calendar's booked-gig panel. So the `artist-reviews.js`
+  block was a SECOND implementation of a finished feature, called from
+  nowhere on any of its three pages -- **deleted** (`?v=4`), with a tombstone
+  naming the live one. Deleted rather than wired to a new button because two
+  editors for one review is two ways for a rating to move and the Jul 2026
+  decision already settled where the control belongs; deleted rather than
+  left in place because a dead helper with a confident comment is what the
+  next reader calls -- and this one had just been CORRECTED, which made it
+  read as more live than ever. The three dead templates of 12-16d/e went the
+  same day, file entry first and production row second: the loop closes the
+  wrong way round, since `_export_email_templates_to_disk` rewrites the file
+  from EVERY DB row on the next admin PUT, so a surviving row would have been
+  promoted straight back into the canonical file. File and DB now agree at 90.
+
 - **2026-12-16e (the dropdown has THREE dead templates, and two are not in
   the file at all):** following 12-16d's single orphan, the row count gave
   the rest away -- production's `email_templates` holds **93** rows against
@@ -13436,9 +13516,58 @@ Two-way reviews: venue→artist and artist→venue.
 - Reviews can be made `visible=false` by admin.
 - Email reminders sent via `routes/review_links.py` and the scheduler.
 
+**The star on a card and the stars on a profile come from different
+places, and only one of them is live.** `artists.avg_rating` /
+`review_count` (and the pair on `venues`) are a DENORMALIZED cache over
+`artist_reviews` / `venue_reviews`. `GET /api/artists/{id}/reviews/summary`
+computes the average from the table on every call, so the act's own profile
+is always right; `starBadge(avg_rating, review_count)` renders the CACHED
+pair on every card in artist search, the venue's Search Artists list and the
+gig modal's line-up rows. A skipped refresh therefore shows a rating on the
+cards and *"No reviews"* on the profile, with nothing erroring anywhere --
+which is how it went unnoticed until production was asked directly on
+2026-12-16 (artists 1 and 2, `5.0 / 1` against zero rows).
+**`services/review_rating.py` is the one body**; four names delegate to it
+and nine write paths call it. Two rules when adding a tenth: the entity ids
+must be read **before** a DELETE, since afterwards nothing can say whose
+average moved; and the helper **commits its own write**, so a call inside a
+multi-statement transaction (`me.delete_account`) makes a half-done job
+durable -- it goes after the caller's commit, like the filesystem cleanup
+beside it. `tests/test_a_star_badge_is_not_a_cache_nobody_refreshes.py`
+sweeps per FUNCTION and additionally pins that every name on its own
+accept-list is a single delegating call, because `_refresh_venue_stats` was
+a fourth hand-written copy whose name the sweep did not know.
+The **edit/delete control** for a venue's own artist review is
+`review-modal.js` (`openReviewModal` retitles itself *"Edit Your Review"*,
+pre-fills, and carries its own Delete button; `_checkAndMarkArtistReviewed`
+relabels the `._rateArtistBtn`), reached from My Artists, the gig modal and
+the calendar's booked-gig panel. `artist-reviews.js` carried a SECOND,
+uncalled implementation of the same thing and it was deleted on 2026-12-16;
+the public artist profile deliberately renders no owner controls at all
+(Jul 2026), which is why `renderReviews`'s `actionBtns` is the empty string.
+
 ### `routes/review_links.py` (2 endpoints)
 - `GET /api/review-link?token=` — token-authed page
 - `POST /api/review-link/submit` — submit review without logging in
+
+**`artist_rates_venue` raised on production until 2026-12-16.** The submit
+upserts `ON CONFLICT(gig_id, venue_id, artist_id)`, and production's
+`venue_reviews` had no such uniqueness: `db.py` declared it as a table-level
+`UNIQUE(...)` inside `CREATE TABLE IF NOT EXISTS`, and the live table
+predates that line, which never rewrites an existing table (the same trap the
+`gig_id` comment on `artist_reviews` records; the mirror image of
+`idx_transactions_gig_artist`, which production has and no code here makes).
+So the artist's review OF the venue, from the link in a settlement email,
+500'd -- and because the raise lands before `conn.commit()`, the token was
+never marked used and every retry failed identically. It is the NAMED index
+`idx_venue_reviews_pair` now, the only form that reaches a table already in
+existence, with the clause taken out of the CREATE so no database carries two
+unique indexes on the same columns. Neither direction refreshed the cached
+rating either, so a review submitted this way reached no card at all.
+Note the NULL rule the index does not change: a GENERAL review is stored
+`gig_id IS NULL` and SQLite treats NULLs as distinct in a UNIQUE index, so
+that upsert can never fire for one -- which is why `routes/reviews.py`
+deletes-then-inserts instead. A token always carries a real gig id.
 
 ### `routes/flyers.py` (15 endpoints)
 - `GET /api/venues/{venue_id}/flyers` — list flyers for a venue

@@ -20,6 +20,10 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
 from backend.routes.auth import get_current_user
+from backend.services.review_rating import (
+    recompute_artist_rating,
+    recompute_venue_rating,
+)
 from backend.routes.admin import check_admin
 from backend.db import get_db
 from backend.utils import check_venue_access, check_artist_access
@@ -226,27 +230,7 @@ def submit_review(venue_id: int, gig_id: int, data: dict,
         logger.error(f"Review submit error: {type(e).__name__}: {e}")
         raise HTTPException(500, f"Failed to save review: {type(e).__name__}")
 
-    # Recompute artist's cached average (update artists table if avg_rating column exists)
-    try:
-        avg = db.execute(
-            text("""
-                SELECT ROUND(AVG(rating), 1) as avg, COUNT(*) as cnt
-                FROM artist_reviews
-                WHERE artist_id = :aid AND is_visible = 1
-            """),
-            {"aid": artist_id}
-        ).mappings().first()
-        if avg:
-            try:
-                db.execute(
-                    text("UPDATE artists SET avg_rating = :avg, review_count = :cnt WHERE id = :aid"),
-                    {"avg": avg["avg"], "cnt": avg["cnt"], "aid": artist_id}
-                )
-                db.commit()
-            except Exception:
-                pass  # avg_rating column may not exist yet — will be added by _add_columns
-    except Exception:
-        pass
+    _recompute_artist_rating(db, artist_id)
 
     return {"ok": True, "message": "Review submitted"}
 
@@ -401,23 +385,7 @@ def submit_general_review(venue_id: int, artist_id: int, data: dict,
         logger.error(f"General review submit error: {type(e).__name__}: {e}")
         raise HTTPException(500, f"Failed to save review: {type(e).__name__}")
 
-    # Recompute average
-    try:
-        avg = db.execute(
-            text("SELECT ROUND(AVG(rating),1) as avg, COUNT(*) as cnt FROM artist_reviews WHERE artist_id=:aid AND is_visible=1"),
-            {"aid": artist_id}
-        ).mappings().first()
-        if avg:
-            try:
-                db.execute(
-                    text("UPDATE artists SET avg_rating=:avg, review_count=:cnt WHERE id=:aid"),
-                    {"avg": avg["avg"], "cnt": avg["cnt"], "aid": artist_id}
-                )
-                db.commit()
-            except Exception:
-                pass
-    except Exception:
-        pass
+    _recompute_artist_rating(db, artist_id)
 
     return {"ok": True, "message": "Review submitted"}
 
@@ -484,21 +452,20 @@ def admin_list_reviews(page: int = 1, limit: int = 50,
 # =============================================================================
 
 def _recompute_venue_rating(db, venue_id):
-    """After any venue_reviews write, refresh the venue's aggregate."""
-    try:
-        avg = db.execute(
-            text("SELECT ROUND(AVG(rating),1) as avg, COUNT(*) as cnt "
-                 "FROM venue_reviews WHERE venue_id = :vid AND is_visible = 1"),
-            {"vid": venue_id}
-        ).mappings().first()
-        if avg:
-            db.execute(
-                text("UPDATE venues SET avg_rating = :avg, review_count = :cnt WHERE id = :vid"),
-                {"avg": avg["avg"], "cnt": avg["cnt"], "vid": venue_id}
-            )
-            db.commit()
-    except Exception as e:
-        logger.warning(f"Venue rating recompute failed for venue {venue_id}: {e}")
+    """After any venue_reviews write, refresh the venue's aggregate.
+
+    Kept as a module-level name because three handlers in this file call it
+    by this name; the body now lives in `services/review_rating.py` beside
+    the ARTIST twin, which was hand-copied into three handlers and missing
+    from six -- including the only Delete a venue can press. See that
+    module's docstring for the whole list.
+    """
+    recompute_venue_rating(db, venue_id)
+
+
+def _recompute_artist_rating(db, artist_id):
+    """After any artist_reviews write, refresh the artist's aggregate."""
+    recompute_artist_rating(db, artist_id)
 
 
 @router.post("/api/artists/{artist_id}/gigs/{gig_id}/review")
@@ -714,24 +681,16 @@ def toggle_review_visibility(review_id: int, data: dict,
     )
     db.commit()
 
-    # Recompute artist avg
+    # Recompute artist avg. NOTE this copy used to write `avg or 0` where the
+    # two POST paths wrote the bare AVG() (NULL with no rows). Both render as
+    # "No reviews" -- `starBadge` guards on BOTH values -- so the shared helper
+    # keeps NULL, which is what the live senders were already storing.
     review = db.execute(
         text("SELECT artist_id FROM artist_reviews WHERE id = :id"),
         {"id": review_id}
     ).mappings().first()
     if review:
-        try:
-            avg = db.execute(
-                text("SELECT ROUND(AVG(rating),1) as avg, COUNT(*) as cnt FROM artist_reviews WHERE artist_id=:aid AND is_visible=1"),
-                {"aid": review["artist_id"]}
-            ).mappings().first()
-            db.execute(
-                text("UPDATE artists SET avg_rating = :avg, review_count = :cnt WHERE id = :aid"),
-                {"avg": avg["avg"] or 0, "cnt": avg["cnt"] or 0, "aid": review["artist_id"]}
-            )
-            db.commit()
-        except Exception:
-            pass
+        _recompute_artist_rating(db, review["artist_id"])
 
     return {"ok": True}
 
@@ -758,6 +717,7 @@ def update_artist_review(venue_id: int, artist_id: int, data: dict,
     db.commit()
     if result.rowcount == 0:
         raise HTTPException(404, "Review not found")
+    _recompute_artist_rating(db, artist_id)
     return {"ok": True, "message": "Review updated"}
 
 
@@ -772,6 +732,11 @@ def delete_artist_review(venue_id: int, artist_id: int,
     db.commit()
     if result.rowcount == 0:
         raise HTTPException(404, "Review not found")
+    # The reason this module's helper exists: this is the ONE artist-review
+    # delete a venue can press (review-modal.js's "Delete Review"), and it
+    # was the one that never refreshed the cached average. Production carried
+    # two artists advertising a 5.0 nobody had given them.
+    _recompute_artist_rating(db, artist_id)
     return {"ok": True, "message": "Review deleted"}
 
 
@@ -779,14 +744,18 @@ def delete_artist_review(venue_id: int, artist_id: int,
 def delete_review_by_id(review_id: int, user=Depends(get_current_user), db=Depends(get_db)):
     """Venue deletes a specific review by id — only if they own it."""
     row = db.execute(
-        text("SELECT venue_id FROM artist_reviews WHERE id = :rid"),
+        text("SELECT venue_id, artist_id FROM artist_reviews WHERE id = :rid"),
         {"rid": review_id}
     ).first()
     if not row:
         raise HTTPException(404, "Review not found")
     check_venue_access(db, row[0], user.id)
+    # artist_id has to be read BEFORE the delete -- afterwards there is
+    # nothing left to ask whose average changed.
+    _artist_id = row[1]
     db.execute(text("DELETE FROM artist_reviews WHERE id = :rid"), {"rid": review_id})
     db.commit()
+    _recompute_artist_rating(db, _artist_id)
     return {"ok": True, "message": "Review deleted"}
 
 
@@ -838,20 +807,19 @@ def _ensure_venue_reviews_table(db):
 
 
 def _refresh_venue_stats(db, venue_id: int):
-    """Recompute and store avg_rating + review_count on the venues row."""
-    row = db.execute(
-        text("SELECT ROUND(AVG(rating),1), COUNT(*) FROM venue_reviews WHERE venue_id=:vid AND is_visible=1"),
-        {"vid": venue_id}
-    ).first()
-    avg, cnt = (row[0] or None), (row[1] or 0)
-    try:
-        db.execute(
-            text("UPDATE venues SET avg_rating=:avg, review_count=:cnt WHERE id=:vid"),
-            {"avg": avg, "cnt": cnt, "vid": venue_id}
-        )
-        db.commit()
-    except Exception:
-        pass
+    """Recompute and store avg_rating + review_count on the venues row.
+
+    The FOURTH name for one piece of arithmetic, and the one that made the
+    point: a sweep written on 2026-12-16 for "every review write refreshes
+    its aggregate" reported `_submit_venue_review_general` as an offender,
+    because that handler refreshes through THIS name and the sweep knew the
+    other three. A false positive rather than a miss, but the same blindness
+    -- "the spelling it matches" -- that hid the aliased `create_notification
+    as _cn` imports and `smtp.get("password")`. So all four names now
+    delegate to one body in `services/review_rating.py`, which is what the
+    sweep can see.
+    """
+    recompute_venue_rating(db, venue_id)
 
 
 @router.post("/api/artists/{artist_id}/gigs/{gig_id}/review")

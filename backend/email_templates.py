@@ -5185,63 +5185,21 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 </html>'''
     },
 
-    "hold_accept_venue": {
-        "subject": "{{artist_name}} accepted your hold — {{date}}",
-        "body": '''<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
-<body style="margin: 0; padding: 0; background-color: #f8f9fa; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;">
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
-<tr><td style="padding: 40px 20px;">
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
-<tr><td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;">
-<a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height:40px;width:160px;max-width:160px;display:block;border:0;outline:none;"></a>
-</td></tr>
-<tr><td style="padding: 32px 40px;">
-<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #059669;">Hold Accepted</h1>
-<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><strong>{{artist_name}}</strong> accepted your private offer for the gig on <strong>{{date}}</strong>{{slot_info_phrase}}.</p>
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f0fdf4; border: 1px solid #86efac; border-radius: 6px; margin-bottom: 24px;">
-<tr><td style="padding: 20px;">
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
-<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 80px;">Artist</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_name}}</td>
-</tr>
-<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Date</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{date}}</td>
-</tr>
-<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Pay</td>
-<td style="padding: 6px 0; font-size: 14px; color: #059669; font-weight: 600;">{{pay_display}}</td>
-</tr>
-{{#artist_type}}<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Type</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{artist_type}}</td>
-</tr>{{/artist_type}}
-{{#band_formats}}<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Lineup</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{band_formats}}</td>
-</tr>{{/band_formats}}
-{{#repertoire}}<tr>
-<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Repertoire</td>
-<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{repertoire}}</td>
-</tr>{{/repertoire}}
-</table>
-</td></tr>
-</table>
-<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">{{remaining_slots_note}}</p>
-<a href="https://gigsfill.com/app/venue-create-gigs.html?venue_id={{venue_id}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">View Calendar</a>
-</td></tr>
-<tr><td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
-<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
-</td></tr>
-</table>
-</td></tr>
-</table>
-</body>
-</html>'''
-    },
+    # "hold_accept_venue" -- the venue's "Hold Accepted" email -- was here.
+    # Removed 2026-12-16. Its sender, `_notify_venue_accept`, went on
+    # 2026-12-01 because one acceptance gave the venue two emails and two
+    # Activity Center rows; the owner, on both: *"Only need 1. don't need
+    # this one, the hold email ... the actual booked email is good"*. A
+    # successful acceptance is a BOOKING, so `notify_gig_booked` +
+    # `send_booking_emails` say everything this said. The template outlived
+    # the sender by two weeks, and `_populate_email_templates` re-INSERTed
+    # it into the runtime DB on every startup -- so it sat in the admin
+    # dropdown, which admin reads as the set of live communications. Deleted
+    # rather than left orphaned, same call as `venue_ach_processing` above;
+    # the production row went with it, since the file->DB sync never prunes.
+    # Its body also carried two BARE vars nothing supplies
+    # (remaining_slots_note, slot_info_phrase), which would have mailed as
+    # literal braces had anyone wired a sender from the dropdown.
 
     "hold_series_offer_artist": {
         "subject": "{{venue_name}} — {{gig_count}} dates offered just to you",

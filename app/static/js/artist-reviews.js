@@ -168,6 +168,13 @@ async function renderReviews(containerId, artistId, page = 1) {
     // tab where the venue owner already has an inline star/comment
     // control. Mirrors the existing behavior of renderVenueReviews
     // on venue-profile, which never had these buttons.
+    //
+    // 2026-12-16, that control VERIFIED rather than assumed: it is the
+    // `._rateArtistBtn` in my-artists.js, which `review-modal.js` opens as
+    // "Edit Your Review" (pre-filled, with its own Delete Review button)
+    // whenever `_checkAndMarkArtistReviewed` finds one. `actionBtns` is
+    // deliberately the empty string and not a dead variable to tidy away --
+    // it is where the buttons WOULD go, and the reason they do not.
     const reviewsHtml = data.reviews.map(r => {
       const actionBtns = '';
       return `
@@ -313,124 +320,35 @@ function starBadge(avg_rating, review_count) {
 }
 
 
-// ── VENUE EDIT / DELETE OWN REVIEW ────────────────────────────────────────────
-
-function _ensureReviewModals() {
-  if (document.getElementById('reviewEditModal')) return;
-  var div = document.createElement('div');
-  div.innerHTML = '<div id="reviewEditModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.7);backdrop-filter:blur(4px);align-items:center;justify-content:center;z-index:10000"><div style="background:var(--card);border:1px solid var(--border);border-radius:12px;padding:28px 32px;max-width:440px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,0.5)"><h3 style="margin:0 0 18px;font-size:1rem;font-weight:700;color:var(--text);padding-bottom:12px;border-bottom:1px solid var(--border)">Edit Review</h3><div style="margin-bottom:14px"><div style="font-size:0.75rem;color:var(--text-gray);font-weight:600;text-transform:uppercase;letter-spacing:0.03em;margin-bottom:8px">Rating</div><div id="reviewEditStars" style="display:flex;gap:6px"></div></div><div style="margin-bottom:18px"><div style="font-size:0.75rem;color:var(--text-gray);font-weight:600;text-transform:uppercase;letter-spacing:0.03em;margin-bottom:8px">Review</div><textarea id="reviewEditText" rows="4" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;color:var(--text);font-size:0.85rem;resize:vertical;box-sizing:border-box"></textarea></div><div style="display:flex;gap:10px;justify-content:flex-end"><button id="reviewEditCancel" style="padding:9px 18px;border-radius:6px;border:1px solid var(--border);background:transparent;color:var(--text-gray);font-size:0.82rem;font-weight:600;cursor:pointer">Cancel</button><button id="reviewEditSave" style="padding:9px 18px;border-radius:6px;border:none;background:linear-gradient(135deg,var(--purple),var(--cyan));color:#fff;font-size:0.82rem;font-weight:600;cursor:pointer">Save Changes</button></div></div></div>'
-    + '<div id="reviewDeleteModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.7);backdrop-filter:blur(4px);align-items:center;justify-content:center;z-index:10000"><div style="background:var(--card);border:1px solid var(--border);border-radius:12px;padding:28px 32px;max-width:400px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,0.5)"><h3 style="margin:0 0 12px;font-size:1rem;font-weight:700;color:var(--text);padding-bottom:12px;border-bottom:1px solid var(--border)">Delete Review</h3><p style="margin:0 0 22px;font-size:0.85rem;color:var(--text-gray);line-height:1.5">Are you sure you want to delete this review? This cannot be undone.</p><div style="display:flex;gap:10px;justify-content:flex-end"><button id="reviewDeleteCancel" style="padding:9px 18px;border-radius:6px;border:1px solid var(--border);background:transparent;color:var(--text-gray);font-size:0.82rem;font-weight:600;cursor:pointer">Cancel</button><button id="reviewDeleteConfirm" style="padding:9px 18px;border-radius:6px;border:none;background:#ef4444;color:#fff;font-size:0.82rem;font-weight:600;cursor:pointer">Delete</button></div></div></div>';
-  document.body.appendChild(div);
-  document.getElementById('reviewEditCancel').onclick = _closeReviewEditModal;
-  document.getElementById('reviewEditSave').onclick = _submitReviewEdit;
-  document.getElementById('reviewDeleteCancel').onclick = _closeReviewDeleteModal;
-  document.getElementById('reviewDeleteConfirm').onclick = _submitReviewDelete;
-}
-
-var _reviewEditState = {};
-var _reviewDeleteState = {};
-
-function editReview(venueId, artistId, currentRating, currentText, containerId, renderArtistId) {
-  _ensureReviewModals();
-  _reviewEditState = { venueId: venueId, artistId: artistId, containerId: containerId, renderArtistId: renderArtistId, rating: currentRating };
-  var starsEl = document.getElementById('reviewEditStars');
-  starsEl.innerHTML = '';
-  for (var i = 1; i <= 5; i++) {
-    (function(val) {
-      var s = document.createElement('span');
-      s.textContent = '\u2605';
-      s.style.cssText = 'font-size:1.6rem;cursor:pointer;transition:color 0.1s;color:' + (val <= currentRating ? '#f59e0b' : 'var(--border)');
-      s.onmouseenter = function() { starsEl.querySelectorAll('span').forEach(function(x){ x.style.color = x.dataset.val <= val ? '#f59e0b' : 'var(--border)'; }); };
-      s.onmouseleave = function() { starsEl.querySelectorAll('span').forEach(function(x){ x.style.color = x.dataset.val <= _reviewEditState.rating ? '#f59e0b' : 'var(--border)'; }); };
-      s.onclick = function() { _reviewEditState.rating = val; starsEl.querySelectorAll('span').forEach(function(x){ x.style.color = x.dataset.val <= val ? '#f59e0b' : 'var(--border)'; }); };
-      s.dataset.val = val;
-      starsEl.appendChild(s);
-    })(i);
-  }
-  document.getElementById('reviewEditText').value = currentText || '';
-  document.getElementById('reviewEditModal').style.display = 'flex';
-}
-
-function _closeReviewEditModal() {
-  document.getElementById('reviewEditModal').style.display = 'none';
-}
-
-async function _submitReviewEdit() {
-  // BUG FIX (2026-12-16): the mirror image of the Jul 2026 fix recorded on
-  // _submitReviewDelete below, and missed by it. That audit found the DELETE
-  // reaching for venueId/artistId its state never stored; this one reached for
-  // `state.reviewId`, which `editReview` has never set either -- the state is
-  // { venueId, artistId, containerId, renderArtistId, rating }. So the URL was
-  // always /api/reviews/undefined, and PUT is not even a method that path
-  // serves: /api/reviews/{review_id} is DELETE-only, so a correct id would have
-  // returned 405. Two independent reasons it could not work.
-  //
-  // PUT /api/venues/{venue_id}/artists/{artist_id}/review is the route that
-  // does exist, and it takes exactly the two ids this state already carries --
-  // the same pairing the delete twin was moved AWAY from, in the other
-  // direction, because the two modals store different halves of the same thing.
-  //
-  // NOT YET REACHABLE: nothing in the tree calls editReview() or
-  // deleteReview(), and the review cards render no owner controls, so this
-  // runs only once somebody adds the entry point. Corrected rather than
-  // deleted because the server side is complete and access-checked.
-  var state = _reviewEditState;
-  var reviewText = document.getElementById('reviewEditText').value.trim();
-  if (!state || state.venueId == null || state.artistId == null) {
-    _closeReviewEditModal();
-    return;
-  }
-  var res = await fetch('/api/venues/' + state.venueId
-                        + '/artists/' + state.artistId + '/review', {
-    method: 'PUT', credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ rating: state.rating, review_text: reviewText })
-  });
-  var data = {};
-  try { data = await res.json(); } catch (_) {}
-  _closeReviewEditModal();
-  if (res.ok && (data.ok || data.success)) {
-    renderReviews(state.containerId, state.renderArtistId);
-  } else if (typeof window.showErrorModal === 'function') {
-    window.showErrorModal('Could not update review', data.detail || ('HTTP ' + res.status));
-  } else {
-    alert(data.detail || 'Could not update review');
-  }
-}
-
-function deleteReview(reviewId, containerId, renderArtistId) {
-  _ensureReviewModals();
-  _reviewDeleteState = { reviewId: reviewId, containerId: containerId, renderArtistId: renderArtistId };
-  document.getElementById('reviewDeleteModal').style.display = 'flex';
-}
-
-function _closeReviewDeleteModal() {
-  document.getElementById('reviewDeleteModal').style.display = 'none';
-}
-
-async function _submitReviewDelete() {
-  // BUG FIX (Jul 2026 audit): state stored { reviewId, containerId,
-  // renderArtistId } — never venueId/artistId. The old URL was always
-  // /api/venues/undefined/artists/undefined/review → 404 → alert fired every
-  // time. Route to DELETE /api/reviews/{reviewId} which already exists and
-  // takes just the review id.
-  var state = _reviewDeleteState;
-  if (!state || state.reviewId == null) { _closeReviewDeleteModal(); return; }
-  var res = await fetch('/api/reviews/' + state.reviewId, {
-    method: 'DELETE', credentials: 'include'
-  });
-  var data = {};
-  try { data = await res.json(); } catch (_) {}
-  _closeReviewDeleteModal();
-  if (res.ok && (data.ok || data.success)) {
-    renderReviews(state.containerId, state.renderArtistId);
-  } else if (typeof window.showErrorModal === 'function') {
-    window.showErrorModal('Could not delete review', data.detail || ('HTTP ' + res.status));
-  } else {
-    alert(data.detail || 'Could not delete review');
-  }
-}
-
+// ── VENUE EDIT / DELETE OWN REVIEW — removed 2026-12-16 ──────────────────────
+//
+// `_ensureReviewModals`, `editReview`, `deleteReview`, `_submitReviewEdit`,
+// `_submitReviewDelete` and the two close handlers were here. Nothing in the
+// tree ever called `editReview()` or `deleteReview()`, on any of the three
+// pages this file ships with, and the review cards above render no owner
+// controls -- the Jul 2026 decision directly beneath `renderReviews` is that
+// they must not, a public profile being a read-only surface.
+//
+// THE FEATURE ALREADY EXISTS, and it is `review-modal.js`. `openReviewModal`
+// fetches the venue's existing review, switches its own title to "Edit Your
+// Review", pre-fills the text, offers "Update Review", and carries a Delete
+// Review button of its own; `_checkAndMarkArtistReviewed` (in
+// venue-create-gigs-init.js) turns every `._rateArtistBtn` into
+// "✏️ Edit Review" when one exists. Its entry points are the Rate Artist
+// button in My Artists, the gig modal's per-slot control, and the calendar's
+// booked-gig panel. So this block was a SECOND implementation of a finished
+// feature, reachable from nowhere.
+//
+// Deleted rather than wired to a new button: two editors for one review is
+// two ways for the venue's rating to move, and the right place for the
+// control was settled in Jul 2026. Deleted rather than left in place because
+// a dead helper with a confident comment is what the next reader calls --
+// this one had just been CORRECTED on 2026-12-16 (its PUT went to
+// /api/reviews/undefined, a path that serves DELETE only), which made it look
+// more live than ever. The server side it used is untouched and still
+// access-checked: PUT /api/venues/{vid}/artists/{aid}/review and
+// DELETE /api/reviews/{id} both exist, both now refresh the artist's cached
+// rating, and the DELETE the live modal really calls is the pair-scoped one.
 
 // ── VENUE RATING SUMMARY (mirrors renderRatingSummary for venues) ─────────────
 

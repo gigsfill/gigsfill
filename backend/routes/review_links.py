@@ -8,6 +8,10 @@ import secrets
 import logging
 from datetime import datetime, timedelta
 from backend.utils import utcnow_naive
+from backend.services.review_rating import (
+    recompute_artist_rating_raw,
+    recompute_venue_rating_raw,
+)
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import text
 from backend.db import get_db, get_db_connection
@@ -499,6 +503,18 @@ def submit_review_via_token(data: dict, db=Depends(get_db)):
             (utcnow_naive().isoformat(), token)
         )
         conn.commit()
+
+        # Refresh the cached aggregate the write just invalidated. This path
+        # never did, in either direction, so a review submitted from a
+        # settlement email never reached a single star badge: the profile
+        # showed it (that summary is computed live) and every card did not.
+        # The RAW resolver, because this whole handler works on a DB-API
+        # connection -- never mix a session in here.
+        if direction == "venue_rates_artist":
+            recompute_artist_rating_raw(conn, artist_id)
+        else:
+            recompute_venue_rating_raw(conn, venue_id)
+
         return {"ok": True}
 
     finally:

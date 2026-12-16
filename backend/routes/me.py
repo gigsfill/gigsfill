@@ -688,19 +688,46 @@ def delete_account(request: Request, data: dict = Body(default={}), user=Depends
         # rating survive (aggregated into avg_rating/review_count as normal)
         # and only the author link is cleared for privacy. Same policy as
         # entity_delete for tombstoned entities — reviews are historical.
+        #
+        # 2026-12-16, measured rather than assumed: the fallback below is NOT
+        # the exceptional path, it is the ONLY path. `reviewer_user_id` is
+        # declared `NOT NULL` in `db.py` AND is NOT NULL in production, so
+        # both UPDATEs raise `IntegrityError` every time and the preserve
+        # policy this comment describes has never once taken effect. Making it
+        # real needs a table rebuild (SQLite cannot relax a NOT NULL in
+        # place), which is a schema decision and not a bug fix -- so what
+        # changes here is only that the aggregates stay TRUE afterwards.
+        _rated_artists, _rated_venues = [], []
+        _recompute_ratings_after_commit = False
+        try:
+            _rated_artists = [r[0] for r in db.execute(
+                text("SELECT DISTINCT artist_id FROM artist_reviews WHERE reviewer_user_id = :uid"),
+                {"uid": user_id}).fetchall()]
+            _rated_venues = [r[0] for r in db.execute(
+                text("SELECT DISTINCT venue_id FROM venue_reviews WHERE reviewer_user_id = :uid"),
+                {"uid": user_id}).fetchall()]
+        except Exception:
+            pass
         try:
             db.execute(text("UPDATE artist_reviews SET reviewer_user_id = NULL WHERE reviewer_user_id = :uid"), {"uid": user_id})
             db.execute(text("UPDATE venue_reviews  SET reviewer_user_id = NULL WHERE reviewer_user_id = :uid"), {"uid": user_id})
         except Exception:
-            # Column may be NOT NULL on older deployments — fall back to the
-            # historical DELETE so account-delete still succeeds. Log so the
-            # schema drift is visible.
+            # NOT NULL (which is every deployment, see above) -- fall back to
+            # the historical DELETE so account-delete still succeeds. Log so
+            # the schema drift is visible.
             import logging as _logging
             _logging.getLogger("gigsfill.me").warning(
                 f"delete_account: could not NULL reviewer_user_id (schema may be NOT NULL); falling back to hard delete for user {user_id}"
             )
             db.execute(text("DELETE FROM artist_reviews WHERE reviewer_user_id = :uid"), {"uid": user_id})
             db.execute(text("DELETE FROM venue_reviews WHERE reviewer_user_id = :uid"), {"uid": user_id})
+            # Those rows fed OTHER people's cached ratings. The refresh runs
+            # after Step 4's commit, NOT here: every statement in this
+            # function is one transaction until then, and the recompute
+            # helpers commit their own write -- calling one mid-way would
+            # make a half-deleted account durable. Ids collected above,
+            # before the delete; see services/review_rating.py.
+            _recompute_ratings_after_commit = True
         # BUG FIX (Jul 2026 audit): also wipe user-level W-9 (encrypted TIN +
         # legal name + mailing address for affiliate 1099s). Was left behind
         # after user delete — GDPR/PII data-retention leak.
@@ -792,6 +819,21 @@ def delete_account(request: Request, data: dict = Body(default={}), user=Depends
         db.execute(text("DELETE FROM users WHERE id = :uid"), {"uid": user_id})
 
         db.commit()
+
+        # Cached ratings on entities OTHER than this user's, invalidated by
+        # the hard delete of the reviews they authored (Step 3). After the
+        # commit for the same reason the filesystem cleanup below is: these
+        # helpers commit, and until this line the whole delete is one
+        # transaction.
+        if _recompute_ratings_after_commit:
+            from backend.services.review_rating import (
+                recompute_artist_rating as _rar,
+                recompute_venue_rating as _rvr,
+            )
+            for _aid in {a for a in _rated_artists if a}:
+                _rar(db, _aid)
+            for _vid in {v for v in _rated_venues if v}:
+                _rvr(db, _vid)
 
         # ---- Step 5: filesystem cleanup — deferred until AFTER the
         # commit succeeded (Jul 2026 audit fix). If any of these rmtree

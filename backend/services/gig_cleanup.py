@@ -547,6 +547,19 @@ def delete_gig_completely(db, gig_id: int):
         db.execute(text("DELETE FROM pending_approval_tokens WHERE gig_id = :gid"), {"gid": gig_id})
     except Exception as _pate:
         logger.warning(f"delete_gig_completely pending_approval_tokens skip: {_pate}")
+    # Whose cached rating this delete invalidates has to be read BEFORE the
+    # rows go: `artists.avg_rating` / `review_count` are a cache over
+    # `artist_reviews`, and afterwards there is nothing left to ask. Skipping
+    # it left two production artists advertising a 5.0 with no review behind
+    # it -- see services/review_rating.py. Imported locally, like the two
+    # venue_lineup calls below: this module is reached from routes/gigs.py.
+    from backend.services.review_rating import recompute_artists as _recompute_artists
+    try:
+        _rated_artists = [r[0] for r in db.execute(
+            text("SELECT DISTINCT artist_id FROM artist_reviews WHERE gig_id = :gid"),
+            {"gid": gig_id}).fetchall()]
+    except Exception:
+        _rated_artists = []
     db.execute(text("DELETE FROM artist_reviews WHERE gig_id = :gid"), {"gid": gig_id})
     # BUG FIX (Jul 2026 audit): venue_reviews.gig_id is nullable, so a stale
     # row was left behind pointing at the deleted gig. The public
@@ -697,4 +710,12 @@ def delete_gig_completely(db, gig_id: int):
                 logger.info(f"[SERIES_CLEANUP] delete_gig_completely: recurring group {_rgid[:12] if isinstance(_rgid,str) else _rgid} shrank to {int(_remaining)} member(s); cleared recurring fields on survivor(s).")
         except Exception as _sce:
             logger.warning(f"delete_gig_completely series-shrink cleanup skip for rgid={_rgid}: {_sce}")
+    # The cached ratings those deleted reviews fed. LAST, because
+    # `recompute_artists` commits its own write and this function does not
+    # commit at the end -- its callers do. Placing it beside the DELETE would
+    # make everything up to that point durable before the rest of the
+    # function ran. (Line ~511 already commits mid-way, deliberately, for the
+    # optional tables; this keeps the extra commit at the end instead of
+    # adding a second one in the middle.)
+    _recompute_artists(db, _rated_artists)
     logger.debug(f"Deleted gig={gig_id} and all related records")

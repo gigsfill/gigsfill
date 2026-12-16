@@ -9,15 +9,24 @@ sitting in the dropdown that **nothing sends**. Admin reads that list as the
 set of live communications, so a dead entry is a message somebody can word
 carefully and nobody will ever receive.
 
-Found 2026-12-16: `hold_accept_venue`, orphaned by a DELIBERATE removal. On
-2026-12-01 `_notify_venue_accept` was deleted because one acceptance gave the
-venue two emails and two Activity Center rows -- the owner, on both: *"Only
-need 1. don't need this one, the hold email ... the actual booked email is
-good"*. The sender went; the template stayed, and `_populate_email_templates`
-re-INSERTs it into the runtime DB on every startup. It is exempted BY NAME
-below rather than deleted, because removing it means a prod DB row as well as
-the file (the sync is INSERT..ON CONFLICT DO UPDATE and never prunes) and the
-body is the owner's copy to dispose of.
+Found 2026-12-16 and RESOLVED the same day: three such entries, all orphaned
+by deliberate sender removals. `hold_accept_venue` -- `_notify_venue_accept`
+went on 2026-12-01 because one acceptance gave the venue two emails and two
+Activity Center rows, the owner on both: *"Only need 1. don't need this one,
+the hold email ... the actual booked email is good"*.
+`venue_unfinalized_picks` -- `payout_scheduler.remind_unfinalized_picks`,
+deleted 2026-12-06 once the weekly venue digest turned out to carry the same
+fact. `venue_ach_processing` -- removed 2026-11-21, *"venue got two emails,
+only need the final payment processed one"*.
+
+Deleting one properly takes BOTH ends, and the loop closes the wrong way
+round: `_populate_email_templates` only ever INSERTs and UPDATEs, so a
+template cut from the file keeps its runtime row for ever, while
+`_export_email_templates_to_disk` rewrites the file from EVERY DB row on the
+next admin template PUT -- which would promote a surviving row straight back
+into the canonical file. So the file entry went first and the production row
+second, and `TOMBSTONED` below fails if any of the three comes back by either
+door.
 
 The second half here is sharper than it looks. `EmailService.render_template`
 replaces a placeholder only for keys PRESENT in `variables`, so an unsupplied
@@ -38,14 +47,39 @@ BACKEND = os.path.join(REPO, "backend")
 TEMPLATES_FILE = os.path.join(BACKEND, "email_templates.py")
 
 # ── exemptions, each with the decision behind it ─────────────────────────────
-NO_SENDER = {
+NO_SENDER = {}
+# Deliberately EMPTY. The one entry this file shipped with
+# (`hold_accept_venue`) was an exemption only because deleting a template
+# needs the owner's say-so on the copy; he gave it on 2026-12-16 and the
+# template went. An entry here must name a template that is in the dropdown,
+# is sent by nothing, and is MEANT to stay -- a narrow case, since the whole
+# point of the dropdown is that it lists what goes out. Anything else is a
+# deletion waiting to happen, and leaving it here instead reads to the next
+# person as a decision already taken.
+
+# Removed templates that must not come back. Each had its file entry and its
+# production row deleted on 2026-12-16; this set is what fails if a row
+# survives somewhere and `_export_email_templates_to_disk` writes it back into
+# the canonical file on the next admin PUT. That is the ONE door a test in
+# this repo can watch, the production DB being out of reach from here.
+TOMBSTONED = {
     "hold_accept_venue":
-        "Orphaned by the deliberate 2026-12-01 removal of _notify_venue_accept "
-        "(one acceptance was sending the venue two emails and two Activity "
-        "Center rows). A successful booking is a BOOKING, so notify_gig_booked "
-        "+ send_booking_emails cover it -- see the docstring on "
-        "gig_hold.respond_to_hold_offer. Still in the file and so still in the "
-        "admin dropdown; deleting it is a content call plus a DB row. NOTE: its body still has two BARE vars nothing supplies (remaining_slots_note, slot_info_phrase), so wiring a sender without supplying them would mail literal braces -- which is why the bare-variable sweep below skips it rather than passing it.",
+        "sender _notify_venue_accept removed 2026-12-01; a successful "
+        "acceptance is a BOOKING, so notify_gig_booked + send_booking_emails "
+        "cover it -- see the docstring on gig_hold.respond_to_hold_offer. Its "
+        "body also carried two BARE vars nothing supplies "
+        "(remaining_slots_note, slot_info_phrase), so a sender wired from the "
+        "dropdown would have mailed literal braces.",
+    "venue_unfinalized_picks":
+        "sender payout_scheduler.remind_unfinalized_picks removed 2026-12-06 "
+        "-- the weekly venue digest's gap list renders the same fact off the "
+        "same predicate, and a per-entity claim key that MOVES is not a rate "
+        "limit. See tests/test_a_pick_nobody_sent.py.",
+    "venue_ach_processing":
+        "sender removed 2026-11-21, the owner: \"venue got two emails, only "
+        "need the final payment processed one... erase 1, so it doesn't "
+        "send.\" The settlement email that follows says everything it said, "
+        "with the per-act breakdown and the review ask besides.",
 }
 
 # A bare {{var}} nothing supplies would mail literal braces. These are the ones
@@ -146,13 +180,16 @@ def test_every_template_is_sent_by_something(templates):
     and UPDATEs, so a template deleted from the file keeps its DB row for
     ever, and the admin dropdown is built from `GET /api/email-templates`,
     i.e. the DB. On 2026-12-16 production carried 93 rows against this file's
-    91: `venue_unfinalized_picks`, left by the deliberate 2026-12-06 deletion
-    of `payout_scheduler.remind_unfinalized_picks`, and `venue_ach_processing`,
-    whose sender went earlier. Both are in the dropdown and neither is here.
-    Worse, `_export_email_templates_to_disk` rewrites THIS FILE from every DB
-    row, so the next admin template edit promotes both back into it -- at
-    which point this test starts naming them, which is the right outcome and
-    not a regression. Deleting a template properly means the file AND the row.
+    91: `venue_unfinalized_picks` and `venue_ach_processing` were rows with no
+    file entry at all, so this sweep could not see either, and both sat in the
+    dropdown. They were deleted at both ends that day and the counts agree
+    again (90 and 90). The asymmetry remains, though, so the shape is worth
+    keeping in mind: a key MISSING from the file is invisible here and a key
+    missing from the DB is harmless, which means this test can only ever be
+    half the check. `TOMBSTONED` watches the one door it can -- the file --
+    because `_export_email_templates_to_disk` rewrites it from every DB row on
+    the next admin PUT, so a surviving row reappears here rather than staying
+    hidden. Deleting a template properly means the file AND the row.
     """
     sources = list(_backend_sources())
     orphans = []
@@ -166,17 +203,58 @@ def test_every_template_is_sent_by_something(templates):
         "these templates are in the admin dropdown and nothing sends them:\n"
         + "\n".join(f"  {k}" for k in orphans)
         + "\n\nEither wire a sender, or delete the template AND its runtime DB "
-          "row (_populate_email_templates never prunes), or add it to "
-          "NO_SENDER with the decision behind it.")
+          "row (_populate_email_templates never prunes; and delete the file "
+          "entry FIRST, or an admin PUT re-exports the row into it), or add "
+          "it to NO_SENDER with the decision behind it.")
+
+
+def test_a_removed_template_stays_removed(templates):
+    """The tombstones, and the only door this suite can watch.
+
+    Each of the three was deleted from the file and from the production
+    `email_templates` row on 2026-12-16. A row that survived somewhere -- a
+    second database, a restored backup, a hand INSERT -- would be written
+    straight back into this file by `_export_email_templates_to_disk` on the
+    next admin template PUT, and it would arrive with a sender still absent,
+    which is exactly the state this whole file exists to catch. So the
+    assertion is on the FILE and not on a sender: by the time one of these
+    reappears, the orphan test above would catch it too, and this one says
+    which it is and why it went.
+    """
+    back = sorted(k for k in TOMBSTONED if k in templates)
+    assert not back, (
+        "these templates were deleted on purpose and are in the file again:\n"
+        + "\n".join(f"  {k}\n      {TOMBSTONED[k]}" for k in back)
+        + "\n\nMost likely a runtime DB row outlived the deletion and an admin "
+          "template edit re-exported it. Delete the row, then the file entry.")
+
+
+def test_the_tombstones_are_not_stale(templates):
+    """A tombstone for a key somebody has since wired up is a lie.
+
+    The reverse risk of the set above: if a sender is written for one of these
+    names, the recorded reason stops being true and the name silently stops
+    meaning 'deliberately gone'. Reusing one of these keys for a NEW template
+    is fine -- it just has to fail here first, so the decision is re-made
+    rather than inherited.
+    """
+    sources = list(_backend_sources())
+    for key, why in TOMBSTONED.items():
+        senders = [os.path.relpath(p, REPO) for p, code in sources if key in code]
+        assert not senders, (
+            f"'{key}' is tombstoned but named in code by {senders}. Either that "
+            f"is a new sender -- in which case restore the template and drop "
+            f"the tombstone -- or it is prose that slipped past the comment "
+            f"stripper. Recorded reason it went: {why}")
 
 
 def test_the_exemptions_are_still_unsent(templates):
     """An exemption must keep earning its place.
 
-    If somebody wires a sender for hold_accept_venue, the entry here becomes a
-    false statement about the codebase -- which is how an exemption list stops
-    being read. It also guards the reverse of the whole file: a stale name in
-    NO_SENDER would silently excuse a real orphan if the key were ever reused.
+    NO_SENDER is empty today, so this is a tripwire rather than a check: it
+    fails the moment somebody adds an entry naming a template that is in fact
+    sent, or one that is no longer a template at all. Either is how an
+    exemption list stops being read.
     """
     sources = list(_backend_sources())
     for key, why in NO_SENDER.items():

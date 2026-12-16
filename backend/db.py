@@ -4146,9 +4146,41 @@ def setup_database():
             rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
             review_text TEXT DEFAULT '',
             is_visible INTEGER DEFAULT 1,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE(gig_id, venue_id, artist_id)
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
+    """)
+
+    # The uniqueness `review_links.submit_review_via_token` NAMES in its
+    # `ON CONFLICT(gig_id, venue_id, artist_id)` upsert.
+    #
+    # 2026-12-16: it was declared as a table-level `UNIQUE(...)` inside the
+    # CREATE above, and PRODUCTION'S TABLE DOES NOT HAVE IT -- the table
+    # predates that line and `CREATE TABLE IF NOT EXISTS` never rewrites an
+    # existing one (the same trap the `gig_id` comment on `artist_reviews`
+    # records, and the mirror image of `idx_transactions_gig_artist`, which
+    # production has and this file does not create). So the artist's review
+    # of the venue, submitted from the link in a settlement email, raised
+    # `OperationalError: ON CONFLICT clause does not match any PRIMARY KEY or
+    # UNIQUE constraint` -- reproducible only in production, and never
+    # exercised, since the direction had minted no token since Mar 2026.
+    # `artist_reviews` was unaffected: its UNIQUE is real there.
+    #
+    # Declared as a NAMED index rather than left in the CREATE because that is
+    # the only form that reaches a table already in existence. ON CONFLICT
+    # resolves against it exactly as it would a table constraint (verified
+    # against a copy of production). The clause came OUT of the CREATE in the
+    # same change, so one database never ends up with two unique indexes on
+    # the same three columns -- unlike a non-unique neighbour, two of THOSE
+    # really are duplicates.
+    #
+    # Note the NULL rule this does not change: a general review is stored
+    # `gig_id IS NULL`, and SQLite treats NULLs as distinct in a UNIQUE index,
+    # so the ON CONFLICT above can never fire for one. That is why
+    # `routes/reviews.py` deletes-then-inserts instead; a token always carries
+    # a real gig_id, so this index covers the path that needs it.
+    c4.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_venue_reviews_pair
+            ON venue_reviews(gig_id, venue_id, artist_id)
     """)
 
     # ==========================================

@@ -4942,11 +4942,28 @@ def admin_delete_user(target_user_id: int, request: Request,
 
         # Reviews authored by this user — PRESERVE with reviewer_user_id
         # NULLed out, so aggregated ratings on venues/artists survive.
+        #
+        # 2026-12-16: measured, and the fallback below is the ONLY path --
+        # `reviewer_user_id` is NOT NULL in `db.py` and in production, so both
+        # UPDATEs raise every time. Relaxing that needs a table rebuild, which
+        # is a schema decision; what is fixed here is that the cached ratings
+        # on the OTHER people's entities stay true afterwards. Same change as
+        # routes/me.py's copy of this block.
+        _rated_artists, _rated_venues = [], []
+        try:
+            _rated_artists = [r[0] for r in db.execute(
+                text("SELECT DISTINCT artist_id FROM artist_reviews WHERE reviewer_user_id = :uid"),
+                {"uid": target_user_id}).fetchall()]
+            _rated_venues = [r[0] for r in db.execute(
+                text("SELECT DISTINCT venue_id FROM venue_reviews WHERE reviewer_user_id = :uid"),
+                {"uid": target_user_id}).fetchall()]
+        except Exception:
+            pass
         try:
             db.execute(text("UPDATE artist_reviews SET reviewer_user_id = NULL WHERE reviewer_user_id = :uid"), {"uid": target_user_id})
             db.execute(text("UPDATE venue_reviews  SET reviewer_user_id = NULL WHERE reviewer_user_id = :uid"), {"uid": target_user_id})
         except Exception:
-            # NOT NULL on older deployments → fall back to delete.
+            # NOT NULL (which is every deployment, see above) → fall back to delete.
             try:
                 db.execute(text("DELETE FROM artist_reviews WHERE reviewer_user_id = :uid"), {"uid": target_user_id})
                 db.execute(text("DELETE FROM venue_reviews  WHERE reviewer_user_id = :uid"), {"uid": target_user_id})
@@ -4955,6 +4972,21 @@ def admin_delete_user(target_user_id: int, request: Request,
 
         db.execute(text("DELETE FROM users WHERE id = :uid"), {"uid": target_user_id})
         db.commit()
+
+        # After the commit, never inside it: these helpers commit their own
+        # write, and everything above is one transaction. See
+        # services/review_rating.py.
+        try:
+            from backend.services.review_rating import (
+                recompute_artist_rating as _rar,
+                recompute_venue_rating as _rvr,
+            )
+            for _aid in {a for a in _rated_artists if a}:
+                _rar(db, _aid)
+            for _vid in {v for v in _rated_venues if v}:
+                _rvr(db, _vid)
+        except Exception:
+            pass
 
         # Filesystem cleanup — after the commit so a commit-fail doesn't
         # leave the entities live with their media already wiped.

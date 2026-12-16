@@ -6552,10 +6552,21 @@ def delete_recurring_gigs(venue_id: int, recurring_group_id: str, request: Reque
         db.execute(text("DELETE FROM gig_waitlist WHERE gig_id = :gid"), {"gid": gig_id})
         try: db.execute(text("DELETE FROM waitlist_offered WHERE gig_id = :gid"), {"gid": gig_id})
         except Exception: pass
+        # Read before the delete -- `artists.avg_rating` is a cache over
+        # `artist_reviews`, and once the rows go there is nothing left to ask
+        # whose average changed. See services/review_rating.py.
+        from backend.services.review_rating import recompute_artists as _recompute_artists
+        try:
+            _rated_artists = [r[0] for r in db.execute(
+                text("SELECT DISTINCT artist_id FROM artist_reviews WHERE gig_id = :gid"),
+                {"gid": gig_id}).fetchall()]
+        except Exception:
+            _rated_artists = []
         db.execute(text("DELETE FROM artist_reviews WHERE gig_id = :gid"), {"gid": gig_id})
         db.execute(text("DELETE FROM gig_slots WHERE gig_id = :gid"), {"gid": gig_id})
         db.execute(text("DELETE FROM gigs WHERE id = :gid"), {"gid": gig_id})
         db.commit()
+        _recompute_artists(db, _rated_artists)
         deleted_count += 1
     
     # Find booked gigs that were skipped (not deleted) — includes both the
