@@ -4943,12 +4943,14 @@ def admin_delete_user(target_user_id: int, request: Request,
         # Reviews authored by this user — PRESERVE with reviewer_user_id
         # NULLed out, so aggregated ratings on venues/artists survive.
         #
-        # 2026-12-16: measured, and the fallback below is the ONLY path --
-        # `reviewer_user_id` is NOT NULL in `db.py` and in production, so both
-        # UPDATEs raise every time. Relaxing that needs a table rebuild, which
-        # is a schema decision; what is fixed here is that the cached ratings
-        # on the OTHER people's entities stay true afterwards. Same change as
-        # routes/me.py's copy of this block.
+        # 2026-12-16: this used to be dead. `reviewer_user_id` was NOT NULL in
+        # `db.py` and in production, so both UPDATEs raised every time and the
+        # fallback was the only path -- erasing reviews about OTHER people's
+        # venues and artists, the harm the Jul 2026 audit wrote the policy to
+        # prevent. Production's tables were rebuilt and `db.py` now declares
+        # the column nullable, so the preserve path really runs. The fallback
+        # stays for an unmigrated database and is the only thing the rating
+        # recompute below serves. Same change as routes/me.py's copy.
         _rated_artists, _rated_venues = [], []
         try:
             _rated_artists = [r[0] for r in db.execute(

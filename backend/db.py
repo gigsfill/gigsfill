@@ -3942,7 +3942,21 @@ def setup_database():
             gig_id INTEGER,
             venue_id INTEGER NOT NULL,
             artist_id INTEGER NOT NULL,
-            reviewer_user_id INTEGER NOT NULL,
+            -- NULLABLE since 2026-12-16, and the whole Jul 2026 "preserve the
+            -- authored review" policy depends on it. Account deletion
+            -- (routes/me.delete_account, admin_delete_user) clears the author
+            -- link and KEEPS the row, so a venue does not lose its five-star
+            -- reviews because whoever wrote them closed their account. That
+            -- policy had NEVER ONCE EXECUTED: the column was NOT NULL here
+            -- and in production, so `SET reviewer_user_id = NULL` raised
+            -- IntegrityError every time and the hard-delete fallback beside
+            -- it was the only path -- which is the exact bug the Jul 2026
+            -- audit wrote that policy to fix. Production's two tables were
+            -- rebuilt by hand the same day (1 and 2 rows, verified row-for-
+            -- row, indexes recreated), so fresh and live now AGREE; the
+            -- fallback stays as the safety net for an unmigrated database
+            -- and is the only thing the rating recompute beside it serves.
+            reviewer_user_id INTEGER,
             rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
             review_text TEXT DEFAULT '',
             is_visible INTEGER DEFAULT 1,
@@ -4142,7 +4156,21 @@ def setup_database():
             gig_id INTEGER,
             venue_id INTEGER NOT NULL,
             artist_id INTEGER NOT NULL,
-            reviewer_user_id INTEGER NOT NULL,
+            -- NULLABLE since 2026-12-16, and the whole Jul 2026 "preserve the
+            -- authored review" policy depends on it. Account deletion
+            -- (routes/me.delete_account, admin_delete_user) clears the author
+            -- link and KEEPS the row, so a venue does not lose its five-star
+            -- reviews because whoever wrote them closed their account. That
+            -- policy had NEVER ONCE EXECUTED: the column was NOT NULL here
+            -- and in production, so `SET reviewer_user_id = NULL` raised
+            -- IntegrityError every time and the hard-delete fallback beside
+            -- it was the only path -- which is the exact bug the Jul 2026
+            -- audit wrote that policy to fix. Production's two tables were
+            -- rebuilt by hand the same day (1 and 2 rows, verified row-for-
+            -- row, indexes recreated), so fresh and live now AGREE; the
+            -- fallback stays as the safety net for an unmigrated database
+            -- and is the only thing the rating recompute beside it serves.
+            reviewer_user_id INTEGER,
             rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
             review_text TEXT DEFAULT '',
             is_visible INTEGER DEFAULT 1,

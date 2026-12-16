@@ -8,6 +8,69 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-16j (the countersign's own locked writes, and the review policy
+  that never ran):** two jobs the owner asked for.
+  **(1) Reviews on account erase.** The Jul 2026 policy -- keep the review,
+  clear the author link, so a venue does not lose five-star reviews because
+  whoever wrote them closed their account -- **had never once executed**.
+  `reviewer_user_id` was `NOT NULL` in `db.py` and in production, so
+  `SET reviewer_user_id = NULL` raised `IntegrityError` every time and the
+  historical hard DELETE beside it was the only path there had ever been:
+  exactly the third-party harm that policy was written to stop. The owner:
+  *"it's ok if reviews stay when a user is erased. if it's not that
+  complicated to remove them, that's fine too."* Keeping them is what the code
+  already claimed and the only one of the two that spares somebody else, so
+  that is the one made real. SQLite cannot relax a NOT NULL in place;
+  production's two review tables were rebuilt by hand (1 and 2 rows, copied
+  row-for-row with the named indexes recreated, `integrity_check` and
+  `foreign_key_check` compared before and after -- the single pre-existing
+  violation is a `platform_settings` row pointing at a deleted user, identical
+  on both sides), and `db.py` declares the column nullable now so fresh and
+  live agree. The fallback STAYS as the safety net for an unmigrated
+  database, and the rating recompute beside it is the only thing it serves:
+  on the preserve path no row goes away, so no aggregate moves.
+  `tests/test_a_deleted_account_keeps_its_reviews.py` pins the declaration,
+  builds the declared table and runs the real statement against it (a policy
+  can read correctly and never run -- that is the whole finding), and pins
+  both doors plus the recompute's position after the commit.
+  **(2) The swallowed ORM writes.** The real inventory is **146**, not 37 --
+  CLAUDE.md's number was the subset with mail or Stripe still to come -- across
+  28 files, and it is now 141. What went was the path the 2026-12-07 incident
+  actually ran down: `countersign_contract` had TWO swallowed session writes of
+  its own, one of them the `DELETE FROM gig_waitlist` immediately before
+  `_create_booking_transaction`, whose `db.commit()` sits at the END of that
+  try -- so a failed DELETE skipped it and the lock was still held on the way
+  in. **Neither could be fixed with a rollback as the function stood**: on the
+  normal path there was no commit between the atomic countersign claim and
+  those blocks, so five substantive booking writes were pending and a rollback
+  would have discarded the countersignature itself. The fix is a COMMIT
+  hoisted above them, which changes nothing on the happy path (the waitlist
+  block committed all of it a few lines later anyway) and matches
+  `_create_booking_transaction`'s own stated contract. `book_with_contract`
+  needed only the rollback, its commit already being in the right place. And
+  `upload_signed_pdf`'s `DELETE FROM gig_email_log` was **removed rather than
+  guarded**: it cleared `contract_sign_needed_{artist_id}`, which stopped
+  being the live key on 12-06 when the guard moved inside the sender and
+  became contract-scoped -- it was the one call site of four patched by hand,
+  which is what left the shared guard wrong for the other three. It ran with
+  the contract-hold deadline and both notification fan-outs uncommitted, so
+  there was no safe rollback to add; not doing the write at all is the best
+  fix available for one of these.
+  **The classifier for the remaining 141 was DELETED rather than reported.**
+  It walked each function's statements in line order comparing the last
+  commit against the last write before the `try`, and named 8 sites provably
+  clean; the first one checked by hand, `book_gig`, was wrong -- its commit
+  sits inside an earlier `if ... return` branch that never runs on that path,
+  with an uncommitted `UPDATE gigs` five lines above the try. **Source order
+  is not control flow**, and the same fault then bit the TEST twice: a text
+  span from the countersign claim to the first cleanup write passed a
+  mutation deleting the hoisted commit, because that span contains the commit
+  inside `if _cs_res.rowcount == 0`. It is an AST statement-ADJACENCY check
+  now -- the statement before the first cleanup block must be a commit --
+  which catches deleting it, swapping it for a rollback, and dropping either
+  handler's rollback. Four attempts; the earlier three were each green
+  against the bug.
+
 - **2026-12-16i (two indexes on a column that has never existed, and the
   comment that sent you looking for it):** diffing every index `db.py`
   declares against production's `sqlite_master` left exactly two of 161

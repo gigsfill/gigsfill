@@ -2238,6 +2238,24 @@ def countersign_contract(contract_id: int, data: dict, request: Request, user=De
         gig_date = gig_before.get("date")
         gig_start = gig_before.get("start_time")
         gig_end = gig_before.get("end_time")
+        # THE BOOKING IS DURABLE FROM HERE (2026-12-16). Everything above --
+        # the atomic countersign claim, the notification cleanup, both slot
+        # transitions, the gig status and the contract-hold clears -- was one
+        # uncommitted transaction reaching all the way down past the cleanup
+        # blocks below, and that is what made those blocks unfixable: a
+        # `db.rollback()` in either handler would have discarded the
+        # countersignature itself.
+        #
+        # This changes nothing on the happy path. The waitlist block below
+        # already committed all of it a few lines later, and
+        # `_create_booking_transaction`'s own contract is that every one of
+        # its six call sites has committed or only read before reaching it.
+        # What it changes is the FAILURE path: a swallowed write used to
+        # leave SQLite's write lock held for the rest of the request -- which
+        # on 2026-12-07 cost one countersign 21 seconds, lost both email_log
+        # rows, and ERRORed out a whole hourly sweep in the scheduler process,
+        # with a single warning line as the only trace.
+        db.commit()
         # Audit fix (May 2026 part 5): clear last_cancelled_artist_id on a
         # successful countersign so a previously-cancelled artist isn't
         # permanently excluded from future cancellation blasts on this gig.
@@ -2247,8 +2265,16 @@ def countersign_contract(contract_id: int, data: dict, request: Request, user=De
                 text("UPDATE gigs SET last_cancelled_artist_id = NULL WHERE id = :gid"),
                 {"gid": contract["gig_id"]}
             )
-        except Exception:
-            pass
+            db.commit()
+        except Exception as _lcae:
+            # ROLL BACK, never commit: both release the lock, so no
+            # behavioral test can tell them apart, and committing in an error
+            # handler commits whatever the caller had in flight. Nothing of
+            # the caller's is pending here -- that is what the commit above
+            # is for.
+            logger.warning(f"[COUNTERSIGN] clearing last_cancelled_artist_id "
+                           f"failed for gig {contract['gig_id']}: {_lcae}")
+            db.rollback()
         # Remove the booking artist from waitlist (they booked — no longer waiting)
         # Only clear ALL waitlist entries if gig is now fully booked (no open slots)
         # Preserve waitlist for partially-booked multi-slot gigs
@@ -2269,6 +2295,12 @@ def countersign_contract(contract_id: int, data: dict, request: Request, user=De
             db.commit()
         except Exception as _wle:
             logger.warning(f"Waitlist cleanup on countersign failed: {_wle}")
+            # Safe now, and only now: everything the request came to do was
+            # committed above, so this discards the failed DELETE and nothing
+            # else. It is also the exact site of the 2026-12-07 lock-up --
+            # the `db.commit()` at the end of this try never ran, so the lock
+            # was still held when `_create_booking_transaction` was reached.
+            db.rollback()
         # Create payment transaction only now that venue has countersigned (gig officially booked).
         # CRITICAL: pass slot_id so _create_booking_transaction can detect door deals
         # and anchor the booking-time amount to the slot's guarantee_cents (rather
@@ -2483,12 +2515,28 @@ async def upload_signed_pdf(
                 # Send email to venue prompting countersign
                 try:
                     from backend.services.email_dispatch import send_contract_sign_email
-                    from sqlalchemy import text as _t2
-                    # Clear idempotency so venue gets notified fresh when artist uploads signed PDF
-                    _key = f"contract_sign_needed_{contract['artist_id']}"
-                    db.execute(_t2("DELETE FROM gig_email_log WHERE gig_id=:gid AND notification_key=:key"),
-                               {"gid": contract["gig_id"], "key": _key})
-                    db.commit()
+                    # A `DELETE FROM gig_email_log` was here, clearing the key
+                    # `contract_sign_needed_{artist_id}` so the venue would be
+                    # prompted afresh after an upload. It had been DEAD since
+                    # 2026-12-06, when the idempotency key was moved inside
+                    # the sender and scoped to the CONTRACT
+                    # (`..._{artist_id}_c{contract_id}`) precisely so no
+                    # caller has to clear anything -- this was the one call
+                    # site of four that had been patched by hand, which is
+                    # what left the shared guard wrong for the other three.
+                    # The old spelling it deleted is now written only when
+                    # the contract lookup itself fails, and on THIS path the
+                    # contract must already exist (the 409 above requires
+                    # status 'awaiting_artist_upload'), so it matched nothing.
+                    #
+                    # Deleting it removes a swallowed session write as well as
+                    # a false comment: it ran with the contract-hold deadline
+                    # and both notification fan-outs still uncommitted, so a
+                    # failure left SQLite's write lock held for the rest of
+                    # the request -- and there was no safe rollback available
+                    # here, because the rollback would have taken those with
+                    # it. The best fix for one of these is to find that the
+                    # write should not be happening at all.
                     gig_date_str = str(gig_data["date"])[:10] if gig_data else ""
                     send_contract_sign_email(db, gig["venue_id"], contract["artist_id"], contract["gig_id"], gig_date_str)
                 except Exception as _ce:
@@ -3340,6 +3388,14 @@ def book_with_contract(gig_id: int, data: dict, request: Request, user=Depends(g
             db.commit()
         except Exception as _wle:
             logger.warning(f"Waitlist cleanup on book-with-contract failed: {_wle}")
+            # Safe here without hoisting anything: `db.commit()` at the top of
+            # this block's own section already made the contract INSERT and
+            # the slot alignment durable, so this discards the failed DELETE
+            # and nothing else. Verified by reading the function, not by a
+            # line-order scan -- a scan of this kind reported a sibling site
+            # as clean on the strength of a commit sitting inside an earlier
+            # `if ... return` branch that never runs on that path.
+            db.rollback()
 
         # Do NOT create payment transaction until venue countersigns (fewer undos if venue never signs)
 

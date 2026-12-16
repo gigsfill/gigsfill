@@ -321,3 +321,250 @@ def test_setup_database_declares_the_unique_index_production_runs_on(trial):
     assert "DROP INDEX IF EXISTS idx_transactions_gig_artist_unique" in src
     assert "DROP INDEX IF EXISTS idx_transactions_gig_artist\"" not in src
     assert "DROP INDEX IF EXISTS idx_transactions_gig_artist'" not in src
+
+
+# ── the countersign path itself, 2026-12-16 ─────────────────────────────
+#
+# The 12-07 incident was traced to `_create_booking_transaction` and fixed
+# at its handler. But the request that locked up was a COUNTERSIGN, and
+# `countersign_contract` had two swallowed session writes of its own, one of
+# them the `DELETE FROM gig_waitlist` immediately before
+# `_create_booking_transaction` is reached -- whose own `db.commit()` sits at
+# the END of that try, so a failed DELETE skipped it and the lock was still
+# held on the way in.
+#
+# Neither could be fixed with a rollback as the function stood. On the normal
+# path there was NO commit between the atomic countersign claim and those
+# cleanup blocks, so five substantive booking writes -- the notification
+# cleanup, both slot transitions, the gig status and the contract-hold clears
+# -- were pending, and a rollback in either handler would have discarded the
+# countersignature itself. The fix is therefore a COMMIT hoisted above them,
+# which is also what `_create_booking_transaction`'s own contract already
+# assumed ("all six call sites have committed or only read before reaching
+# it").
+
+def test_a_rollback_without_the_hoist_would_discard_the_booking(trial):
+    """Why the commit had to move first: the control for the fix.
+
+    Exactly the pre-fix shape -- an uncommitted booking write, then a failing
+    write, then the rollback somebody would reach for. The booking is lost.
+    This is the case that makes the hoist load-bearing rather than tidy, and
+    without it the next person reads the `db.commit()` as noise and removes
+    it.
+    """
+    engine, Session = trial
+    _stage_collision(Session)
+    s = Session()
+    # Stands in for the countersign's own writes: real, wanted, uncommitted.
+    s.execute(text("INSERT INTO email_log (note) VALUES ('the countersignature')"))
+    try:
+        s.execute(text("""
+            INSERT INTO transactions
+                (gig_id, from_user_id, to_user_id, artist_id, amount_cents,
+                 venue_charge_cents, artist_payout_cents, commission_cents,
+                 credit_card_fee_cents, payment_method_type, status, notes,
+                 transaction_type)
+            VALUES (:g,941,943,:a,0,0,0,0,0,'free_trial','free_trial',
+                    'second booking','free_trial')"""),
+            {"g": GIG, "a": ARTIST})
+    except Exception:
+        s.rollback()
+    s.commit()
+    s.close()
+
+    check = Session()
+    kept = check.execute(
+        text("SELECT COUNT(*) FROM email_log WHERE note = 'the countersignature'")
+    ).scalar()
+    check.close()
+    assert kept == 0, (
+        "the control is not reproducing the hazard any more -- a rollback at "
+        "a site with pending writes must discard them, which is the whole "
+        "reason countersign_contract commits BEFORE its cleanup blocks")
+
+
+def test_the_hoisted_commit_keeps_the_booking_and_frees_the_lock(trial):
+    """The fix, both halves at once.
+
+    Commit the booking, then let the cleanup write fail and roll back: the
+    booking survives AND the next writer on its own connection gets through.
+    Asserted on success rather than elapsed time -- with the lock held the
+    second writer does not go slow, it raises once busy_timeout expires.
+    """
+    engine, Session = trial
+    _stage_collision(Session)
+    s = Session()
+    s.execute(text("INSERT INTO email_log (note) VALUES ('the countersignature')"))
+    s.commit()                                   # <- the hoist
+    try:
+        s.execute(text("""
+            INSERT INTO transactions
+                (gig_id, from_user_id, to_user_id, artist_id, amount_cents,
+                 venue_charge_cents, artist_payout_cents, commission_cents,
+                 credit_card_fee_cents, payment_method_type, status, notes,
+                 transaction_type)
+            VALUES (:g,941,943,:a,0,0,0,0,0,'free_trial','free_trial',
+                    'second booking','free_trial')"""),
+            {"g": GIG, "a": ARTIST})
+    except Exception:
+        s.rollback()
+
+    ok, _secs = _log_email_would_write(Session, "mail that really went out")
+    assert ok, (
+        "the write lock is still held after the rollback, so the next "
+        "writer -- on its own short-lived session, as _log_email uses -- "
+        "lost its row")
+    check = Session()
+    kept = check.execute(
+        text("SELECT COUNT(*) FROM email_log WHERE note = 'the countersignature'")
+    ).scalar()
+    check.close()
+    s.close()
+    assert kept == 1, "the hoisted commit did not survive the rollback"
+
+
+def _countersign_src():
+    """`countersign_contract`'s body, sliced by the AST, comments blanked.
+
+    Both halves matter. The AST slice, because contracts.py is ~3.1k lines
+    and a fixed window reaches into the next handler and borrows its commit.
+    And the comment blanking, because the handlers this checks now EXPLAIN
+    the rule in prose -- one of them says "the `db.commit()` at the end of
+    this try never ran", which made the no-commit-before-rollback assertion
+    fail against correct code on its first run. Five times in CLAUDE.md, and
+    it still catches people.
+    """
+    import ast
+    import os
+    import re as _re
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "backend", "routes", "contracts.py")
+    src = open(path, encoding="utf-8").read()
+    for node in ast.walk(ast.parse(src)):
+        if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name == "countersign_contract"):
+            body = ast.get_source_segment(src, node) or ""
+            return "\n".join(
+                "" if ln.lstrip().startswith("#")
+                else _re.sub(r"\s+#\s.*$", "", ln)
+                for ln in body.split("\n"))
+    raise AssertionError("countersign_contract not found")
+
+
+def test_countersign_commits_before_its_cleanup_blocks():
+    """The statement immediately before the first cleanup block is a commit.
+
+    Checked through the AST, as a STATEMENT ADJACENCY, and the two weaker
+    forms this replaced are the lesson. Anchoring on the explaining comment
+    passed a mutation that deleted the commit and kept the comment. Then a
+    text span from the countersign claim to the first cleanup write ALSO
+    passed it -- because that span contains the `db.commit()` inside
+    `if _cs_res.rowcount == 0: ... return`, the already-countersigned early
+    exit, which never runs on the path in question. A text window cannot see
+    a branch; that is the identical fault that made a line-order classifier
+    of this very question report `book_gig` as clean, and it is worth
+    knowing that it bites inside the test as readily as inside the tool.
+    """
+    import ast
+    import os
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "backend", "routes", "contracts.py")
+    src = open(path, encoding="utf-8").read()
+    tree = ast.parse(src)
+    fn = next((n for n in ast.walk(tree)
+               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and n.name == "countersign_contract"), None)
+    assert fn is not None, "countersign_contract not found"
+
+    def _sql(node):
+        return " ".join(c.value for c in ast.walk(node)
+                        if isinstance(c, ast.Constant)
+                        and isinstance(c.value, str))
+
+    def _is_commit(node):
+        return (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Attribute)
+                and node.value.func.attr == "commit")
+
+    # Find the block that holds the first cleanup try, and its position in it.
+    for parent in ast.walk(fn):
+        body = getattr(parent, "body", None)
+        if not isinstance(body, list):
+            continue
+        for i, stmt in enumerate(body):
+            if (isinstance(stmt, ast.Try)
+                    and "last_cancelled_artist_id" in _sql(stmt)
+                    and "UPDATE gigs SET" in _sql(stmt)):
+                assert i > 0, (
+                    "the first cleanup block is the first statement in its "
+                    "block, so nothing commits the booking before it")
+                prev = body[i - 1]
+                assert _is_commit(prev), (
+                    "the statement before countersign_contract's first "
+                    "cleanup block is not a commit, it is "
+                    f"{type(prev).__name__} at line {prev.lineno}. Without an "
+                    "unconditional commit there, the five booking writes "
+                    "above -- the notification cleanup, both slot "
+                    "transitions, the gig status and the contract-hold "
+                    "clears -- are still pending, so the rollback in either "
+                    "cleanup handler discards the countersignature itself. "
+                    "See test_a_rollback_without_the_hoist_would_discard_"
+                    "the_booking in this file.")
+                return
+    raise AssertionError(
+        "the last_cancelled_artist_id cleanup block was not found in "
+        "countersign_contract -- it moved, or its SQL was reworded")
+
+
+def test_both_countersign_handlers_roll_back_rather_than_pass():
+    """`except Exception: pass` beside a session write is the shape itself."""
+    code = _countersign_src()
+    # PER HANDLER, in a bounded slice after each one's own log line. Counting
+    # `db.rollback()` across the rest of the function passed a mutation that
+    # removed one of the two, because later handlers have rollbacks of their
+    # own -- the same per-handler correction test_modal_backdrop.py made on
+    # 2026-11-25 and the reminder sweep made on 12-07.
+    handlers = {
+        "last_cancelled_artist_id": '[COUNTERSIGN] clearing last_cancelled_artist_id',
+        "waitlist cleanup": 'Waitlist cleanup on countersign failed',
+    }
+    for label, anchor in handlers.items():
+        i = code.find(anchor)
+        assert i != -1, f"the {label} handler moved or was reworded"
+        window = code[i:i + 600]
+        assert "db.rollback()" in window, (
+            f"countersign_contract's {label} handler no longer rolls back. It "
+            f"sits after the hoisted commit, so a rollback there costs "
+            f"nothing and NOT rolling back holds SQLite's write lock for the "
+            f"rest of the request -- across the booking transaction and both "
+            f"emails, which is the 2026-12-07 incident exactly.")
+        assert "db.commit()" not in window.split("db.rollback()")[0], (
+            f"the {label} handler commits before rolling back. Both release "
+            f"the lock, so no behavioral test can tell them apart -- and a "
+            f"commit in an error handler commits whatever the caller had in "
+            f"flight.")
+
+
+def test_the_dead_email_log_clear_stays_out_of_upload_signed_pdf():
+    """A swallowed write best fixed by not doing it.
+
+    `upload_signed_pdf` cleared `contract_sign_needed_{artist_id}` so the
+    venue would be prompted afresh. That key stopped being the live one on
+    2026-12-06, when the guard moved inside the sender and became
+    contract-scoped so no caller has to clear anything -- this was the one
+    call site of four that had been patched by hand, which is exactly what
+    left the shared guard wrong for the other three. It ran with the
+    contract-hold deadline and both notification fan-outs uncommitted, so
+    there was no safe rollback to add; removing it was the fix.
+    """
+    import os
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "backend", "routes", "contracts.py")
+    code = "\n".join(
+        "" if ln.lstrip().startswith("#") else ln
+        for ln in open(path, encoding="utf-8").read().split("\n"))
+    assert "DELETE FROM gig_email_log" not in code, (
+        "a caller is clearing the contract-sign idempotency key again. The "
+        "key names the contract now (..._c{id}) and is resolved inside "
+        "send_contract_sign_email; a caller that clears the old per-gig "
+        "spelling deletes nothing and holds the write lock if it fails.")

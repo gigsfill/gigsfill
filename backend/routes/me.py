@@ -689,14 +689,22 @@ def delete_account(request: Request, data: dict = Body(default={}), user=Depends
         # and only the author link is cleared for privacy. Same policy as
         # entity_delete for tombstoned entities — reviews are historical.
         #
-        # 2026-12-16, measured rather than assumed: the fallback below is NOT
-        # the exceptional path, it is the ONLY path. `reviewer_user_id` is
-        # declared `NOT NULL` in `db.py` AND is NOT NULL in production, so
-        # both UPDATEs raise `IntegrityError` every time and the preserve
-        # policy this comment describes has never once taken effect. Making it
-        # real needs a table rebuild (SQLite cannot relax a NOT NULL in
-        # place), which is a schema decision and not a bug fix -- so what
-        # changes here is only that the aggregates stay TRUE afterwards.
+        # 2026-12-16, and the policy above is REAL now. It never had been:
+        # `reviewer_user_id` was `NOT NULL` in `db.py` and in production, so
+        # both UPDATEs raised `IntegrityError` every time and the fallback
+        # below was the only path -- meaning account deletion went on erasing
+        # reviews about OTHER people's venues and artists, which is the exact
+        # harm the Jul 2026 audit wrote this policy to prevent. SQLite cannot
+        # relax a NOT NULL in place, so production's two review tables were
+        # rebuilt by hand that day (1 and 2 rows, verified row-for-row with
+        # the indexes recreated) and `db.py` now declares the column nullable,
+        # so fresh and live agree. The owner on the choice: *"it's ok if
+        # reviews stay when a user is erased."*
+        #
+        # The fallback STAYS, as the safety net for a database that has not
+        # been migrated, and the rating recompute below is the only thing it
+        # serves: on the preserve path no row goes away, so no aggregate
+        # moves.
         _rated_artists, _rated_venues = [], []
         _recompute_ratings_after_commit = False
         try:
