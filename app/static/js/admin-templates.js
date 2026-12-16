@@ -30,92 +30,65 @@
     return _dirty;
   }
 
-  // Variables available per template key
-  const TEMPLATE_VARS = {
-    showcase_pitch_reply_yes:          '{{artist_name}}, {{venue_name}}, {{venue_email}}, {{date}}, {{slot_times}}, {{pay}}, {{yes_count}}, {{note}}, {{showcases_url}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{#venue_on_gigsfill}}/{{#venue_needs_signup}} sections',
-    showcase_pitch_reply_no:           '{{artist_name}}, {{venue_name}}, {{venue_email}}, {{date}}, {{slot_times}}, {{yes_count}}, {{note}}, {{showcases_url}}, {{artist_type}}, {{band_formats}}, {{repertoire}}',
-    artist_gig_booked:                 '{{artist_name}}, {{venue_name}}, {{gig_date}}, {{gig_time}}, {{gig_pay}}, {{city}}, {{state}}',
-    artist_gig_cancelled:              '{{artist_name}}, {{venue_name}}, {{gig_date}}, {{gig_time}}, {{city}}, {{state}}',
-    artist_preferred_request:          '{{artist_name}}, {{venue_name}}, {{#venue_books}}/{{#artist_books}} sections',
-    artist_preferred_invited:          '{{artist_name}}, {{venue_name}}, {{message}}, {{has_message}}, {{requires_w9}}, {{#venue_books}}/{{#artist_books}} sections',
-    artist_preferred_invite_withdrawn: '{{artist_name}}, {{venue_name}}, {{venue_id}}',
-    // 2026-11-25: the hold-offer pair had NO hint at all, which is the
-    // quieter half of the owner's rule -- admin can edit the body of the
-    // most consequential artist email on the platform with no list of
-    // what it may say. `rotation_next` / `rotation_none` are the two
-    // positive flags for one condition (is another act queued behind
-    // this offer); this renderer has no inverted section.
-    hold_decline_venue:                  '{{artist_name}}, {{decline_reason_phrase}}, {{date}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{artist_note_any}}, {{artist_note}}, {{next_step_note}}, {{venue_id}}',
-    hold_offer_artist:                   '{{artist_name}}, {{venue_name}}, {{title}}, {{date}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{slots_pitch}}, {{slots_table_rows}}, {{multi_slot_pick_note}}, {{offer_window_label}}, {{offer_expires_human}}, {{accept_label}}, {{respond_url}}, {{decline_url}}, {{venue_address_link}}, {{venue_capacity}}, {{arrival_info}}, {{bar_tab}}, {{food_tab}}, {{stage_info}}, {{sound_info}}, {{engineer_info}}, {{lighting_info}}, {{notes_to_artist}}, {{rotation_next}}, {{rotation_none}}, {{members_off_any}}, {{members_off_head}}, {{members_off_body}}',
-    hold_offer_reminder_artist:          '{{artist_name}}, {{venue_name}}, {{title}}, {{date}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{slots_table_rows}}, {{time_left_label}}, {{offer_expires_human}}, {{accept_label}}, {{respond_url}}, {{decline_url}}, {{venue_address_link}}, {{venue_capacity}}, {{arrival_info}}, {{bar_tab}}, {{food_tab}}, {{stage_info}}, {{sound_info}}, {{engineer_info}}, {{lighting_info}}, {{notes_to_artist}}, {{rotation_next}}, {{rotation_none}}, {{members_off_any}}, {{members_off_head}}, {{members_off_body}}',
-    venue_availability_nudge:            '{{artist_name}}, {{venue_name}}, {{date}}, {{slots_table_rows}}, {{artist_type}}, {{artist_id}}, {{gig_id}}, {{answer_buttons_html}}',
-    venue_offer_revoked:                 '{{artist_name}}, {{venue_name}}, {{date}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{artist_id}}, {{gig_id}}',
-    venue_availability_multi_ask:        '{{artist_name}}, {{venue_name}}, {{date_count}}, {{date_word}}, {{dates_table_rows}}, {{artist_id}}, {{venue_id}}',
-    venue_now_takes_direct_bookings:     '{{artist_name}}, {{venue_name}}, {{date_count}}, {{date_word}}, {{dates_table_rows}}, {{artist_id}}, {{venue_id}}',
-    venue_availability_changed:          '{{artist_name}}, {{venue_name}}, {{date}}, {{what_changed}}, {{slots_table_rows}}, {{artist_type}}, {{artist_id}}, {{gig_id}}, {{still_ok_url}}, {{cannot_play_url}}',
-    /* 2026-11-27, the three sides of an offer that was out when the night
-       moved. A hint naming a variable the sender does not supply tells
-       admin to use something that mails as a literal {{tag}} (CLAUDE.md),
-       so each of these lists exactly what its sender in `venue_lineup`
-       puts in `vars` -- `tests/test_email_template_editor.py` compares
-       the hint against what the body declares. */
-    venue_offer_night_changed:           '{{artist_name}}, {{venue_name}}, {{date}}, {{what_changed}}, {{venue_address_link}}, {{title}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{slots_table_rows}}, {{notes_to_artist}}, {{venue_capacity}}, {{arrival_info}}, {{bar_tab}}, {{food_tab}}, {{stage_info}}, {{sound_info}}, {{engineer_info}}, {{lighting_info}}, {{time_left_label}}, {{offer_expires_human}}, {{accept_url}}, {{decline_url}}, {{artist_id}}, {{gig_id}}',
-    venue_offer_slot_gone:               '{{artist_name}}, {{venue_name}}, {{date}}, {{why_ended}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{artist_id}}, {{gig_id}}',
-    venue_offer_date_removed:            '{{artist_name}}, {{venue_name}}, {{date}}, {{why_ended}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{artist_id}}',
-    hold_offer_slot_gone_venue:          '{{artist_name}}, {{venue_name}}, {{date}}, {{why_ended}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{venue_id}}, {{gig_id}}',
-    artist_preferred_approved:         '{{artist_name}}, {{venue_name}}, {{artist_id}}, {{requires_w9}}, {{#venue_books}}/{{#artist_books}} sections',
-    artist_preferred_denied:           '{{artist_name}}, {{venue_name}}',
-    artist_preferred_revoked:          '{{artist_name}}, {{venue_name}}',
-    artist_payment_sent:               '{{artist_name}}, {{venue_name}}, {{date}}, {{slot_times}}, {{pay}}, {{artist_fee}}, {{fee_row}}, {{payout_amount}}',
-    artist_venue_payment_issue:        '{{artist_name}}, {{venue_name}}, {{gig_date}}, {{amount}}',
-    transfer_failed_artist:            '{{artist_name}}, {{venue_name}}, {{gig_date}}, {{amount}}',
-    venue_gig_booked:                  '{{venue_name}}, {{artist_name}}, {{gig_date}}, {{gig_time}}, {{gig_pay}}, {{city}}, {{state}}',
-    venue_gig_cancelled:               '{{venue_name}}, {{artist_name}}, {{gig_date}}, {{gig_time}}',
-    venue_contract_sign_needed:        '{{venue_name}}, {{artist_name}}, {{gig_date}}, {{contract_link}}',
-    venue_preferred_request:           '{{venue_name}}, {{artist_name}}, {{#venue_books}}/{{#artist_books}} sections',
-    venue_preferred_approved:          '{{venue_name}}, {{artist_name}}, {{#venue_books}}/{{#artist_books}} sections',
-    venue_preferred_denied:            '{{venue_name}}, {{artist_name}}',
-    venue_preferred_revoked:           '{{venue_name}}, {{artist_name}}, {{#venue_books}}/{{#artist_books}} sections',
-    // Corrected 2026-11-21: this hint named `{{gig_date}}` and
-    // `{{amount}}`, neither of which the sender supplies -- so an
-    // admin following it would have mailed literal `{{gig_date}}`.
-    // The real set is `payout_scheduler`'s `variables` dict.
-    venue_payment_charged:             '{{venue_name}}, {{artist_name}}, {{date}}, {{pay}}, {{venue_fee}}, {{total_charged}}, {{slot_times}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{artists_block}}, {{artists_notified}}, {{payment_sentence}}, {{venue_id}}, {{gig_id}}',
-    artist_payout_pending_settlement:  '{{artist_name}}, {{venue_name}}, {{date}}, {{payout}}, {{artist_id}}, {{artist_type}}, {{band_formats}}, {{repertoire}}, {{review_buttons}}',
-    transfer_failed_venue:             '{{venue_name}}, {{artist_name}}, {{gig_date}}, {{amount}}',
-    venue_gig_confirmation_reminder:   '{{venue_name}}, {{artist_name}}, {{gig_date}}, {{gig_time}}',
-    venue_open_gig_4w:                 '{{venue_name}}, {{gig_date}}, {{gig_time}}, {{gig_pay}}',
-    venue_open_gig_2w:                 '{{venue_name}}, {{gig_date}}, {{gig_time}}, {{gig_pay}}',
-    venue_open_gig_1w:                 '{{venue_name}}, {{gig_date}}, {{gig_time}}, {{gig_pay}}',
-    new_gigs_batch_blast:              '{{artist_name}}, {{venue_name}}, {{gigs_list_html}}, {{booking_url}}, venue detail vars, {{#venue_books}}/{{#artist_books}} sections',
-    cancelled_gig_preferred_blast:     '{{artist_name}}, {{venue_name}}, {{gig_date}}, {{gig_time}}, {{gig_pay}}, {{waive_frequency}}, {{#venue_books}}/{{#artist_books}} sections',
-    cancelled_gig_radius_blast:        '{{artist_name}}, {{venue_name}}, {{gig_date}}, {{gig_time}}, {{gig_pay}}',
-    support_ticket_received:           '{{user_name}}, {{ticket_id}}, {{subject}}',
-    support_ticket_admin_notification: '{{user_name}}, {{ticket_id}}, {{subject}}, {{message}}',
-    support_ticket_reply:              '{{user_name}}, {{ticket_id}}, {{reply_message}}',
-    support_ticket:                    '{{user_name}}, {{email}}, {{subject}}, {{message}}',
-    venue_message_to_artists:          '{{venue_name}}, {{artist_name}}, {{message}}',
-    welcome:                           '{{user_name}}, {{login_url}}',
-    entity_invitation:                 '{{inviter_name}}, {{entity_name}}, {{invite_link}}',
-    recommend_gigsfill:                '{{sender_name}}, {{signup_url}}',
-    // Payment trouble (2026-11-19). These were hardcoded f-strings in
-    // payout_scheduler.py until the owner asked for every user-facing
-    // email to be readable here.
-    // 2026-11-20. These five are exactly what the sender supplies -- a
-    // hint naming a variable it does not supply tells admin to use
-    // something that mails as literal {{text}}.
-    venue_unpublished_drafts:          '{{venue_name}}, {{draft_count}}, {{soon_count}}, {{soonest_date}}, {{calendar_url}}, {{#venue_books}}, {{#artist_books}}',
-    showcase_member_ask:               '{{artist_name}}, {{venue_name}}, {{when}}, {{headcount}}, {{message}}, {{reply_url}}',
-    showcase_cancelled_venue:          '{{artist_name}}, {{venue_name}}, {{when}}, {{said_yes}}, {{not_answered}}',
-    artist_weekly_nothing_new:         '{{artist_name}}, {{subject_name}}, {{recommend_url}}, {{profile_url}}, {{prefs_url}}',
-    venue_weekly_nothing_new:          '{{venue_name}}, {{window_days}}, {{mode_note}}, {{calendar_url}}, {{payments_url}}, {{suspended}}, {{not_suspended}}, {{prefs_url}}',
-    venue_weekly_update:               '{{venue_name}}, {{booked_count}}, {{attention_count}}, {{window_days}}, {{upcoming_html}}, {{gaps_html}}, {{mode_note}}, {{has_booked}}, {{has_gaps}}, {{calendar_url}}',
-    venue_charge_failed_retry:         '{{venue_name}}, {{date}}, {{amount}}, {{attempt}}, {{max_attempts}}, {{artist_type}}, {{band_formats}}, {{repertoire}}',
-    venue_suspended_payment:           '{{venue_name}}, {{reason}}, {{max_attempts}}',
-    artist_venue_charge_failed:        '{{artist_name}}, {{venue_name}}, {{date}}, {{reason}}, {{owed_amount}}, {{artist_type}}, {{band_formats}}, {{repertoire}}',
-    artist_venue_suspended_upcoming:   '{{venue_name}}, {{date}}, {{artist_type}}, {{band_formats}}, {{repertoire}}',
-    artist_payout_onboarding_required: '{{artist_name}}',
-  };
+  // ── What variables this template may use ──────────────────────────────────
+  //
+  // DERIVED FROM THE BODY, not hand-written. `const TEMPLATE_VARS` was here:
+  // 85 lines mapping a template key to a comma-separated list of the
+  // `{{vars}}` admin could insert. On 2026-12-16 it was measured against the
+  // bodies it describes and **25 of its 61 entries advertised at least one
+  // variable the template does not have** -- while 29 of the 90 templates
+  // had no entry at all, so their editor showed no variables whatsoever.
+  //
+  // That is the owner's own rule failing in its quieter direction. A hint
+  // naming a variable the sender does not supply tells admin to use
+  // something that mails as literal `{{text}}` to a real person:
+  // `welcome` offered `{{login_url}}` (supplied NOWHERE in the tree; the
+  // body uses `verify_url`), `entity_invitation` offered `{{invite_link}}`
+  // (the body uses `accept_url` / `decline_url`), `support_ticket` offered
+  // `{{email}}` and `{{message}}` for a body built on `user_email` and
+  // `description`, and `artist_gig_booked` -- the most-sent email on the
+  // platform -- offered `gig_date`, `gig_time`, `gig_pay`, `city` and
+  // `state` for a body written on `date`, `start_time`, `end_time` and
+  // `pay`. Stale hints left behind when the bodies were rewritten.
+  //
+  // The body is the authority and it is already in hand: every `{{var}}` in
+  // a SHIPPED body is one its sender fills, because otherwise that template
+  // would already be mailing braces -- which
+  // tests/test_every_template_has_a_sender.py sweeps for separately. So the
+  // list is read off the template being edited and is correct for all 90
+  // without anyone maintaining it, exactly as `_syncSelectorWithApi` made
+  // the dropdown itself self-maintaining.
+  //
+  // What is LOST, stated rather than papered over: a hand-written list
+  // could name a variable that is available but not currently used, which a
+  // body cannot. None of the 25 wrong entries was that -- every phantom
+  // checked was a renamed or deleted variable, not an unused one -- and an
+  // unverified "you may also use" is what produced the literal braces. If a
+  // genuinely-available extra is ever worth advertising, it belongs beside
+  // a test proving the sender supplies it.
+  //
+  // Sections are shown apart from plain variables because they behave
+  // OPPOSITELY: an unsupplied `{{var}}` is left in the body as literal
+  // braces, while an unsupplied `{{#var}}` section DELETES its whole block.
+  // One renderer, one pass, no `{{^var}}` inverted form (see CLAUDE.md).
+  function _varsFromTemplate(tpl) {
+    const text = String((tpl && tpl.subject) || '') + '\n'
+               + String((tpl && tpl.body) || '');
+    const plain = [], sections = [];
+    const re = /\{\{([#/]?)([a-zA-Z_][\w]*)\}\}/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (m[1] === '/') continue;                       // closing tag
+      const name = '{{' + m[1] + m[2] + '}}';
+      const bucket = m[1] === '#' ? sections : plain;
+      if (bucket.indexOf(name) === -1) bucket.push(name);
+    }
+    let out = plain.join(', ');
+    if (sections.length) {
+      out += (out ? '  —  sections: ' : 'sections: ') + sections.join(', ');
+    }
+    return out;
+  }
 
   // ── Init TinyMCE ──────────────────────────────────────────────────────────
   // 2026-11-16: the `table` plugin was missing, and every one of these
@@ -345,9 +318,19 @@
     if (editorContainer) editorContainer.style.display = '';
     if (saveIndicator)  saveIndicator.style.opacity   = '0';
 
-    // Variables guide
+    // Fetch if not cached
+    if (!_templates[key]) await fetchAllTemplates();
+
+    const tpl = _templates[key] || { subject: '', body: '' };
+
+    // Variables guide. AFTER the fetch, which is the whole point: the list is
+    // read off the body being edited, and this block used to run before
+    // `tpl` existed because it was reading a hand-written map instead. An
+    // empty list hides the row rather than showing an empty "Variables:",
+    // which reads as a template with none when it is really one that failed
+    // to load.
     if (variablesGuide && variablesList) {
-      const vars = TEMPLATE_VARS[key];
+      const vars = _varsFromTemplate(tpl);
       if (vars) {
         variablesList.textContent = vars;
         variablesGuide.style.display = '';
@@ -356,10 +339,6 @@
       }
     }
 
-    // Fetch if not cached
-    if (!_templates[key]) await fetchAllTemplates();
-
-    const tpl = _templates[key] || { subject: '', body: '' };
     if (subjectInput) subjectInput.value = tpl.subject || '';
     initEditor(tpl.body || '');
     const cancelBtn = document.getElementById('templateCancelBtn');

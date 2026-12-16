@@ -169,31 +169,35 @@ console.log('\n— and it is actually wired to the fetch —');
         /if \(tab === 'templates'\) fetchAllTemplates\(\)/.test(JS));
 }
 
-console.log('\n— the variables guide knows the new five —');
+console.log('\n— the variables guide is derived from the body —');
 {
-  const i = JS.indexOf('const TEMPLATE_VARS');
-  const vars = JS.slice(i, JS.indexOf('};', i));
-  // 2026-11-25: the hold-offer pair joins the pinned list. Their bodies
-  // carried "24 hours" and "12 hours" as LITERAL TEXT for five months
-  // while the window became venue-chosen, so they now interpolate
-  // {{offer_window_label}} / {{time_left_label}} -- and a hint that
-  // omits those is a hint that tells admin to hardcode a deadline again.
-  const HINTED = ['venue_charge_failed_retry', 'venue_suspended_payment',
-   'artist_venue_charge_failed', 'artist_venue_suspended_upcoming',
-   'artist_payout_onboarding_required',
-   'hold_offer_artist', 'hold_offer_reminder_artist',
-   // 2026-12-07: the decline email now carries the artist's own words
-   // ({{artist_note}} behind the positive {{artist_note_any}} flag), and
-   // a hint that omits them is a hint that hides the one new thing on
-   // the page from the person who edits it.
-   'hold_decline_venue'];
-  HINTED.forEach(k => {
-    check(k + ' has a variables hint', vars.indexOf(k + ':') !== -1);
-  });
-  // The hint has to match what the template really declares, or admin is
-  // told to use a variable that renders as literal text.
-  // Regex-free on purpose: the escaping needed to pass a mustache pattern
-  // through JS -> shell -> python is its own bug factory.
+  // REPOINTED 2026-12-16. This block read `const TEMPLATE_VARS` out of
+  // admin-templates.js and asserted, for eight pinned keys, that the
+  // hand-written hint named every variable the body declares and none it
+  // does not. The map is GONE. Measured against the bodies it describes,
+  // **25 of its 61 entries advertised at least one variable the template
+  // does not have** -- `welcome` offered {{login_url}}, supplied nowhere in
+  // the tree -- and 29 of the 90 templates had no entry at all, so their
+  // editor showed no variables whatsoever. An admin following such a hint
+  // inserts a tag that mails as literal braces to a real person.
+  //
+  // `_varsFromTemplate(tpl)` reads the list off the body being edited now,
+  // so hint == body holds for every template by construction and cannot be
+  // asserted per key any more. The eight keys below were pinned here
+  // because each carried something an editor must not miss -- the two
+  // interpolated deadlines, the artist's own words -- and that fact now
+  // lives where it is still falsifiable: in the BODY. A body that stops
+  // declaring {{offer_window_label}} makes the derived guide stop offering
+  // it, with nothing else to notice.
+  const MUST_DECLARE = {
+    hold_offer_artist:          ['offer_window_label'],
+    hold_offer_reminder_artist: ['time_left_label'],
+    // 2026-12-07: the decline email carries the artist's own words behind
+    // the positive {{artist_note_any}} flag (this renderer has no inverted
+    // {{^var}} form), and a guide that stops offering them hides the one
+    // new thing on the page from whoever edits it.
+    hold_decline_venue:         ['artist_note', 'artist_note_any'],
+  };
   const PY = [
     'import json, sys; sys.path.insert(0, ".")',
     'from backend.email_templates import TEMPLATES as T',
@@ -213,18 +217,26 @@ console.log('\n— the variables guide knows the new five —');
   const declared = JSON.parse(execFileSync(
     path.join(ROOT, 'venv/bin/python'), ['-c', PY],
     { cwd: ROOT, encoding: 'utf8' }));
-  HINTED.forEach(k => {
-    const line = vars.split('\n').find(l => l.trim().startsWith(k + ':')) || '';
-    const hinted = (line.match(/\{\{(\w+)\}\}/g) || [])
-      .map(s => s.slice(2, -2)).sort();
+
+  check('no hand-written TEMPLATE_VARS map is back',
+        JS.split('\n').filter(l => !l.trim().startsWith('//'))
+          .join('\n').indexOf('TEMPLATE_VARS') === -1);
+  check('the guide derives from the fetched template',
+        JS.indexOf('const vars = _varsFromTemplate(tpl);') !== -1);
+
+  Object.keys(MUST_DECLARE).forEach(k => {
     const real = declared[k] || [];
-    const bogus = hinted.filter(v => real.indexOf(v) === -1);
-    check(k + ' hints no variable the template does not have',
-          bogus.length === 0, bogus.join(', '));
-    const unhinted = real.filter(v => hinted.indexOf(v) === -1);
-    check(k + ' hints every variable it does have',
-          unhinted.length === 0, unhinted.join(', '));
+    MUST_DECLARE[k].forEach(v => {
+      check(k + ' still declares {{' + v + '}}, so the guide offers it',
+            real.indexOf(v) !== -1, real.join(', '));
+    });
   });
+  // Every template must give the guide SOMETHING: an empty list hides the
+  // row, which reads as a template with no variables rather than one whose
+  // variables went missing.
+  const empty = Object.keys(declared).filter(k => (declared[k] || []).length === 0);
+  check('every template declares at least one variable', empty.length === 0,
+        empty.join(', '));
 }
 
 console.log('\n\u2014 no offer email states a deadline it cannot know \u2014');

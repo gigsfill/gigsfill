@@ -1106,13 +1106,15 @@ def test_the_cancellation_email_is_a_template(world):
         f"the body uses variables the sender never passes: "
         f"{declared - supplied}")
 
-    js = pathlib.Path(__file__).resolve().parents[1].joinpath(
-        "app/static/js/admin-templates.js").read_text()
-    line = [l for l in js.splitlines()
-            if "showcase_cancelled_venue:" in l]
-    assert line, "the operator gets no variable hint for this template"
-    hinted = set(re.findall(r"\{\{(\w+)\}\}", line[0]))
-    assert hinted <= supplied, f"the hint promises {hinted - supplied}"
+    # REPOINTED 2026-12-16: the hand-written TEMPLATE_VARS map this read
+    # is gone -- 25 of its 61 entries named a variable the body does not
+    # have -- and the admin guide is DERIVED from the body, so
+    # hint == body now holds for all 90 templates by construction. See
+    # tests/test_the_admin_hint_is_the_body.py. What is kept here is the
+    # per-template fact: this body still gives the guide something to show.
+    assert declared, (
+        "showcase_cancelled_venue declares no variables, so the admin "
+        "variables guide is hidden and the operator is shown none")
 
 
 def test_the_cancellation_carries_no_link(world):

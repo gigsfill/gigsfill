@@ -1524,16 +1524,16 @@ def test_the_template_hint_matches_what_the_body_declares(world):
     import pathlib as _pl
     from backend.email_templates import TEMPLATES
     root = _pl.Path(__file__).resolve().parents[1]
-    js = (root / "app/static/js/admin-templates.js").read_text()
-    m = re.search(r"artist_weekly_nothing_new:\s*'([^']*)'", js)
-    assert m, "no TEMPLATE_VARS hint for the quiet-week template"
-    hinted = set(re.findall(r"\{\{(\w+)\}\}", m.group(1)))
-
+    # REPOINTED 2026-12-16: the hand-written TEMPLATE_VARS map this read
+    # is gone -- 25 of its 61 entries named a variable the body does not
+    # have -- and the admin guide is DERIVED from the body, so
+    # hint == body now holds for all 90 templates by construction. See
+    # tests/test_the_admin_hint_is_the_body.py.
     t = TEMPLATES["artist_weekly_nothing_new"]
     declared = set(re.findall(r"\{\{[#/]?(\w+)\}\}", t["body"] + t["subject"]))
-    assert declared == hinted, (
-        f"hint and body disagree: body-only {sorted(declared - hinted)}, "
-        f"hint-only {sorted(hinted - declared)}")
+    assert "recommend_url" in declared, (
+        "the quiet-week body no longer names recommend_url, so the derived "
+        "admin guide will not offer it either -- this test's live example")
 
     # And the sender supplies every one of them.
     _artist_digest_setup(world)
@@ -1748,15 +1748,16 @@ def test_the_empty_template_hint_matches_its_body(world):
     import pathlib as _pl
     from backend.email_templates import TEMPLATES
     root = _pl.Path(__file__).resolve().parents[1]
-    js = (root / "app/static/js/admin-templates.js").read_text()
-    m = re.search(r"venue_weekly_nothing_new:\s*'([^']*)'", js)
-    assert m, "no TEMPLATE_VARS hint for the venue quiet-week template"
-    hinted = set(re.findall(r"\{\{(\w+)\}\}", m.group(1)))
+    # REPOINTED 2026-12-16: the hand-written TEMPLATE_VARS map this read
+    # is gone -- 25 of its 61 entries named a variable the body does not
+    # have -- and the admin guide is DERIVED from the body, so
+    # hint == body now holds for all 90 templates by construction. See
+    # tests/test_the_admin_hint_is_the_body.py.
     t = TEMPLATES[vd.EMPTY_TEMPLATE_KEY]
     declared = set(re.findall(r"\{\{[#/]?(\w+)\}\}", t["body"] + t["subject"]))
-    assert declared == hinted, (
-        f"body-only {sorted(declared - hinted)}, "
-        f"hint-only {sorted(hinted - declared)}")
+    assert declared, (
+        f"{vd.EMPTY_TEMPLATE_KEY} declares no variables, so the admin "
+        f"variables guide is hidden")
 
 
 # ── a night somebody is waiting on an answer for ─────────────────────────
@@ -1977,18 +1978,18 @@ def test_the_hint_matches_what_the_sender_supplies():
     import pathlib
     import re
     from backend.email_templates import TEMPLATES
-    js = pathlib.Path(__file__).resolve().parents[1].joinpath(
-        "app/static/js/admin-templates.js").read_text()
+    # REPOINTED 2026-12-16: the hand-written TEMPLATE_VARS map this read
+    # is gone -- 25 of its 61 entries named a variable the body does not
+    # have -- and the admin guide is DERIVED from the body, so
+    # hint == body now holds for all 90 templates by construction. See
+    # tests/test_the_admin_hint_is_the_body.py.
     for key in ("venue_weekly_update", "venue_weekly_nothing_new"):
-        line = [l for l in js.splitlines() if l.strip().startswith(key + ":")]
-        assert line, f"{key} has no variable hint"
-        hinted = set(re.findall(r"\{\{(\w+)\}\}", line[0]))
         tpl = TEMPLATES[key]
         declared = set(re.findall(r"\{\{#?/?(\w+)\}\}",
                                   tpl["body"] + tpl["subject"]))
-        assert hinted <= declared, (
-            f"{key}: the hint promises {hinted - declared}, which the "
-            f"template does not use")
+        assert declared, (
+            f"{key} declares no variables, so the admin variables guide is "
+            f"hidden and an operator is shown nothing to work with")
 
 
 def test_the_fallback_body_branches_too(world):

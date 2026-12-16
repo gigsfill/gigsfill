@@ -351,12 +351,15 @@ def test_the_admin_dropdown_hint_matches_the_body():
     from backend.email_templates import TEMPLATES
     tpl = TEMPLATES["venue_now_takes_direct_bookings"]
     declared = set(re.findall(r"{{(\w+)}}", tpl["subject"] + tpl["body"]))
-    js = pathlib.Path("app/static/js/admin-templates.js").read_text()
-    m = re.search(r"venue_now_takes_direct_bookings:\s*'([^']*)'", js)
-    assert m, "no TEMPLATE_VARS hint for the new template"
-    hinted = set(re.findall(r"{{(\w+)}}", m.group(1)))
-    assert hinted == declared, (
-        "hint %s vs body %s" % (sorted(hinted), sorted(declared)))
+    # REPOINTED 2026-12-16: the hand-written TEMPLATE_VARS map this read
+    # is gone -- 25 of its 61 entries named a variable the body does not
+    # have -- and the admin guide is DERIVED from the body, so
+    # hint == body now holds for all 90 templates by construction. See
+    # tests/test_the_admin_hint_is_the_body.py. What is kept here is the
+    # per-template fact: this body still gives the guide something to show.
+    assert declared, (
+        "venue_now_takes_direct_bookings declares no variables, so the "
+        "admin variables guide is hidden")
 
 
 def test_the_email_tells_them_what_to_do(db, aztec, no_transport):

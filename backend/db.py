@@ -4663,8 +4663,19 @@ def setup_database():
     # Perf indexes (Jun 2026 — audit fixes):
     # - transactions composite covers door_settle.py WHERE (gig_id, artist_id, status)
     # - users(calendar_token) covers /api/calendar/{token}.ics lookup (Google polls hourly)
-    # - users(vanity_slug) + artists(vanity_slug) + venues(vanity_slug) cover the
-    #   slug resolver hit on every gigsfill.com/<slug> redirect
+    # - the slug resolver needs nothing here: slugs live in their OWN table,
+    #   `vanity_urls(slug PRIMARY KEY, entity_type, entity_id)`, so lookup BY
+    #   slug rides the primary key and lookup by entity rides the UNIQUE
+    #   `idx_vanity_entity(entity_type, entity_id)` -- both query shapes
+    #   `routes/vanity.py` uses. Two `CREATE INDEX ... ON artists(vanity_slug)`
+    #   / `venues(vanity_slug)` statements were here, and **no such column has
+    #   ever existed on either table** -- wrapped in `try/except: pass`, they
+    #   failed silently on every boot since Jun 2026 and were the only two of
+    #   this file's 161 declared indexes absent from production (found
+    #   2026-12-16 by diffing the declared set against `sqlite_master`). They
+    #   cost nothing, which is exactly why nobody noticed; the comment naming
+    #   three columns that do not exist is the part that would have cost the
+    #   next reader an afternoon.
     # - gig_waitlist(gig_id, offer_sent, offer_expires_at) covers sequential offer cycle
     # - notifications(user_id, created_at DESC) covers /api/notifications sort
     try:
@@ -4742,14 +4753,6 @@ def setup_database():
         pass
     try:
         c4.execute("CREATE INDEX IF NOT EXISTS idx_users_calendar_token ON users(calendar_token)")
-    except Exception:
-        pass
-    try:
-        c4.execute("CREATE INDEX IF NOT EXISTS idx_artists_vanity_slug ON artists(vanity_slug)")
-    except Exception:
-        pass
-    try:
-        c4.execute("CREATE INDEX IF NOT EXISTS idx_venues_vanity_slug ON venues(vanity_slug)")
     except Exception:
         pass
     try:

@@ -8,6 +8,101 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-16i (two indexes on a column that has never existed, and the
+  comment that sent you looking for it):** diffing every index `db.py`
+  declares against production's `sqlite_master` left exactly two of 161
+  missing live -- `idx_artists_vanity_slug` and `idx_venues_vanity_slug`.
+  **There is no `vanity_slug` column on either table, and never has been.**
+  Slugs live in their own table, `vanity_urls(slug PRIMARY KEY, entity_type,
+  entity_id)`, whose primary key covers lookup BY slug and whose UNIQUE
+  `idx_vanity_entity` covers lookup by entity -- both shapes
+  `routes/vanity.py` queries -- so the two statements were not merely absent
+  but unnecessary. Each sat inside `try: ... except Exception: pass`, which
+  is why they failed silently on every boot since Jun 2026. **They cost
+  nothing, and that is the point**: the same wrapper is on nearly every index
+  in that function for a good reason (an index over a table a later migration
+  creates must not abort the boot), which makes it blind in both directions
+  -- a genuinely needed index silently absent reads exactly like a dead one,
+  and nothing at runtime tells them apart. The expensive half was the comment
+  above them asserting that *"users(vanity_slug) + artists(vanity_slug) +
+  venues(vanity_slug) cover the slug resolver"*: three columns, none real,
+  and `users` has none either.
+  `tests/test_every_index_names_a_real_column.py` checks `db.py` against
+  ITSELF -- it declares both the tables and the ~160 indexes over them, so an
+  index naming a column no `CREATE TABLE` or `_add_columns` in the same file
+  declares is a contradiction inside one function, checkable with no
+  database. **Writing that parser took four passes and every wrong verdict
+  was in my favor**: `_add_columns` takes plain `"col TYPE"` strings, not
+  `("col", "TYPE")` tuples (six real columns reported missing); a non-greedy
+  `\[(.*?)\]` stops at the first `]` and these lists contain one, so 933 of
+  the `transactions` list's 2,600 characters were read (bracket-COUNT
+  instead); and a `["\']([^"\']+)["\']` item scan desynchronises on the
+  apostrophes in the prose comments inside those lists, reading 16 of 21
+  columns and capturing a bare comma as the 17th (match per LINE, which is
+  the file's real format). Mutation-tested both ways -- a dead index coming
+  back, and a real column declaration going missing.
+  Checked and left alone, so it is not re-done: **14 explicit production
+  indexes that `db.py` does not create**, of which the one UNIQUE --
+  `idx_affiliate_earnings_txid` -- turned out to be created by
+  `routes/affiliate.py` itself, lazily at the top of the accrual function,
+  with the double-accrual race it defends against documented on the line
+  above. A sweep that walks only `db.py` reports it as orphaned; the
+  directory it walks is the first thing to doubt. The other 13 are plain
+  perf indexes whose absence on a fresh database costs speed, not
+  correctness. And every table-level `UNIQUE(...)` in `db.py` now has a
+  matching unique index live, which it did not this morning (16-16g).
+
+- **2026-12-16h (the admin variables guide advertised variables that do not
+  exist):** CLAUDE.md's own rule -- *"adding a template still means adding a
+  `TEMPLATE_VARS` hint whose variables match what the body declares"* -- was
+  being broken by the hint list itself. Measured against the bodies it
+  describes: **25 of its 61 entries named at least one variable the template
+  does not have**, and **29 of the 90 templates had no entry at all**, so
+  their editor showed no variables whatsoever. Four checked by hand and all
+  the same shape -- a renamed or deleted variable left behind when the body
+  was rewritten, never an unused-but-available one. `welcome` offered
+  `{{login_url}}`, which is supplied **nowhere in the tree** (the body uses
+  `{{verify_url}}`); `entity_invitation` offered `{{invite_link}}` for a body
+  built on `{{accept_url}}` / `{{decline_url}}`; `support_ticket` offered
+  `{{email}}` and `{{message}}` against `{{user_email}}` and
+  `{{description}}`; and `artist_gig_booked` -- the most-sent email on the
+  platform -- offered `gig_date`, `gig_time`, `gig_pay`, `city` and `state`
+  for a body written on `date`, `start_time`, `end_time` and `pay`, with
+  `email_dispatch` supplying no `gig_date` at all. An admin following the
+  hint inserts a tag that **mails as literal braces to a real person**.
+  The map is DELETED and `_varsFromTemplate(tpl)` reads the list off the
+  body being edited. The body is the authority and was already in hand:
+  every `{{var}}` in a shipped body is one its sender fills, or that
+  template would already be mailing braces --
+  `test_every_template_has_a_sender.py` sweeps for that separately. Same
+  move as `_syncSelectorWithApi`, which made the dropdown self-maintaining
+  after the hand-written `<option>` list drifted to 45 of 74; the list is
+  now right for all 90 with nobody maintaining it, and
+  `artist_gig_booked`'s editor went from 7 mostly-wrong names to its 26 real
+  ones. **Sections are listed apart from plain variables**, because they
+  behave oppositely -- an unsupplied `{{var}}` is left as literal braces, an
+  unsupplied `{{#var}}` section DELETES its block, and there is no
+  `{{^var}}` inverted form for an admin to reach for.
+  The render had to MOVE: it sat above `if (!_templates[key]) await
+  fetchAllTemplates();`, so `tpl` did not exist yet -- which is why a static
+  map was the only thing it could have read. Both orderings contain the same
+  lines, so `tests/test_the_admin_hint_is_the_body.py` pins a POSITION, and
+  its first run caught this repo's documented grep trap on me: a search for
+  `_varsFromTemplate(tpl)` matches the function's own DEFINITION, so the
+  call is anchored on `const vars = ...` instead. What is lost is stated
+  rather than papered over -- a hand-written list could name a variable that
+  is available but unused, which a body cannot; none of the 25 wrong entries
+  was that, and an unverified *"you may also use"* is what produced the
+  literal braces. Three existing tests pinned the old map
+  (`test_preferred_wording_follows_the_mode`, `test_an_offer_out_is_visible`,
+  `test_the_night_moved_under_them`) and were **repointed to the per-template
+  fact each really cares about** -- the body still carries its two sections,
+  still names `artist_name`/`date`, still declares anything at all -- rather
+  than kept alive against a mechanism that no longer exists, which is the
+  `test_review_gate.py` mistake. `admin-templates.js` is `?v=35`; statics
+  here are served `Cache-Control: public, max-age=86400`, so a stale copy
+  keeps serving the old map to a returning admin for up to a day.
+
 - **2026-12-16g (a star badge is a cache nobody refreshed, and the one
   Delete a venue can press was the one that skipped it):** `artists.avg_rating`
   / `review_count` are DENORMALIZED over `artist_reviews`, and the refresh had

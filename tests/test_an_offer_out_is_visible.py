@@ -341,20 +341,25 @@ def test_every_variable_the_body_names_is_supplied(db, aztec, no_mail, sent):
 
 
 def test_the_hint_matches_the_body(db):
-    """`admin-templates.js`'s TEMPLATE_VARS hint is what admin reads when
-    editing. A hint naming a variable the body does not use invites an
-    edit that mails a literal tag."""
+    """The admin variables guide must not advertise a variable the body
+    lacks -- inserting one mails a literal tag to a real person.
+
+    REPOINTED 2026-12-16: the hand-written `TEMPLATE_VARS` map this read is
+    gone (25 of 61 entries were wrong), and the guide is derived from the
+    body, so the property holds for every template at once. The shared
+    assertion lives in tests/test_the_admin_hint_is_the_body.py; what is
+    kept here is that this template still HAS variables for the guide to
+    show, since a body that lost them would hide the row entirely and read
+    as a template with nothing to fill in."""
     import re
-    import pathlib
     from backend.email_templates import TEMPLATES
-    js = (pathlib.Path(__file__).resolve().parents[1]
-          / "app/static/js/admin-templates.js").read_text()
-    line = [l for l in js.split("\n") if "venue_offer_revoked:" in l]
-    assert line, "the new template has no TEMPLATE_VARS hint"
-    hinted = set(re.findall(r"\{\{(\w+)\}\}", line[0]))
     t = TEMPLATES["venue_offer_revoked"]
     named = set(re.findall(r"\{\{[#/]?(\w+)\}\}", t["body"] + t["subject"]))
-    assert hinted <= named, f"hint names unused: {sorted(hinted - named)}"
+    assert named, "venue_offer_revoked declares no variables at all"
+    for must in ("artist_name", "date"):
+        assert must in named, (
+            f"venue_offer_revoked no longer names {{{{{must}}}}}, so the "
+            f"derived admin guide will not offer it")
 
 
 # ── the bubble, and the two boards ───────────────────────────────────────

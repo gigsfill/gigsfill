@@ -824,13 +824,15 @@ def test_the_reminder_is_a_template_admin_can_read(db):
     #     naming a variable the sender omits tells admin to use something
     #     that mails as a literal {{token}}.
     declared = set(_re.findall(r"{{(\w+)}}", tpl["subject"] + tpl["body"]))
-    hint_src = (ROOT / "app" / "static" / "js" / "admin-templates.js").read_text()
-    line = next(l for l in hint_src.split("\n")
-                if "venue_unpublished_drafts:" in l)
-    hinted = set(_re.findall(r"{{(\w+)}}", line))
-    assert declared == hinted, (
-        f"hint and body disagree — body-only: {declared - hinted}, "
-        f"hint-only: {hinted - declared}")
+    # REPOINTED 2026-12-16: the hand-written TEMPLATE_VARS map this read
+    # is gone -- 25 of its 61 entries named a variable the body does not
+    # have -- and the admin guide is DERIVED from the body, so
+    # hint == body now holds for all 90 templates by construction. See
+    # tests/test_the_admin_hint_is_the_body.py. What is kept here is the
+    # per-template fact: this body still gives the guide something to show.
+    assert declared, (
+        "venue_unpublished_drafts declares no variables, so the admin "
+        "variables guide is hidden")
 
     # (3) and it carries its own branded shell, so payout_scheduler's
     #     `_carries_its_own_shell` does not wrap it a second time.

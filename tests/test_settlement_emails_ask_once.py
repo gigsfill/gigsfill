@@ -253,11 +253,21 @@ def test_the_admin_hints_name_what_the_senders_actually_supply():
     admin to use something that mails as literal `{{text}}`.
     `venue_payment_charged`'s hint named `{{gig_date}}` and `{{amount}}`,
     neither of which exists."""
-    js = (ROOT / "app/static/js/admin-templates.js").read_text()
+    # REPOINTED 2026-12-16. This read the hand-written TEMPLATE_VARS map and
+    # asserted that these two entries no longer named `gig_date` or `amount`,
+    # which somebody had fixed by hand. The map is GONE: measured against the
+    # bodies it describes, 25 of its 61 entries still named a variable the
+    # template does not have, so the guide is derived from the body now and
+    # cannot name one at all. This test's own finding was an instance of that
+    # class, fixed one template at a time -- which is why the class survived.
+    # The property that still needs asserting is on the TEMPLATE: these two
+    # bodies name `date` and not the two phantoms.
+    from backend.email_templates import TEMPLATES
     for key in ("venue_payment_charged", "artist_payout_pending_settlement"):
-        m = re.search(re.escape(key) + r":\s*'([^']*)'", js)
-        assert m, f"{key} has no TEMPLATE_VARS hint"
-        hint = m.group(1)
-        assert "{{gig_date}}" not in hint and "{{amount}}" not in hint, (
-            f"{key}'s hint still names a variable no sender supplies: {hint}")
-        assert "{{date}}" in hint, hint
+        t = TEMPLATES[key]
+        text = (t.get("subject") or "") + "\n" + (t.get("body") or "")
+        declared = set(re.findall(r"\{\{[#/]?(\w+)\}\}", text))
+        assert "gig_date" not in declared and "amount" not in declared, (
+            f"{key}'s body names a variable no sender supplies: "
+            f"{sorted(declared & {'gig_date', 'amount'})}")
+        assert "date" in declared, f"{key} no longer names date: {sorted(declared)}"

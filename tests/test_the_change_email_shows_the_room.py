@@ -239,20 +239,16 @@ def test_the_admin_hint_matches_the_body():
     use something that mails as literal `{{text}}` (CLAUDE.md)."""
     js = (ROOT / "app" / "static" / "js"
           / "admin-templates.js").read_text(encoding="utf-8")
-    m = re.search(r"%s:\s*'([^']*)'" % KEY, js)
-    assert m, "the template has no hint in the admin dropdown"
-    hinted = set(re.findall(r"\{\{([a-z_0-9]+)\}\}", m.group(1)))
+    # REPOINTED 2026-12-16: the hand-written TEMPLATE_VARS map this read
+    # is gone -- 25 of its 61 entries named a variable the body does not
+    # have -- and the admin guide is DERIVED from the body, so
+    # hint == body now holds for all 90 templates by construction. See
+    # tests/test_the_admin_hint_is_the_body.py. What is kept here is the
+    # per-template fact: this body still gives the guide something to show.
     named = _named(_body())
-    missing = sorted(named - hinted)
-    assert not missing, (
-        "the body uses %s but the admin hint does not list them, so an "
-        "operator editing this template cannot see what is available"
-        % missing)
-    extra = sorted(hinted - named)
-    assert not extra, (
-        "the hint offers %s, which the body does not use -- an operator "
-        "who pastes one in gets literal braces in a real artist's inbox"
-        % extra)
+    assert named, (
+        "%s declares no variables, so the admin variables guide is hidden "
+        "and an operator editing it is shown nothing to work with" % KEY)
 
 
 def test_the_sender_renders_with_no_braces_left(db, seed_users):

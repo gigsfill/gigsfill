@@ -154,14 +154,28 @@ def test_every_sender_of_these_templates_supplies_the_variables():
 
 
 def test_the_admin_hint_names_the_sections():
-    """CLAUDE.md: a hint must match what the body declares. A hint that
-    omits the sections tells admin the body has fewer moving parts than it
-    does, and someone editing it will delete a `{{/venue_books}}`."""
-    js = io.open(ROOT / "app/static/js/admin-templates.js",
-                 encoding="utf-8").read()
+    """CLAUDE.md: a hint must match what the body declares.
+
+    REPOINTED 2026-12-16. This used to read the hand-written
+    `TEMPLATE_VARS` map out of admin-templates.js and assert that each
+    branching template's entry mentioned its two sections. That map is gone:
+    25 of its 61 entries advertised a variable the body does not have, so
+    the guide is DERIVED from the body now and hint-matches-body is true by
+    construction for all 90 templates (pinned once, in
+    tests/test_the_admin_hint_is_the_body.py).
+
+    What still needs asserting here is the per-template fact: these bodies
+    really do carry both sections. A derived guide shows whatever the body
+    has -- so if a body lost `{{#artist_books}}`, the guide would quietly
+    stop mentioning it and nothing would complain."""
+    from backend.email_templates import TEMPLATES
     for key in BRANCHING:
-        m = re.search(re.escape(key) + r":\s*'([^']*)'", js)
-        assert m, f"{key} has no TEMPLATE_VARS hint"
-        hint = m.group(1)
-        assert "venue_books" in hint and "artist_books" in hint, (
-            f"{key}'s hint does not mention its sections: {hint}")
+        t = TEMPLATES[key]
+        text = (t.get("subject") or "") + "\n" + (t.get("body") or "")
+        for tag in ("{{#venue_books}}", "{{#artist_books}}"):
+            assert tag in text, (
+                f"{key}'s body no longer opens a {tag} section, so the admin "
+                f"variables guide -- which is derived from the body -- will "
+                f"not mention it either")
+            assert tag.replace("{{#", "{{/") in text, (
+                f"{key}'s body opens {tag} and never closes it")

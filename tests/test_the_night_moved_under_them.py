@@ -460,18 +460,18 @@ def test_the_notice_is_a_template_admin_can_find_and_edit():
     from backend.email_templates import TEMPLATES
     key = "venue_availability_changed"
     assert key in TEMPLATES
-    js = open(ROOT + "/app/static/js/admin-templates.js",
-              encoding="utf-8").read()
-    m = re.search(re.escape(key) + r":\s*'([^']*)'", js)
-    assert m, "no TEMPLATE_VARS hint, so admin is shown no variables"
-    hint = set(re.findall(r"\{\{(\w+)\}\}", m.group(1)))
-    body = set(re.findall(r"\{\{(\w+)\}\}",
+    # REPOINTED 2026-12-16. This compared the body against the hand-written
+    # TEMPLATE_VARS entry in admin-templates.js. That map is gone -- 25 of
+    # its 61 entries advertised a variable the body does not have -- and the
+    # guide is DERIVED from the body, so hint == body now holds for all 90
+    # templates by construction (pinned once in
+    # tests/test_the_admin_hint_is_the_body.py). What is left to assert here
+    # is that this template gives the guide something to show: a body with
+    # no variables hides the row, which reads as a template with nothing to
+    # fill in rather than one whose variables went missing.
+    body = set(re.findall(r"\{\{[#/]?(\w+)\}\}",
                           TEMPLATES[key]["subject"] + TEMPLATES[key]["body"]))
-    assert hint == body, (
-        "the hint and the body disagree: hint-only %s, body-only %s. A hint "
-        "naming a variable no sender supplies tells admin to use something "
-        "that mails as a literal {{tag}}."
-        % (sorted(hint - body), sorted(body - hint)))
+    assert body, f"{key} declares no variables, so the admin guide is empty"
 
 
 def test_the_sender_supplies_every_variable_the_body_declares(db, night,
