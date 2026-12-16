@@ -10242,7 +10242,11 @@ function initializeArtistSearch(venueId, venueData) {
     displayArtists();
   });
   
-  // v93: Expose functions on window for approvePreferredArtist to call
+  // Exposed on window so the invite / ban handlers below can repaint the
+  // Search Artists list after they write (see the window.artistSearch calls
+  // further down this file). It was added for approvePreferredArtist, which
+  // was removed 2026-12-16 -- the LIVE callers are the reason now, so do not
+  // drop this export along with that tombstone.
   window.artistSearch = {
     loadPreferredArtists,
     displayArtists
@@ -10544,65 +10548,23 @@ async function withdrawInviteFromSearch(preferredId, artistName) {
   );
 }
 
-// DEAD AS OF 2026-10-05 — deliberately unreferenced, kept only so the change
-// is visible to whoever looks here next.
+// TOMBSTONE — `approvePreferredArtist` lived here until 2026-12-16.
 //
-// "silent execution" below is exactly the problem. This POSTs to
-// /api/venues/{vid}/preferred-artists/{aid}/approve, which sets
-// status='approved' outright and notifies nobody: the artist is preferred at
-// a venue without being asked or told, carrying whatever pay and frequency
-// overrides that venue has set. The sibling endpoint had this removed in Sep
-// 2026 for those reasons (see its docstring in preferred_artists.py); this
-// panel was the last caller of the one that was missed.
+// It POSTed to /api/venues/{vid}/preferred-artists/{aid}/approve, which set
+// status='approved' outright and notified nobody: the artist became preferred
+// at a venue without being asked or told, carrying whatever pay and frequency
+// overrides that venue had set. The route was REMOVED on 2026-10-05 and has
+// its own tombstone at backend/routes/venues.py:1761, so this body had been
+// calling a 404 for ten weeks.
 //
-// Use invitePreferredFromSearch instead. Do not re-wire this to a button.
-// v93: Approve Preferred Artist (no popups, silent execution)
-async function approvePreferredArtist(artistId, artistName, venueId) {
-  
-  try {
-    const response = await fetch(`/api/venues/${venueId}/preferred-artists/${artistId}/approve`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include'
-    });
-    
-    if (response.ok) {
-      
-      // v93: Reload preferred artists list and update search display
-      if (window.artistSearch) {
-        await window.artistSearch.loadPreferredArtists();
-        window.artistSearch.displayArtists();
-      } else {
-        console.error('❌ v93: window.artistSearch not available!');
-      }
-      
-      // Reload activity center if available
-      if (window.activityCenterVenue && typeof window.activityCenterVenue.loadNotifications === 'function') {
-        await window.activityCenterVenue.loadNotifications();
-      }
-      
-      // v93: Reload my artists if available
-      if (window.myArtists && typeof window.myArtists.loadArtists === 'function') {
-        await window.myArtists.loadArtists();
-        // Note: render() is called automatically by loadArtists()
-        
-        // Update badge count - v96: Only count approved
-        const badge = document.getElementById('artistsBadge');
-        if (badge && window.myArtists.artists) {
-          const approvedCount = window.myArtists.artists.filter(a => a.preferred_status === 'approved').length;
-          badge.textContent = `(${approvedCount})`;
-        }
-      } else {
-        console.error('❌ v93: window.myArtists.loadArtists not available!');
-      }
-    } else {
-      const error = await response.text();
-      console.error(`❌ v93: Failed to approve: ${error}`);
-    }
-  } catch (error) {
-    console.error('❌ v93: Error approving artist:', error);
-  }
-}
+// The 2026-10-05 note kept the body "so the change is visible to whoever looks
+// here next" and said this endpoint "was the one that was missed" -- true that
+// morning and false by the afternoon, once the route went with it. Forty-six
+// lines of plausible-looking fetch-and-refresh is not how a removal stays
+// visible; it is how it gets called again. The comment is the record.
+//
+// Use invitePreferredFromSearch instead -- it sends the invitation the artist
+// answers. Do not re-create this.
 
 // Prevent search inputs from staying highlighted after Enter key
 document.addEventListener('DOMContentLoaded', () => {

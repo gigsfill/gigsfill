@@ -356,17 +356,46 @@ function _closeReviewEditModal() {
 }
 
 async function _submitReviewEdit() {
+  // BUG FIX (2026-12-16): the mirror image of the Jul 2026 fix recorded on
+  // _submitReviewDelete below, and missed by it. That audit found the DELETE
+  // reaching for venueId/artistId its state never stored; this one reached for
+  // `state.reviewId`, which `editReview` has never set either -- the state is
+  // { venueId, artistId, containerId, renderArtistId, rating }. So the URL was
+  // always /api/reviews/undefined, and PUT is not even a method that path
+  // serves: /api/reviews/{review_id} is DELETE-only, so a correct id would have
+  // returned 405. Two independent reasons it could not work.
+  //
+  // PUT /api/venues/{venue_id}/artists/{artist_id}/review is the route that
+  // does exist, and it takes exactly the two ids this state already carries --
+  // the same pairing the delete twin was moved AWAY from, in the other
+  // direction, because the two modals store different halves of the same thing.
+  //
+  // NOT YET REACHABLE: nothing in the tree calls editReview() or
+  // deleteReview(), and the review cards render no owner controls, so this
+  // runs only once somebody adds the entry point. Corrected rather than
+  // deleted because the server side is complete and access-checked.
   var state = _reviewEditState;
   var reviewText = document.getElementById('reviewEditText').value.trim();
-  var res = await fetch('/api/reviews/' + state.reviewId, {
+  if (!state || state.venueId == null || state.artistId == null) {
+    _closeReviewEditModal();
+    return;
+  }
+  var res = await fetch('/api/venues/' + state.venueId
+                        + '/artists/' + state.artistId + '/review', {
     method: 'PUT', credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ rating: state.rating, review_text: reviewText })
   });
-  var data = await res.json();
+  var data = {};
+  try { data = await res.json(); } catch (_) {}
   _closeReviewEditModal();
-  if (data.ok) { renderReviews(state.containerId, state.renderArtistId); }
-  else { alert(data.detail || 'Could not update review'); }
+  if (res.ok && (data.ok || data.success)) {
+    renderReviews(state.containerId, state.renderArtistId);
+  } else if (typeof window.showErrorModal === 'function') {
+    window.showErrorModal('Could not update review', data.detail || ('HTTP ' + res.status));
+  } else {
+    alert(data.detail || 'Could not update review');
+  }
 }
 
 function deleteReview(reviewId, containerId, renderArtistId) {

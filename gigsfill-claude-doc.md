@@ -8,6 +8,96 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-16b (the frontend's calls against the route table: one 404 ten
+  weeks old, and one 405 nobody could reach):** the sweep families so far
+  all asked *does this control work when tapped*; this one asks **does the
+  thing it calls exist**. FastAPI knows all **657** paths it serves and the
+  frontend's URLs are string literals, so the contract is checkable. Of
+  **528** distinct `/api/` literals across `app/`, **527** reach a real
+  route; across **763** call sites where the method is also readable, two
+  were wrong, and both had been wrong for months without a report because
+  neither was reachable.
+
+  - **`approvePreferredArtist`** (`venue.create-gigs.js`) POSTed to
+    `/api/venues/{vid}/preferred-artists/{aid}/approve`, **removed
+    2026-10-05** -- the same day, with its own tombstone at
+    `backend/routes/venues.py:1761`. The frontend comment kept the body
+    *"so the change is visible to whoever looks here next"* and recorded
+    that this endpoint *"was the one that was missed"* -- true that
+    morning, false by the afternoon. Forty-six lines of plausible
+    fetch-and-refresh is not how a removal stays visible; it is how it
+    gets called again, which is the `roster_only_sql` lesson. Body
+    deleted, tombstone corrected to say the route is gone too. **One
+    thing the deletion nearly took with it**: the comment on
+    `window.artistSearch` read *"Expose functions on window for
+    approvePreferredArtist to call"*, and that export has **live**
+    callers twenty lines below (the invite and ban handlers repaint the
+    search list through it). A stale comment naming a deleted function as
+    the REASON an export exists is how a live export gets removed next;
+    it now names the live callers.
+  - **`_submitReviewEdit`** (`artist-reviews.js`) is the mirror image of a
+    Jul 2026 fix applied to its delete twin **twenty lines below it** and
+    not to it -- the "patch applied to one of N call sites" tell. That
+    audit found the DELETE reaching for `venueId`/`artistId` its state
+    never stored; this one reached for `state.reviewId`, which
+    `editReview` has never set either (the state is
+    `{venueId, artistId, containerId, renderArtistId, rating}`). So the
+    URL was always `/api/reviews/undefined`, **and** PUT is not a method
+    that path serves -- `/api/reviews/{review_id}` is DELETE-only -- so
+    even a correct id would have returned 405, which the handler would
+    have read as `data.ok` off `{"detail": "Method Not Allowed"}` and
+    alerted the person with those three words. Repointed to
+    `PUT /api/venues/{venue_id}/artists/{artist_id}/review`, which exists
+    and takes exactly the two ids the state already carries, plus the
+    guard and `res.ok` handling the twin got and it never did.
+
+  **The gap that is NOT a bug, and is the owner's call.** Venue edit and
+  delete of its own artist review exists **in full on the server** --
+  `PUT` and `DELETE /api/venues/{vid}/artists/{aid}/review` and
+  `DELETE /api/reviews/{rid}`, all access-checked -- and **in full in the
+  browser**: two complete modals with stars, textarea, Save and Cancel.
+  There is **no entry point on any page**. Nothing in the tree calls
+  `editReview()` or `deleteReview()`, the review cards render no owner
+  controls, and the only live caller of `renderReviews` is the **public**
+  artist profile. Wiring it is not a fix but a feature: `/api/artists/
+  {id}/reviews` returns `r.id` and `r.venue_id` but never says which
+  venues the VIEWER owns, so a `can_edit` per row is a feed change, and
+  putting an Edit control on a public profile is a visible decision.
+  Left as it stands, reported rather than built.
+
+  **`tests/test_every_api_call_reaches_a_route.py`** is the sweep, and
+  getting it right took more passes than the fixes. Its first verdict
+  named **twelve** offenders of which **ten were the scanner**: a value
+  consumer stopping at the comma inside `(parseInt(gigId, 10) || 0)`,
+  which ends the URL there and turns `'/api/gigs/' + id + '/unpublish'`
+  into the GET-only `/api/gigs/*`; concatenation not followed across
+  NEWLINES, which is how half the URLs in this tree are written; a
+  segment like `${kind}s` or `timezones*` that glues an interpolation to
+  a name, where **both** readings have to be offered because a bare `*`
+  matches only a route PARAMETER under strict matching and so cannot
+  reach the literal route it most likely means; and loose matching tried
+  on one reading before strict on another, which let
+  `/api/venues/*/preferred-artists*` resolve to `/api/venues/media/{}`
+  and explain away its own GET. It carries a **presence half** --
+  >= 400 call sites, >= 500 routes, >= 40 files, three named hot files --
+  because every other assertion in it is an absence; a mutation blanking
+  the comment stripper or the opener regex finds zero sites and would
+  otherwise pass. Six mutations verified: the two real bugs, a bogus
+  path, both scanner breakages and a truncated route table. **What it
+  cannot see** is stated in its docstring: a URL assembled through a
+  variable, a method passed as a variable, and anything built
+  server-side.
+
+  **Operational note, because it cost a detour.** `curl` from a shell on
+  this droplet reaches nginx only with **`--resolve gigsfill.com:443:
+  127.0.0.1`**. The config has a `return 444` default_server on :80 and a
+  443 default_server with **deliberately no certificate**, so
+  `http://127.0.0.1/...` answers "Empty reply" and
+  `https://127.0.0.1/...` fails SNI with *"tlsv1 unrecognized name"* --
+  and `-H "Host: ..."` does not fix it, because SNI comes from the URL.
+  Both are by design and nginx was healthy throughout; a bare-IP curl
+  returning `000` is not evidence the site is down.
+
 - **2026-12-16 (sweeps for the families, and two dead functions holding a
   guaranteed TypeError):** a deep dive run as sweeps rather than off
   reports. Most of it came back CLEAN, which is worth recording so it is
