@@ -265,6 +265,23 @@ def _notify_venue(db, venue_id, template_key, variables):
         return 0
 
 
+
+def _payments_url(venue_id):
+    """The venue's Payments tab -- the one place a self-pay invoice points.
+
+    Resolved through `site_base_url()` rather than a hardcoded host, which is
+    the other half of what was wrong here: this module was the only sender
+    naming gigsfill.com literally, so a staging run mailed production links.
+    """
+    try:
+        from backend.email_service import site_base_url
+        site = site_base_url()
+    except Exception:
+        site = "https://gigsfill.com"
+    return (f"{site}/app/venue-create-gigs.html"
+            f"?venue_id={int(venue_id)}&tab=payments")
+
+
 def _invoice_vars(db, invoice, extra=None):
     lines = invoice_lines(db, invoice["id"])
     n = len(lines) or int(invoice["fee_count"] or 0)
@@ -278,8 +295,17 @@ def _invoice_vars(db, invoice, extra=None):
         "line_items": _line_items_html(lines),
         "charged_on": _now_dt().strftime("%B %d, %Y"),
         "max_attempts": str(MAX_ATTEMPTS),
-        "billing_url": "https://gigsfill.com/app/venue-payments.html",
-        "payments_url": "https://gigsfill.com/app/venue-payments.html",
+        # BUG FIX (2026-12-16): both of these pointed at
+        # /app/venue-payments.html, which has NEVER existed -- a hard 404 from
+        # the one button on an invoice email, and worst on
+        # `self_pay_invoice_failed`, where the whole message is "your card did
+        # not go through, go fix it". Payments is a TAB on the venue calendar,
+        # the same shape as Email Center and Showcases, and three sibling
+        # senders already spell it correctly (venue_digest, showcase_booking,
+        # routes/gigs' suspension notice). The venue_id is NOT optional:
+        # venue-create-gigs.html errors out without one.
+        "billing_url": _payments_url(invoice["venue_id"]),
+        "payments_url": _payments_url(invoice["venue_id"]),
         "descriptor": _descriptor_text(invoice),
         # Exactly one of these is set by the caller. render_template has no
         # inverted {{^var}} block, and teaching the shared renderer a new

@@ -8,6 +8,47 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-16c (the same question one layer out: a link must point at
+  something that exists, and an invoice's only button 404'd):** the sibling
+  sweep to 12-16b, and the costlier half -- these links are reached by
+  somebody who was SENT one, so a 404 lands on a person who already needed
+  help. `self_pay_billing._invoice_vars` set **both** `billing_url` and
+  `payments_url` to `https://gigsfill.com/app/venue-payments.html`, **a page
+  that has never existed**. Payments is a TAB on the venue calendar -- the
+  Email Center / Showcases shape -- and **three sibling senders already built
+  it correctly** (`venue_digest`, `showcase_booking`, `routes/gigs`'
+  suspension notice), so it is the one-of-N tell with N-1 right. It reached
+  two templates: `self_pay_invoice_paid`, and `self_pay_invoice_failed`,
+  **whose entire message is "your card did not go through, go fix it"**.
+  `_payments_url()` is the one spelling now, and it fixes a second thing in
+  the same line -- this module was the only sender naming `gigsfill.com`
+  literally rather than resolving `email_service.site_base_url()`, so a
+  staging run mailed production links. The `venue_id` is not optional:
+  `venue-create-gigs.html` errors out without one, which is the OTHER failure
+  in this family -- a page that exists and bounces you to the login screen.
+  `venue_weekly_nothing_new` also interpolates `{{payments_url}}` and is
+  fine, because its only sender is `venue_digest`, which sets it correctly;
+  a template is not where this bug lives.
+
+  **The rest of the family came back clean and that is worth recording so it
+  is not re-run.** The frontend's **19** distinct `/app/*.html` targets all
+  exist; every `/app/*.html` path hardcoded in an email template BODY exists
+  (12 distinct gigsfill.com paths); and all **25** non-`/app` site paths the
+  backend builds -- the token landing pages, `/hold/respond`, the
+  unsubscribe and availability answers -- resolve against the live route
+  table. One apparent hit was prose of a different kind:
+  `apps.apple.com/us/app/microsoft-teams/id1113153706` matches a bare
+  `/app/...` pattern, so the sweep carries a FOREIGN_HOSTS filter and the
+  test's presence half fails if that filter ever swallows everything.
+
+  `tests/test_every_link_points_at_a_page.py` holds it, deliberately NOT
+  merged with `test_the_calendar_link_names_the_act.py`: a page that 404s
+  and a page that exists and bounces you to the login screen are different
+  failures, and one exemption list excusing both is how a sweep stops
+  seeing. Five mutations verified, two of which a path-only sweep cannot
+  see -- pointing the invoice at a real but WRONG page, and dropping the
+  `venue_id` -- which is why the regression is also pinned directly.
+
 - **2026-12-16b (the frontend's calls against the route table: one 404 ten
   weeks old, and one 405 nobody could reach):** the sweep families so far
   all asked *does this control work when tapped*; this one asks **does the
