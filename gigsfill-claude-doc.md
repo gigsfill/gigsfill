@@ -2,11 +2,67 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** December 15, 2026.
+**Last updated:** December 16, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-12-16 (sweeps for the families, and two dead functions holding a
+  guaranteed TypeError):** a deep dive run as sweeps rather than off
+  reports. Most of it came back CLEAN, which is worth recording so it is
+  not re-run: every page carrying a tooltip loads `gf-tooltip.js` (and
+  the only two pages whose scripts emit a `title` without it --
+  `preferred-invite.html`, `venue-prospects.html` -- emit supplementary
+  hints beside a visible label and a proper `aria-label`, with the
+  native desktop tooltip intact); all **49** shared scripts and **7**
+  shared stylesheets carry the SAME `?v=` on every page that loads them
+  (`auth.guard.js` 13 pages at v6, `timezone-utils.js` 9 at v4, as
+  documented); and of **145** handler names rendered by **31** scripts,
+  every one resolves on every page that loads the script -- 0 dead
+  inline handlers, the `_abgSetUnavailable` shape.
+
+  **What the id sweep found.** The rule is this tree's own: every id a
+  branch dereferences ON THE SPOT must exist in the page it ships with,
+  because `getElementById('x').foo` THROWS while
+  `querySelector('#x .y')` returns null and is usually guarded. Three
+  hits beyond the known one, two of them real:
+
+  - `admin-logs.js`'s `window.initLogsTab` opened with
+    `if (getElementById('logsInitialized')) return;` and then
+    `getElementById('logsInitialized').value = '1'`. There is no
+    `#logsInitialized` in `admin.html`, so the guard could only fall
+    through to a null deref and `fetchLogs` was never reached. Nothing
+    called it -- the tab starts from `admin.html`'s tab switch, which
+    calls `fetchLogs(true)` directly -- so the Logs viewer works; but
+    the function sat on `window` under exactly the name somebody wiring
+    that tab would reach for, with a TypeError as its first act.
+  - `user-profile.js`'s v82 delete-confirm cluster
+    (`showDeleteConfirmModal` / `closeDeleteConfirmModal` /
+    `confirmDelete` / `deleteConfirmCallback`) drove
+    `#deleteConfirmModal` and `#deleteConfirmMessage`, NEITHER of which
+    is on that page -- the account-delete overlay is
+    `#deleteAccountModal`. Superseded by the Jul 2026 flow immediately
+    below it and called by nothing. The 2026-11-17 note in that file had
+    already recorded the id as dead while removing an outside-click
+    listener for it; the functions outlived the note.
+
+  Both DELETED rather than repaired, with tombstones: dead code with a
+  confident name is what the next reader calls, and this is the same
+  reasoning that removed `roster_only_sql` on 12-03. The third hit is
+  the documented exemption -- `openVenueDayGigsModal`, dead code copied
+  from the artist page, whose three `#modalOverlay` derefs were verified
+  by brace-matching to sit inside it (lines 5071-5230) and which
+  `a_cancelled_gig_still_opens.js` fails on if it ever gains a caller.
+
+  `tests/js/an_id_a_branch_derefs_must_exist.js` makes the sweep
+  permanent -- the same rule the per-file suite pins, now across the
+  whole tree, with the dead function exempted BY NAME and brace-matched
+  rather than by a window. It carries a presence half (>=20 files,
+  >=200 ids, >=300 page/id pairs), and the mutation that proves it:
+  blanking every script makes the absence assertion vacuous and the
+  presence half catches it. `admin-logs.js` `?v=2`,
+  `user-profile.js` `?v=40`.
 
 - **2026-12-15e (the Rate Artist refusal was already reachable, and
   checking that took three tries):** the instance 12-15d had listed as

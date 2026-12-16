@@ -15,12 +15,21 @@ let _logsSearch   = '';
 let _logsAutoRefresh = null;
 let _logsTotal    = 0;
 
-/* ── Init (called when tab opens) ── */
-window.initLogsTab = function() {
-  if (document.getElementById('logsInitialized')) return;
-  document.getElementById('logsInitialized').value = '1';
-  fetchLogs(true);
-};
+/* ── Init ── REMOVED 2026-12-16, it was dead AND it threw.
+   `window.initLogsTab` was called by nothing: the Logs tab is started
+   from `admin.html`'s tab switch, which calls `fetchLogs(true)`
+   directly. Its body could never have worked either --
+
+       if (document.getElementById('logsInitialized')) return;
+       document.getElementById('logsInitialized').value = '1';
+
+   -- because there is no `#logsInitialized` in `admin.html` and never
+   has been, so the guard never fired, the next line dereferenced null,
+   and `fetchLogs` was never reached. A dead function on `window`, named
+   exactly what somebody wiring this tab would reach for, whose first
+   act is a TypeError, is worse than no function: it reads as the entry
+   point. Deleted rather than repaired, since the real entry point
+   already exists. */
 
 /* ── Fetch ── */
 window.fetchLogs = async function(reset) {

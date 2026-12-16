@@ -511,31 +511,17 @@ async function loadVenues() {
   }
 }
 
-// Delete artist
-// v82: Delete confirmation modal state
-let deleteConfirmCallback = null;
-
-// v82: Show delete confirmation modal
-function showDeleteConfirmModal(message, callback) {
-  document.getElementById('deleteConfirmMessage').textContent = message;
-  deleteConfirmCallback = callback;
-  document.getElementById('deleteConfirmModal').style.display = 'flex';
-}
-
-// v82: Close delete confirmation modal
-function closeDeleteConfirmModal() {
-  document.getElementById('deleteConfirmModal').style.display = 'none';
-  deleteConfirmCallback = null;
-}
-
-// v82: Confirm delete action
-function confirmDelete() {
-  if (deleteConfirmCallback) {
-    deleteConfirmCallback();
-  }
-  closeDeleteConfirmModal();
-}
-
+// The v82 delete-confirmation cluster was REMOVED 2026-12-16:
+// `deleteConfirmCallback`, `showDeleteConfirmModal`,
+// `closeDeleteConfirmModal` and `confirmDelete`. Nothing called any of
+// them -- they were superseded by the Jul 2026 flow immediately below --
+// and they could not have run if anything had: they drove
+// `#deleteConfirmModal` and `#deleteConfirmMessage`, and NEITHER EXISTS
+// in `user-profile.html`. The account-delete overlay is
+// `#deleteAccountModal`. The 2026-11-17 note further down this file had
+// already recorded that id as dead while removing an outside-click
+// listener for it; the functions it belonged to outlived it.
+//
 // Jul 2026 — proper delete flow for standalone artist/venue deletion.
 // Fetches an informed preview from the backend, renders a branded modal
 // that:
