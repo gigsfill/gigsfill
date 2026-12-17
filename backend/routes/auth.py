@@ -544,8 +544,17 @@ def signup(request: Request, data: dict, response: Response):
                         {"now": utcnow_naive(), "uid": existing.id}
                     )
                     db.commit()
-                except Exception:
-                    pass
+                except Exception as _sc_err:
+                    # 2026-12-17: the commit is inside the try, so a failed
+                    # stamp skipped it -- and the alert email goes out a few
+                    # lines below, where `_log_email`'s own session would
+                    # block on this request's unreleased write lock. Nothing
+                    # of the caller's is pending here (the column-add above
+                    # commits separately), so the rollback discards only this
+                    # UPDATE: at worst the 24h suppression window is not
+                    # recorded and one duplicate alert is possible.
+                    logger.warning(f"signup collision stamp failed: {_sc_err}")
+                    db.rollback()
             try:
                 from backend.email_service import EmailService
                 _es = EmailService(db)
@@ -1025,6 +1034,17 @@ def signup(request: Request, data: dict, response: Response):
                     db.commit()
             except Exception as _ae:
                 logger.error(f"Affiliate link error on signup: {_ae}")
+                # 2026-12-17: release the write lock before the welcome +
+                # verify email below. The commit sits inside this try, so a
+                # failed `affiliate_referrals` INSERT skipped it, and
+                # `_log_email` opens its own session per message. The venue's
+                # `entity_users` row committed at the top of this block, so
+                # this rollback discards only the affiliate link -- which is
+                # also the one write here nobody is waiting on: the program
+                # is switched off, and a missing link is recoverable where a
+                # lost verification email locks somebody out of the account
+                # they just made.
+                db.rollback()
 
             # Audit fix (May 2026 part 9c): always delete the aff_code cookie
             # after signup, regardless of whether linking succeeded. Without

@@ -845,19 +845,45 @@ committing in an error handler commits whatever the caller had in flight.
 Nothing of the caller's is lost here because all six
 `_create_booking_transaction` call sites have committed or only read before
 reaching it, and the function already commits on its success paths — that
-has to be checked per site, which is why this was NOT swept: **37 other
-places** in `backend/` swallow an ORM-session write with mail or Stripe
-still to come — `routes/gigs.py` 22 of them (`cancel_gig` alone 7,
-`approve_booking` 4, `book_gig` 2, `update_recurring_series` 2, plus
-`book_slot`, `cancel_slot`, `deny_booking`, `delete_gig_with_slots`,
-`booked_edit_gig`, `update_recurring_gigs`, `reorder_hold_waitlist`),
-`services/gig_hold.py` 5, `routes/auth.py` 3 (all in `signup`),
-`routes/contracts.py` 3 (`countersign_contract` 2,
-`book_with_contract`), `services/email_dispatch.py` 2, and one each in
-`affiliate.run_quarterly_affiliate_payouts` and
-`admin_payments.reverse_batch`. A blanket rollback at a site with pending
-writes would discard them, so each needs its own reading of what is in
-flight. A test
+has to be checked per site. **The sweep was done on 2026-12-17**, and its
+ranking rule is the transferable part: a missing rollback is not itself the
+harm, because the lock also goes when the request ends and the session
+closes. What makes it the 12-07 incident is a **SEND inside the window** —
+`_log_email` opens its own `SessionLocal` per message, so it contends with
+its own caller. Of ~150 swallowed-write sites in `backend/`, **14 had mail
+or Stripe before the next commit** and all 14 are fixed: `cancel_gig` 6,
+`delete_gig` 5, `update_recurring_series` 2, `delete_gig_with_slots` 2,
+`email_dispatch` 2 (`send_contract_sign_email`,
+`send_approval_request_emails`), `auth.signup` 2 and
+`venue_lineup.withdraw_stale_offer`. The rest are latent — their window
+ends at a commit a statement or two later, or at the response.
+`tests/test_nothing_mails_while_it_holds_the_lock.py` is the sweep.
+**A rollback is usually NOT available.** Where substantive work is
+pending, HOIST a commit above the cleanup — free, since the next block
+committed it anyway. Where a GROUP of best-effort cleanups runs together,
+commit each one: a single rollback discards the siblings that already
+succeeded, and a surviving `flyers` row then blocks `DELETE FROM gigs`, so
+the tidy-looking fix turns a logged warning into a failed delete. The best
+fix is finding the write should not happen at all. And a handler that
+COMMITS releases the lock just as well, which
+`affiliate.run_quarterly_affiliate_payouts` does deliberately to record
+`transfer_failed` — so "every handler rolls back" is the wrong rule in
+both directions.
+**The worst of them was not a swallowed write at all.** On 2026-12-15
+20:23:45 `DELETE /api/gigs/794/with-slots` — the venue UI's Cancel Gig
+target, at a real venue — took **31 SECONDS** and lost all three of its
+`email_log` rows, one per recipient, each wait exactly the 10s timeout. In
+that endpoint's full-delete branch **NOTHING committed**:
+`delete_gig_completely` commits once near its top
+(`gig_cleanup.py:511`) and runs every core DELETE after it, and `get_db`
+only closes — which ROLLS BACK. The gig was being persisted by
+`log_admin_action`'s own commit at the very end of the function, wrapped
+in `except Exception: pass`, so a failed audit INSERT would have silently
+un-deleted the gig while the response still said `{"ok": true}`. An
+accidental commit boundary is not one. A swallowed-write sweep
+structurally cannot see this (two mutations of it survived), so the
+boundary is pinned by **POSITION** in its own test — presence is not the
+property, because a commit after the sends IS the bug. A test
 for any of this **cannot use the `db` fixture** — it is
 `sqlite:///:memory:`, where a second connection is a different, empty
 database, so there is nothing to contend for and the test passes against

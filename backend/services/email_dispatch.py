@@ -1146,9 +1146,27 @@ def send_contract_sign_email(db, venue_id: int, artist_id: int, gig_id: int, gig
                 _cse_text("INSERT OR IGNORE INTO gig_email_log (gig_id, venue_id, notification_key, recipient_count) VALUES (:gid, :vid, :key, 1)"),
                 {"gid": gig_id, "vid": venue_id, "key": _ig_key}
             )
-            db.commit()
         except Exception as _ig_err:
             logger.warning(f"Contract sign idempotency check failed: {_ig_err}")
+        # 2026-12-17: the commit was INSIDE the try, so a failed idempotency
+        # INSERT skipped it -- and an uncommitted write holds SQLite's write
+        # lock, while everything below this line SENDS. `_log_email` opens its
+        # own SessionLocal per message, so it would block the full 10s
+        # busy_timeout and lose the record of mail already sent.
+        #
+        # Commit rather than roll back, and commit on both paths: one caller
+        # (`contracts.py` upload_signed_pdf) reaches here with the
+        # contract-hold deadline and both notification fan-outs still
+        # uncommitted, so a rollback would discard them -- and the SUCCESS
+        # path already committed exactly those. The fallback rollback is only
+        # for a session a failed statement left unable to commit; releasing
+        # the lock matters more than the claim row, since a lost claim merely
+        # risks a duplicate prompt while a held lock stalls the whole process.
+        try:
+            db.commit()
+        except Exception as _cm_err:
+            logger.warning(f"Contract sign idempotency commit failed: {_cm_err}")
+            db.rollback()
         from sqlalchemy import text
 
         email_service = EmailService(db)
@@ -1571,6 +1589,21 @@ def send_approval_request_emails(db, gig_details: dict, artist_id: int, slot_inf
         db.execute(_text("UPDATE gigs SET approval_token = :tok WHERE id = :gid"),
                    {"tok": approval_token, "gid": gig_id})
         db.flush()
+        # 2026-12-17: and COMMIT it. `flush` sends the statements, which takes
+        # SQLite's write lock, but does not release it -- so on the normal
+        # path as much as the swallowed-failure one, the token write was still
+        # open across every send below, and `_log_email`'s own session blocked
+        # for the full busy_timeout per message.
+        #
+        # Committing is also the right order on its own terms: the email
+        # carries approve/deny links that resolve this token row, so a caller
+        # that later rolled back would leave the venue holding links to a row
+        # that never existed.
+        try:
+            db.commit()
+        except Exception as _tk_err:
+            logger.warning(f"[APPROVAL_EMAIL] approval-token commit failed for gig {gig_id}: {_tk_err}")
+            db.rollback()
 
         # Audit fix (May 2026 part 4): read site_url from platform_settings
         # so staging / test envs aren't hardcoded to production. Falls back

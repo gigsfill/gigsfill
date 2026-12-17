@@ -4730,6 +4730,18 @@ async def cancel_gig(gig_id: int, request: Request, db=Depends(get_db), user=Dep
                         WHERE id = :gid"""),
                 {"gid": gig_id, "aid": _cancelled_aid_for_clear, "st": _target_status}
             )
+            # 2026-12-17: commit the slot release and the gig reset BEFORE the
+            # two best-effort cleanups below. Both of them swallow their
+            # errors, and a swallowed write holds SQLite's WRITE LOCK until
+            # the next commit or rollback -- while `cleanup_hold_records`,
+            # four lines further down, sends the date-removed notice, whose
+            # `_log_email` opens its OWN SessionLocal and would then block for
+            # the full 10s busy_timeout and lose the row (the 2026-12-07
+            # countersign incident, which also took out a scheduler sweep).
+            # A rollback in those handlers is NOT available: everything above
+            # is the cancellation itself. Hoisting is free -- the commit at
+            # the end of this branch committed all of it anyway.
+            db.commit()
             # BUG FIX (Jul 2026 audit): mirror the artist-cancel and cancel_slot
             # branches' waitlist cleanup here. Without it, the cancelled
             # artist's stale gig_waitlist row (created by any previous
@@ -4762,6 +4774,10 @@ async def cancel_gig(gig_id: int, request: Request, db=Depends(get_db), user=Dep
                     )
                 except Exception as _wl_e:
                     logger.warning(f"cancel_gig venue keep_open waitlist cleanup skip: {_wl_e}")
+                    # Release the write lock. Safe now that the commit above
+                    # is hoisted: this discards only this cleanup's own
+                    # partial work, never the cancellation.
+                    db.rollback()
             # Hold cleanup (Jun 2026): if the gig had an active or
             # exhausted hold cycle, wind it down so the gig actually
             # becomes publicly bookable. Without this, hold_status
@@ -4789,6 +4805,7 @@ async def cancel_gig(gig_id: int, request: Request, db=Depends(get_db), user=Dep
                     )
             except Exception as _ptke:
                 logger.warning(f"cancel_gig keep_open: pending_approval_tokens cleanup failed for gig {gig_id}: {_ptke}")
+                db.rollback()
             db.commit()
             # FIX (May 2026): delete flyer ONLY if no bookings remain. Multi-slot gigs
             # with other slots still booked keep their custom flyer. When preserved,
@@ -4808,29 +4825,47 @@ async def cancel_gig(gig_id: int, request: Request, db=Depends(get_db), user=Dep
             # FK-violation problems alike. Now we log with the stack
             # trace; the cleanups themselves are still best-effort so
             # one missing table doesn't block the rest.
+            # 2026-12-17: each of these five commits its own DELETE and rolls
+            # back its own failure. They run immediately before
+            # delete_gig_completely, which sends the date-removed notice --
+            # and _log_email opens a SEPARATE session, so a swallowed write
+            # still holding the lock here blocks that INSERT for the full
+            # busy_timeout and loses the record of mail already sent. One
+            # commit for the group would mean a failure in #4 discarding #1-#3;
+            # per-cleanup is the same shape as the reminder-sweep loop.
             try:
                 db.execute(text("DELETE FROM flyers WHERE gig_id = :gid AND is_template = 0"), {"gid": gig_id})
+                db.commit()
             except Exception as _e:
                 logger.warning(f"cancel_gig: flyers cleanup failed for gig {gig_id}: {_e}", exc_info=True)
+                db.rollback()
             try:
                 db.execute(text("DELETE FROM notification_sent_log WHERE gig_id = :gid"), {"gid": gig_id})
+                db.commit()
             except Exception as _e:
                 logger.warning(f"cancel_gig: notification_sent_log cleanup failed for gig {gig_id}: {_e}", exc_info=True)
+                db.rollback()
             try:
                 db.execute(text("DELETE FROM public_activity WHERE gig_id = :gid"), {"gid": gig_id})
+                db.commit()
             except Exception as _e:
                 logger.warning(f"cancel_gig: public_activity cleanup failed for gig {gig_id}: {_e}", exc_info=True)
+                db.rollback()
             try:
                 db.execute(text("DELETE FROM notifications WHERE gig_id = :gid"), {"gid": gig_id})
+                db.commit()
             except Exception as _e:
                 logger.warning(f"cancel_gig: notifications cleanup failed for gig {gig_id}: {_e}", exc_info=True)
+                db.rollback()
             # Audit fix (May 2026 part 7): drop pending_approval_tokens for the
             # cancelled gig so future email-link clicks land on the friendly
             # "Already Cancelled" page instead of "no pending approval" + 404.
             try:
                 db.execute(text("DELETE FROM pending_approval_tokens WHERE gig_id = :gid"), {"gid": gig_id})
+                db.commit()
             except Exception as _e:
                 logger.warning(f"cancel_gig: pending_approval_tokens cleanup failed for gig {gig_id}: {_e}", exc_info=True)
+                db.rollback()
             delete_gig_completely(db, gig_id)
             db.commit()
 
@@ -5131,9 +5166,27 @@ def delete_gig(gig_id: int, db=Depends(get_db), user=Depends(get_current_user)):
 
     # Clean up all related records and delete the gig
     try:
+        # 2026-12-17: each cleanup commits its own DELETE and rolls back its
+        # own failure. A swallowed write holds SQLite's write lock until the
+        # next commit or rollback, and `delete_gig_completely` just below
+        # sends the date-removed notice -- whose `_log_email` opens a SEPARATE
+        # session, so it would block for the full 10s busy_timeout and lose
+        # the record of mail already sent (and, in the other process, stall a
+        # scheduler sweep: the 2026-12-07 incident).
+        #
+        # Per-cleanup rather than one commit for the group, and committing
+        # rather than only rolling back, for two different reasons. A single
+        # rollback here would discard the siblings that already succeeded --
+        # and a lingering `flyers` row can then block `DELETE FROM gigs`, so
+        # the tidy-looking fix turns a logged warning into a failed delete.
+        # Committing each is recoverable instead: the DELETEs are idempotent,
+        # so a retry of this endpoint re-runs them cleanly.
         try:
             db.execute(text("DELETE FROM flyers WHERE gig_id = :gid AND is_template = 0"), {"gid": gig_id})
-        except Exception: pass
+            db.commit()
+        except Exception as _ce:
+            logger.warning(f"delete_gig: flyers cleanup failed for gig {gig_id}: {_ce}")
+            db.rollback()
         try:
             # Audit fix (May 2026 part 5): bind-param key was "gig_id" but the
             # placeholder is :gid — SQLAlchemy raised, the surrounding bare
@@ -5141,19 +5194,29 @@ def delete_gig(gig_id: int, db=Depends(get_db), user=Depends(get_current_user)):
             # cleaned. Stale rows persisted and suppressed emails when a gig
             # was re-created with the same id.
             db.execute(text("DELETE FROM notification_sent_log WHERE gig_id = :gid"), {"gid": gig_id})
-        except Exception:
-            pass  # table may not exist on all deployments
+            db.commit()
+        except Exception as _ce:  # table may not exist on all deployments
+            logger.warning(f"delete_gig: notification_sent_log cleanup failed for gig {gig_id}: {_ce}")
+            db.rollback()
         # Audit fix (May 2026 part 7): drop pending_approval_tokens for this gig.
         try:
             db.execute(text("DELETE FROM pending_approval_tokens WHERE gig_id = :gid"), {"gid": gig_id})
-        except Exception:
-            pass
+            db.commit()
+        except Exception as _ce:
+            logger.warning(f"delete_gig: pending_approval_tokens cleanup failed for gig {gig_id}: {_ce}")
+            db.rollback()
         try:
             db.execute(text("DELETE FROM public_activity WHERE gig_id = :gid"), {"gid": gig_id})
-        except Exception: pass
+            db.commit()
+        except Exception as _ce:
+            logger.warning(f"delete_gig: public_activity cleanup failed for gig {gig_id}: {_ce}")
+            db.rollback()
         try:
             db.execute(text("DELETE FROM notifications WHERE gig_id = :gid"), {"gid": gig_id})
-        except Exception: pass
+            db.commit()
+        except Exception as _ce:
+            logger.warning(f"delete_gig: notifications cleanup failed for gig {gig_id}: {_ce}")
+            db.rollback()
         delete_gig_completely(db, gig_id)
         db.commit()
     except Exception as e:
@@ -6143,6 +6206,17 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
             _acf(db, new_gig_id, venue_id)
         except Exception:
             pass
+        # 2026-12-17: commit this instance before the hold propagation below,
+        # which MAILS the offer. Everything above -- the gigs INSERT, slot 1,
+        # the ladder, the flyer -- is uncommitted at this point, and an
+        # uncommitted write holds SQLite's write lock, so `_log_email`'s own
+        # SessionLocal would block for the full 10s busy_timeout and lose the
+        # record of mail already sent. Note this is NOT only the error path:
+        # the swallowed slot-1 failure above leaves the lock held, but so does
+        # the success path, since neither commits. Per iteration, which is
+        # also what keeps a crash later in the loop from re-sending the offers
+        # this instance already made.
+        db.commit()
         # Audit fix #12 (Jul 2026): if this series already has a live
         # hold rotation, propagate it to the new instance so the new
         # date isn't publicly bookable while the rest of the series is
@@ -6223,9 +6297,19 @@ def update_recurring_series(venue_id: int, recurring_group_id: str, data: dict, 
                 )
                 gigs_skipped_inflight += 1
                 continue
+            # 2026-12-17: commit/rollback this cleanup. delete_gig_completely
+            # immediately below sends the date-removed notice, and a swallowed
+            # (or merely uncommitted) write here holds the write lock across
+            # that send -- `_log_email` opens its own session and would block.
+            # Committing rather than only rolling back: a surviving `flyers`
+            # row can block `DELETE FROM gigs`, so discarding this DELETE
+            # would turn a logged warning into a failed shrink.
             try:
                 db.execute(text("DELETE FROM flyers WHERE gig_id = :gid AND is_template = 0"), {"gid": gig_info['id']})
-            except Exception: pass
+                db.commit()
+            except Exception as _ce:
+                logger.warning(f"update_recurring_series: flyer cleanup failed for gig={gig_info['id']}: {_ce}")
+                db.rollback()
             try:
                 from backend.services.gig_cleanup import delete_gig_completely
                 delete_gig_completely(db, gig_info['id'])
@@ -8621,6 +8705,15 @@ async def delete_gig_with_slots(gig_id: int, request: Request, db=Depends(get_db
                 except Exception as _le:
                     logger.warning(f"[CANCEL_WITH_SLOTS] flyer logo strip loop failed for gig {gig_id}: {_le}")
 
+                # 2026-12-17: commit before the hold cleanup, which MAILS the
+                # date-removed notice. The flyer delete and the logo-strip
+                # loop just above are uncommitted here, and an uncommitted
+                # write holds SQLite's write lock -- so `_log_email`, which
+                # opens its OWN SessionLocal, would block for the full 10s
+                # busy_timeout and lose the record of mail already sent. This
+                # branch already commits three times above, so this is its
+                # existing shape rather than a new boundary.
+                db.commit()
                 # Hold cleanup (Jun 2026): venue-UI "Cancel Gig" (keep_open
                 # branch) needs to wind down the hold cycle too, or the gig
                 # stays hidden from public search and a stale offer email
@@ -8637,8 +8730,13 @@ async def delete_gig_with_slots(gig_id: int, request: Request, db=Depends(get_db
                         text("DELETE FROM pending_approval_tokens WHERE gig_id = :gid"),
                         {"gid": gig_id}
                     )
+                    db.commit()
                 except Exception as _ptke:
                     logger.warning(f"[CANCEL_WITH_SLOTS] pending_approval_tokens cleanup failed for gig {gig_id}: {_ptke}")
+                    # The cancellation emails and the waitlist blast all run
+                    # below with no commit between them, so this handler is
+                    # the last chance to let the lock go.
+                    db.rollback()
 
             except HTTPException:
                 # Audit fix (May 2026 part 5): bubble up HTTPException raised by
@@ -8670,8 +8768,21 @@ async def delete_gig_with_slots(gig_id: int, request: Request, db=Depends(get_db
             ]:
                 try:
                     db.execute(text(_s), {"gid": gig_id})
-                except Exception:
-                    pass
+                    # 2026-12-17: per-statement commit. delete_gig_completely
+                    # immediately below sends the date-removed notice, and an
+                    # uncommitted or swallowed write holds SQLite's write lock
+                    # across that send -- `_log_email` opens its own session
+                    # and would block the full 10s busy_timeout. Committing
+                    # rather than only rolling back, because a surviving
+                    # `flyers` or `payment_cancellations` row can block
+                    # `DELETE FROM gigs` and turn a logged warning into a
+                    # failed cancellation.
+                    db.commit()
+                except Exception as _ce:
+                    logger.warning(
+                        f"[CANCEL_WITH_SLOTS] cleanup failed for gig {gig_id}: "
+                        f"{_s.split()[2] if len(_s.split()) > 2 else _s}: {_ce}")
+                    db.rollback()
             try:
                 from backend.services.gig_cleanup import delete_gig_completely
                 delete_gig_completely(db, gig_id)
@@ -8679,6 +8790,35 @@ async def delete_gig_with_slots(gig_id: int, request: Request, db=Depends(get_db
                 logger.error(f"Core delete failed for gig {gig_id}: {e}")
                 db.rollback()
                 raise HTTPException(500, f"Delete failed: {e}")
+
+        # 2026-12-17: COMMIT THE CANCELLATION BEFORE ANYBODY IS TOLD.
+        #
+        # Confirmed in production, not theoretical: on 2026-12-15 20:23:45
+        # `DELETE /api/gigs/794/with-slots` -- this endpoint, at a real venue
+        # -- took 31 SECONDS and lost all three of its `email_log` rows, one
+        # per recipient, each wait exactly the 10s `busy_timeout`. An
+        # uncommitted write holds SQLite's write lock, `_log_email` opens its
+        # OWN SessionLocal to record each message, and so every send below
+        # contended with this request's own transaction.
+        #
+        # The deeper fault this exposed: in the full-delete branch NOTHING
+        # here committed. `delete_gig_completely` commits once near its top
+        # (gig_cleanup.py:511) and then runs every core DELETE after it, and
+        # `get_db` only closes -- which ROLLS BACK. The gig was persisted by
+        # `log_admin_action`, an audit helper at the very end of this
+        # function whose own commit happens to flush everything above it, and
+        # which is wrapped in `except Exception: pass`. So a failed audit
+        # INSERT would silently un-delete the gig while this still answered
+        # `{"ok": True}`. An accidental commit boundary is not one.
+        #
+        # Both branches: by here the cancellation is decided and the only
+        # work left is telling people about it.
+        try:
+            db.commit()
+        except Exception as _ce:
+            logger.error(f"delete_gig_with_slots: commit before notifications failed for gig {gig_id}: {_ce}", exc_info=True)
+            db.rollback()
+            raise HTTPException(500, f"Delete failed: {_ce}")
 
         # Send notifications (best-effort — never fail the response)
         # BUG FIX (Jul 2026 audit): pass gig_id=None in the delete branch

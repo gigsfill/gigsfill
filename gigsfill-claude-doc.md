@@ -2,11 +2,75 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** December 16, 2026.
+**Last updated:** December 17, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-12-17a (nothing mails while it holds the lock, and a commit boundary
+  that was an accident):** the swallowed-ORM-write sweep, finished.
+  **The ranking rule is the finding.** A missing rollback is not itself the
+  harm: the lock also goes when the request ends and the session closes. What
+  turned the 2026-12-07 countersign into a 21-second request with lost
+  `email_log` rows AND a dead scheduler sweep is a **SEND inside the window**,
+  because `email_service._log_email` records every message through its own
+  short-lived `SessionLocal` -- deliberately, so a booking that rolls back
+  cannot erase the record of mail already sent, and therefore exactly the thing
+  that deadlocks against its own caller. Ranking ~150 sites by that question
+  put **14** in the dangerous class, all now fixed: `cancel_gig` 6,
+  `delete_gig` 5, `update_recurring_series` 2, `delete_gig_with_slots` 2,
+  `email_dispatch` 2, `auth.signup` 2, `venue_lineup.withdraw_stale_offer`.
+  The remaining ~140 are latent -- their window closes at a commit a statement
+  or two later, or at the response -- and are left alone on purpose.
+  **It was not theoretical.** `journalctl` has the whole thing: on 2026-12-15
+  20:23:45 `DELETE /api/gigs/794/with-slots` -- the venue UI's Cancel Gig
+  target, at a REAL venue -- took **31 seconds** and lost all three of its
+  `email_log` rows, one per recipient, each wait exactly the 10s
+  `busy_timeout`. Tracing it found something worse than a missing rollback:
+  in that endpoint's full-delete branch **nothing committed at all**.
+  `delete_gig_completely` commits once near its top (`gig_cleanup.py:511`,
+  right after the date-removed notice) and runs every core DELETE after it,
+  and `get_db` only closes -- which rolls back. The gig was being persisted by
+  `log_admin_action`'s commit at the very END of the function, inside
+  `except Exception: pass`: so a failed audit INSERT would have silently
+  un-deleted the gig while the response still answered `{"ok": true}`. There
+  is an explicit boundary there now, before anybody is told.
+  **A rollback is usually NOT available**, and the shapes differ per site.
+  Where substantive work is pending (`cancel_gig`'s slot release and gig
+  reset; `update_recurring_series`' new instance) the fix is a **hoisted
+  commit** -- free, because the next block committed it anyway. Where a GROUP
+  of best-effort cleanups runs together, **each commits its own DELETE**: one
+  rollback for the group discards the siblings that already succeeded, and a
+  surviving `flyers` row then blocks `DELETE FROM gigs`, turning a logged
+  warning into a failed delete. `send_approval_request_emails` had no commit
+  anywhere -- just a `flush`, which takes the lock and does not release it --
+  so every approval email ever sent held it across the send; committing there
+  is also the right order on its own terms, since the email carries
+  approve/deny links that resolve the token row. And a handler that COMMITS
+  releases the lock as well as one that rolls back, which
+  `affiliate.run_quarterly_affiliate_payouts` does on purpose to record
+  `transfer_failed` -- so "every handler rolls back" is wrong in both
+  directions.
+  **Tests.** `tests/test_nothing_mails_while_it_holds_the_lock.py` carries the
+  sweep (AST, with the taint closure over `backend/`) plus a positional pin on
+  the Cancel Gig boundary, because the swallowed-write sweep structurally
+  cannot see an *uncommitted* write and two mutations of that commit survived
+  it. Five faithful mutations are caught; the first run of the mutation
+  harness reported two false CAUGHTs -- one anchored on the wrong `return` and
+  broke parsing -- which is the standing "verify the harness before its
+  verdict" rule. Three false positives in the sweep itself are pinned as
+  decisions, each a site that must NOT be reported: `deleted_at IS NULL`
+  matching `DELETE` as a substring (six read-only GETs), `db.execute(text(_s))`
+  taking its SQL from a variable (unreadable is REPORTED, not skipped -- there
+  are four such DELETEs in `delete_gig_with_slots`), and
+  `"SELECT ... %(d)s" % binds` being readable after all. The analysis itself
+  had the same class of bug: a statement in an `else:` arm lives in `.orelse`,
+  so reading `.body` returned the other arm and every else-branch site came
+  back with an empty window -- caught only by running the tool against the
+  pre-fix file, where the answer was already known.
+  Doc sections updated: Booking pipeline (cancel/delete paths), Email system,
+  Known issues. CLAUDE.md's swallowed-write section rewritten.
 
 - **2026-12-16j (the countersign's own locked writes, and the review policy
   that never ran):** two jobs the owner asked for.

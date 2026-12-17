@@ -4230,6 +4230,15 @@ def withdraw_stale_offer(db, gig_id, artist_id, reason):
         except Exception as e:
             logger.warning("could not drop the gone pick gig=%s artist=%s: "
                            "%s", gig_id, artist_id, e)
+            # 2026-12-17: release the write lock. The two notices below SEND,
+            # and `_log_email` opens its own session to record each message --
+            # with the lock still held it waits the full 10s busy_timeout and
+            # loses the row. A plain rollback is available here, unlike most
+            # of these sites: the revoke above committed on its own success
+            # path, so this discards only this UPDATE. Worth the care because
+            # this runs in the SCHEDULER unit, which is where one unreleased
+            # lock cost a whole hourly sweep on 2026-12-07.
+            db.rollback()
     logger.info("[LINEUP] withdrew stale offer gig=%s artist=%s reason=%s",
                 gig_id, artist_id, reason)
     _tell_act_the_offer_is_off(db, gig_id, int(artist_id), reason)
