@@ -8,6 +8,48 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-17b (the window that escapes into the caller):** the first sweep
+  is scoped to ONE function, and that is a real gap -- the 2026-12-07 incident
+  is exactly the shape it would have missed if the handler had not already
+  been fixed, because the swallowed INSERT sits in `_create_booking_transaction`
+  and the booking emails are sent by its CALLER. A second pass followed every
+  window that reaches the end of its function with nothing committed one level
+  up, and found **six** helpers whose callers then send:
+  `_delete_flyer_if_no_bookings_remain` and `_remove_artist_logo_from_flyer`
+  (they return into `cancel_slot` / `cancel_gig` / `delete_gig_with_slots`,
+  each of which then mails the cancellation),
+  `_clear_waitlist_offer_notification` (`leave_waitlist` and
+  `respond_to_offer` both call `advance_waitlist_offer` straight afterwards),
+  `notify_waitlist` (its offer-cycle reset went uncommitted on the failure
+  path), `mark_needs_reaffirm` -- whose own comment says *"the EMAIL is the
+  channel that matters"*, which is precisely what the held lock was costing an
+  `email_log` row -- and `process_waitlist_expirations`' per-row loop, in the
+  unit whose hourly sweep a held lock killed outright.
+  **Five of the six commit rather than roll back**, deliberately: their
+  success path commits unconditionally and therefore already makes the
+  caller's pending work durable, so rolling back on failure would discard what
+  succeeding would have kept, and an asymmetry between the two paths is its own
+  bug. Each falls back to a rollback for a session a failed statement left
+  unable to commit. The scheduler one owns its session, so a plain rollback is
+  right there and nothing of a caller's is at stake.
+  **The second pass is NOT shipped as a sweep.** After every true positive was
+  fixed it still reported three outer, function-wide `try:` blocks whose
+  bodies commit internally, and an allowlist of three names would mask the
+  next real fault in those same functions. What is pinned instead is the
+  outcome, per helper, with the reason each one matters written beside it --
+  and the check is restricted to INNERMOST blocks, because an outer wrapper's
+  release is its nested structure's business (`process_waitlist_expirations`
+  wraps everything in a `try:` whose body holds a `try/finally` that closes
+  the session; `db.close()` rolls back, so it releases too). Six mutations,
+  six caught, each by the assertion that names it.
+  Getting the pass itself down to three took two corrections worth keeping:
+  skip helpers that own their session (`SessionLocal()` in the body, released
+  by their own `finally`), and count only BARE calls when matching a caller,
+  because an attribute's name is enough to collide -- `server.login(...)`
+  inside `_smtp_deliver` matched `login` the route in `routes/auth.py` and
+  reported it five times.
+  Doc sections updated: Booking pipeline, Schedulers, Email system.
+
 - **2026-12-17a (nothing mails while it holds the lock, and a commit boundary
   that was an accident):** the swallowed-ORM-write sweep, finished.
   **The ranking rule is the finding.** A missing rollback is not itself the

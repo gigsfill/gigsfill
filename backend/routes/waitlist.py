@@ -189,6 +189,13 @@ def _clear_waitlist_offer_notification(db, gig_id: int, artist_id: int):
         db.commit()
     except Exception as _ne:
         logger.warning(f"_clear_waitlist_offer_notification gig={gig_id} artist={artist_id}: {_ne}")
+        # 2026-12-17: release the write lock -- `leave_waitlist` and
+        # `respond_to_offer` both call `advance_waitlist_offer` right after
+        # this returns, which sends the next artist their offer.
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
 
 
 def _has_active_waitlist(db, gig_id: int) -> bool:
@@ -1640,6 +1647,14 @@ def notify_waitlist(db, gig_id: int):
 
     except Exception as e:
         logger.error(f"notify_waitlist error for gig {gig_id}: {e}")
+        # 2026-12-17: the offer-cycle reset at the top of this block is a
+        # session write, and on this path it was never committed -- the
+        # function then returns into `cancel_gig`, `deny_booking` or
+        # `fire_cancelled_gig_blast`, each of which sends.
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
 
 
 def _build_open_slots_html(db, gig_id: int, gig: dict) -> str:

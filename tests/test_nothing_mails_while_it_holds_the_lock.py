@@ -488,3 +488,97 @@ def test_the_cancel_button_commits_before_it_tells_anybody():
         f"{send_at}. That is the bug exactly: every `_log_email` below it "
         f"opens its own session and blocks on this request's write lock for "
         f"the full 10s busy_timeout, once per recipient.")
+
+
+# --------------------------------------------------------------------------
+# the window that escapes into the CALLER
+# --------------------------------------------------------------------------
+#: Helpers whose swallowed write is followed by NO commit before they return,
+#: and whose callers then send. The sweep at the top of this file is scoped to
+#: one function, so it cannot see these: the send is in the caller.
+#:
+#: Found by a second pass that follows an escaping window one level up by name
+#: -- a reading list, not a gate. It is not shipped as a sweep because after
+#: every true positive was fixed it still reported three outer, function-wide
+#: `try:` blocks whose bodies commit internally, and an allowlist of three
+#: names would mask the next real fault in those same functions. What IS
+#: pinned is the outcome: each of these handlers must still let the lock go.
+_ESCAPING = [
+    ("routes/gigs.py", "_delete_flyer_if_no_bookings_remain",
+     "returns into cancel_slot / cancel_gig / delete_gig_with_slots, each of "
+     "which then sends the cancellation emails"),
+    ("routes/gigs.py", "_remove_artist_logo_from_flyer",
+     "same cancel paths, one level further down"),
+    ("routes/waitlist.py", "_clear_waitlist_offer_notification",
+     "leave_waitlist and respond_to_offer both call advance_waitlist_offer "
+     "straight afterwards, which offers the night to the next artist"),
+    ("routes/waitlist.py", "notify_waitlist",
+     "its offer-cycle reset went uncommitted on the failure path, and it "
+     "returns into cancel_gig / deny_booking / fire_cancelled_gig_blast"),
+    ("services/venue_lineup.py", "mark_needs_reaffirm",
+     "its own comment says the email is what matters -- and that email is "
+     "what the held lock was costing an email_log row"),
+    ("scheduler.py", "process_waitlist_expirations",
+     "the per-row loop advances the offer, i.e. sends, in the same body; and "
+     "this is the unit whose hourly sweep a held lock killed on 2026-12-07"),
+]
+
+
+@pytest.mark.parametrize("relpath,fname,why", _ESCAPING,
+                         ids=[f"{m.split('/')[-1]}:{f}" for m, f, _ in _ESCAPING])
+def test_an_escaping_window_still_lets_the_lock_go(relpath, fname, why):
+    """Every handler over a session write in these helpers must release.
+
+    `release` means commit OR rollback -- both free the lock, and which one is
+    right is per site. Five of these commit first and fall back to rolling
+    back, because their success path commits unconditionally and so already
+    makes the caller's pending work durable: rolling back would discard what
+    succeeding would have kept, and an asymmetry between the two paths is its
+    own bug. `process_waitlist_expirations` owns its session, so a plain
+    rollback is correct there and nothing of a caller's is at stake.
+    """
+    fn = _fn(os.path.join(BACKEND, *relpath.split("/")), fname)
+    offenders = []
+    for t in ast.walk(fn):
+        if not isinstance(t, ast.Try):
+            continue
+        if not any(_is_session_write(s) for s in t.body):
+            continue
+        # INNERMOST blocks only. An outer wrapper's release is its nested
+        # structure's business: `process_waitlist_expirations` wraps
+        # everything in one `try:` whose body holds a `try/finally` that
+        # closes the session, and demanding a handler on the wrapper would be
+        # pinning a fix that function does not need.
+        if any(isinstance(inner, ast.Try) and inner is not t
+               and any(_is_session_write(s) for s in inner.body)
+               for inner in ast.walk(t)):
+            continue
+        if any(_releases(x) for h in t.handlers for x in ast.walk(h)):
+            continue
+        # `finally: db.close()` releases it too -- closing a session rolls
+        # back. That is how `process_waitlist_expirations`' two outer blocks
+        # are safe, and requiring a handler there would be pinning a fix the
+        # function does not need.
+        if any(isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute)
+               and x.func.attr == "close"
+               and isinstance(x.func.value, ast.Name)
+               and x.func.value.id in ("db", "session")
+               for st in getattr(t, "finalbody", []) or []
+               for x in ast.walk(st)):
+            continue
+        offenders.append(t.lineno)
+    assert not offenders, (
+        f"{fname} has a session write at line(s) {offenders} whose handler "
+        f"neither commits nor rolls back, so SQLite's write lock is still "
+        f"held when the function returns -- and {why}. `_log_email` opens its "
+        f"own SessionLocal per message, so it then waits the full 10s "
+        f"busy_timeout and loses the record of mail that did go out.")
+
+
+def test_the_escape_list_is_not_empty_and_the_helpers_still_exist():
+    """Presence half for the list above -- an empty parametrize passes."""
+    assert len(_ESCAPING) >= 6
+    for relpath, fname, _why in _ESCAPING:
+        path = os.path.join(BACKEND, *relpath.split("/"))
+        assert os.path.exists(path), f"{relpath} moved"
+        _fn(path, fname)          # raises if the function is gone

@@ -858,6 +858,21 @@ or Stripe before the next commit** and all 14 are fixed: `cancel_gig` 6,
 `venue_lineup.withdraw_stale_offer`. The rest are latent — their window
 ends at a commit a statement or two later, or at the response.
 `tests/test_nothing_mails_while_it_holds_the_lock.py` is the sweep.
+**And the sweep is scoped to ONE function, which is a real gap** — the 12-07
+incident is the shape it would miss, since the swallowed INSERT is in
+`_create_booking_transaction` and the emails are sent by its CALLER. A second
+pass followed every window reaching the end of its function with nothing
+committed one level up and found **six more** helpers whose callers then send
+(both flyer helpers, `_clear_waitlist_offer_notification`, `notify_waitlist`,
+`mark_needs_reaffirm`, `process_waitlist_expirations`' per-row loop). Five of
+them **commit** rather than roll back, because their success path commits
+unconditionally and so already makes the caller's pending work durable — an
+asymmetry between the two paths is its own bug. That pass is not shipped as a
+sweep (after the real ones were fixed it still named three outer,
+function-wide trys that commit internally, and a three-name allowlist would
+mask the next fault in those same functions); the six outcomes are pinned
+individually, INNERMOST blocks only, since an outer wrapper's release is its
+nested structure's business and `db.close()` in a `finally` releases too.
 **A rollback is usually NOT available.** Where substantive work is
 pending, HOIST a commit above the cleanup — free, since the next block
 committed it anyway. Where a GROUP of best-effort cleanups runs together,

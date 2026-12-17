@@ -4820,6 +4820,14 @@ def mark_needs_reaffirm(db, gig_id, artist_id):
         # stop the act being told the night moved.
         logger.warning("mark_needs_reaffirm failed gig=%s artist=%s: %s",
                        gig_id, artist_id, e)
+        # 2026-12-17: ...and that email is exactly the problem, because the
+        # failed stamp still holds SQLite's write lock. `_log_email` opens
+        # its own session to record the message, so without this the mail
+        # this comment is protecting goes out unrecorded after a 10s stall.
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
 
 
 def reaffirm_token(gig_id, artist_id) -> str:

@@ -195,6 +195,21 @@ def _delete_flyer_if_no_bookings_remain(db, gig_id: int, cancelled_artist_id=Non
                 _remove_artist_logo_from_flyer(db, gig_id, int(cancelled_artist_id))
     except Exception as _fe:
         logger.warning(f"[FLYER] _delete_flyer_if_no_bookings_remain failed for gig {gig_id}: {_fe}")
+        # 2026-12-17: let the write lock go. This helper returns into
+        # `cancel_slot` / `cancel_gig` / `delete_gig_with_slots`, every one of
+        # which then SENDS -- and `_log_email` opens its own SessionLocal per
+        # message, so a lock still held here blocks it for the full 10s
+        # busy_timeout and loses the row. The window escaping into the CALLER
+        # is why a sweep scoped to one function cannot see this shape.
+        #
+        # Commit first, rollback only as the fallback: the success path above
+        # commits unconditionally, so it already makes the caller's pending
+        # work durable. Rolling back here would discard what succeeding would
+        # have kept -- an asymmetry between the two paths is its own bug.
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
 
 
 def _remove_artist_logo_from_flyer(db, gig_id: int, artist_id: int):
@@ -254,6 +269,11 @@ def _remove_artist_logo_from_flyer(db, gig_id: int, artist_id: int):
         logger.info(f"[FLYER] Removed {removed} object(s) tagged artist_id={artist_id} from gig {gig_id}'s flyer (thumbnail invalidated)")
     except Exception as _e:
         logger.warning(f"[FLYER] _remove_artist_logo_from_flyer failed for gig {gig_id} artist {artist_id}: {_e}")
+        # Same as the helper above: this returns into cancel paths that send.
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
 
 def _needs_pw():
     """Does the live transport need an SMTP password? See

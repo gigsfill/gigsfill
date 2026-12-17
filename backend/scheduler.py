@@ -2075,6 +2075,14 @@ def process_waitlist_expirations():
                     advance_waitlist_offer(db, row["gig_id"])
                 except Exception as e:
                     logger.error(f"[WAITLIST] Error advancing expired offer for gig {row['gig_id']}: {e}")
+                    # 2026-12-17: a plain rollback, unlike the request-path
+                    # sites: this function owns its session, so there is no
+                    # caller's work to preserve. Minor by comparison -- the
+                    # next iteration commits a statement later, and the
+                    # `finally: db.close()` would release it on the way out --
+                    # but this is the unit whose hourly sweep a held lock
+                    # killed outright on 2026-12-07.
+                    db.rollback()
         finally:
             db.close()
     except Exception as e:
