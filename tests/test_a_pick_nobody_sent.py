@@ -87,7 +87,7 @@ def board(db, monkeypatch):
     """A `venue_books` venue with nights at assorted distances, each with
     a pick nobody sent."""
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (71, 'V', 'Owner', 'v71@example.test', 'h'),
                (72, 'A', 'Owner', 'a72@example.test', 'h'),
                (73, 'V', 'Manager', 'mgr73@example.test', 'h')"""))

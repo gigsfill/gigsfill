@@ -76,7 +76,7 @@ def world(db):
     create_real_table(db, "artist_gig_payment_status", "gig_band_splits",
                       "artist_band_members", constraints=True)
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(820, 'Tris', 'Q', 'o@x.test', 'x', 'false')"))
     for aid, name in ((ARTIST, "The Comped"), (OTHER_ARTIST, "The Charged")):
         db.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name) "

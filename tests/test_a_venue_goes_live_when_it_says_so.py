@@ -57,7 +57,7 @@ def _update(*a, **k):
 def venues(db):
     """A live venue and a hidden one, each with one published gig."""
     create_real_table(db, "preferred_artists", "artist_media")
-    db.execute(text("""INSERT INTO users (id,first_name,last_name,email,password_hash)
+    db.execute(text("""INSERT INTO users (id,first_name,last_name,email,password)
         VALUES (700,'Live','Owner','live@t.test','h'),
                (701,'Hid','Owner','hid@t.test','h'),
                (702,'An','Artist','art@t.test','h')"""))
@@ -102,7 +102,7 @@ def test_a_new_venue_starts_hidden(db):
     true without either creation path remembering to say so."""
     from backend.models import Venue
     db.execute(text("""INSERT INTO users (id,first_name,last_name,email,
-                         password_hash)
+                         password)
         VALUES (790,'Fresh','Signup','fresh@t.test','h')"""))
     db.commit()
     v = Venue(user_id=790, venue_name="Fresh Signup", city="Bangor",
@@ -949,7 +949,7 @@ def test_but_not_a_stranger_who_happens_to_be_logged_in(db, handbooked):
     for uid in (handbooked["artist_user"], 706):
         if uid == 706:
             db.execute(text("""INSERT INTO users (id,first_name,last_name,
-                                 email,password_hash)
+                                 email,password)
                 VALUES (706,'Log','Gedin','li@t.test','h')"""))
             db.commit()
         who = types.SimpleNamespace(id=uid)

@@ -9267,14 +9267,14 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
     from email.utils import formataddr as _ngb_formataddr
     smtp_from = _ngb_formataddr((_ngb_from_name, smtp_user)) if _ngb_from_name else smtp_user
 
-    # Load template — try both column names for DB compatibility
+    # `template_key` is the only key column on this table. The second
+    # lookup that used to sit here, on `notification_type`, named a column
+    # production does not have -- so the missing-template branch below,
+    # whose whole job is to print the command that fixes it, raised
+    # `no such column` instead of running. See scheduler.get_template.
     tpl = db.execute(text(
         "SELECT subject, body FROM email_templates WHERE template_key = 'cancelled_gig_preferred_blast' LIMIT 1"
     )).mappings().first()
-    if not tpl:
-        tpl = db.execute(text(
-            "SELECT subject, body FROM email_templates WHERE notification_type = 'cancelled_gig_preferred_blast' LIMIT 1"
-        )).mappings().first()
     if not tpl:
         logger.error(f"[BLAST] Template 'cancelled_gig_preferred_blast' not found in DB — run: python3 backend/email_templates.py")
         return

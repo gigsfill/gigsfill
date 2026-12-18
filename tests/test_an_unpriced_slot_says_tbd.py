@@ -54,7 +54,7 @@ GIG_DATE = (_dtm.date.today() + _dtm.timedelta(days=20)).isoformat()
 def act(db):
     """A venue, an act, and a two-slot night. Ids in the 800s."""
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (800, 'V', 'Owner', 'v800@t.test', 'h'),
                (801, 'A', 'Owner', 'a800@t.test', 'h')"""))
     db.execute(text("""

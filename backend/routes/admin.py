@@ -889,10 +889,13 @@ def get_email_templates(admin=Depends(check_admin), db=Depends(get_db)):
 
     # Overlay with any DB customisations (admin edits take precedence over defaults)
     try:
-        try:
-            rows = db.execute(text("SELECT notification_type as key, subject, body FROM email_templates")).fetchall()
-        except Exception:
-            rows = db.execute(text("SELECT template_key as key, subject, body FROM email_templates")).fetchall()
+        # `template_key` is the only key column. This used to try
+        # `notification_type` first and fall back, so every load of this
+        # endpoint raised a statement and caught it. Harmless on SQLite and
+        # not on Postgres, where a failed statement aborts the transaction:
+        # the fallback would have failed too and the outer `except: pass`
+        # would have shown the code defaults with every admin edit missing.
+        rows = db.execute(text("SELECT template_key as key, subject, body FROM email_templates")).fetchall()
         for row in rows:
             key = row[0]
             if key:
@@ -914,8 +917,14 @@ async def update_email_template(request: Request, admin=Depends(check_admin), db
     # Capture before-state for audit
     before_row = None
     try:
+        # `OR notification_type = :k` was here until 2026-12-18, naming a
+        # column production does not have -- so this statement ALWAYS
+        # raised, the `except` below always swallowed it, and the audit
+        # row's before-state for an email-template edit was empty every
+        # time since it was written. A capture that cannot observe the
+        # state it was written for is inert.
         before_row = db.execute(
-            text("SELECT subject, body FROM email_templates WHERE template_key = :k OR notification_type = :k LIMIT 1"),
+            text("SELECT subject, body FROM email_templates WHERE template_key = :k LIMIT 1"),
             {"k": template_type}
         ).mappings().first()
     except Exception:
@@ -984,14 +993,9 @@ def _export_email_templates_to_disk(db):
     from pathlib import Path
     try:
         # Read all templates from DB
-        try:
-            rows = db.execute(text(
-                "SELECT template_key, subject, body FROM email_templates ORDER BY id"
-            )).fetchall()
-        except:
-            rows = db.execute(text(
-                "SELECT notification_type as template_key, subject, body FROM email_templates ORDER BY id"
-            )).fetchall()
+        rows = db.execute(text(
+            "SELECT template_key, subject, body FROM email_templates ORDER BY id"
+        )).fetchall()
         
         if not rows:
             raise HTTPException(400, "No templates found in database")
@@ -1050,19 +1054,26 @@ def run_migration():
     else:
         cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='email_templates'")
     if not cursor.fetchone():
+        # The SAME declaration as backend/db.py:1743, which is the authority
+        # and is what production has. It used to declare
+        # `notification_type TEXT UNIQUE NOT NULL` and a nullable
+        # `template_key` -- the reverse -- and two declarations of one table
+        # that disagree mean whichever CREATE runs first wins. In every
+        # deploy that is db.py's (`main.py` calls `ensure_database()` before
+        # `ensure_email_templates()`), so the legacy shape was born only by
+        # running THIS module directly, which is exactly what the
+        # "template not found" log lines tell a developer to do.
         cursor.execute("""
             CREATE TABLE email_templates (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                notification_type TEXT UNIQUE NOT NULL,
-                template_key TEXT,
-                subject TEXT NOT NULL,
-                body TEXT NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                template_key TEXT NOT NULL UNIQUE,
+                subject TEXT,
+                body TEXT,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
         conn.commit()
-    
+
     # Check columns.
     # Audit fix (May 2026 part 6): branch on _IS_POSTGRES; PRAGMA is SQLite-only.
     if _IS_POSTGRES:
@@ -1071,29 +1082,40 @@ def run_migration():
     else:
         cursor.execute("PRAGMA table_info(email_templates)")
         columns = [col[1] for col in cursor.fetchall()]
-    key_column = 'notification_type' if 'notification_type' in columns else 'template_key'
-    
+    # Only a database created by a pre-2026-12-18 copy of this file can have
+    # `notification_type`, and there it is NOT NULL, so an insert must still
+    # fill it. Branched rather than tried-and-caught: a failed statement
+    # aborts the whole transaction on Postgres, so "try the other shape" is
+    # not a fallback there, it is a second failure.
+    legacy = 'notification_type' in columns
+    key_column = 'notification_type' if legacy else 'template_key'
+
     for notification_type, template in TEMPLATES.items():
         cursor.execute(f"SELECT id FROM email_templates WHERE {{key_column}} = ?", (notification_type,))
         existing = cursor.fetchone()
-        
+
         if existing:
+            # Skip overwriting templates that have been manually customized with slots_html
+            existing_body = cursor.execute(
+                f"SELECT body FROM email_templates WHERE {{key_column}} = ?", (notification_type,)
+            ).fetchone()
+            if existing_body and '{{{{slots_html}}}}' in existing_body[0]:
+                continue  # Preserve manually customized template
             cursor.execute(f"""
                 UPDATE email_templates SET subject = ?, body = ?, updated_at = CURRENT_TIMESTAMP
                 WHERE {{key_column}} = ?
             """, (template['subject'], template['body'], notification_type))
+        elif legacy:
+            cursor.execute("""
+                INSERT INTO email_templates (template_key, notification_type, subject, body)
+                VALUES (?, ?, ?, ?)
+            """, (notification_type, notification_type, template['subject'], template['body']))
         else:
-            try:
-                cursor.execute("""
-                    INSERT INTO email_templates (template_key, notification_type, subject, body)
-                    VALUES (?, ?, ?, ?)
-                """, (notification_type, notification_type, template['subject'], template['body']))
-            except:
-                cursor.execute(f"""
-                    INSERT INTO email_templates ({{key_column}}, subject, body)
-                    VALUES (?, ?, ?)
-                """, (notification_type, template['subject'], template['body']))
-    
+            cursor.execute("""
+                INSERT INTO email_templates (template_key, subject, body)
+                VALUES (?, ?, ?)
+            """, (notification_type, template['subject'], template['body']))
+
     conn.commit()
     conn.close()
     logger.info(f"Email templates populated ({{len(TEMPLATES)}} templates)")
@@ -2337,24 +2359,12 @@ def remove_venue_payment_override(venue_id: int, request: Request, admin=Depends
 # SUPPORT TICKETS
 # ============================================
 
-def _ensure_support_replies_table(db):
-    """Create support_ticket_replies table if it doesn't exist"""
-    try:
-        db.execute(text("""
-            CREATE TABLE IF NOT EXISTS support_ticket_replies (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ticket_id INTEGER NOT NULL,
-                sender_type TEXT NOT NULL DEFAULT 'admin',
-                sender_name TEXT,
-                sender_email TEXT,
-                body TEXT NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (ticket_id) REFERENCES support_tickets(id)
-            )
-        """))
-        db.commit()
-    except Exception:
-        pass
+# `_ensure_support_replies_table` lived here until 2026-12-18. It was the
+# only thing that created `support_ticket_replies`, and it ran from these
+# four ADMIN endpoints -- which the two USER-facing paths in main.py never
+# reach, so a fresh deploy 500'd the first person to open their own ticket.
+# The table is declared in `setup_database()` now, which every start runs,
+# so a guard here would read as the thing keeping these endpoints working.
 
 # ──────────────────────────────────────────────────────────────────────
 # Self-pay billing
@@ -2511,7 +2521,6 @@ def self_pay_invoice_retry(invoice_id: int, admin=Depends(check_admin),
 @router.get("/api/admin/support-tickets")
 def get_support_tickets(admin=Depends(check_admin), db=Depends(get_db)):
     """Get all support tickets with reply counts"""
-    _ensure_support_replies_table(db)
     
     rows = db.execute(text("""
         SELECT t.id, t.user_id, t.user_email, t.user_name, t.category, t.subject, t.description, t.status, t.created_at,
@@ -2584,7 +2593,6 @@ def admin_delete_support_ticket(ticket_id: int, request: Request,
     """Hard delete a support ticket + all its replies. For spam / test rows
     that shouldn't clutter the queue — normal resolved tickets should be
     marked 'closed' via PUT so the audit trail stays intact."""
-    _ensure_support_replies_table(db)
     row = db.execute(
         text("SELECT id, subject, user_email, status FROM support_tickets WHERE id = :tid"),
         {"tid": ticket_id}
@@ -2611,7 +2619,6 @@ def admin_delete_support_ticket(ticket_id: int, request: Request,
 @router.get("/api/admin/support-tickets/{ticket_id}/replies")
 def get_ticket_replies(ticket_id: int, admin=Depends(check_admin), db=Depends(get_db)):
     """Get all replies for a support ticket"""
-    _ensure_support_replies_table(db)
     
     rows = db.execute(text("""
         SELECT id, ticket_id, sender_type, sender_name, sender_email, body, created_at
@@ -2643,7 +2650,6 @@ async def reply_to_ticket(ticket_id: int, request: Request, admin=Depends(check_
     from email.mime.multipart import MIMEMultipart
     from datetime import datetime
     
-    _ensure_support_replies_table(db)
     
     data = await request.json()
     body = (data.get("body") or "").strip()

@@ -42,7 +42,7 @@ def world(db):
                       "artist_gig_payment_status", constraints=True)
     for uid, first in ((960, "Olive"), (961, "Mack"), (962, "Stran")):
         db.execute(text("INSERT OR IGNORE INTO users (id, first_name, "
-                        "last_name, email, password_hash, is_admin) VALUES "
+                        "last_name, email, password, is_admin) VALUES "
                         "(:u, :f, 'Q', :e, 'x', 'false')"),
                    {"u": uid, "f": first, "e": f"{first.lower()}@x.test"})
     db.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name) "

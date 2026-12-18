@@ -33,7 +33,7 @@ def aztec(db):
     marked themselves available.
     """
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash) VALUES
+        INSERT INTO users (id, first_name, last_name, email, password) VALUES
             (300, 'Az', 'Owner', 'az@t.test', 'h'),
             (301, 'Head', 'Liner', 'head@t.test', 'h'),
             (302, 'Op', 'Ener',   'open@t.test', 'h'),
@@ -222,7 +222,7 @@ def test_an_act_who_never_raised_a_hand_cannot_be_picked(db, aztec):
     booking someone who did not is the ordinary booking flow, not this
     one."""
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (304, 'Un', 'Asked', 'un@t.test', 'h')"""))
     db.execute(text("""
         INSERT INTO artists (id, user_id, name, city, state, artist_type,
@@ -679,7 +679,7 @@ def test_a_tick_list_cannot_reach_another_venues_pick(db, aztec, no_mail):
     refactor -- the shape CLAUDE.md warns about with the access gates.
     """
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (320, 'Other', 'Owner', 'other@t.test', 'h')"""))
     db.execute(text("""
         INSERT INTO venues (id, user_id, venue_name, city, state,
@@ -2358,7 +2358,7 @@ def test_the_whole_band_hears_the_question(db, aztec, no_transport):
     see it -- the same fan-out the hold offer does, for the same reason."""
     aid = _nudgeable(db, aztec)
     db.execute(text("""INSERT INTO users (id, first_name, last_name, email,
-                                          password_hash)
+                                          password)
                        VALUES (304, 'Second', 'Booker', 'booker@t.test', 'h')"""))
     db.execute(text("""INSERT INTO entity_users (user_id, entity_type,
                                                  entity_id, role)
@@ -2420,7 +2420,7 @@ def _silent_act(db, aid, uid, name, when=None):
     from tests.conftest import create_real_table
     create_real_table(db, "preferred_artists", "venue_artist_bans")
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (:u, 'S', 'Act', :e, 'h')"""),
         {"u": uid, "e": "silent%d@t.test" % uid})
     db.execute(text("""
@@ -2732,7 +2732,7 @@ def test_an_act_is_only_asked_about_nights_it_fits(db, aztec, no_transport):
     v = aztec["venue"]
     # A DJ: the fixture's slots are all Live Band, so it fits nothing.
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (347, 'D', 'J', 'dj347@t.test', 'h')"""))
     db.execute(text("""
         INSERT INTO artists (id, user_id, name, city, state, artist_type)

@@ -43,7 +43,7 @@ def picked(db, seed_entities):
     gates the pick tests rely on.
     """
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (7, 'Pat', 'Picked', 'pat@t.test', 'h')"""))
     db.execute(text("""
         INSERT INTO artists (id, user_id, name, city, state, artist_type,

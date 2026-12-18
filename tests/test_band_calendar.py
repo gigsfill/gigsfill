@@ -837,7 +837,7 @@ def test_the_full_booking_detail_stays_in_the_tooltip():
 def _toggle_fixture(db):
     """One member in two bands, the shape every scope bug has needed."""
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (41, 'Dave', 'Drums', 'dave@test.com', 'h')
     """))
     db.execute(text("""

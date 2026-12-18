@@ -114,7 +114,7 @@ def test_a_dj_is_never_asked_which_lineup_they_are_bringing(db):
     slot it must answer "flat", not raise and not pick a rung."""
     from sqlalchemy import text
     db.execute(text("INSERT INTO users (id, first_name, last_name, email, "
-                    "   password_hash, is_admin) "
+                    "   password, is_admin) "
                     "VALUES (901, 'D', 'J', 'dj@x.com', 'x', 'false')"))
     db.execute(text("INSERT INTO artists (id, user_id, name, artist_type, "
                     "   band_formats) VALUES (901, 901, 'A DJ', 'DJ', '')"))
@@ -125,7 +125,7 @@ def test_a_dj_is_never_asked_which_lineup_they_are_bringing(db):
 def test_a_band_on_the_same_gig_still_locks_a_rung(db):
     from sqlalchemy import text
     db.execute(text("INSERT INTO users (id, first_name, last_name, email, "
-                    "   password_hash, is_admin) "
+                    "   password, is_admin) "
                     "VALUES (902, 'A', 'B', 'band@x.com', 'x', 'false')"))
     db.execute(text("INSERT INTO artists (id, user_id, name, artist_type, "
                     "   band_formats) VALUES (902, 902, 'A Band', 'Live Band', "

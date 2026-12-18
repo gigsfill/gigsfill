@@ -31,7 +31,7 @@ CARD = "pm_handedOver"
 def seeded(db):
     for uid, email in ((870, "old@x.test"), (871, "new@x.test")):
         db.execute(text("INSERT OR IGNORE INTO users (id, first_name, "
-                        "last_name, email, password_hash, is_admin) VALUES "
+                        "last_name, email, password, is_admin) VALUES "
                         "(:u, 'U', 'Ser', :e, 'x', 'false')"),
                    {"u": uid, "e": email})
     db.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name) "

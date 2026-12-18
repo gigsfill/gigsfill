@@ -105,7 +105,7 @@ def blastable(db):
     a template fed empty strings also contains no `{{`.
     """
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (600, 'Room', 'Owner',  'roomowner@t.test', 'h'),
                (601, 'Blast', 'Artist', 'blastartist@t.test', 'h')"""))
     # Column names are the REAL ones (`venue_size`, `address_line_1`,

@@ -218,13 +218,13 @@ _AUSTIN = (30.2672, -97.7431)
 
 
 def _seed_venues(db):
-    # `password_hash` is NOT NULL on this schema; `password` alone fails.
+    # users.password is NOT NULL on this schema, as it is in production.
     db.execute(_sa_text(
         "INSERT INTO users (id, first_name, last_name, email, password, "
-        "                   password_hash, is_admin) "
-        "VALUES (7701,'Real','Owner','real@t.test','h','h','false'), "
-        "       (7702,'Demo','Owner','demo@t.test','h','h','false'), "
-        "       (7703,'Some','Artist','art@t.test','h','h','false')"))
+        "                   is_admin) "
+        "VALUES (7701,'Real','Owner','real@t.test','h','false'), "
+        "       (7702,'Demo','Owner','demo@t.test','h','false'), "
+        "       (7703,'Some','Artist','art@t.test','h','false')"))
     db.execute(_sa_text(
         "INSERT INTO venues (id, user_id, venue_name, city, state, is_test, "
         "                    latitude, longitude) "

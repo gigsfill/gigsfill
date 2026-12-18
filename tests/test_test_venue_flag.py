@@ -32,7 +32,7 @@ def venues_db(db):
     except Exception:
         db.rollback()
     db.execute(text(
-        "INSERT INTO users (id, email, password_hash, is_admin) VALUES "
+        "INSERT INTO users (id, email, password, is_admin) VALUES "
         "(1, 'admin@x.c', 'x', 'true'), (2, 'artist@x.c', 'x', 'false')"))
     db.execute(text(
         "INSERT INTO venues (id, user_id, venue_name, is_test) VALUES "

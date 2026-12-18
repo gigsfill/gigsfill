@@ -108,7 +108,7 @@ ARTIST = 953
 @pytest.fixture
 def offer(db):
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (951,'V','O','v951@test.invalid','h'),
                (953,'A','O','a953@test.invalid','h')"""))
     db.execute(text("""

@@ -124,9 +124,9 @@ def test_the_helper_fans_out_and_can_exclude_the_actor(db):
 
     ids = []
     for who in ("Owner", "Manager"):
-        # `password_hash` is NOT NULL under this conftest's schema, which
+        # users.password is NOT NULL under this conftest's schema, which
         # is stricter than tests/test_showcases.py's own `db` fixture.
-        db.execute(text("""INSERT INTO users (first_name, email, password_hash)
+        db.execute(text("""INSERT INTO users (first_name, email, password)
                            VALUES (:n, :e, 'x')"""),
                    {"n": who, "e": "%s-%s@x.example" % (who, uuid.uuid4().hex[:6])})
         ids.append(db.execute(

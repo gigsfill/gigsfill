@@ -177,3 +177,75 @@ def test_accepted_divergences_are_named_with_a_reason(built_schema):
     thin = [f"{t}.{c}" for (t, c), why in ACCEPTED_DIVERGENCE.items()
             if len(why) < 40]
     assert not thin, f"these exemptions need a real reason, not a label: {thin}"
+
+
+# ── the other direction: a column the APPLICATION has never heard of ───────
+#
+# `users.password_hash` was declared NOT NULL by `tests/conftest.py` and
+# appeared nowhere in `backend/` -- production and `models.py` both carry
+# `password`. So the fixture REJECTED a production-shaped insert and
+# demanded a column no code has ever written, which is the laxness rule
+# above inverted: the fixture was stricter than production, about a
+# different column, and 141 references across 85 test files had grown
+# around it. Renamed 2026-12-18.
+#
+# Three more came out of the same diff and were deleted with it --
+# `users.role`, `users.account_locked`, `users.failed_login_attempts` -- all
+# three absent from production and from `backend/` entirely. `gigs` carried
+# a `blast_radius` too, under a comment calling it one of "the blast
+# columns": the real one is `radius_blast_token`, and the radius comes from
+# `COALESCE(ven.blast_all_radius, 20)` on `venue_email_notifications`. That
+# one is the dangerous shape of this bug -- a query selecting
+# `g.blast_radius` would have passed every test here and 500'd in
+# production.
+#
+# Only columns conftest HAND-WRITES can be wrong this way:
+# `_mirror_production_columns` copies the rest out of a database
+# `setup_database()` built, so those are production's by construction.
+
+FIXTURE_COLUMN_EXEMPTIONS = {
+    # (table, column): why the fixture may carry what production does not.
+}
+
+
+def test_the_fixture_invents_no_column_the_schema_lacks(db, built_schema):
+    from sqlalchemy import text as _t
+    tables = [r[0] for r in db.execute(_t(
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name NOT LIKE 'sqlite_%'")).fetchall()]
+    assert len(tables) > 20, (
+        f"only {len(tables)} tables in the fixture -- it did not build, so "
+        "every assertion here would be vacuous")
+
+    invented = []
+    for t in tables:
+        if t not in built_schema:
+            invented.append(f"{t} (whole table) is in the test fixture and "
+                            "not in setup_database()")
+            continue
+        for c in [r[1] for r in db.execute(_t(f'PRAGMA table_info("{t}")')).fetchall()]:
+            if c in built_schema[t]:
+                continue
+            if (t, c) in FIXTURE_COLUMN_EXEMPTIONS:
+                continue
+            invented.append(
+                f"{t}.{c} exists in the test fixture and in no schema this "
+                "repo builds -- a query naming it passes here and 500s live")
+    assert not invented, (
+        "the test fixture is not production's shape:\n  " + "\n  ".join(invented))
+
+
+def test_those_exemptions_are_not_stale(db, built_schema):
+    """Presence half. An exemption for a column that is now correct hides
+    the next one, the same way a per-file test exemption waves through
+    every future site in that file."""
+    from sqlalchemy import text as _t
+    stale = []
+    for (t, c), why in FIXTURE_COLUMN_EXEMPTIONS.items():
+        cols = [r[1] for r in db.execute(_t(f'PRAGMA table_info("{t}")')).fetchall()]
+        if c not in cols:
+            stale.append(f"{t}.{c} is no longer in the fixture at all")
+        elif c in built_schema.get(t, {}):
+            stale.append(f"{t}.{c} is in setup_database() now -- not an exemption")
+        assert len(why) > 40, f"{t}.{c}: an exemption needs a reason, not a label"
+    assert not stale, "stale fixture exemptions:\n  " + "\n  ".join(stale)

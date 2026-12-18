@@ -47,7 +47,7 @@ class _U:
 def stage(db):
     """A hand-booking venue, a future night, and two approved acts."""
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (600, 'Az', 'Owner', 'no1@t.test', 'h'),
                (601, 'Act', 'One', 'no2@t.test', 'h'),
                (602, 'Act', 'Two', 'no3@t.test', 'h')"""))

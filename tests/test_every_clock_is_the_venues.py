@@ -77,7 +77,7 @@ def _pin(hour_utc):
 @pytest.fixture
 def venues(db):
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (800, 'Clock', 'Owner', 'clock800@t.test', 'h'),
                (801, 'Clock', 'Act',   'act800@t.test', 'h')"""))
     db.execute(text("""
@@ -126,7 +126,7 @@ def test_the_zone_is_derived_from_the_state_when_the_column_is_empty(db):
     this helper reads it rather than restating it, so the two cannot
     drift. A venue row with no timezone but a state still resolves."""
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (805, 'S', 'T', 'st805@t.test', 'h')"""))
     db.execute(text("""
         INSERT INTO venues (id, user_id, venue_name, city, state, timezone)

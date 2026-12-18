@@ -37,7 +37,7 @@ def stage(db, seed_entities):
     # user 1 owns Alice Band — so the artist's own address was the admin
     # address and the redirect test passed whether or not it fired.
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash, is_admin)
+        INSERT INTO users (id, first_name, last_name, email, password, is_admin)
         VALUES (99, 'Platform', 'Admin', 'admin@gigsfill.com', 'x', 'true')"""))
     db.execute(text("""
         INSERT INTO preferred_artists (venue_id, artist_id, status)

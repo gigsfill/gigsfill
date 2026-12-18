@@ -51,7 +51,7 @@ OTHER = 934
 @pytest.fixture
 def night(db):
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (931,'V','O','v931@test.invalid','h'),
                (933,'A','O','a933@test.invalid','h'),
                (934,'B','O','a934@test.invalid','h')"""))

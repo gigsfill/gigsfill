@@ -34,7 +34,7 @@ def stage(db, seed_entities):
     for i in range(4):
         uid, aid = 300 + i, 300 + i
         db.execute(text(
-            "INSERT INTO users (id, first_name, last_name, email, password_hash) "
+            "INSERT INTO users (id, first_name, last_name, email, password) "
             "VALUES (:u, 'A', :n, :e, 'x')"),
             {"u": uid, "n": str(i), "e": f"act{i}@example.com"})
         db.execute(text(
@@ -82,7 +82,7 @@ def test_it_pages(db, stage):
 def test_a_band_with_several_members_is_one_row_and_a_count(db, stage):
     """Acts, not inboxes — but the venue is told the act costs 2 messages."""
     db.execute(text(
-        "INSERT INTO users (id, first_name, last_name, email, password_hash) "
+        "INSERT INTO users (id, first_name, last_name, email, password) "
         "VALUES (400, 'Second', 'Member', 'member2@example.com', 'x')"))
     db.execute(text(
         "INSERT INTO entity_users (entity_type, entity_id, user_id, role) "
@@ -108,7 +108,7 @@ def test_the_list_is_honest_for_a_demo_venue_but_says_where_mail_goes(db, stage)
     it — while reporting that delivery is redirected."""
     db.execute(text("UPDATE venues SET is_test = 1 WHERE id = 20"))
     db.execute(text(
-        "INSERT INTO users (id, first_name, last_name, email, password_hash, is_admin) "
+        "INSERT INTO users (id, first_name, last_name, email, password, is_admin) "
         "VALUES (99, 'P', 'A', 'admin@gigsfill.com', 'x', 'true')"))
     db.commit()
     out = call(db)
@@ -143,7 +143,7 @@ def test_unticking_an_act_drops_all_of_its_members(db, stage):
     """The venue unticks an ACT. Leaving one member mailed would be the
     worst of both."""
     db.execute(text(
-        "INSERT INTO users (id, first_name, last_name, email, password_hash) "
+        "INSERT INTO users (id, first_name, last_name, email, password) "
         "VALUES (400, 'Second', 'Member', 'member2@example.com', 'x')"))
     db.execute(text(
         "INSERT INTO entity_users (entity_type, entity_id, user_id, role) "

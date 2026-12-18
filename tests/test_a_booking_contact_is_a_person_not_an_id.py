@@ -28,14 +28,9 @@ from backend.routes.artists import (
 
 
 def _mk_user(db, uid, first, last, email, phone):
-    # `password_hash` is the FIXTURE's column, not production's. Production
-    # and `models.py` both carry `password` and the string "password_hash"
-    # appears nowhere in `backend/` -- but conftest declares
-    # `password_hash VARCHAR NOT NULL`, so a production-shaped insert
-    # (`password` alone) is rejected here. 85 test files already write it,
-    # so this follows them rather than starting a rename.
+    # users.password is NOT NULL in conftest and in production alike.
     db.execute(text(
-        "INSERT INTO users (id, email, password_hash, first_name, last_name, "
+        "INSERT INTO users (id, email, password, first_name, last_name, "
         "phone) VALUES (:i, :e, 'x', :f, :l, :p)"),
         {"i": uid, "e": email, "f": first, "l": last, "p": phone})
 

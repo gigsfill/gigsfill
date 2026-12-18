@@ -470,7 +470,7 @@ def test_the_gig_does_not_read_the_card_after_creation(db):
 def _seed_venue(db, venue_id):
     """gigs.venue_id carries an FK, and venues.user_id carries one too."""
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(700, 'V', 'Owner', 'rate@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
                     "VALUES (:v, 700, 'Rate Card Room')"), {"v": venue_id})
@@ -694,7 +694,7 @@ def test_the_contract_states_the_booked_lineup_not_the_declared_formats():
 def _booked_laddered_gig(db):
     """A tiered gig with a flexible act booked as a full band at $400."""
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, email, "
-                    "password_hash, is_admin) VALUES "
+                    "password, is_admin) VALUES "
                     "(710, 'V', 'Owner', 'relineup@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
                     "VALUES (95, 710, 'Correction Room')"))
@@ -1266,7 +1266,7 @@ def test_the_range_still_respects_what_the_slot_itself_accepts():
 
 def _laddered_and_flat(db):
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, email, "
-                    "password_hash, is_admin) VALUES "
+                    "password, is_admin) VALUES "
                     "(720, 'V', 'O', 'ask@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
                     "VALUES (96, 720, 'Ask Room')"))
@@ -1338,7 +1338,7 @@ def test_a_tiered_gig_does_not_prompt_an_act_with_one_valid_lineup(db):
 def _board(db):
     """One venue, four gigs: open+unbooked, open+booked, past, and a DJ gig."""
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, email, "
-                    "password_hash, is_admin) VALUES "
+                    "password, is_admin) VALUES "
                     "(730, 'V', 'O', 'board@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name, default_pay_dollars) "
                     "VALUES (98, 730, 'Board Room', 200)"))
@@ -1604,7 +1604,7 @@ def test_a_one_lineup_gig_keeps_a_one_rung_ladder(db):
     It must resolve to that rung, and must NOT prompt -- one choice is not a
     question."""
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(733, 'V', 'O', 'onerung@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
                     "VALUES (97, 733, 'One Rung Room')"))
@@ -1873,7 +1873,7 @@ def test_the_venue_slot_rows_use_the_shared_rules_too():
 
 def test_the_card_offers_to_apply_itself_to_gigs_that_are_behind(db):
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(741, 'V', 'O', 'behind@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name, "
                     "default_pay_dollars) VALUES (99, 741, 'Behind Room', 200)"))
@@ -1939,7 +1939,7 @@ def test_the_apply_offer_is_wired_to_the_same_save():
 def _laddered_gig(db, gid=1300, vid=130, uid=1300, aid=1300,
                   formats="Solo,Duo,Trio,Full Band"):
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(:u, 'V', 'O', :e, 'x', 'false')"),
                {"u": uid, "e": f"audit{uid}@example.com"})
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name, "

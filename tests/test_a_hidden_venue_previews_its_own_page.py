@@ -56,7 +56,7 @@ def hidden(db):
     stranger -- plus a live venue as the control.
     """
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (400, 'Vee', 'Owner',   'vee@t.test',   'h'),
                (401, 'Team', 'Member', 'team@t.test',  'h'),
                (402, 'Some', 'Body',   'some@t.test',  'h')"""))

@@ -50,7 +50,7 @@ def hidden_venue(db):
     the interesting case is the one where every OTHER gate is open.
     """
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (500, 'Hid', 'Owner',  'hidowner@t.test', 'h'),
                (501, 'An',  'Artist', 'anartist@t.test', 'h')"""))
     db.execute(text("""

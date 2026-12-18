@@ -5704,34 +5704,50 @@ def run_migration():
 
     # Check if table exists (syntax differs between SQLite and PostgreSQL)
     if _IS_POSTGRES:
-        cursor.execute(
-            "SELECT 1 FROM information_schema.tables WHERE table_name='email_templates'"
-        )
+        cursor.execute("SELECT 1 FROM information_schema.tables WHERE table_name='email_templates'")
     else:
         cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='email_templates'")
     if not cursor.fetchone():
+        # The SAME declaration as backend/db.py:1743, which is the authority
+        # and is what production has. It used to declare
+        # `notification_type TEXT UNIQUE NOT NULL` and a nullable
+        # `template_key` -- the reverse -- and two declarations of one table
+        # that disagree mean whichever CREATE runs first wins. In every
+        # deploy that is db.py's (`main.py` calls `ensure_database()` before
+        # `ensure_email_templates()`), so the legacy shape was born only by
+        # running THIS module directly, which is exactly what the
+        # "template not found" log lines tell a developer to do.
         cursor.execute("""
             CREATE TABLE email_templates (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                notification_type TEXT UNIQUE NOT NULL,
-                template_key TEXT,
-                subject TEXT NOT NULL,
-                body TEXT NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                template_key TEXT NOT NULL UNIQUE,
+                subject TEXT,
+                body TEXT,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
         conn.commit()
-    
-    # Check columns
-    cursor.execute("PRAGMA table_info(email_templates)")
-    columns = [col[1] for col in cursor.fetchall()]
-    key_column = 'notification_type' if 'notification_type' in columns else 'template_key'
-    
+
+    # Check columns.
+    # Audit fix (May 2026 part 6): branch on _IS_POSTGRES; PRAGMA is SQLite-only.
+    if _IS_POSTGRES:
+        cursor.execute("SELECT column_name FROM information_schema.columns WHERE table_name='email_templates'")
+        columns = [col[0] for col in cursor.fetchall()]
+    else:
+        cursor.execute("PRAGMA table_info(email_templates)")
+        columns = [col[1] for col in cursor.fetchall()]
+    # Only a database created by a pre-2026-12-18 copy of this file can have
+    # `notification_type`, and there it is NOT NULL, so an insert must still
+    # fill it. Branched rather than tried-and-caught: a failed statement
+    # aborts the whole transaction on Postgres, so "try the other shape" is
+    # not a fallback there, it is a second failure.
+    legacy = 'notification_type' in columns
+    key_column = 'notification_type' if legacy else 'template_key'
+
     for notification_type, template in TEMPLATES.items():
         cursor.execute(f"SELECT id FROM email_templates WHERE {key_column} = ?", (notification_type,))
         existing = cursor.fetchone()
-        
+
         if existing:
             # Skip overwriting templates that have been manually customized with slots_html
             existing_body = cursor.execute(
@@ -5743,18 +5759,17 @@ def run_migration():
                 UPDATE email_templates SET subject = ?, body = ?, updated_at = CURRENT_TIMESTAMP
                 WHERE {key_column} = ?
             """, (template['subject'], template['body'], notification_type))
+        elif legacy:
+            cursor.execute("""
+                INSERT INTO email_templates (template_key, notification_type, subject, body)
+                VALUES (?, ?, ?, ?)
+            """, (notification_type, notification_type, template['subject'], template['body']))
         else:
-            try:
-                cursor.execute("""
-                    INSERT INTO email_templates (template_key, notification_type, subject, body)
-                    VALUES (?, ?, ?, ?)
-                """, (notification_type, notification_type, template['subject'], template['body']))
-            except:
-                cursor.execute(f"""
-                    INSERT INTO email_templates ({key_column}, subject, body)
-                    VALUES (?, ?, ?)
-                """, (notification_type, template['subject'], template['body']))
-    
+            cursor.execute("""
+                INSERT INTO email_templates (template_key, subject, body)
+                VALUES (?, ?, ?)
+            """, (notification_type, template['subject'], template['body']))
+
     conn.commit()
     conn.close()
     logger.info(f"Email templates populated ({len(TEMPLATES)} templates)")

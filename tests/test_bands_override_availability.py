@@ -59,7 +59,7 @@ def band(db, seed_entities):
     # the two call sites below came to need their own try/except.
     create_real_table(db, "artist_external_gigs")
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (4, 'Scott', 'Drums', 'scott@t.test', 'h'),
                (5, 'Jim',   'Bass',  'jim@t.test',   'h')"""))
     db.execute(text("""

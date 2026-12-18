@@ -108,7 +108,7 @@ ARTIST = 883
 @pytest.fixture
 def night(db):
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (881, 'V', 'Owner', 'venue881@test.invalid', 'h'),
                (883, 'A', 'Owner', 'artist883@test.invalid', 'h')"""))
     db.execute(text("""

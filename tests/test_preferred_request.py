@@ -57,10 +57,10 @@ ARTIST_USER = type("U", (), {"id": 820, "is_admin": "false",
 @pytest.fixture
 def seeded(db):
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(820, 'A', 'Owner', 'pref-ui@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(821, 'V', 'Owner', 'pref-venue@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name, "
                     "city, state) VALUES (97, 821, 'Venue Demo', "
@@ -377,10 +377,10 @@ def two_up(seeded, monkeypatch):
     mailer intercepted -- an approval mails both sides."""
     db = seeded
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(822, 'V', 'Manager', 'pref-vmgr@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(823, 'A', 'Bandmate', 'pref-mate@example.com', 'x', 'false')"))
     for etype, eid, uid in (("venue", 97, 822), ("artist", 97, 823)):
         db.execute(text("INSERT OR IGNORE INTO entity_users "

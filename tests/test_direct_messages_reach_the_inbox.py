@@ -56,7 +56,7 @@ def pair_db(db):
     msg._PAIR_TABLE_READY = True   # don't let the endpoint reach for the
                                    # real database mid-test
     db.execute(text(
-        "INSERT INTO users (id, email, password_hash) VALUES "
+        "INSERT INTO users (id, email, password) VALUES "
         "(960, 'venue@x.c', 'x'), (961, 'artist@x.c', 'x'), "
         "(962, 'stranger@x.c', 'x'), (963, 'bandmate@x.c', 'x')"))
     db.execute(text(

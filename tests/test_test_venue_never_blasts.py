@@ -125,7 +125,7 @@ def test_blast_sql_excludes_a_test_venue(db):
     if "is_test" not in cols:
         db.execute(text("ALTER TABLE venues ADD COLUMN is_test INTEGER DEFAULT 0"))
 
-    db.execute(text("INSERT INTO users (id, email, password_hash) "
+    db.execute(text("INSERT INTO users (id, email, password) "
                     "VALUES (9001, 'demo@example.invalid', 'x')"))
     for vid, is_test in ((9001, 1), (9002, 0)):
         db.execute(text("INSERT INTO venues (id, user_id, venue_name, city, state, is_test) "
@@ -162,7 +162,7 @@ def test_artist_directory_excludes_test_artists(db):
     # The in-memory schema declares artists.user_id NOT NULL; the live SQLite
     # database has it nullable, which is why the real placeholder bands carry
     # no owner at all. Supply one here rather than depend on either shape.
-    db.execute(text("INSERT INTO users (id, email, password_hash) "
+    db.execute(text("INSERT INTO users (id, email, password) "
                     "VALUES (9100, 'fake@example.invalid', 'x')"))
     db.execute(text("INSERT INTO artists (id, user_id, name, city, state, is_test) "
                     "VALUES (9101, 9100, 'Placeholder Band (Fake Artist)', 'X', 'CA', 1)"))

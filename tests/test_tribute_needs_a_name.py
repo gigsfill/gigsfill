@@ -113,7 +113,7 @@ class _User:
 @pytest.fixture
 def art_db(db):
     db.execute(text(
-        "INSERT INTO users (id, email, password_hash) VALUES "
+        "INSERT INTO users (id, email, password) VALUES "
         "(950, 'a@x.c', 'x')"))
     db.execute(text(
         "INSERT INTO artists (id, user_id, name, artist_type, repertoire, "
@@ -182,7 +182,7 @@ def test_a_booked_gigs_email_names_who_the_tribute_is_to(db):
     """The owner's point, end to end: the venue types nothing and the
     booking email still says who the act is a tribute to."""
     db.execute(text(
-        "INSERT INTO users (id, email, password_hash) VALUES "
+        "INSERT INTO users (id, email, password) VALUES "
         "(951, 'b@x.c', 'x')"))
     db.execute(text(
         "INSERT INTO artists (id, user_id, name, artist_type, band_formats, "

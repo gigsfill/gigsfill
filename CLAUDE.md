@@ -1068,14 +1068,88 @@ allows it, but the page is JS-rendered and `/api/` is `Disallow`ed, so the
 address is **not** in search indexes; the exposure is to anyone who opens the
 profile or calls the public endpoint.
 
-**The test fixture's `users` table has a phantom NOT NULL column.**
-`conftest` declares `password_hash VARCHAR NOT NULL`; production and
-`models.py` both carry **`password`**, and the string `password_hash` appears
-**nowhere in `backend/`**. So the fixture rejects a production-shaped insert
-(`password` alone) and requires a column the application has never heard of —
-the laxness rule below, inverted. 85 test files and 141 references already
-write it, so renaming is a deliberate decision rather than a drive-by; until
-then, a new test inserting a user must follow the fixture.
+**A fixture column the application has never heard of does not merely
+fail to test something — it makes broken production SQL green.**
+`tests/conftest.py` hand-writes 28 tables, and six of their columns existed
+in no schema this repo builds. Four were inert and two were not, and the
+whole lesson is that you cannot tell which from the fixture. **`users.password_hash
+VARCHAR NOT NULL`** was the loud one — production and `models.py` carry
+`password`, the string appeared **nowhere in `backend/`**, so the fixture
+*rejected* a production-shaped insert and demanded a column nothing writes,
+and 141 references across 85 test files had grown around it (renamed
+2026-12-18, the suite unchanged at 5540). `users.role`,
+`users.account_locked`, `users.failed_login_attempts` were dead inventions.
+`gigs.blast_radius` sat under a comment calling it one of *"the blast
+columns"*: the real one is `radius_blast_token` and the radius comes from
+`COALESCE(ven.blast_all_radius, 20)` on `venue_email_notifications` — so a
+query selecting `g.blast_radius` would have passed every test and 500'd
+live. **And `email_templates.notification_type` was the one that had already
+happened.** Production's table is `(id, template_key, subject, body,
+updated_at)` and **six** places queried a second key column, each written as
+*"try both column names for DB compatibility"*: `scheduler.get_template`,
+`routes/gigs.py`'s cancel blast, and `routes/admin.py`'s GET / PUT / export,
+plus `email_service`'s own lookup. Four looked harmless and were not. The two
+fallbacks are unreachable while the template exists and fire only when it
+does **not** — turning the one case they were written for, a missing
+template, from a clean `None` plus a log line naming the fix into
+`no such column`. The admin **PUT** ran its copy unconditionally, raised
+every time, was swallowed by its own `except`, and so the audit row's
+before-state for an email-template edit has been empty since the day it was
+written. The GET tried the phantom column FIRST, free on SQLite and not on
+Postgres, where a failed statement aborts the transaction — the "fallback"
+would have failed too and the admin would have seen the code defaults with
+every customisation missing. And `email_service`'s `except` called
+**`self.db.rollback()` on the caller's session**, the mirror of the
+never-commit-in-an-error-handler rule, on every template not yet migrated.
+The sweep is `tests/test_the_template_table_has_one_key_column.py`, and
+`tests/test_a_fresh_database_is_not_laxer.py` now fails on any fixture
+column `setup_database()` does not declare. Two traps it hit: a docstring
+quoting the column it stopped querying counts as a match until docstrings
+are stripped via `ast` (third time in this repo), and the legacy shape can
+still be BORN — `backend/email_templates.py` carried a second declaration of
+this table with `notification_type TEXT UNIQUE NOT NULL`, dead in a deploy
+because `ensure_database()` runs first, and reachable by `python3
+backend/email_templates.py`, which is exactly what the missing-template log
+lines tell you to run. **A third copy of `run_migration` is an f-string in
+`routes/admin.py` that REWRITES `backend/email_templates.py` wholesale on
+every admin template save**, so the file is not the authority for its own
+code and a fix applied only to it is reverted by the next save; the two are
+compared line by line now.
+
+**A table only an admin route creates is a table a user cannot reach.**
+`support_ticket_replies` was created by `_ensure_support_replies_table` in
+`routes/admin.py`, called from four admin endpoints — while the two
+USER-facing paths in `main.py` (`GET /api/support/ticket/{id}`, the link in
+the confirmation email, and `POST .../reply`) read and wrote it with no
+guard. So on a fresh deploy the first person to open their own ticket got a
+500 and stayed broken until an admin happened to open the Support tab. It is
+declared in `setup_database()` since 2026-12-18 and the lazy creator is
+gone. Found by diffing the live database's objects against a schema built
+from `db.py`: live had five tables this repo never creates
+(`gig_message_hides` and `pair_message_hides` create themselves in
+`routes/messages.py`, `cities` and `artist_availability` are dead) and
+fifteen indexes, of which only `idx_affiliate_earnings_txid` is a CONSTRAINT
+— and `routes/affiliate.py` creates that one itself before each accrual.
+`tests/test_every_index_names_a_real_column.py` deliberately does **not**
+sweep live-vs-declared indexes; that is an operational check.
+
+**A link in an email must reach a PAGE, carrying what that page reads.**
+`support_ticket_received` — the confirmation EVERY ticket sends, for whoever
+just pressed Help or Send Feedback in the user menu — built its "View My
+Ticket" button as `f"{base_url}/api/support/ticket/{ticket_id}"`: the API
+endpoint rather than `/app/support-ticket.html`, and with no `token`, so
+`_validate_support_token` refused it and the button landed on a raw
+`{"detail": "Invalid or expired link"}`. `routes/admin.py`'s reply sender
+has always built the right shape, which is the shape of this defect rather
+than an accident — one of two call sites fixed, the other left, the same
+asymmetry as the contract-resend idempotency key. Nothing had hit it
+(`support_tickets` holds zero rows), which is the usual reason such a defect
+is still there and not evidence it was not one.
+`tests/test_the_ticket_link_opens_the_page.py` reads the required
+parameters OUT of `support-ticket-init.js` rather than listing them, and
+pins the half a source assertion cannot see: the `token` in the URL has to
+be one the door accepts, since a token computed from the wrong email is a
+perfectly well-formed URL that 403s.
 
 **A fresh database must not be LAXER than production, and the dangerous
 direction is production being STRICTER.** `setup_database()` is what a new
@@ -1116,8 +1190,10 @@ would pass an admin gate. (One such bug shipped to production; see Changelog
 production: `NULL` (4 users), `'0'` as TEXT (18), `'1'` as TEXT (1 — the
 only admin) and the literal `'false'` (1), so **19 of 24 users hold a truthy
 value while not being admins**. `to_admin_bool` returns False for every one
-of them and True only for `'1'`/`'true'`/`1`/`True`; all 11 Python call sites
-go through it, and the one SQL predicate
+of them and True only for `'1'`/`'true'`/`1`/`True`; all Python call sites
+go through it — `backend/main.py`'s email-verification middleware was the
+last inline restatement and was converted 2026-12-18 — and the one SQL
+predicate
 (`routes/gigs.py`) spells it `LOWER(is_admin) IN ('true','1')`, which is
 right — a check for `'true'` alone would match **nobody**, since the real
 admin is stored as `'1'`. Three declarations disagree on the type and that is

@@ -45,7 +45,7 @@ A, A2, V, G, G2 = 71, 72, 73, 7710, 7711
 @pytest.fixture
 def world(db):
     db.execute(text("""INSERT INTO users (id, first_name, last_name, email,
-                                          password_hash)
+                                          password)
                        VALUES (71,'A','O','a@x.test','h'),
                               (72,'B','O','b@x.test','h')"""))
     db.execute(text("INSERT INTO artists (id,user_id,name) "

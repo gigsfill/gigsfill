@@ -3594,6 +3594,31 @@ def setup_database():
             INSERT OR IGNORE INTO sqlite_sequence (name, seq)
             VALUES ('support_tickets', 99999)
         """)
+
+    # The replies on a ticket, both sides of the thread.
+    #
+    # Declared here since 2026-12-18. Until then the ONLY thing that
+    # created it was `_ensure_support_replies_table` in routes/admin.py,
+    # called from four ADMIN endpoints -- while the two USER-facing paths
+    # in main.py (`GET /api/support/ticket/{id}`, the link in the
+    # confirmation email, and `POST .../reply`) read and wrote it with no
+    # guard at all. So on a fresh deploy the first person to open their own
+    # ticket got a 500, and stayed broken until an admin happened to open
+    # the Support tab. Found by diffing the live database's objects against
+    # a schema built from this file: live had five tables this never
+    # created, and this was the one whose creator a user cannot reach.
+    c2.execute("""
+        CREATE TABLE IF NOT EXISTS support_ticket_replies (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ticket_id INTEGER NOT NULL,
+            sender_type TEXT NOT NULL DEFAULT 'admin',
+            sender_name TEXT,
+            sender_email TEXT,
+            body TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (ticket_id) REFERENCES support_tickets(id)
+        )
+    """)
     
     # COMING SOON EMAIL CAPTURE
     c2.execute("""

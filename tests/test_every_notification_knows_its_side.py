@@ -168,7 +168,7 @@ def pair(db):
     """One user owning a venue AND an act -- the only configuration in
     which this bug is visible, and the one every demo account is in."""
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (900, 'Owns', 'Both', 'both900@t.test', 'h')"""))
     db.execute(text("""
         INSERT INTO venues (id, user_id, venue_name, city, state, timezone)

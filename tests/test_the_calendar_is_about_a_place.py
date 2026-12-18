@@ -62,7 +62,7 @@ def _Req():
 @pytest.fixture
 def world(db):
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (800, 'A', 'Act', 'a800@t.test', 'h'),
                (801, 'V', 'Near', 'v801@t.test', 'h'),
                (802, 'V', 'Far', 'v802@t.test', 'h'),
@@ -288,7 +288,7 @@ def test_another_account_cannot_read_or_set_it(db, world):
     from fastapi import HTTPException
     from backend.routes.artists import get_calendar_radius, set_calendar_radius
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (805, 'X', 'Other', 'x805@t.test', 'h')"""))
     db.commit()
     stranger = types.SimpleNamespace(id=805, is_admin='false')

@@ -598,25 +598,17 @@ class EmailService:
             except:
                 pass
         
-        # Fallback to notification_type column if it exists
-        try:
-            result = self.db.execute(
-                text("""
-                    SELECT subject, body 
-                    FROM email_templates 
-                    WHERE notification_type = :type
-                    LIMIT 1
-                """),
-                {"type": notification_type}
-            ).mappings().first()
-            
-            if result:
-                return dict(result)
-        except Exception as e:
-            try:
-                self.db.rollback()
-            except:
-                pass
+        # A `notification_type` lookup used to sit here, "if it exists".
+        # It does not: `email_templates` has one key column and production
+        # has never had a second. So in the only case this block was
+        # reached -- a key with no DB row -- it raised `no such column`,
+        # its `except` called `self.db.rollback()` on the CALLER's session,
+        # and only then did the in-memory fallback below run. A handler
+        # that rolls back discards whatever the caller had in flight, which
+        # is the mirror of the "never commit in an error handler" rule, and
+        # it ran on every newly-added template that had not been migrated.
+        # Removed 2026-12-18; the in-memory fallback is now reached
+        # directly. See tests/test_the_template_table_has_one_key_column.py.
 
         # Final fallback: use in-memory TEMPLATES dict (catches newly added templates
         # that haven't been migrated to the DB yet via email_templates.py)

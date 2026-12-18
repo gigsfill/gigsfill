@@ -38,7 +38,7 @@ def aztec(db):
     """A `venue_books` venue, two published future gigs, three acts who
     said yes. The same shape `tests/test_venue_lineup.py` uses."""
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (300, 'Az', 'Owner', 'az@t.test', 'h'),
                (301, 'Head', 'Liner', 'head@t.test', 'h'),
                (302, 'Op', 'Ener',   'open@t.test', 'h'),
@@ -174,7 +174,7 @@ def test_another_venues_rows_do_not_count(db, aztec):
     """Scoped by `gigs.venue_id`, so one venue's flip cannot mail
     another venue's roster."""
     db.execute(text("""INSERT INTO users (id,first_name,last_name,email,
-                         password_hash)
+                         password)
         VALUES (304,'Else','Where','ew@t.test','h')"""))
     db.execute(text("""INSERT INTO venues (id,user_id,venue_name,city,state,
                          booking_mode) VALUES

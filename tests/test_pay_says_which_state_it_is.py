@@ -363,7 +363,7 @@ def test_effective_pay_behaviorally_reports_an_absence(db):
     from backend.routes import gigs as gigs_routes
 
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(9940, 'E', 'P', 'effpay@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
                     "VALUES (9940, 9940, 'Eff Pay Room')"))
@@ -400,7 +400,7 @@ def test_the_private_ical_feed_states_a_pay_line_for_every_state(db):
     from backend.routes import gigs as gigs_routes
 
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(9950, 'I', 'Cal', 'ical@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name, "
                     "city, state) VALUES "
@@ -451,7 +451,7 @@ def test_the_private_artist_ical_feed_states_a_pay_line_too(db):
     from backend.routes import gigs as gigs_routes
 
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(9960, 'A', 'Cal', 'aical@example.com', 'x', 'false'), "
                     "(9961, 'V', 'Cal', 'vical@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO artists (id, user_id, name, city, "
@@ -608,7 +608,7 @@ def test_a_cleared_default_pay_actually_clears(db):
     from backend.routes import venues as venues_routes
 
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(9980, 'D', 'P', 'clearpay@example.com', 'x', 'false')"))
     db.execute(text("""INSERT OR IGNORE INTO venues
                           (id, user_id, venue_name, city, state,

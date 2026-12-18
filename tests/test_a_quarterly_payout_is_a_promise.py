@@ -79,7 +79,7 @@ def _setup(db, *, earnings, payout=None, connected=True, min_cents=5000):
             "INSERT INTO platform_settings (setting_key, setting_value) VALUES (:k, :v)"
         ), {"k": k, "v": v})
 
-    db.execute(text("""INSERT INTO users (id, first_name, last_name, email, password_hash)
+    db.execute(text("""INSERT INTO users (id, first_name, last_name, email, password)
                        VALUES (7, 'Ada', 'Byron', 'ada@example.com', 'x')"""))
     db.execute(text("""INSERT INTO venues (id, user_id, venue_name, city, state)
                        VALUES (3, 7, 'The Room', 'Reno', 'NV')"""))

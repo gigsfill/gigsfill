@@ -208,10 +208,9 @@ def test_the_statement_exemptions_still_exist():
 
 def _mk(db):
     """A venue, an artist and a past gig, with the production column set."""
-    # `password_hash`, which is what tests/conftest.py uses -- the test
-    # schema wants it NOT NULL while production's column is `password`.
+    # users.password is NOT NULL here, as it is in production.
     db.execute(text(
-        "INSERT INTO users (id, first_name, last_name, email, password_hash) "
+        "INSERT INTO users (id, first_name, last_name, email, password) "
         "VALUES (901, 'V', 'Owner', 'v@test.invalid', 'x')"))
     db.execute(text(
         "INSERT INTO venues (id, user_id, venue_name, city, state) "

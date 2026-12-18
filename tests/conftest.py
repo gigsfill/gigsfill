@@ -106,8 +106,7 @@ def _create_fixture_tables(session):
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             first_name VARCHAR, last_name VARCHAR,
             email VARCHAR UNIQUE NOT NULL,
-            password_hash VARCHAR NOT NULL,
-            role VARCHAR DEFAULT 'user',
+            password VARCHAR NOT NULL,
             -- TEXT in production, not boolean: the literal string 'false'
             -- is truthy in Python, which is how an admin gate once shipped
             -- open (Changelog 2026-05-04). Mirrored as TEXT so tests meet
@@ -115,9 +114,7 @@ def _create_fixture_tables(session):
             is_admin TEXT DEFAULT 'false',
             phone VARCHAR,
             sms_carrier VARCHAR,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            account_locked BOOLEAN DEFAULT 0,
-            failed_login_attempts INTEGER DEFAULT 0
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     """))
     session.execute(text("""
@@ -286,13 +283,16 @@ def _create_fixture_tables(session):
             artist_type VARCHAR,
             band_formats VARCHAR,
             -- Mirrors backend/db.py. The reminder reads all of these:
-            -- `styles` to match an act to the open slot, and the blast
-            -- columns to decide whether the gig is already open to
-            -- everyone (a stamped token also waives the frequency limit).
+            -- `styles` to match an act to the open slot, and
+            -- `radius_blast_token` to decide whether the gig is already
+            -- open to everyone (a stamped token also waives the frequency
+            -- limit). The radius itself is NOT a gigs column: it comes
+            -- from `COALESCE(ven.blast_all_radius, 20)` on
+            -- venue_email_notifications, which is why the `blast_radius`
+            -- this table used to declare matched nothing in production.
             styles VARCHAR,
             frequency_exempt INTEGER DEFAULT 0,
             radius_blast_token VARCHAR,
-            blast_radius INTEGER,
             is_recurring BOOLEAN DEFAULT 0,
             recurring_group_id VARCHAR,
             -- The rest of the recurring set, mirroring backend/db.py. Added
@@ -705,7 +705,7 @@ def _create_fixture_tables(session):
         # File is canonical, DB is runtime: _populate_email_templates syncs
         # backend/email_templates.py into this on startup.
         "CREATE TABLE email_templates (id INTEGER PRIMARY KEY AUTOINCREMENT, "
-        "template_key VARCHAR, notification_type VARCHAR, subject TEXT, body TEXT)",
+        "template_key VARCHAR, subject TEXT, body TEXT)",
         "CREATE TABLE email_preferences (id INTEGER PRIMARY KEY AUTOINCREMENT, "
         "user_id INTEGER NOT NULL, notification_type VARCHAR NOT NULL, "
         "enabled BOOLEAN DEFAULT 1)",
@@ -1065,7 +1065,7 @@ def create_real_table(session, *tables, constraints=False):
 def seed_users(db):
     """Create 3 test users: artist_owner, venue_owner, dual_owner (owns both)."""
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES
             (1, 'Alice', 'Artist', 'alice@test.com', 'hash1'),
             (2, 'Bob', 'Venue', 'bob@test.com', 'hash2'),

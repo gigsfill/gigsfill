@@ -60,7 +60,7 @@ def gig_db(db):
     """One venue and one artist, BOTH on user 970 -- the shape that broke.
     User 971 owns the artist alone, for the ordinary case."""
     db.execute(text(
-        "INSERT INTO users (id, email, password_hash) VALUES "
+        "INSERT INTO users (id, email, password) VALUES "
         "(970, 'both@x.c', 'x'), (971, 'artist@x.c', 'x')"))
     db.execute(text(
         "INSERT INTO venues (id, user_id, venue_name) VALUES "
@@ -122,7 +122,7 @@ def test_asking_for_a_side_you_do_not_hold_gets_the_one_you_do(gig_db):
 
 def test_a_stranger_is_still_refused(gig_db):
     gig_db.execute(text(
-        "INSERT INTO users (id, email, password_hash) VALUES "
+        "INSERT INTO users (id, email, password) VALUES "
         "(979, 'nobody@x.c', 'x')"))
     gig_db.commit()
     for want in (None, "venue", "artist"):
@@ -228,7 +228,7 @@ def del_db(db):
             db.rollback()
     db.commit()
     db.execute(text(
-        "INSERT INTO users (id, email, password_hash) VALUES "
+        "INSERT INTO users (id, email, password) VALUES "
         "(990, 'v@x.c', 'x'), (991, 'a@x.c', 'x')"))
     db.execute(text(
         "INSERT INTO venues (id, user_id, venue_name) VALUES "

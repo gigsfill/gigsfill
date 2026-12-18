@@ -54,7 +54,7 @@ def _u(uid):
 @pytest.fixture
 def world(db):
     db.execute(text("""INSERT INTO users (id, first_name, last_name, email,
-                                          password_hash, is_admin)
+                                          password, is_admin)
                        VALUES (81,'V','O','v@x.test','h','false'),
                               (83,'S','T','s@x.test','h','false')"""))
     db.execute(text("""INSERT INTO venues (id,user_id,venue_name,city,state,

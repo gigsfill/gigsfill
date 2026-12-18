@@ -44,7 +44,7 @@ def _mk(db, *, venue_id, gig_id, mode, booked_slot=False, hold='exhausted',
     """One venue, one two-slot night, `mode` as its booking mode."""
     uid = venue_id
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash,
+        INSERT INTO users (id, first_name, last_name, email, password,
                            is_admin)
         VALUES (:u, 'V', 'Owner', :e, 'h', 'false')"""),
         {"u": uid, "e": f"v{uid}@t.test"})
@@ -69,7 +69,7 @@ def _mk(db, *, venue_id, gig_id, mode, booked_slot=False, hold='exhausted',
         aid = 9000 + venue_id
         db.execute(text("""
             INSERT INTO users (id, first_name, last_name, email,
-                               password_hash, is_admin)
+                               password, is_admin)
             VALUES (:u, 'A', 'Act', :e, 'h', 'false')"""),
             {"u": aid, "e": f"a{aid}@t.test"})
         db.execute(text("""
@@ -91,7 +91,7 @@ def _mk(db, *, venue_id, gig_id, mode, booked_slot=False, hold='exhausted',
         aid = 9500 + venue_id * 10 + i
         db.execute(text("""
             INSERT INTO users (id, first_name, last_name, email,
-                               password_hash, is_admin)
+                               password, is_admin)
             VALUES (:u, 'W', 'Act', :e, 'h', 'false')"""),
             {"u": aid, "e": f"w{aid}@t.test"})
         db.execute(text("""

@@ -45,7 +45,7 @@ def _gig(db, *, ladder=True, door=False, tz="America/Los_Angeles"):
     is what the ladder editor stores and what an unpriced rung falls back
     to (gig_pay.base_pay_cents)."""
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(810, 'V', 'Owner', :e, 'x', 'false')"),
                {"e": VENUE_USER.email})
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name, "
@@ -302,7 +302,7 @@ def test_the_venue_facing_options_do_not_go_through_the_artists_endpoint(db):
     # The venue user owns artist 96 in this fixture only because one row
     # had to own both; strip that so the fixture cannot hide the problem.
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(812, 'A', 'Other', 'other-ui@example.com', 'x', 'false')"))
     db.execute(text("UPDATE artists SET user_id = 812 WHERE id = 96"))
     db.commit()

@@ -31,7 +31,7 @@ def _seed_multi_slot_gig(db, *, slot1_pay=15.0, slot2_door=False,
     Returns a dict of seeded ids.
     """
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (1, 'Alice', 'A', 'alice@t.com', 'h'),
                (2, 'Bob', 'B', 'bob@t.com', 'h'),
                (3, 'Cara', 'C', 'cara@t.com', 'h')

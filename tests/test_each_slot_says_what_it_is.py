@@ -38,7 +38,7 @@ GIG_DATE = (_dtm.date.today() + _dtm.timedelta(days=25)).isoformat()
 def night(db):
     """One venue, two acts, a two-slot night with an offer out on slot 2."""
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (1000,'V','O','v1000@t.test','h'),
                (1001,'A','O','a1000@t.test','h'),
                (1002,'B','O','b1000@t.test','h')"""))

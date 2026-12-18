@@ -658,9 +658,12 @@ class EmailVerificationMiddleware(BaseHTTPMiddleware):
                 _db.close()
             if not row:
                 return await call_next(request)  # invalid session → let handler 401
-            # Admins bypass — canonical check per CLAUDE.md handles both
-            # legacy 'true'/'false' TEXT and current '0'/'1' TEXT.
-            if str(row.get('is_admin', '')).lower() in ('true', '1'):
+            # Admins bypass. `to_admin_bool` is the one coercion for
+            # this column -- it carries four live representations (NULL,
+            # '0'/'1' TEXT, the literal 'false'), and 19 of 24 users hold a
+            # value that is truthy in Python while not being an admin.
+            from backend.utils import to_admin_bool
+            if to_admin_bool(row.get('is_admin')):
                 return await call_next(request)
             if not row.get('email_verified'):
                 from starlette.responses import JSONResponse
@@ -1004,7 +1007,19 @@ def submit_support_ticket(request: Request, data: dict, user=Depends(get_current
                     "SELECT setting_value FROM platform_settings WHERE setting_key='site_url'"
                 )).scalar() or "https://gigsfill.com"
                 admin_url = f"{base_url}/app/admin.html"
-                reply_url = f"{base_url}/api/support/ticket/{ticket_id}"
+                # The PAGE, with both parameters it reads. This was
+                # `/api/support/ticket/{ticket_id}` until 2026-12-18 -- the
+                # API endpoint itself, with no `token`, so every
+                # `support_ticket_received` email's "View My Ticket" button
+                # landed on a raw `{"detail":"Invalid or expired link"}`.
+                # `admin.py`'s reply sender has always built the right shape
+                # (`/app/support-ticket.html?id=&token=`), which is the same
+                # asymmetry as a fix applied at one call site and not the
+                # other; the user's own confirmation is the email EVERY
+                # ticket sends, and the first one.
+                reply_url = (f"{base_url}/app/support-ticket.html"
+                             f"?id={ticket_id}"
+                             f"&token={_support_token(ticket_id, user_email)}")
                 # Audit fix (May 2026 part 5): use the canonical utils.utcnow_naive
                 # — the previous `__import__('datetime').utcnow_naive()` raised
                 # AttributeError (datetime module has no utcnow_naive), the

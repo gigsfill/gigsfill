@@ -46,7 +46,7 @@ def _conn(db):
 @pytest.fixture
 def seeded(db):
     db.execute(text(
-        "INSERT INTO users (id, email, password_hash) VALUES "
+        "INSERT INTO users (id, email, password) VALUES "
         "(1100, 'owner@x.test', 'x'),"      # the venue's owner
         "(1101, 'member@x.test', 'x'),"     # on the venue's team
         "(1102, 'act@x.test', 'x'),"        # an artist, a real viewer

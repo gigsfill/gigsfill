@@ -41,7 +41,7 @@ def seeded(db):
                        (851, "other-owner@example.com"),
                        (852, "comanager@example.com")):
         db.execute(text("INSERT OR IGNORE INTO users (id, first_name, "
-                        "last_name, email, password_hash, is_admin) VALUES "
+                        "last_name, email, password, is_admin) VALUES "
                         "(:u, 'U', 'Ser', :e, 'x', 'false')"),
                    {"u": uid, "e": email})
     # Two acts, same owner: band 1 is set up, band 2 is not.

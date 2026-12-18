@@ -214,7 +214,7 @@ def test_the_selection_query_actually_runs(db):
     # the unpack never executes and this test passes while blind — which is
     # exactly what the first version of it did.
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (91, 'Nina', 'Reyes', 'nina@test.com', 'h')
     """))
     db.execute(text("""

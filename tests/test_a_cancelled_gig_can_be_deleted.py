@@ -54,7 +54,7 @@ def cancelled_gig(db):
     behind when the venue chose "show as Cancelled instead of removing".
     """
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (700, 'Del', 'Owner', 'delowner@t.test', 'h'),
                (701, 'Del', 'Artist', 'delartist@t.test', 'h')"""))
     db.execute(text("""

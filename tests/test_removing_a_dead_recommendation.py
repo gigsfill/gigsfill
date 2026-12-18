@@ -47,7 +47,7 @@ def world(db):
     create_real_table(db, "affiliate_recommend_emails", "affiliate_referrals",
                       constraints=True)
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (701, 'Ann', 'First', 'a@x.test', 'h'),
                (702, 'Bob', 'Second', 'b@x.test', 'h'),
                (703, 'Val', 'Enue', 'room@venue.test', 'h')"""))

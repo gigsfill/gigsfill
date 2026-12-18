@@ -35,7 +35,7 @@ from backend.services import venue_lineup as vl
 def night(db):
     """A `venue_books` venue, one two-slot night, three acts who said yes."""
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash) VALUES
+        INSERT INTO users (id, first_name, last_name, email, password) VALUES
             (400, 'Az', 'Owner', 'az@t.test', 'h'),
             (401, 'Head', 'Liner', 'head@t.test', 'h'),
             (402, 'Op', 'Ener',   'open@t.test', 'h'),

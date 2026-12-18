@@ -45,7 +45,7 @@ def world(db, monkeypatch):
     create_real_table(db, "showcase_venue_pitches", "artist_showcases",
                       "venue_artist_bans", constraints=True)
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (811, 'Band', 'Owner', 'band@x.test', 'h'),
                (812, 'Val', 'Owner', 'owner@room.test', 'h'),
                (813, 'Mo', 'Manager', 'mgr@room.test', 'h')"""))
@@ -1433,7 +1433,7 @@ def test_the_ask_uses_the_same_exemption_the_platform_uses(world):
 def _second_venue(db):
     """Another venue, with another member ask, newer than ours."""
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (814, 'Other', 'Owner', 'other@room.test', 'h')"""))
     db.execute(text("""
         INSERT INTO venues (id, user_id, venue_name, city, state, is_live,

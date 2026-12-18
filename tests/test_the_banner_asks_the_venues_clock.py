@@ -82,7 +82,7 @@ def held(db):
     dates and the per-venue resolution has something to get wrong.
     """
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (700, 'Two', 'Venues', 'tv700@t.test', 'h'),
                (701, 'An', 'Act',     'act700@t.test', 'h')"""))
     db.execute(text("""

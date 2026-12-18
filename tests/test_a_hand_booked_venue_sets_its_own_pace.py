@@ -59,7 +59,7 @@ def rooms(db):
     something waives it.
     """
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (1100,'V','A','v1100@t.test','h'),
                (1101,'V','B','v1101@t.test','h'),
                (1102,'A','O','a1100@t.test','h')"""))

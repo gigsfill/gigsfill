@@ -8,6 +8,131 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-18h (a fixture column the application has never heard of, and
+  the six queries it made green):** started as the `users.password_hash`
+  rename carried over from 12-18f -- `conftest` declared it `VARCHAR NOT
+  NULL` while production and `models.py` carry `password`, so the fixture
+  REJECTED a production-shaped insert and demanded a column written nowhere
+  in `backend/`. 141 references across 85 test files, renamed in one pass;
+  the suite is unchanged at **5540 passed, 10 skipped**, which is the
+  evidence it was purely nominal. One file named BOTH columns and became a
+  duplicate-column INSERT, caught by a parse of every `INTO users (...)`
+  rather than by the suite.
+
+  Then the generalisation, which is where the real bugs were: a sweep of
+  every column `conftest` hand-writes against a schema built by
+  `setup_database()` in a subprocess. Six columns existed in no schema this
+  repo builds. `users.role`, `users.account_locked` and
+  `users.failed_login_attempts` are dead inventions, absent from `backend/`
+  entirely. `gigs.blast_radius` sat under a comment calling it one of *"the
+  blast columns"* -- the real one is `radius_blast_token`, and the radius
+  comes from `COALESCE(ven.blast_all_radius, 20)` on
+  `venue_email_notifications` -- so a query selecting `g.blast_radius` would
+  have passed every test here and 500'd live. **And
+  `email_templates.notification_type` was the one that had already
+  happened.**
+
+  Production's `email_templates` is `(id, template_key, subject, body,
+  updated_at)`. **Six** places queried a second key column, each written as
+  *"try both column names for DB compatibility"*. Four looked harmless and
+  were not:
+
+  * `scheduler.get_template` and `routes/gigs.py`'s cancellation blast --
+    fallbacks reached ONLY when `template_key` misses, i.e. only when a
+    template is missing, which is the one case they were written for. So
+    instead of a clean `None` and a log line naming the command that fixes
+    it, both raised `no such column`.
+  * `routes/admin.py`'s template **PUT** ran `WHERE template_key = :k OR
+    notification_type = :k` unconditionally. It raised every time, its own
+    `except` swallowed it, and the audit row's before-state for an
+    email-template edit has therefore been empty since the day it was
+    written. A capture that cannot observe the state it was written for is
+    inert.
+  * `routes/admin.py`'s template **GET** tried the phantom column FIRST and
+    fell back. Free on SQLite; on Postgres a failed statement aborts the
+    transaction, so the fallback would have failed too, the outer
+    `except: pass` would have swallowed that, and the admin would have been
+    shown the code defaults with every customisation silently missing.
+  * `email_service`'s own lookup fell back to it and, in the `except`,
+    called **`self.db.rollback()` on the caller's session** -- the mirror of
+    this repo's never-commit-in-an-error-handler rule -- before reaching the
+    in-memory `TEMPLATES` fallback. Reached for every template not yet
+    migrated to the DB.
+
+  All six now name `template_key` alone. The legacy shape could still be
+  BORN, which is the other half: `backend/email_templates.py` carried a
+  SECOND declaration of this table with `notification_type TEXT UNIQUE NOT
+  NULL` and a nullable `template_key`, the reverse of `db.py`'s. It is dead
+  in a deploy because `ensure_database()` runs before
+  `ensure_email_templates()`, and reachable by `python3
+  backend/email_templates.py` -- which is exactly what the missing-template
+  log lines tell a developer to run. Aligned with `db.py`, and the
+  try/except INSERT replaced by a branch, because "try the other shape" is
+  not a fallback on Postgres. Verified by running `run_migration()` against
+  both shapes in subprocesses: 90 rows, `template_key` filled, on each.
+
+  **And a third copy of `run_migration` is an f-string in `routes/admin.py`
+  that rewrites `backend/email_templates.py` wholesale on every admin
+  template save**, so the file is not the authority for its own code and a
+  fix applied only to it is reverted by the next save. The two had already
+  drifted -- the file had the `{{slots_html}}` preservation guard and the
+  generator did not, so the next save would have deleted it, while the
+  generator had the Postgres column-introspection fix and the file did not.
+  Both reconciled and compared line by line in
+  `tests/test_the_template_table_has_one_key_column.py`.
+
+  **`support_ticket_replies` was created by an admin route only.** Diffing
+  the live database's objects against a freshly built schema showed five
+  tables this repo never creates. Three are explained (`gig_message_hides`
+  and `pair_message_hides` create themselves in `routes/messages.py`;
+  `cities` and `artist_availability` are dead leftovers) and
+  `support_ticket_replies` was made by `_ensure_support_replies_table`,
+  called from four ADMIN endpoints -- while the two USER-facing paths in
+  `main.py` read and wrote it with no guard at all. On a fresh deploy the
+  first person to open their own support ticket got a 500 and stayed broken
+  until an admin happened to open the Support tab. Declared in
+  `setup_database()` now; the lazy creator is deleted rather than left
+  beside it, because it genuinely WAS the thing keeping those endpoints
+  working and would read that way for ever. Also fifteen live-only INDEXES,
+  of which exactly one is a constraint (`idx_affiliate_earnings_txid`,
+  UNIQUE on `affiliate_earnings(transaction_id)`) -- and
+  `routes/affiliate.py` creates that one itself immediately before each
+  accrual, so it is self-healing; the rest are performance objects, and
+  `tests/test_every_index_names_a_real_column.py` says in its own docstring
+  that a live-vs-declared index sweep is an operational check and not a unit
+  test, so none of it was churned.
+
+  **The support ticket confirmation email's button was dead.**
+  `support_ticket_received` -- the email EVERY ticket sends, to whoever just
+  pressed Help or Send Feedback in the user menu -- built "View My Ticket"
+  as `f"{base_url}/api/support/ticket/{ticket_id}"`: the API endpoint rather
+  than `/app/support-ticket.html`, with no `token`, so
+  `_validate_support_token` refused it and the button landed on a raw
+  `{"detail": "Invalid or expired link"}`. `routes/admin.py`'s reply sender
+  has always built the right shape, which makes this the familiar asymmetry
+  -- one of two call sites fixed, the other left -- and the broken one is
+  the one on the path a user reaches first.
+  `tests/test_the_ticket_link_opens_the_page.py` reads the required query
+  parameters OUT of `support-ticket-init.js` rather than listing them, and
+  pins the half no source assertion reaches: the token in the URL has to be
+  one the door accepts, since a token computed from the wrong email is a
+  well-formed URL that 403s.
+
+  Also in this pass: `backend/main.py`'s email-verification middleware was
+  the last inline restatement of the `is_admin` check in Python and now
+  calls `utils.to_admin_bool`. Three near-misses worth recording, because
+  each was nearly reported as a finding. The scheduler's payout sweep looked
+  absent from 24 hours of journal output -- it logs 27 times a day and the
+  grep was for bracketed `[TAG]` lines, which that message does not carry.
+  Five templates looked like they named variables nothing supplies; three
+  are built by `disclosure_vars` through f-string keys the literal sweep
+  could not see, and `intro_note` is a deliberate operator affordance from
+  the Oct 2026 verification re-send. And eleven 502s in the nginx log were
+  this session's own service restarts, one of which a real venue user
+  happened to be browsing through -- worth knowing that a restart drops
+  in-flight requests, which `auth.guard.js`'s `server_<status>` reason
+  (12-13) is what keeps from reading as a logout.
+
 - **2026-12-18g (a booking contact that would have published an id, and a
   public field that never said it was public):** came out of an authorization
   sweep. First the negative result, which is the more reassuring half: of

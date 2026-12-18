@@ -54,7 +54,7 @@ def aztec(db):
     the two files can never share state through a stale row.
     """
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash) VALUES
+        INSERT INTO users (id, first_name, last_name, email, password) VALUES
             (400, 'Az', 'Owner', 'az400@t.test', 'h'),
             (401, 'Head', 'Liner', 'head400@t.test', 'h'),
             (402, 'Op', 'Ener',   'open400@t.test', 'h')"""))
@@ -1233,7 +1233,7 @@ def test_a_rotation_does_not_name_an_act_it_cannot_offer(db, aztec, sent):
     down."""
     import backend.services.gig_hold as gh
     db.execute(text("""INSERT INTO users (id, first_name, last_name, email,
-                                          password_hash)
+                                          password)
                        VALUES (403, 'Dee', 'Jay', 'dj400@t.test', 'h')"""))
     db.execute(text("""INSERT INTO artists (id, user_id, name, city, state,
                                             artist_type)

@@ -143,7 +143,7 @@ def test_the_checklist_endpoint_actually_substitutes_the_sentence(db):
     # production and conftest both carry -- and a local copy of a schema
     # is correct exactly until the real one is tightened.
     db.execute(text("INSERT INTO users (id, first_name, last_name, email, "
-                    "   password_hash, is_admin) "
+                    "   password, is_admin) "
                     "VALUES (47, 'A', 'B', 'o@e.com', 'x', 'false')"))
     db.execute(text("INSERT INTO venues (id, user_id, venue_name) "
                     "VALUES (19, 47, 'Wolfe Canyon Taphouse')"))
@@ -231,7 +231,7 @@ def test_the_demo_builder_still_runs_on_a_demo_venue(tmp_path):
 
 def _venue(db, venue_id=19, is_test=0, customer="", pm=""):
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "   email, password_hash, is_admin) "
+                    "   email, password, is_admin) "
                     "VALUES (47, 'A', 'B', 'o@e.com', 'x', 'false')"))
     db.execute(text("INSERT INTO venues (id, user_id, venue_name, is_test, "
                     "   payment_status) VALUES (:v, 47, 'V', :t, 'active')"),
@@ -299,7 +299,7 @@ def _checklist_tables(db):
                     "PRIMARY KEY AUTOINCREMENT, venue_id INTEGER, require_w9 INTEGER, "
                     "updated_at DATETIME)"))
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "   email, password_hash, is_admin) "
+                    "   email, password, is_admin) "
                     "VALUES (47, 'A', 'B', 'o@e.com', 'x', 'false')"))
     db.commit()
 

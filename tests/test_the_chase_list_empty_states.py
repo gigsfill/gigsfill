@@ -37,7 +37,7 @@ def aztec(db):
     """One hand-booking venue, one open night, two approved preferred
     acts, neither of whom has done anything yet."""
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (900, 'V', 'Owner', 'v900@t.test', 'h'),
                (901, 'A', 'One', 'a901@t.test', 'h'),
                (902, 'B', 'Two', 'a902@t.test', 'h')"""))

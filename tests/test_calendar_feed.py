@@ -38,7 +38,7 @@ def feed_db(db):
         except Exception:
             db.rollback()
     db.execute(text(
-        "INSERT INTO users (id, email, password_hash) VALUES (701, 'a@b.c', 'x')"))
+        "INSERT INTO users (id, email, password) VALUES (701, 'a@b.c', 'x')"))
     db.execute(text(
         "INSERT INTO artists (id, user_id, name) VALUES (70, 701, 'Test Band'), "
         "(71, 701, 'Other Band')"))

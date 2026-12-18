@@ -53,7 +53,7 @@ _COLS = ("id, gig_id, artist_id, transaction_type, status, "
 @pytest.fixture
 def world(db):
     db.execute(text("""INSERT INTO users (id, first_name, last_name, email,
-                                          password_hash)
+                                          password)
                        VALUES (51,'A','O','a@x.test','h'),
                               (52,'V','O','v@x.test','h'),
                               (53,'B','O','b@x.test','h')"""))

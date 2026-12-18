@@ -39,7 +39,7 @@ def _fresh_caches():
 @pytest.fixture
 def world(db, monkeypatch):
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash,
+        INSERT INTO users (id, first_name, last_name, email, password,
                            is_admin)
         VALUES (90, 'Op', 'Erator', 'admin@gigsfill.test', 'h', 'true'),
                (91, 'Real', 'Artist', 'real@artist.test', 'h', 'false')"""))

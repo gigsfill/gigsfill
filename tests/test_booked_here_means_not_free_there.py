@@ -49,7 +49,7 @@ def world(db):
     from tests.conftest import create_real_table
     create_real_table(db, "preferred_artists")
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (600, 'A', 'Act', 'a600@t.test', 'h'),
                (601, 'V', 'One', 'v601@t.test', 'h'),
                (602, 'V', 'Two', 'v602@t.test', 'h'),

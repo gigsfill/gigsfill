@@ -57,7 +57,7 @@ def wired(db, monkeypatch):
     monkeypatch.setattr(bdb, "SessionLocal", lambda: db)
     monkeypatch.setattr(db, "close", lambda: None)
     db.execute(text(
-        "INSERT INTO users (id, first_name, last_name, email, password_hash, is_admin) "
+        "INSERT INTO users (id, first_name, last_name, email, password, is_admin) "
         "VALUES (99, 'P', 'A', 'admin@gigsfill.com', 'x', 'true')"))
     db.commit()
     return db

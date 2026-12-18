@@ -525,7 +525,7 @@ def two_up(db, seed_entities):
     the venue half is what makes the duplicate in `entity_delete` visible.
     """
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (7, 'Band', 'Mate', 'mate7@example.test', 'h'),
                (8, 'Venue', 'Manager', 'mgr8@example.test', 'h')"""))
     db.execute(text("""

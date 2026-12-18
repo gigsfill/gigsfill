@@ -85,7 +85,7 @@ def world(db):
     # insert twice and every one of them would pass vacuously.
     create_real_table(db, "venue_digest_log", constraints=True)
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (61, 'V', 'Owner', 'owner@v.test', 'h'),
                (62, 'V', 'Manager', 'mgr@v.test', 'h'),
                (63, 'A', 'Owner', 'act@a.test', 'h'),

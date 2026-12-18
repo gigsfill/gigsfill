@@ -76,7 +76,7 @@ TONIGHT_PACIFIC = (UTC_TODAY - timedelta(days=1)).isoformat()
 def pacific(db):
     """A Los Angeles venue with a booked act on TONIGHT, local."""
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (61, 'V', 'Owner', 'v61@example.test', 'h'),
                (62, 'A', 'Owner', 'a62@example.test', 'h')"""))
     db.execute(text("""

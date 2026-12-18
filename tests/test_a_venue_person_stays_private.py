@@ -155,12 +155,12 @@ def _venue(db, bare_account=False, **cc):
     import uuid
     if bare_account:
         db.execute(text("""INSERT INTO users (first_name, last_name, email,
-                                              phone, password_hash)
+                                              phone, password)
                            VALUES ('', '', :e, '', 'x')"""),
                    {"e": "bare-%s@x.example" % uuid.uuid4().hex[:6]})
     else:
         db.execute(text("""INSERT INTO users (first_name, last_name, email, phone,
-                                              password_hash)
+                                              password)
                            VALUES ('Brittney', 'Realname', :e, '555-0101', 'x')"""),
                    {"e": "b-%s@x.example" % uuid.uuid4().hex[:6]})
     uid = db.execute(text("SELECT id FROM users ORDER BY id DESC LIMIT 1")).scalar()
@@ -517,7 +517,7 @@ def _signed(db, vid, uid):
     """The PARTIES block of the contract an artist actually receives."""
     from backend.routes import contracts as c
     db.execute(text("""INSERT INTO users (id, first_name, last_name, email,
-                                          phone, password_hash)
+                                          phone, password)
                        VALUES (7701, 'Art', 'Ist', 'artist7701@x.example',
                                '555-7701', 'x')"""))
     db.execute(text("""INSERT INTO artists (id, user_id, name, city, state,

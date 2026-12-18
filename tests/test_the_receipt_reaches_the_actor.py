@@ -106,7 +106,7 @@ def venue_with_a_manager(db, monkeypatch):
     monkeypatch.setattr(es, "EmailService", _Silent)
 
     db.execute(text(
-        "INSERT INTO users (id, first_name, last_name, email, password_hash) "
+        "INSERT INTO users (id, first_name, last_name, email, password) "
         "VALUES (11,'A','Owner','aowner@example.com','h'),"
         "       (12,'V','Owner','vowner@example.com','h'),"
         "       (13,'V','Manager','vmgr@example.com','h'),"

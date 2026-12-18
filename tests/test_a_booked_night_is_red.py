@@ -74,7 +74,7 @@ def aztec(db):
            the act on `gigs.artist_id`                -> FULL via fallback
     """
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (600, 'Az', 'Owner', 'az600@t.test', 'h'),
                (601, 'Head', 'Liner', 'head600@t.test', 'h'),
                (602, 'Op', 'Ener', 'open600@t.test', 'h')"""))

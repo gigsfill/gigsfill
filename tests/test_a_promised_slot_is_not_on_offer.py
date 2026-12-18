@@ -51,7 +51,7 @@ def aztec(db):
     pass for the wrong reason.
     """
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (400, 'Az', 'Owner', 'az2@t.test', 'h'),
                (401, 'Head', 'Liner', 'head2@t.test', 'h'),
                (402, 'Oth', 'Er', 'other2@t.test', 'h'),
@@ -468,7 +468,7 @@ class _Req:
 def test_the_preferred_venues_feed_answers_venue_books(db):
     from backend.routes import preferred_artists as pa
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (500, 'A', 'B', 'pv@t.test', 'h'),
                (501, 'V', 'W', 'pv2@t.test', 'h'),
                (502, 'V', 'X', 'pv3@t.test', 'h')"""))
@@ -500,7 +500,7 @@ def test_a_mixed_case_booking_mode_still_counts(db):
     rule, so a drift here is a drift in who gets mailed."""
     from backend.routes import preferred_artists as pa
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (530, 'A', 'B', 'mc@t.test', 'h'),
                (531, 'V', 'W', 'mc2@t.test', 'h')"""))
     db.execute(text("""

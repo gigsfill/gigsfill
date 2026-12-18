@@ -79,7 +79,7 @@ def two_venues(db):
     create_real_table(db, "entity_payment_settings", "venue_tax_settings",
                       "preferred_artists", "venue_contracts", "gig_contracts",
                       "transactions", "notifications")
-    db.execute(text("""INSERT INTO users (id,first_name,last_name,email,password_hash)
+    db.execute(text("""INSERT INTO users (id,first_name,last_name,email,password)
         VALUES (500,'Hand','Owner','hand@t.test','h'),
                (501,'Open','Owner','open@t.test','h'),
                (502,'The','Act','act@t.test','h')"""))

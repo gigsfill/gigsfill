@@ -85,7 +85,7 @@ def venue_db(db):
     db.execute(text("CREATE TABLE IF NOT EXISTS gig_slots (id INTEGER PRIMARY KEY "
                     "AUTOINCREMENT, gig_id INTEGER, status TEXT, artist_id INTEGER)"))
     db.execute(text("INSERT INTO users (id, first_name, last_name, email, "
-                    "   password_hash, is_admin) "
+                    "   password, is_admin) "
                     "VALUES (1, 'A', 'B', 'v@x.c', 'x', 'false')"))
     db.execute(text("INSERT INTO venues (id, user_id, venue_name, is_test, "
                     "   payment_status) VALUES "

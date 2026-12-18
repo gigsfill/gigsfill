@@ -77,7 +77,7 @@ def pref_db(db):
         except Exception:
             db.rollback()
     db.execute(text(
-        "INSERT INTO users (id, email, password_hash) VALUES "
+        "INSERT INTO users (id, email, password) VALUES "
         "(900, 'a@x.c', 'x'), (901, 'v@x.c', 'x'), (902, 'w@x.c', 'x')"))
     db.execute(text(
         "INSERT INTO artists (id, user_id, name) VALUES "

@@ -256,7 +256,7 @@ def test_the_gig_route_passes_an_explicit_null_through(db):
     only defaults when the KEY is absent, which is what makes this work --
     easy to break by "tidying" it to `data.get("pay") or 0`."""
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(9910, 'T', 'B', 'tbd@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
                     "VALUES (9910, 9910, 'TBD Room')"))
@@ -358,7 +358,7 @@ def test_update_gig_does_not_floor_a_TBD_gig_at_zero(db):
     from backend.routes import gigs as gigs_routes
 
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(9920, 'T', 'B', 'tbd2@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
                     "VALUES (9920, 9920, 'TBD Room 2')"))
@@ -592,7 +592,7 @@ def test_an_empty_ladder_clears_the_rungs(db):
     The key's PRESENCE is the signal, not its truthiness. Absent means "I am
     not talking about the ladder"; `{}` means "there is no ladder"."""
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(9930, 'C', 'L', 'clear@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
                     "VALUES (9930, 9930, 'Clearable Room')"))
@@ -727,7 +727,7 @@ def test_a_blank_default_pay_leaves_both_columns_null(db):
     assert (d, c) == (None, None)
 
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(9970, 'T', 'B', 'blankpay@example.com', 'x', 'false')"))
     db.execute(text("""INSERT INTO venues (id, user_id, venue_name,
                               default_pay_dollars, default_pay_cents)
@@ -759,7 +759,7 @@ def test_an_empty_ladder_clears_the_rungs(db):
     The key's PRESENCE is the signal, not its truthiness. Absent means "I am
     not talking about the ladder"; `{}` means "there is no ladder"."""
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(9930, 'C', 'L', 'clear@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
                     "VALUES (9930, 9930, 'Clearable Room')"))

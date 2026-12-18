@@ -36,10 +36,10 @@ ARTIST_USER = type("U", (), {"id": 831, "is_admin": "false",
 @pytest.fixture
 def seeded(db):
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(830, 'V', 'Owner', 'gate-venue@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(831, 'A', 'Owner', 'gate-artist@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
                     "VALUES (98, 830, 'The Gate')"))
@@ -430,7 +430,7 @@ def test_a_secondary_user_of_either_entity_may_ask(seeded):
     pass for them and this must not be narrower than the page it serves."""
     _gig(seeded, 988, "2026-11-01")
     seeded.execute(text("INSERT OR IGNORE INTO users (id, first_name, "
-                        "last_name, email, password_hash, is_admin) VALUES "
+                        "last_name, email, password, is_admin) VALUES "
                         "(833, 'S', 'Staff', 'staff@example.com', 'x', "
                         "'false')"))
     seeded.execute(text("INSERT INTO entity_users (entity_type, entity_id, "

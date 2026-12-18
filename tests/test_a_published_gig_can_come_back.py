@@ -41,7 +41,7 @@ GIG_DATE = (_dtm.date.today() + _dtm.timedelta(days=30)).isoformat()
 @pytest.fixture
 def venue(db):
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (700, 'V', 'Owner', 'v700@t.test', 'h'),
                (701, 'A', 'Act', 'a701@t.test', 'h')"""))
     db.execute(text("""
@@ -189,7 +189,7 @@ def test_a_draft_is_not_offered_the_control(db, venue):
 def test_another_venue_cannot_unpublish_it(db, venue):
     from fastapi import HTTPException
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (702, 'X', 'Other', 'x702@t.test', 'h')"""))
     db.commit()
     stranger = types.SimpleNamespace(id=702)

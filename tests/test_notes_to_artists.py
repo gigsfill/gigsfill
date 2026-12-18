@@ -134,7 +134,7 @@ def test_an_artist_added_as_a_second_user_counts_too(db, seed_entities):
     from backend.routes.venues import get_venue_public, update_venue
     update_venue(20, {"notes_to_artists": POLICY}, _req(), user=_user(2), db=db)
     db.execute(text("""INSERT INTO users (id, first_name, last_name, email,
-                                          password_hash)
+                                          password)
                        VALUES (90, 'Side', 'Player', 'side@x.com', 'h')"""))
     db.execute(text("""INSERT INTO entity_users (entity_type, entity_id,
                                                  user_id, role)

@@ -39,7 +39,7 @@ from backend.services.venue_lineup import roster_for_gig
 def _setup(db, *, slot2_status='booked', slot2_artist=True,
            legacy=False, declared_too=False):
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash,
+        INSERT INTO users (id, first_name, last_name, email, password,
                            is_admin)
         VALUES (70, 'V', 'Owner', 'v70@t.test', 'h', 'false')"""))
     db.execute(text("""
@@ -51,7 +51,7 @@ def _setup(db, *, slot2_status='booked', slot2_artist=True,
                           (38, 'Test Artist New', 'Solo,Duo,Full Band')):
         db.execute(text("""
             INSERT INTO users (id, first_name, last_name, email,
-                               password_hash, is_admin)
+                               password, is_admin)
             VALUES (:u, 'A', 'Act', :e, 'h', 'false')"""),
             {"u": aid, "e": f"a{aid}@t.test"})
         db.execute(text("""

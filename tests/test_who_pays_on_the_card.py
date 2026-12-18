@@ -226,7 +226,7 @@ def test_the_gigs_endpoint_returns_pays_mode_for_each_arrangement(db):
     """Calls the route, not a reconstruction of it."""
     from backend.routes import gigs as gigs_route
 
-    db.execute(text("INSERT INTO users (id, first_name, last_name, email, password_hash, is_admin) "
+    db.execute(text("INSERT INTO users (id, first_name, last_name, email, password, is_admin) "
                     "VALUES (1, 'V', 'Owner', 'owner@example.com', 'x', 'false')"))
     for vid, nm in ((51, "Self Pay Room"), (52, "Trial Room"), (53, "Normal Room")):
         db.execute(text("INSERT INTO venues (id, user_id, venue_name, is_test) "

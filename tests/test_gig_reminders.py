@@ -449,9 +449,9 @@ def freqdb(rdb):
     # conftest's venues table has NOT NULL columns of its own; fill the
     # ones it requires rather than fighting the shared fixture.
     # venues.user_id has a FK to users — create the owner first.
-    # users.password_hash is NOT NULL, and `INSERT OR IGNORE` swallows the
+    # users.password is NOT NULL, and `INSERT OR IGNORE` swallows the
     # failure — which then shows up as a FK error on venues instead.
-    rdb.execute(text("""INSERT OR IGNORE INTO users (id, email, password_hash)
+    rdb.execute(text("""INSERT OR IGNORE INTO users (id, email, password)
                         VALUES (901, 'freq@test', 'x')"""))
     rdb.execute(text("""INSERT INTO venues (id, user_id, venue_name, artist_frequency_days)
                         VALUES (2, 901, 'Freq Test', 30)"""))

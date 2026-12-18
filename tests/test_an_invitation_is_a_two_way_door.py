@@ -34,7 +34,7 @@ from sqlalchemy import text
 def invited(db):
     """A venue that has invited an artist, and a second artist it has not."""
     db.execute(text("""
-        INSERT INTO users (id, first_name, last_name, email, password_hash)
+        INSERT INTO users (id, first_name, last_name, email, password)
         VALUES (1200,'V','O','v1200@t.test','h'),
                (1201,'A','O','a1200@t.test','h'),
                (1202,'B','O','b1200@t.test','h')"""))

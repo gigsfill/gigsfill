@@ -51,7 +51,7 @@ def yt_db(db):
         dismissed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (artist_id, external_id))"""))
     db.execute(text(
-        "INSERT INTO users (id, email, password_hash) VALUES (801, 'y@b.c', 'x')"))
+        "INSERT INTO users (id, email, password) VALUES (801, 'y@b.c', 'x')"))
     db.execute(text(
         "INSERT INTO artists (id, user_id, name, youtube_channel_id) "
         "VALUES (80, 801, 'Fridays Past', 'UC88UKZ03_QdB4zJQJF7Wi1A')"))

@@ -67,13 +67,13 @@ def _req():
 @pytest.fixture
 def seeded(db, monkeypatch):
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(840, 'V', 'O', 'pair-venue@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(841, 'A', 'O', 'pair-artist@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO users (id, first_name, last_name, "
-                    "email, password_hash, is_admin) VALUES "
+                    "email, password, is_admin) VALUES "
                     "(842, 'S', 'Tranger', 'pair-nope@example.com', 'x', 'false')"))
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
                     "VALUES (96, 840, 'Venue Demo')"))

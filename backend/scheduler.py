@@ -241,8 +241,21 @@ def smtp_config_from_settings(settings):
 
 
 def get_template(cursor, template_key):
-    """Get email template by key"""
-    # Try template_key column first, then notification_type
+    """Get email template by key, or None when there is no such template.
+
+    `template_key` is the only key column. There used to be a second
+    lookup here on `notification_type`, "for DB compatibility" -- and
+    production's `email_templates` has no such column, so that query could
+    only ever raise `no such column`. It was unreachable while the template
+    existed (the first lookup answers) and turned the ONE case it was
+    written for -- a key with no row -- from a clean None into an
+    exception, which is the opposite of a fallback. The caller's
+    "template not found, run the populate script" branch could not run.
+
+    The fixture hid it: `tests/conftest.py` declared `notification_type` on
+    this table until 2026-12-18, so the query succeeded in every test and
+    nowhere else.
+    """
     cursor.execute(
         "SELECT subject, body FROM email_templates WHERE template_key = ? LIMIT 1",
         (template_key,)
@@ -250,15 +263,6 @@ def get_template(cursor, template_key):
     row = cursor.fetchone()
     if row:
         return {'subject': row[0], 'body': row[1]}
-
-    cursor.execute(
-        "SELECT subject, body FROM email_templates WHERE notification_type = ? LIMIT 1",
-        (template_key,)
-    )
-    row = cursor.fetchone()
-    if row:
-        return {'subject': row[0], 'body': row[1]}
-
     return None
 
 

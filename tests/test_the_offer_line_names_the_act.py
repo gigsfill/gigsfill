@@ -146,7 +146,7 @@ def test_every_user_with_access_gets_a_named_line(db, two_acts,
     what changed is that each row now says which act. A band whose
     secondary booker handles offers reads the same sentence."""
     db.execute(text("""INSERT INTO users (id, first_name, last_name, email,
-                                          password_hash)
+                                          password)
                        VALUES (404, 'Second', 'Booker', 'sb@t.test', 'h')"""))
     db.execute(text("""INSERT INTO entity_users
                            (entity_type, entity_id, user_id, role)
