@@ -1033,6 +1033,50 @@ stale-`?v=` shape wearing a schema. Build your own, in a subprocess
 (`backend/db.py` reads `GIGSFILL_DB_PATH` once, at import), as
 `tests/test_a_fresh_database_is_not_laxer.py` does.
 
+**`artists.booking_contact` is printed VERBATIM on a public page, so it must
+never hold an id.** The Booking Contact dropdown's `<option value>` is a USER
+ID — that is how a band delegates to a bandmate or agent — and
+`artist.edit.js` PUTs that id straight to `/artists/{id}`. But the column is
+read as-is on both sides: `artist-profile-init.js` renders
+`Booking: <value>` on the PUBLIC profile, and the venue-side UI prints the
+field unchanged. Nothing downstream resolved it, so the first act to name a
+bandmate would have published **"Booking: 7"** and lost its contact line
+entirely. **Production holds zero numeric values, and that is not evidence
+the code was fine** — the dropdown could not write one until the Oct 2026 fix
+(it read `body.users` against an endpoint returning a bare array, so the list
+always fell back to the owner alone), so the defect had simply never been
+reachable. `_resolve_booking_contact` is the fix and it **fails CLOSED**:
+the resolved value becomes somebody's name, email and phone on a public page,
+so a user who is not on the act is REFUSED rather than looked up — otherwise
+any id could publish a stranger's details. It is spelled exactly like
+`_default_booking_contact`, because signup, the profile page's "add another"
+modal and this path must all produce the same string. A test of this has to
+pin the **CALL SITE** out of the AST: every behavioral assertion calls the
+helper directly, so deleting its one use in `update_artist` leaves them green
+(that mutation survived the first draft), and the raw bind must be gone
+rather than sitting beside the resolver.
+**The field is PUBLIC and now says so.** It is auto-filled at signup from the
+account's own name, email and phone, and 18 of 22 real acts had never edited
+it — so it was their personal address and mobile. Two less-sensitive fields
+in the same public payload are opt-in (`tips_public` strips the tip handles,
+`website_public` gates the site) and this one is not; the owner's 2026-12-18
+call was to **disclose rather than hide**, because a booking contact a venue
+cannot reach is not a booking contact. The notice sits ABOVE the control, and
+the test asserts that position — read before the choice, not after it. Worth
+knowing for severity: the profile page is in the sitemap and `robots.txt`
+allows it, but the page is JS-rendered and `/api/` is `Disallow`ed, so the
+address is **not** in search indexes; the exposure is to anyone who opens the
+profile or calls the public endpoint.
+
+**The test fixture's `users` table has a phantom NOT NULL column.**
+`conftest` declares `password_hash VARCHAR NOT NULL`; production and
+`models.py` both carry **`password`**, and the string `password_hash` appears
+**nowhere in `backend/`**. So the fixture rejects a production-shaped insert
+(`password` alone) and requires a column the application has never heard of —
+the laxness rule below, inverted. 85 test files and 141 references already
+write it, so renaming is a deliberate decision rather than a drive-by; until
+then, a new test inserting a user must follow the fixture.
+
 **A fresh database must not be LAXER than production, and the dangerous
 direction is production being STRICTER.** `setup_database()` is what a new
 deploy gets; production is what runs. When they disagree about a constraint

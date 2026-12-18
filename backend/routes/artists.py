@@ -33,6 +33,51 @@ def _default_booking_contact(db, user_id: int) -> str:
     return f"{name} - {row['email'] or ''} - {row['phone'] or ''}"
 
 
+def _resolve_booking_contact(db, artist_id: int, value):
+    """Turn the editor's user_id into the stored "Name - email - phone" string.
+
+    The Booking Contact dropdown's `<option value>` is a USER ID -- that is
+    how a band names a bandmate or agent, and the delegation only started
+    working in Oct 2026 (before that the list silently fell back to the owner
+    alone). But `artists.booking_contact` is read VERBATIM on both sides:
+    `artist-profile-init.js` prints `Booking: <value>` on the PUBLIC profile,
+    and the venue-side UI prints the field as-is. Storing the raw id therefore
+    publishes "Booking: 7" and loses the contact entirely. Nothing downstream
+    resolves it, and production holds zero numeric values precisely because
+    the dropdown could not write one until that Oct fix -- the defect has
+    simply never been reachable.
+
+    Spelled exactly like `_default_booking_contact` so signup, the profile
+    page's "add another" modal and this path all produce the same string.
+
+    Fails CLOSED. The resolved value becomes somebody's name, email and phone
+    on a public page, so a user who is not on this act is REFUSED rather than
+    looked up -- otherwise any id could be used to publish a stranger's
+    details. Membership in `entity_users` is itself the grant (there is no
+    status column; a pending invite lives in `entity_invitations`).
+    """
+    if value is None:
+        return None
+    raw = str(value).strip()
+    if not raw or not raw.isdigit():
+        return value          # already a formatted string, or a clear ("")
+    row = db.execute(text("""
+        SELECT u.first_name, u.last_name, u.email, u.phone
+          FROM users u
+         WHERE u.id = :uid
+           AND (EXISTS (SELECT 1 FROM artists a
+                         WHERE a.id = :aid AND a.user_id = u.id)
+                OR EXISTS (SELECT 1 FROM entity_users eu
+                            WHERE eu.entity_type = 'artist'
+                              AND eu.entity_id = :aid
+                              AND eu.user_id = u.id))
+    """), {"uid": int(raw), "aid": artist_id}).mappings().first()
+    if not row:
+        raise HTTPException(400, "That booking contact is not on this artist.")
+    name = f"{row['first_name'] or ''} {row['last_name'] or ''}".strip()
+    return f"{name} - {row['email'] or ''} - {row['phone'] or ''}"
+
+
 # -----------------------------
 # CREATE (WITH ARTIST TYPE)
 # -----------------------------
@@ -835,7 +880,8 @@ def update_artist(artist_id: int, data: dict, user=Depends(get_current_user), db
             "hero_logo_scale": _logo_scale,
             "hero_logo_x": _logo_x,
             "hero_logo_y": _logo_y,
-            "booking_contact": data.get("booking_contact"),
+            "booking_contact": _resolve_booking_contact(
+                db, artist_id, data.get("booking_contact")),
             "spotify_url": data.get("spotify_url"),
             "instagram_url": data.get("instagram_url"),
             "facebook_url": data.get("facebook_url"),

@@ -1027,6 +1027,19 @@
          media sections. -->
     <div class="content-card">
       <h2>Booking Contact</h2>
+      <!-- 2026-12-18, the owner's call: say plainly that this is public.
+           The field is auto-filled at signup from the account's own name,
+           email and phone, and 18 of 22 acts had never edited it -- so the
+           choice was being made for people without being shown to them. Two
+           less-sensitive fields in the same public payload (the tip handles
+           and the website) are both opt-in; this one is not, and the
+           decision was to disclose rather than to hide it, because a
+           booking contact a venue cannot reach is not a booking contact. -->
+      <p style="color:var(--text-gray);font-size:0.78rem;margin:0 0 12px;line-height:1.55;">
+        Shown publicly on your profile so venues can reach you — the selected
+        person's name, email and phone appear there. Pick whoever should
+        field booking enquiries.
+      </p>
       <select id="booking_contact" style="width: 100%;"></select>
     </div>
 

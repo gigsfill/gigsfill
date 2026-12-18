@@ -8,6 +8,58 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-18g (a booking contact that would have published an id, and a
+  public field that never said it was public):** came out of an authorization
+  sweep. First the negative result, which is the more reassuring half: of
+  **331 state-changing endpoints**, the **121** that take a `{venue_id}` or
+  `{artist_id}` in their path were each checked for an ownership gate, and
+  **none is missing one** -- `check_*_access`, an inline
+  `user_id = :uid OR EXISTS(entity_users...)` predicate, a `user.id` passed
+  into the service layer, or `Depends(check_admin)`, which itself re-reads
+  `is_admin` from the database through `to_admin_bool` rather than trusting
+  the session object. Four separate passes were needed to get there, each
+  narrowing a false-positive list (50 -> 5 -> 0) as another gate SPELLING
+  turned up; the raw count from any one pass would have been a wall of
+  non-findings.
+  Then the real one. **`artists.booking_contact` is printed VERBATIM** --
+  `artist-profile-init.js` renders `Booking: <value>` on the public profile
+  and the venue-side UI prints it unchanged -- while the Booking Contact
+  dropdown's `<option value>` is a **USER ID**, PUT straight to
+  `/artists/{id}` by `artist.edit.js`. Nothing resolved it, so the first act
+  to delegate to a bandmate would have published *"Booking: 7"* and lost its
+  contact line on both sides. Production holds **zero** numeric values and
+  that is not evidence of health: the dropdown could not write one until the
+  Oct 2026 fix (it read `body.users` from an endpoint returning a bare
+  array, so the list always fell back to the owner alone), so the defect had
+  never been reachable -- the same "unreachable but wrong for months" shape
+  this doc keeps finding. `_resolve_booking_contact` resolves the id and
+  **fails CLOSED** on a user who is not on the act, because the resolved
+  value becomes that person's name, email and phone on a public page and an
+  arbitrary id would otherwise publish a stranger's details. Spelled
+  identically to `_default_booking_contact` so signup, the add-another modal
+  and the dropdown agree. Pinned by
+  `tests/test_a_booking_contact_is_a_person_not_an_id.py`; the mutation that
+  mattered is **deleting the call site**, which every behavioral assertion
+  survives because they all call the helper directly, so the call is read out
+  of the AST and the raw bind asserted gone.
+  **And the field is public without having said so.** It is auto-filled at
+  signup from the account's own name, email and phone, and **18 of 22 real
+  acts had never edited it**, so for them it is their personal address and
+  mobile -- published on a profile that is in the sitemap. Two
+  less-sensitive fields in the same payload are opt-in (`tips_public`,
+  `website_public`) and this one is not. Put to the owner as a four-way
+  choice; the call was to **disclose rather than hide**, since a booking
+  contact a venue cannot reach is not a booking contact. The notice sits
+  ABOVE the control and the test pins that position. Severity, stated
+  precisely rather than inflated: the page is crawlable but JS-rendered and
+  `/api/` is `Disallow`ed, so the address is **not** in search indexes.
+  **One fixture defect recorded, not fixed:** `conftest`'s `users` table
+  declares `password_hash VARCHAR NOT NULL`, a column that appears **nowhere
+  in `backend/`** -- production and `models.py` both carry `password`. The
+  fixture therefore rejects a production-shaped insert and demands one the
+  application has never heard of. 85 test files write it, so a rename is its
+  own decision.
+
 - **2026-12-18f (a fresh database was laxer than production, and three
   confident claims were false):** a schema audit, prompted by the row-4052
   repair. Built `setup_database()` into a scratch file and diffed it against
