@@ -193,7 +193,7 @@ async function loginResendVerification() {
       method: 'POST',
       credentials: 'include'
     });
-    if (!res.ok) throw new Error('failed');
+    if (!res.ok) throw new Error(await window.gfErrText?.(res, 'Failed to send. Please try again.') || 'Failed to send. Please try again.');
     msg.textContent = '✓ Sent! Check your inbox (and spam folder).';
     msg.style.color = '#0a7a2f';
     btn.textContent = 'Email Sent';
@@ -202,8 +202,11 @@ async function loginResendVerification() {
       btn.textContent = _origLabel;
       msg.textContent = '';
     }, 30000);
-  } catch (_) {
-    msg.textContent = 'Failed to send. Please try again.';
+  } catch (e) {
+    // The server says WHY (already verified, rate-limited, no such address).
+    // Printing 'failed' at somebody trying to get back into their own account
+    // is the one place a generic refusal costs the most.
+    msg.textContent = (e && e.message) || 'Failed to send. Please try again.';
     msg.style.color = '#b00020';
     btn.disabled = false;
     btn.textContent = _origLabel;

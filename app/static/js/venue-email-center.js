@@ -135,7 +135,7 @@ function initEmailCenterForVenue(venueId) {
 async function loadVenues() {
     try {
         const response = await fetch('/api/my/venues', { credentials: 'include' });
-        if (!response.ok) throw new Error('Failed to load venues');
+        if (!response.ok) throw new Error(await window.gfErrText?.(response, 'Failed to load venues. Please refresh the page.') || 'Failed to load venues. Please refresh the page.');
         
         const venues = await response.json();
         
@@ -175,7 +175,7 @@ async function loadVenues() {
         }
     } catch (error) {
         console.error('Error loading venues:', error);
-        showError('Failed to load venues. Please refresh the page.');
+        showError((error && error.message) || 'Failed to load venues. Please refresh the page.');
     }
 }
 
@@ -217,7 +217,7 @@ async function loadPreferredArtists(venueId) {
             credentials: 'include' 
         });
         
-        if (!response.ok) throw new Error('Failed to load preferred artists');
+        if (!response.ok) throw new Error(await window.gfErrText?.(response, 'Failed to load preferred artists.') || 'Failed to load preferred artists.');
         
         const artists = await response.json();
         preferredArtists = artists.filter(a => a.status === 'approved');
@@ -232,7 +232,7 @@ async function loadPreferredArtists(venueId) {
         document.getElementById('emailFormContainer').style.display = 'block';
     } catch (error) {
         console.error('Error loading preferred artists:', error);
-        showError('Failed to load preferred artists.');
+        showError((error && error.message) || 'Failed to load preferred artists.');
     }
 }
 
@@ -1047,7 +1047,7 @@ async function resendInvitation(invitationId, btn) {
             credentials: 'include'
         });
         
-        if (!response.ok) throw new Error('Failed');
+        if (!response.ok) throw new Error(await window.gfErrText?.(response, 'Could not resend the invitation.') || 'Could not resend the invitation.');
         
         btn.textContent = 'Sent ✓';
         btn.style.color = '#22c55e';
@@ -1056,6 +1056,7 @@ async function resendInvitation(invitationId, btn) {
         // Reload the tracker after a moment
         setTimeout(() => loadInvitedArtists(venueId), 1500);
     } catch (error) {
+        showError((error && error.message) || 'Could not resend the invitation.');
         btn.textContent = 'Failed';
         btn.style.color = '#ef4444';
         setTimeout(() => {
@@ -1093,7 +1094,7 @@ async function deleteInvitation(invitationId, btn) {
             method: 'DELETE',
             credentials: 'include'
         });
-        if (!response.ok) throw new Error('Failed');
+        if (!response.ok) throw new Error(await window.gfErrText?.(response, 'Could not delete the invitation.') || 'Could not delete the invitation.');
         // Remove the row immediately
         const row = btn.closest('.inv-row');
         if (row) {
@@ -1102,6 +1103,9 @@ async function deleteInvitation(invitationId, btn) {
             setTimeout(() => { loadInvitedArtists(venueId); }, 350);
         }
     } catch (error) {
+        // The button has no room for a reason; #errorMessage does, and it
+        // exists on both pages that load this file.
+        showError((error && error.message) || 'Could not delete the invitation.');
         btn.textContent = 'Error';
         btn.style.color = '#ef4444';
         setTimeout(() => {

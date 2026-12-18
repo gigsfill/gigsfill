@@ -8,6 +8,64 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-18b (a refusal that explains nothing reads as a broken screen):**
+  known issue 22 had sat since Jul 2026 as *"~37 frontend `throw new
+  Error('hardcoded string')` sites discard backend error messages; migrate
+  opportunistically, don't bulk-sweep"*. The real count is **34** in that
+  shape (the doc's "top file, `signup-new-init.js` (12)" has exactly one), and
+  five of the 47 raw matches are deliberate -- `api-globals.js`'s
+  `EMAIL_NOT_VERIFIED` sentinel and timeout message, two real sentences in
+  `venue-stripe-payment.js`, and a `gf-lineup-row.js is not loaded` loading
+  fault. One more match was a **comment in `venue-lineup.js` describing this
+  very rule**, which is the comment-stripping trap this tree has now hit three
+  times.
+  **What makes it more than cosmetic: only 11 of the 34 enclosing `catch`
+  blocks ever surfaced the thrown message.** At the other 23 the fix would
+  have been provably inert -- correct code, nothing different on screen, the
+  same class as a stale `?v=` or a `typeof` guard that never resolves. So the
+  throw and the catch move TOGETHER, and the suite checks the pair rather than
+  the throw.
+  `app/static/js/gf-error-text.js` is the one reader of FastAPI's `detail`:
+  `window.gfErrText(res, fallback)`, which handles a string detail, a **422
+  validation LIST** (rendering it raw puts `[object Object]` in front of a
+  user), an HTML error page from nginx (not a message for a person), a
+  non-JSON body, and a runaway length; it appends `(HTTP n)` when there is no
+  detail, because one sentence for a 403, a 502 and a dropped connection is
+  the `auth.guard.js` mistake. It **never throws** -- it runs inside a failure
+  path, where a fault of its own would replace the real error.
+  It is a separate file rather than a function in `api-globals.js` because
+  three of the pages that need it do not load that one -- `index.html`,
+  `artist-profile.html`, `public-gigs.html` -- and the first of those carries
+  the **resend-verification-email** button. Printing *"failed"* at somebody
+  trying to get back into their own account is the one place a generic refusal
+  costs the most. Migrating those sites to `apiPostSafe` instead would have
+  changed timeout behavior and the unverified-email bounce as well as the
+  message.
+  **22 call sites across 14 files** now read the body, and every one's catch
+  prints it: the 11 whose catch already did (no behavior change at all), plus
+  eleven where the catch was changed with it -- resend-verification, both
+  Delete Review doors, both "request access" doors, Delete/Remove contract
+  template, and the Email Center's resend/delete/two loaders. The Email Center
+  pair is safe to hand a server string because `showError` writes
+  `textContent`; the remaining exemptions are mostly **innerHTML
+  placeholders**, which would need an escaper first, plus three empty `{}`
+  catches where the message goes nowhere.
+  Call sites are written `await window.gfErrText?.(res, 'X') || 'X'`, so an
+  absent script degrades to **exactly** today's literal rather than a
+  `ReferenceError` inside a catch -- but the presence of the script on all
+  seven hosting pages, ahead of its callers, is pinned rather than trusted,
+  because a `?.` whose fallback is the status quo must not become the thing
+  actually running. All 14 changed files had their `?v=` bumped (16 bumps);
+  a sweep of all 49 shared JS files found **no** cache-buster drift.
+  `tests/js/a_refusal_says_why.js` is the pin, exempting **per SITE rather
+  than per file** -- a file-level exemption waves through every future site in
+  that file, the mistake `test_modal_backdrop.py` made until 2026-11-25 -- and
+  failing on a stale exemption too. Five mutations, all caught; one apparent
+  survivor was a broken `sed` in the harness rather than a weak test.
+  `venue-profile-init.js` turned out to be loaded by **no page at all** and is
+  left with a tombstone in the exemption list.
+  Doc sections updated: Known issues (22), Changelog.
+
 - **2026-12-18a (a quarterly payout is a promise, not a re-sum):** the
   affiliate payout run protected each transfer with
   `idempotency_key=f"aff_payout_{payout_id}"`, and the manual endpoint's own
@@ -14564,8 +14622,7 @@ These are things I noticed while reading. Not bugs you've necessarily filed — 
 
 21. **Single-slot vs multi-slot gigs branch in ~70 places.** Single-slot gigs store the booked artist on `gigs.artist_id`; multi-slot gigs store one artist per row in `gig_slots`. Pay, start/end times, etc. live on the parent `gigs` row for single-slot but can vary per row in `gig_slots` for multi-slot. Result: ~50 UNION queries and many `if is_multi_slot:` branches across schedulers, routes, frontend. The branching is correct (the data is genuinely shaped differently in the two cases), but it's structural complexity that increases bug surface area. **Future refactor (post-launch, ~2-3 day project): always use `gig_slots`** — single-slot gigs would just have one slot row. Migration would create a slot row from each existing single-slot gig's parent fields, and every read path using `gigs.artist_id` directly would update to read from `gig_slots`. Eliminates the UNIONs, the `is_multi_slot` flag, and the branching. Not blocking launch — defer.
 
-22. **~37 frontend `throw new Error('hardcoded string')` sites discard backend error messages.** When a `fetch()` returns 4xx/5xx, code patterns like `if (!res.ok) throw new Error('Failed to send')` discard FastAPI's response-body `detail` field. The user sees "Error sending: Failed to send" instead of "Error sending: <actual reason>". Counted 37 such sites across 18 files via `grep -rE "throw new Error\('[A-Za-z][^']*'\)" app/static/js/`. Top files: `signup-new-init.js` (12), `artist.book-gigs.js` (9), `user-profile-init.js` (5), `venue-email-center.js` (5). **Mitigation already in place**: the new `window.apiGetSafe`/`window.apiPostSafe`/`window.apiPutSafe`/`window.apiDeleteSafe` helpers in `app/static/js/api-globals.js` (loaded on all 10 main pages) read the response body and throw with the real message. New code should use these instead of raw `fetch`. **Future cleanup**: gradually migrate the 37 sites to the helpers — but only when testing reveals a specific case shows a bad message to a user. Don't bulk-sweep; the marginal benefit is small and regression risk is real.
-
+22. **~~37~~ 34 frontend `throw new Error('hardcoded string')` sites discarded backend error messages — RESOLVED 2026-12-18.** `window.gfErrText(res, fallback)` in `app/static/js/gf-error-text.js` is the one reader of FastAPI's `{"detail": "..."}` body, and **22 call sites across 14 files** now use it. The half that mattered: **only 11 of the 34 enclosing `catch` blocks ever surfaced the thrown message**, so at the other 23 fixing the `throw` alone would have been provably inert — the throw and the catch had to move together. A separate file rather than a function in `api-globals.js`, because `index.html`, `artist-profile.html` and `public-gigs.html` do not load that one and the first carries the resend-verification button. Exemptions are named **per site** in `tests/js/a_refusal_says_why.js`: innerHTML placeholders (which need an escaper before taking a server string), three empty `{}` catches, two deliberate silent degrades, and `venue-profile-init.js`, which is loaded by no page at all.
 23. **Three cancellation endpoints; easy to fix one and miss others.** See Section 4 / cancellation paths note. `cancel_gig` (DELETE `/api/gigs/{id}/cancel`), `cancel_slot` (POST `/slots/{slot_id}/cancel`), and `delete_gig_with_slots` (DELETE `/with-slots`) all need to behave consistently re: transaction cleanup, flyer cleanup, and `last_cancelled_artist_id`. The venue UI's "Cancel Gig" button uses the third one. When changing cancellation behavior, search for all three. Diagnostic for "did the right cleanup run?" — `journalctl -u gigsfill --since "5 minutes ago" | grep -E "/api/gigs/.+/(cancel|with-slots)"` reveals which endpoint actually fired.
 
 24. **Email Center UI lives in `venue-create-gigs.html`, NOT `venue-email-center.html`.** The standalone `venue-email-center.html` exists but isn't loaded by the live UI — it's been a source of wasted-edit confusion. The actual Email Center is an embedded tab inside `venue-create-gigs.html` (look for `<div id="emailcenter-tab" class="tab-content">` around line 1655). When fixing Email Center bugs, edit `venue-create-gigs.html`. To verify which page the user is actually viewing, look at the DevTools breadcrumb — `div.book-gigs-container` = the venue-create-gigs page, NOT venue-email-center.

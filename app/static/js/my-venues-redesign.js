@@ -1053,7 +1053,7 @@ window.openVenueRateModal = function(venueId, venueName, artistId, existingRatin
             const res = await fetch('/api/artists/' + artistId + '/venues/' + venueId + '/review', {
               method: 'DELETE', credentials: 'include'
             });
-            if (!res.ok) throw new Error('Delete failed');
+            if (!res.ok) throw new Error(await window.gfErrText?.(res, 'Delete failed') || 'Delete failed');
             if (msg) { msg.style.color = '#10b981'; msg.textContent = '✓ Review deleted.'; }
             if (triggerBtn) {
               triggerBtn.textContent = '⭐ Rate Venue';
@@ -1069,7 +1069,7 @@ window.openVenueRateModal = function(venueId, venueName, artistId, existingRatin
             }
             setTimeout(() => { if (window.closeAllModals) window.closeAllModals(); }, 1200);
           } catch (e) {
-            if (msg) { msg.style.color = '#ef4444'; msg.textContent = 'Delete failed. Please try again.'; }
+            if (msg) { msg.style.color = '#ef4444'; msg.textContent = (e && e.message) || 'Delete failed. Please try again.'; }
             if (delBtn) { delBtn.disabled = false; delBtn.textContent = 'Delete Review'; }
             return false;
           }

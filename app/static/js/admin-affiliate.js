@@ -680,7 +680,7 @@ function _renderPayoutPreviewLoading() {
 async function _loadPayoutPreviewData() {
   try {
     const r = await fetch('/api/admin/affiliate/payout-preview', { credentials: 'include' });
-    if (!r.ok) throw new Error('Failed to load');
+    if (!r.ok) throw new Error(await window.gfErrText?.(r, 'Failed to load') || 'Failed to load');
     _payoutPreviewData = await r.json();
   } catch(e) {
     const list = document.getElementById('affPreviewList');

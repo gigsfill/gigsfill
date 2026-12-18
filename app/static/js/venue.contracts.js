@@ -835,14 +835,14 @@
       const res = await fetch(`/api/venues/${venueId}/contracts/${currentContract.id}`, {
         method: 'DELETE', credentials: 'include'
       });
-      if (!res.ok) throw new Error('Delete failed');
+      if (!res.ok) throw new Error(await window.gfErrText?.(res, 'Delete failed') || 'Delete failed');
       currentContract = null;
       _autoLoading = false;
       if (!silent) showContractMsg('Contract removed', '#22c55e');
       await loadContracts();
     } catch (e) {
       console.error('Delete contract:', e);
-      if (!silent) showContractMsg('\u2717 Delete failed', '#ef4444');
+      if (!silent) showContractMsg('\u2717 ' + ((e && e.message) || 'Delete failed'), '#ef4444');
     }
   }
 
@@ -869,7 +869,7 @@
       const res = await fetch(`/api/venues/${venueId}/contracts/${currentContract.id}`, {
         method: 'DELETE', credentials: 'include'
       });
-      if (!res.ok) throw new Error('Remove failed');
+      if (!res.ok) throw new Error(await window.gfErrText?.(res, 'Remove failed') || 'Remove failed');
       currentContract = null;
       // Reset UI to "None" state
       const typeSelect = document.getElementById('contractType');
@@ -882,7 +882,7 @@
       await loadContracts();
     } catch (e) {
       console.error('Remove PDF:', e);
-      showContractMsg('✗ Remove failed', '#ef4444');
+      showContractMsg('✗ ' + ((e && e.message) || 'Remove failed'), '#ef4444');
     }
   }
 
@@ -911,7 +911,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
-        if (!createRes.ok) throw new Error('Create failed');
+        if (!createRes.ok) throw new Error(await window.gfErrText?.(createRes, 'Create failed') || 'Create failed');
         const data = await createRes.json();
         currentContract = { id: data.contract_id || data.id, contract_type: 'pdf_upload', name: contractName };
       } catch (e) {
@@ -1272,7 +1272,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: newName })
       });
-      if (!res.ok) throw new Error('Rename failed');
+      if (!res.ok) throw new Error(await window.gfErrText?.(res, 'Rename failed') || 'Rename failed');
       showContractMsg('\u2713 Renamed', '#22c55e');
       closeRename();
       await loadContracts();

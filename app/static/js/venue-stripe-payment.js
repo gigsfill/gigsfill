@@ -336,7 +336,7 @@ async function venueSaveCard() {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
       body: JSON.stringify({ payment_method_id: result.setupIntent.payment_method })
     });
-    if (!saveRes.ok) throw new Error('Failed to save card on file');
+    if (!saveRes.ok) throw new Error(await window.gfErrText?.(saveRes, 'Failed to save card on file') || 'Failed to save card on file');
     // The second sentence depends on who pays the artist — see
     // gfCardChargeSentence in venue-billing-mode.js. Falls back to the
     // full-service wording if that panel has not loaded.

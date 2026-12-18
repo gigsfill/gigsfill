@@ -2351,10 +2351,10 @@ function showProfileDuplicateModal(dupData) {
           btn.textContent = 'Done';
           btn.onclick = function() { backdrop.remove(); resolve(true); };
           btn.disabled = false;
-        } else { throw new Error('failed'); }
+        } else { throw new Error(await window.gfErrText?.(r, 'Failed to send request. Please try again.') || 'Failed to send request. Please try again.'); }
       } catch(e) {
         status.style.color = '#ef4444';
-        status.textContent = 'Failed to send request. Please try again.';
+        status.textContent = (e && e.message) || 'Failed to send request. Please try again.';
         btn.disabled = false; btn.textContent = 'Request Access';
       }
     };

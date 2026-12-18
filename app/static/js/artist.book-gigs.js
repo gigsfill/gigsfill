@@ -2696,7 +2696,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           btn.disabled = true; btn.textContent = 'Loading...';
           try {
             const prevRes = await fetch(`/api/gigs/${data.id}/contract-preview?artist_id=${artistId}${slotId ? '&slot_id=' + slotId : ''}${_lineupQS}`, { credentials: 'include' });
-            if (!prevRes.ok) throw new Error('Failed to load contract');
+            if (!prevRes.ok) throw new Error(await window.gfErrText?.(prevRes, 'Failed to load contract') || 'Failed to load contract');
             const preview = await prevRes.json();
             window._pendingSlotBooking = { gigId: data.id, slotId, slotNum, artistId, lineup: _lineup || null };
             if (preview.contract_type === 'custom_builder' || preview.contract_type === 'auto_generated') {

@@ -11112,7 +11112,7 @@ window.showCountersignModal = async function(gigId) {
   try {
     // Fetch gig data from cached gigs or API
     const gigsRes = await fetch('/gigs', { credentials: 'include' });
-    if (!gigsRes.ok) throw new Error('Failed to load gigs');
+    if (!gigsRes.ok) throw new Error(await window.gfErrText?.(gigsRes, 'Failed to load gigs') || 'Failed to load gigs');
     const allGigs = await gigsRes.json();
     const gig = allGigs.find(g => g.id === gigId);
     if (!gig) throw new Error('Gig not found');
@@ -11126,12 +11126,12 @@ window.showCountersignModal = async function(gigId) {
     } else {
       // Fallback: build a standalone overlay
       const cRes = await fetch('/api/gigs/' + gigId + '/contract', { credentials: 'include' });
-      if (!cRes.ok) throw new Error('No contract found');
+      if (!cRes.ok) throw new Error(await window.gfErrText?.(cRes, 'No contract found') || 'No contract found');
       const cData = await cRes.json();
       if (!cData.has_contract || !cData.id) throw new Error('No contract found');
       
       const fullRes = await fetch('/api/gig-contracts/' + cData.id, { credentials: 'include' });
-      if (!fullRes.ok) throw new Error('Failed to load contract');
+      if (!fullRes.ok) throw new Error(await window.gfErrText?.(fullRes, 'Failed to load contract') || 'Failed to load contract');
       const fc = await fullRes.json();
       
       const body = fc.rendered_body || fc.contract_body || '';

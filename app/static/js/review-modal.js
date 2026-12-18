@@ -45,7 +45,7 @@ window.openReviewModal = function({ artistId, artistName, gigId = null, gigDate 
             const res = await fetch(`/api/venues/${venueId}/artists/${artistId}/review`, {
               method: 'DELETE', credentials: 'include'
             });
-            if (!res.ok) throw new Error('failed');
+            if (!res.ok) throw new Error(await window.gfErrText?.(res, 'Delete failed') || 'Delete failed');
             if (msg) { msg.style.color = '#10b981'; msg.textContent = '✓ Review deleted.'; }
             document.querySelectorAll('#_rateArtistBtn, ._rateArtistBtn').forEach(b => {
               const bAid = b.dataset.artistId || b.getAttribute('data-artist-id');
@@ -57,7 +57,7 @@ window.openReviewModal = function({ artistId, artistName, gigId = null, gigDate 
             });
             setTimeout(() => { if (window.closeAllModals) window.closeAllModals(); }, 1200);
           } catch (e) {
-            if (msg) { msg.style.color = '#ef4444'; msg.textContent = 'Delete failed. Please try again.'; }
+            if (msg) { msg.style.color = '#ef4444'; msg.textContent = (e && e.message) || 'Delete failed. Please try again.'; }
             if (delBtn) { delBtn.disabled = false; delBtn.textContent = 'Delete Review'; }
             return false; // keep modal open
           }

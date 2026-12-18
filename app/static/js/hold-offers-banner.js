@@ -297,7 +297,7 @@
         `/api/gigs/${args.gigId}/contract-preview?artist_id=${args.artistId}${args.slotId ? '&slot_id=' + args.slotId : ''}`,
         { credentials: 'include' }
       );
-      if (!prevRes.ok) throw new Error('Failed to load contract');
+      if (!prevRes.ok) throw new Error(await window.gfErrText?.(prevRes, 'Failed to load contract') || 'Failed to load contract');
       const preview = await prevRes.json();
       const gigStub = { id: args.gigId, venue_id: args.venueId, date: args.date };
       if ((preview.contract_type === 'custom_builder' || preview.contract_type === 'auto_generated') && hasSign) {

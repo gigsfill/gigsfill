@@ -795,7 +795,7 @@ function showDuplicateModal(dupData) {
                   requester_email: document.getElementById('email').value
                 })
               });
-              if (!res.ok) throw new Error('Failed');
+              if (!res.ok) throw new Error(await window.gfErrText?.(res, 'Failed to send request. Please try again.') || 'Failed to send request. Please try again.');
               if (status) {
                 status.style.color = '#22c55e';
                 status.textContent = '✓ Request sent! The profile owner will invite you via email.';
@@ -806,7 +806,7 @@ function showDuplicateModal(dupData) {
             } catch (e) {
               if (status) {
                 status.style.color = '#ef4444';
-                status.textContent = 'Failed to send request. Please try again.';
+                status.textContent = (e && e.message) || 'Failed to send request. Please try again.';
               }
               yesBtn.disabled = false;
               yesBtn.textContent = 'Yes, Request Access';

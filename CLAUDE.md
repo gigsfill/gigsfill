@@ -2587,6 +2587,36 @@ outside `gig_pay.py`, which is the shared enricher, so every warning
 blamed one line holding no query at all. A missing column in a SELECT is a
 property of the source and has to be swept there.
 
+**A refusal that explains nothing reads as a broken screen, and the `catch`
+is the half that makes the fix real.** 34 sites answered a failed `fetch`
+with a hardcoded string — `if (!res.ok) throw new Error('Delete failed')` —
+throwing away the `{"detail": …}` in which the server had already said why.
+**Only 11 of the 34 enclosing `catch` blocks ever surfaced the thrown
+message**, so at the other 23 fixing the throw alone changes nothing on
+screen: the same inertness as a stale `?v=` or a `typeof` guard that never
+resolves. Throw and catch move TOGETHER.
+**`gf-error-text.js`'s `window.gfErrText(res, fallback)` is the one reader**
+and handles what a hand-rolled one does not: a 422's `detail` is a **LIST**
+(rendering it raw prints `[object Object]` at a user), nginx's HTML error
+page is not a sentence for a person, and a missing detail gets `(HTTP n)`
+appended rather than one sentence for a 403, a 502 and a dropped connection.
+It **never throws** — it runs inside a failure path. It is a separate file
+and not a function in `api-globals.js` because `index.html`,
+`artist-profile.html` and `public-gigs.html` do not load that one, and the
+first carries **resend-verification-email**: printing *"failed"* at somebody
+trying to get back into their account is where a generic refusal costs most.
+Call sites read `await window.gfErrText?.(res, 'X') || 'X'`, so an absent
+script degrades to the old literal instead of a `ReferenceError` inside a
+catch — but the script's presence on all seven hosting pages, ahead of its
+callers, is PINNED rather than trusted. Remaining exemptions are **per SITE**
+in `tests/js/a_refusal_says_why.js` (a per-file exemption waves through every
+future site in that file, the `test_modal_backdrop.py` mistake): innerHTML
+placeholders need an escaper before taking a server string, three `{}`
+catches drop the message entirely, two degrade silently on purpose, and
+`venue-profile-init.js` is loaded by no page at all. That sweep strips
+comments first — `venue-lineup.js` discusses this very rule in prose and the
+first version counted it as a 35th site.
+
 **Frontend**: vanilla JS, no build step. Use the `window.apiGetSafe`/`apiPostSafe`/`apiPutSafe`/`apiDeleteSafe` helpers in `app/static/js/api-globals.js` (loaded on the 10 main app pages) — they read FastAPI's `{"detail": "..."}` body and surface real error messages. Raw `fetch()` patterns like `if (!res.ok) throw new Error('Failed')` discard backend messages; many older sites still do this and can be migrated incrementally as bugs surface.
 
 **Auth**: signed session cookies via `itsdangerous` (HMAC, 7-day rolling). `routes/auth.py` is the source of truth; `app/static/js/auth.guard.js` is the frontend gate. State-changing endpoints use `check_venue_access` / `check_artist_access` helpers from `backend/utils.py` so secondary entity users (multi-user accounts) are authorized correctly.

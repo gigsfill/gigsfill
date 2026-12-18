@@ -643,7 +643,7 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ artist_type: artistType }),
           });
-          if (!res.ok) throw new Error('Request failed');
+          if (!res.ok) throw new Error(await window.gfErrText?.(res, 'Request failed') || 'Request failed');
           const data = await res.json();
           if (window.showSuccessModal && data.message) {
             window.showSuccessModal('Slots cancelled', data.message);

@@ -1158,7 +1158,7 @@ async function recertifyW9() {
       credentials: 'include'
     });
     
-    if (!res.ok) throw new Error('Failed to recertify');
+    if (!res.ok) throw new Error(await window.gfErrText?.(res, 'Failed to recertify') || 'Failed to recertify');
     
     await loadW9();
   } catch (err) {
