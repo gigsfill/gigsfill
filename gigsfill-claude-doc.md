@@ -8,6 +8,47 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-18c (the CSP is written twice and only one of them runs):**
+  `backend/main.py` builds a Content-Security-Policy and sets it on every
+  response; the nginx vhost carries a **hand-copied duplicate** in
+  `set $CSP`. **nginx's is the one a browser gets** -- `location /` does
+  `proxy_hide_header Content-Security-Policy` and re-adds the vhost's, while
+  `/` and `/app/` are served from disk by nginx without the app being involved
+  at all. So the app's copy is what a developer sees against `:8001` and the
+  vhost's is what production enforces.
+  They have already drifted once, for months: the Instagram / TikTok / Vimeo /
+  Facebook hosts added to `main.py` in Jul 2026 were never copied over, so
+  those embeds were blocked in production while every local test passed. The
+  vhost's own comment records it. **And the vhost was tracked nowhere** --
+  `scripts/` held both systemd units and no nginx config -- which is why
+  nothing could have caught it.
+  `scripts/nginx-gigsfill.conf` is now the copy in git (checked for secrets
+  first; it carries certificate PATHS only), and
+  `tests/test_the_two_csps_agree.py` compares the two **directive by
+  directive**, naming which hosts are on which side when they disagree. It
+  reads the app's CSP out of the **AST** rather than importing
+  `backend.main`, which runs `ensure_database()` -- a full schema migration --
+  at module level. When the live vhost is readable it is compared to the
+  tracked copy as well, on the CSP alone rather than byte-for-byte, so a
+  certificate path or a whitespace change cannot fail it for reasons nobody
+  should triage. As of today all three agree, byte-identical at 840 bytes.
+  **One mutation survived the first version and is the lesson**: blanking the
+  header (`= ""` instead of `= csp`) passed everything, because the test read
+  the `csp` variable and never checked that it reaches the header. Building a
+  policy correctly and then sending something else is the same inertness as
+  the `?v=` and `typeof` failures elsewhere in this doc, so
+  `test_the_policy_that_is_built_is_the_policy_that_is_sent` pins the
+  assignment structurally. Five mutations, all caught.
+  **`unsafe-inline` was deliberately NOT removed.** Known issue 6 put it at
+  "~200 inline `onclick=` handlers"; the real count is **1,292** -- 511 in the
+  HTML (201 of them in `admin.html` alone) and 781 inside JS-generated HTML
+  strings (117 in `flyer-editor.js`). Removing `'unsafe-inline'` breaks every
+  one of them at once, there is no browser-based test harness here, and jsdom
+  has no layout engine, so a miss is a dead button nobody finds until a user
+  reports it. Offered as a three-way choice and the owner chose to pin the
+  drift only (2026-12-18).
+  Doc sections updated: Known issues (6), Changelog.
+
 - **2026-12-18b (a refusal that explains nothing reads as a broken screen):**
   known issue 22 had sat since Jul 2026 as *"~37 frontend `throw new
   Error('hardcoded string')` sites discard backend error messages; migrate
@@ -14590,8 +14631,7 @@ These are things I noticed while reading. Not bugs you've necessarily filed — 
 
 5. ~~**`backend/routes/main.py` duplicate registration**~~ **FIXED 2026-05-04** — deleted. It was a broken fragment with no router declaration, never imported by `backend/main.py` (the real FastAPI entrypoint). Note: the `/api/coming-soon-notify` endpoint it tried to define is NOT wired up anywhere — `app/index-comingsoon.html` and `app/index_Placeholder.html` POST to that path but `backend/main.py` doesn't define it. If the coming-soon homepage is ever activated, the endpoint must be added to `backend/main.py`.
 
-6. **Inline JS `unsafe-inline` in CSP** — there's a clear "Phase 6" plan to migrate to `event-delegate.js` so the CSP can be tightened. ~200 inline `onclick=` handlers remain.
-
+6. **Inline JS `unsafe-inline` in CSP** — there is a "Phase 6" plan to migrate to `event-delegate.js` so the CSP can be tightened. **1,292 inline handlers remain** (measured 2026-12-18; the earlier "~200" counted neither axis fully): 511 in the HTML — `admin.html` 201, `venue-create-gigs.html` 119, `artist-book-gigs.html` 54 — and 781 inside JS-generated HTML strings, led by `flyer-editor.js` (117), `my-artists.js` (52) and `gig-modal.js` (45). Removing `'unsafe-inline'` breaks all of them at once and there is no browser-based harness to catch a miss, so this stays deferred by decision rather than by neglect. What WAS fixed is the duplication: the CSP is written in both `backend/main.py` and the nginx vhost, nginx's is the one a browser gets, and `tests/test_the_two_csps_agree.py` now pins them against each other.
 7. ~~**Two recommendation systems**~~ **FIXED 2026-05-04** — the header dropdown's "Recommend GigsFill" button now POSTs to `/api/affiliate/recommend` (the same affiliate-aware endpoint used by the user-profile Affiliates tab), so all recommendation paths credit the user as affiliate if their friend signs up. The legacy `/api/recommend` endpoint in `backend/main.py` (with the `recommendations` table) is no longer called by any frontend code but is kept as a no-op safety net for any external integration. Future cleanup can remove it.
 
 8. **SQLAlchemy session vs raw `get_db_connection()`**: most code uses `db: Session = Depends(get_db)` (SQLAlchemy), but some older code (especially in `main.py` and the schedulers) uses `get_db_connection()` which returns a raw connection. Both work on both SQLite and PostgreSQL thanks to the `_PgCompatConn` shim, but it's two paradigms in one codebase.

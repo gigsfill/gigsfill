@@ -724,6 +724,32 @@ under a `self_pay_fee` row is staging the BUG, which two did.
 
 **Anything describing one gig's room spec must resolve it through `services/gig_spec`.** The sixteen `ovr_*` fields are an all-or-nothing per-gig snapshot, and reading `venues.has_sound_equipment` (or any sibling) directly silently ignores it. Two resolvers exist and are pinned against each other: `select_sql()` for queries and `apply_to_venue()` in Python. Call sites that must pass a gig: `email_dispatch._fetch_venue_detail_vars(..., gig_id=)` (seven per-gig senders), both contract builders, and `GET /api/venues/{id}/public?gig_id=` which feeds the shared "Venue Gig Details" modal. Venue-level surfaces — the multi-date blast, the venue profile's own Gig Details tab, `preview_auto_contract` — correctly pass no gig, because they describe the room rather than a night. The modal caches **per (venue, gig)**; a per-venue key serves one gig's overrides as the venue's standing answers everywhere else.
 
+**The Content-Security-Policy is written twice and only one of them runs.**
+`backend/main.py` builds a CSP and sets it on every response; the nginx vhost
+carries a **hand-copied duplicate** in `set $CSP`, and **nginx's is the one a
+browser gets** — `location /` does `proxy_hide_header
+Content-Security-Policy` and re-adds the vhost's, while `/` and `/app/` are
+served from disk by nginx without the app being involved. So the app's copy
+is what a developer sees against `:8001` and the vhost's is what production
+enforces. They drifted for months once already (the Instagram / TikTok /
+Vimeo / Facebook hosts added in Jul 2026 reached `main.py` and not the
+vhost, so those embeds were blocked in production while every local test
+passed), and **the vhost was tracked nowhere** — `scripts/` held both systemd
+units and no nginx config. `scripts/nginx-gigsfill.conf` is the tracked copy
+now and `tests/test_the_two_csps_agree.py` compares them directive by
+directive. It reads the app's CSP out of the **AST**, never by importing
+`backend.main`, which runs `ensure_database()` at module level. Edit the live
+file, `nginx -t`, reload, then copy it back over the tracked one.
+**`unsafe-inline` stays**, by decision: known issue 6 said "~200 inline
+`onclick=` handlers" and the real count is **1,292** (511 in HTML, 781 inside
+JS-generated HTML strings), every one of which breaks the moment it is
+removed, with no browser-based harness here to catch a miss.
+The transferable half is the mutation that survived the first draft:
+**blanking the header passed everything**, because the test read the `csp`
+variable and never checked it reaches the response — building a policy
+correctly and then sending something else is the same inertness as a stale
+`?v=`.
+
 **`venue-payment-guard.js` has two modes.** Default `block` (non-dismissible) belongs only on pages where the server really refuses things — `venue-create-gigs.html`. A page that gates nothing sets `window.VENUE_GUARD_MODE = 'notice'` before loading it (`venue-edit.html`, where profile editing stays permitted while suspended). Walling off a page the server allows is worse than saying nothing. `venue-prospects.html` is an admin tab, `venue-discovery.html` is artist-facing, and `venue-email-center.html` is dead — none takes a `venue_id`, so the guard is inert there by design.
 
 **An async gf-modal handler owns the close, and the sweep for that is
