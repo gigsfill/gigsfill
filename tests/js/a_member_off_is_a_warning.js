@@ -175,15 +175,30 @@ const TPL = fs.readFileSync(
         seg.indexOf('{{^members_off') < 0);
 });
 /* A var the admin dropdown does not list is a var admin is told to use
-   that mails as literal `{{text}}` (CLAUDE.md). */
+   that mails as literal `{{text}}` (CLAUDE.md).
+
+   REPOINTED 2026-12-18. This used to read a line `hold_offer_artist: [...]`
+   out of `admin-templates.js`'s hand-written `TEMPLATE_VARS` map and require
+   the three vars to be listed there. That map was DELETED on 2026-12-16,
+   because 25 of its 61 entries named at least one variable the body lacked —
+   the hint is now DERIVED from the body being edited, by
+   `_varsFromTemplate(tpl)`, which was already the authority. So the old
+   assertion was pinning a mechanism that no longer exists, which is the
+   `test_review_gate.py` mistake (it pinned the literal `date('now')` and
+   broke when the bug was fixed).
+
+   The property that replaced it needs no per-key list: every `{{var}}` in
+   the body IS hinted. So the body assertions above are now the whole of it,
+   and what is left to check here is that the derivation is still what runs —
+   a static map coming back would silently reintroduce the drift.
+   `tests/test_the_admin_hint_is_the_body.py` pins the derivation itself,
+   including the POSITION that made the old map the only readable source. */
 const HINTS = fs.readFileSync(
   path.join(ROOT, 'app/static/js/admin-templates.js'), 'utf8');
-['hold_offer_artist', 'hold_offer_reminder_artist'].forEach((key) => {
-  const line = HINTS.split('\n').filter((l) => l.indexOf(key + ':') >= 0)[0] || '';
-  check(key + ' hints the three new vars',
-        /members_off_any/.test(line) && /members_off_head/.test(line)
-        && /members_off_body/.test(line), line.slice(0, 80));
-});
+check('the admin hint is still derived from the body, not a hand-written map',
+      /_varsFromTemplate\s*\(/.test(HINTS) && !/const\s+TEMPLATE_VARS\s*=/.test(HINTS),
+      'a static TEMPLATE_VARS map is back, so these three vars are hinted only '
+      + 'if somebody remembered to add them');
 
 console.log('\n-- and nothing refuses on it any more --');
 /* The three hard blocks, swept. Comments and docstrings are stripped
