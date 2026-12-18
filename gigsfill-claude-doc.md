@@ -8,6 +8,43 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-18d (who played is never the gig row, and the refactor is
+  tidying):** known issue 21 -- the single-slot / multi-slot split, logged as
+  a *"post-launch, ~2-3 day project"* to put every gig on `gig_slots` -- was
+  investigated before being attempted, because the question that decides
+  whether it is worth the risk is *what is the branching actually costing?*
+  Answer: **nothing live.** The tree holds **146** raw reads of
+  `gigs.artist_id`; **26** of those queries name the column without
+  `gig_slots`, a `COALESCE(..., artist_id)`, a `UNION` or an `is_multi_slot`
+  filter beside it; and in only **five** does the enclosing function never
+  consider slots at all. All five are admin accounting views driven
+  `FROM transactions t`, where the gig's column is the `a2` fallback behind
+  `COALESCE(a.name, a2.name)` and identity comes from `t.artist_id`. The two
+  that could plausibly have mattered were opened and are correct:
+  `_send_artist_reversal_email` returns early unless the TRANSACTION's
+  `artist_id` is set and fans out on that id, and `get_accounting` handles a
+  `venue_charge` parent with an explicit `CASE` summing its child
+  `artist_payout` rows (the May 2026 fix). `delete_gig` is the pattern for the
+  rest: it reads `g.artist_id` for the venue-side fields and a fallback name,
+  then recovers the acts to notify with a separate
+  `SELECT DISTINCT gs.artist_id FROM gig_slots`, under a comment recording the
+  bug that taught it (*"artist_user_id got an in-app notification and no email
+  was sent"*). The Jul 2026 and May 2026 audits had already taken the
+  dangerous reads out.
+  So the refactor would delete **structural complexity, not defects** -- 2-3
+  days rewriting the booking and payment core of a live system to remove
+  ugliness -- and it stays deferred. What shipped instead is the half worth
+  having: `tests/test_who_played_is_never_the_gig_row.py` enforces the rule
+  CLAUDE.md already stated and nothing checked, so a NEW violation cannot land
+  quietly. It is three-tier (the query considers both shapes; else the function
+  does, one level of recovery being how every real instance here works; else it
+  must be named), exempts by **(file, function)** rather than by file, fails on
+  a **stale** exemption, and carries a presence half with floors set well under
+  today's numbers -- a reader that breaks reports a clean tree, and pinning the
+  exact count would make every unrelated edit fail it. Five mutations, all
+  caught, including a freshly-planted violation in a slot-unaware function.
+  Doc sections updated: Known issues (21), Changelog.
+
 - **2026-12-18c (the CSP is written twice and only one of them runs):**
   `backend/main.py` builds a Content-Security-Policy and sets it on every
   response; the nginx vhost carries a **hand-copied duplicate** in
@@ -14660,8 +14697,7 @@ These are things I noticed while reading. Not bugs you've necessarily filed — 
 
 20. ~~**Admin email-template edits get overwritten on every API restart.**~~ **FIXED 2026-05-04** — the PUT `/api/email-templates` endpoint in `routes/admin.py` now auto-writes the full template set to `backend/email_templates.py` on disk after every save. So admin edits persist across restarts in a single click. The "Export All" button is kept as a manual fallback. The mechanism: file is the canonical persistence layer, DB is the runtime source of truth, and the two stay in sync via `_populate_email_templates` (file → DB on startup) and the auto-export (DB → file on save).
 
-21. **Single-slot vs multi-slot gigs branch in ~70 places.** Single-slot gigs store the booked artist on `gigs.artist_id`; multi-slot gigs store one artist per row in `gig_slots`. Pay, start/end times, etc. live on the parent `gigs` row for single-slot but can vary per row in `gig_slots` for multi-slot. Result: ~50 UNION queries and many `if is_multi_slot:` branches across schedulers, routes, frontend. The branching is correct (the data is genuinely shaped differently in the two cases), but it's structural complexity that increases bug surface area. **Future refactor (post-launch, ~2-3 day project): always use `gig_slots`** — single-slot gigs would just have one slot row. Migration would create a slot row from each existing single-slot gig's parent fields, and every read path using `gigs.artist_id` directly would update to read from `gig_slots`. Eliminates the UNIONs, the `is_multi_slot` flag, and the branching. Not blocking launch — defer.
-
+21. **Single-slot vs multi-slot gigs branch in ~70 places.** Single-slot gigs store the booked artist on `gigs.artist_id`; multi-slot gigs store one artist per row in `gig_slots`. Pay and start/end times live on the parent `gigs` row for single-slot and can vary per row for multi-slot. Measured 2026-12-18: **53 `is_multi_slot` branches across 14 files, 146 reads of `gigs.artist_id`, 62 UNION queries.** **Future refactor (post-launch, ~2-3 day project): always use `gig_slots`** — single-slot gigs would have one slot row. **Investigated 2026-12-18 and left deferred on evidence, not inertia:** of those 146 reads, only five sit in a function that never considers slots, and all five are admin accounting views where `gigs.artist_id` is a name fallback behind the transaction's own `artist_id`. The Jul 2026 and May 2026 audits already removed the dangerous reads, so the refactor would delete complexity rather than defects. The bug class it would have eliminated is now pinned directly by `tests/test_who_played_is_never_the_gig_row.py`, which is the cheap half. Revisit the refactor when something else forces the file open, not for its own sake.
 22. **~~37~~ 34 frontend `throw new Error('hardcoded string')` sites discarded backend error messages — RESOLVED 2026-12-18.** `window.gfErrText(res, fallback)` in `app/static/js/gf-error-text.js` is the one reader of FastAPI's `{"detail": "..."}` body, and **22 call sites across 14 files** now use it. The half that mattered: **only 11 of the 34 enclosing `catch` blocks ever surfaced the thrown message**, so at the other 23 fixing the `throw` alone would have been provably inert — the throw and the catch had to move together. A separate file rather than a function in `api-globals.js`, because `index.html`, `artist-profile.html` and `public-gigs.html` do not load that one and the first carries the resend-verification button. Exemptions are named **per site** in `tests/js/a_refusal_says_why.js`: innerHTML placeholders (which need an escaper before taking a server string), three empty `{}` catches, two deliberate silent degrades, and `venue-profile-init.js`, which is loaded by no page at all.
 23. **Three cancellation endpoints; easy to fix one and miss others.** See Section 4 / cancellation paths note. `cancel_gig` (DELETE `/api/gigs/{id}/cancel`), `cancel_slot` (POST `/slots/{slot_id}/cancel`), and `delete_gig_with_slots` (DELETE `/with-slots`) all need to behave consistently re: transaction cleanup, flyer cleanup, and `last_cancelled_artist_id`. The venue UI's "Cancel Gig" button uses the third one. When changing cancellation behavior, search for all three. Diagnostic for "did the right cleanup run?" — `journalctl -u gigsfill --since "5 minutes ago" | grep -E "/api/gigs/.+/(cancel|with-slots)"` reveals which endpoint actually fired.
 
