@@ -28,7 +28,20 @@ sys.path.insert(0, str(PROJECT_ROOT))
 # pytest imports conftest.py before collecting any test module, so setting it
 # here is early enough. The file is deliberately left on disk rather than
 # deleted: setup_database() is slow enough that recreating it for every run is
-# wasteful, and a stale copy is harmless because the schema is additive.
+# wasteful.
+#
+# "A stale copy is harmless because the schema is additive" is what this
+# comment said until 2026-12-18, and it is only half true. The ADDITIVE parts
+# do reach a stale file: `_add_columns()` ALTERs new columns in, and every
+# `CREATE INDEX IF NOT EXISTS` is its own statement that runs against an
+# existing database. A CREATE TABLE's own NOT NULLs, types, DEFAULTs and
+# UNIQUEs never do, because `CREATE TABLE IF NOT EXISTS` is a no-op once the
+# table exists -- so for those this file is a snapshot of whenever it was
+# first built. On 2026-12-18 it still carried a declaration two edits old.
+# That is fine for the fixtures, which only need columns, and fatal for any
+# test that asserts on a DECLARATION: see
+# `test_a_fresh_database_is_not_laxer.py`, which builds its own schema into a
+# fresh file in a subprocess for exactly this reason.
 # test_tests_do_not_touch_production.py asserts this actually took effect.
 os.environ.setdefault(
     "GIGSFILL_DB_PATH",

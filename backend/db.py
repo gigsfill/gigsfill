@@ -1701,10 +1701,14 @@ def setup_database():
             entity_id INTEGER NOT NULL,
             entity_name TEXT NOT NULL,
             invited_email TEXT NOT NULL,
-            -- 2026-08-07: nullable so delete_account can NULL the FK on
-            -- an inviter who's leaving without wiping the invitation
-            -- history that other members still see.
-            invited_by_user_id INTEGER,
+            -- NOT NULL, matching production and the second declaration of
+            -- this table in `main.py` (whichever CREATE runs first wins, so
+            -- the two must agree). A 2026-08-07 comment here claimed it was
+            -- nullable "so delete_account can NULL the FK" -- it is not, and
+            -- `routes/me.py` says so out loud: that policy belongs to
+            -- `artist_invitations`, which IS nullable and IS NULLed, while
+            -- this column is NOT NULL and the pending invites are DELETEd.
+            invited_by_user_id INTEGER NOT NULL,
             inviter_first_name TEXT,
             inviter_last_name TEXT,
             token TEXT NOT NULL UNIQUE,
@@ -5133,7 +5137,7 @@ def setup_database():
             affiliate_user_id INTEGER NOT NULL,
             venue_id INTEGER NOT NULL UNIQUE,
             linked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            link_method TEXT DEFAULT 'email',
+            link_method TEXT NOT NULL DEFAULT 'cookie',  -- cookie | email_match | manual
             initial_rate_percent REAL NOT NULL DEFAULT 1.0,
             reduced_rate_percent REAL NOT NULL DEFAULT 0.5,
             reduced_after_days INTEGER NOT NULL DEFAULT 365,
@@ -5227,7 +5231,7 @@ def setup_database():
             affiliate_user_id INTEGER NOT NULL,
             quarter TEXT NOT NULL,
             total_cents INTEGER NOT NULL,
-            status TEXT DEFAULT 'pending',
+            status TEXT NOT NULL DEFAULT 'processing',
             stripe_transfer_id TEXT,
             paid_at TIMESTAMP,
             notes TEXT,

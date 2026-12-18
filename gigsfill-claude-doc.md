@@ -8,6 +8,63 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-18f (a fresh database was laxer than production, and three
+  confident claims were false):** a schema audit, prompted by the row-4052
+  repair. Built `setup_database()` into a scratch file and diffed it against
+  the live database. **Three columns were NOT NULL in production and nullable
+  in `backend/db.py`** -- `affiliate_payouts.status`,
+  `affiliate_referrals.link_method`, `entity_invitations.invited_by_user_id`
+  -- which is the dangerous direction: an INSERT omitting one passes every
+  test and 500s live. `link_method` also defaulted to `'email'`, which is not
+  among the values it accepts (`cookie | email_match | manual`). All three
+  INSERTs happen to supply the column, so nothing was broken; what was
+  exposed is the next one that would not. Aligned in `db.py` (forward-only --
+  `CREATE TABLE IF NOT EXISTS` never alters the live table, which is also why
+  it is safe) and pinned by `tests/test_a_fresh_database_is_not_laxer.py`,
+  5 of 5 mutations caught, including the two vacuous-pass guards.
+  **Why no test could have caught this:** `conftest._real_schema()` composes
+  each column's declaration from its TYPE and DEFAULT and **discards the
+  `notnull` flag**, so no NOT NULL `setup_database()` declares has ever
+  reached a test database -- the same "constraint IS the bug" shape as
+  `PRAGMA foreign_keys` being off in a fixture. Worse, the file it builds
+  into is REUSED across runs under a comment asserting *"a stale copy is
+  harmless because the schema is additive"*: half true, since `_add_columns`
+  ALTERs and `CREATE INDEX IF NOT EXISTS` do reach a stale copy while a
+  CREATE TABLE's own constraints never do. That file was carrying a
+  declaration two edits old, and the new test's first version read it and
+  reported the fix as not applied -- so it builds its own schema in a
+  subprocess. Comment corrected.
+  **Three false claims retired.** (1) CLAUDE.md said *"a surviving `flyers`
+  row then blocks `DELETE FROM gigs`"*: `flyers` declares no foreign key to
+  `gigs` in production or in `db.py`, no trigger enforces one, and
+  `gig_cleanup.py` never mentions flyers. Flyer cleanup genuinely IS one of
+  the best-effort siblings (via `_delete_flyer_if_no_bookings_remain` on the
+  CANCEL path), which is how it came to be credited with blocking power it
+  does not have; the nine tables that really do FK to `gigs` with
+  `NO ACTION` are named now, and all nine are cleaned. (2) `db.py`'s comment
+  on `entity_invitations.invited_by_user_id` justified a nullable column
+  *"so delete_account can NULL the FK"* -- `routes/me.py` contradicts it
+  explicitly: that is `artist_invitations`' policy, while this column is NOT
+  NULL and its rows are DELETEd. The table is also declared TWICE, in `db.py`
+  and `main.py`, with different nullability, so whichever CREATE runs first
+  wins. (3) CLAUDE.md taught the inline check
+  `str(user.is_admin).lower() in ('true','1')` when `utils.to_admin_bool` has
+  been the one coercion all along and all 11 call sites use it -- a doc
+  teaching a restatement of a shared gate, against this repo's own rule.
+  **Confirmed clean, which is worth recording so it is not re-swept:** no
+  other type mismatch anywhere in the database (row 4052 was the only one);
+  all 6 triggers are created by `db.py`; every logical orphan is a historical
+  log row that SHOULD outlive its user (`admin_audit_log`, `login_events`,
+  `public_activity`); the `cities` table is a confirmed dead leftover
+  (retired 2026-11-18 for `us_cities.py`, zero SQL references, zero rows) as
+  are `artists.paypal_qr_path` / `venmo_qr_path` (zero code references, zero
+  values); and the three lazily-created tables are each `CREATE TABLE IF NOT
+  EXISTS`-guarded ahead of every reader. One methodological note worth
+  keeping: a `DELETE FROM <literal>` sweep reported `gig_band_splits` and
+  `artist_gig_payment_status` as uncleaned, because they are removed by a
+  loop that interpolates the table name -- my own sweep had exactly the
+  spelling blindness this doc keeps writing tests against.
+
 - **2026-12-18e (a value in the wrong column is a missing row in the right
   table):** the database's **only** `foreign_key_check` violation, carried as
   an open item since 2026-12-15, is gone. `platform_settings` row 4052

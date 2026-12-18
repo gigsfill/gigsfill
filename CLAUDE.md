@@ -928,8 +928,23 @@ nested structure's business and `db.close()` in a `finally` releases too.
 pending, HOIST a commit above the cleanup — free, since the next block
 committed it anyway. Where a GROUP of best-effort cleanups runs together,
 commit each one: a single rollback discards the siblings that already
-succeeded, and a surviving `flyers` row then blocks `DELETE FROM gigs`, so
-the tidy-looking fix turns a logged warning into a failed delete. The best
+succeeded, and a surviving CHILD row then blocks `DELETE FROM gigs`, so
+the tidy-looking fix turns a logged warning into a failed delete. The row
+that does this is **not** `flyers` — that claim was here until 2026-12-18 and
+is false: `flyers` declares no foreign key to `gigs` (in production or in
+`db.py`), no trigger enforces one, and `gig_cleanup.py` never mentions
+flyers at all, so a surviving flyers row blocks nothing. The confusion is
+understandable and worth knowing: flyer cleanup genuinely IS one of the
+best-effort siblings, via `_delete_flyer_if_no_bookings_remain` in the
+CANCEL path, so it looks like the blocker without being one. **Nine tables
+really do FK to `gigs` with `ON DELETE NO ACTION`** — `transactions`,
+`gig_contracts`, `gig_messages`, `gig_email_log`, `notifications`,
+`public_activity`, `payment_cancellations`, `gig_band_splits` and
+`artist_gig_payment_status` — and any surviving row in one of those is a
+failed delete. All nine are cleaned today; note that the last two are
+removed by a LOOP that interpolates the table name
+(`for _ledger in (...)`), so a `DELETE FROM <literal>` sweep reads them as
+uncovered and reports a false positive. The best
 fix is finding the write should not happen at all. And a handler that
 COMMITS releases the lock just as well, which
 `affiliate.run_quarterly_affiliate_payouts` does deliberately to record
@@ -1005,9 +1020,67 @@ COLUMNS out of the real schema (`_real_schema` reads `PRAGMA table_info`),
 so no index `setup_database()` creates ever reaches a test database — which
 is why both tests here still build it themselves, the same
 "constraint IS the bug" reason the sibling asserts `PRAGMA foreign_keys`
-is on.
+is on. **`_real_schema` drops the `notnull` flag too** — it composes each
+column's declaration from its TYPE and DEFAULT only — so no NOT NULL that
+`setup_database()` declares has ever reached a test database either. And the
+file it builds into, `/tmp/gigsfill-test-backend.db`, is deliberately REUSED
+across runs: `_add_columns()` ALTERs and `CREATE INDEX IF NOT EXISTS` do
+reach a stale copy, while a CREATE TABLE's own constraints, types, defaults
+and UNIQUEs never do, since `CREATE TABLE IF NOT EXISTS` is a no-op once the
+table exists. So a test that asserts on a DECLARATION and reads that shared
+file is reading a snapshot — on 2026-12-18 one two edits old — which is the
+stale-`?v=` shape wearing a schema. Build your own, in a subprocess
+(`backend/db.py` reads `GIGSFILL_DB_PATH` once, at import), as
+`tests/test_a_fresh_database_is_not_laxer.py` does.
 
-**`is_admin` is TEXT (`'true'`/`'false'`), not boolean.** Canonical check: `str(user.is_admin).lower() in ('true', '1')`. Never `not user.is_admin` — the literal string `'false'` is truthy in Python and would pass an admin gate. (One such bug shipped to production; see Changelog 2026-05-04.)
+**A fresh database must not be LAXER than production, and the dangerous
+direction is production being STRICTER.** `setup_database()` is what a new
+deploy gets; production is what runs. When they disagree about a constraint
+and production is the strict one, an INSERT that omits a column passes every
+test and 500s live — and nothing in the suite can see it, because
+`_real_schema` discards `notnull` (above). Found 2026-12-18 by diffing a
+freshly-built schema against the live one: **three columns were NOT NULL in
+production and nullable in `db.py`** — `affiliate_payouts.status`,
+`affiliate_referrals.link_method` and `entity_invitations.invited_by_user_id`
+— and `link_method` also defaulted to `'email'`, which is **not one of the
+values that column accepts** (`cookie | email_match | manual`). All three
+INSERTs happen to supply the column, so nothing was broken; the exposure was
+the next one that did not. Aligned in `db.py` and pinned by
+`tests/test_a_fresh_database_is_not_laxer.py`, which also carries the
+divergences that were looked at and ACCEPTED, each with its reason:
+`users.is_admin` (VARCHAR vs INTEGER, deliberate),
+`venues.review_count` (REAL vs INTEGER, inert — the writer binds a `COUNT()`
+and a JSON `2.0` parses to the JS Number `2`, so nothing renders "2.0";
+`artists.review_count` is INTEGER on both sides) and
+`onboarding_visits.visited_at` (TIMESTAMP vs DATETIME, the same NUMERIC
+affinity). Two traps. **Changing `db.py` cannot fix production** —
+`CREATE TABLE IF NOT EXISTS` never alters an existing table — so the repair
+is forward-only and the live table keeps whatever it has; that is also why it
+is safe. And `entity_invitations` is declared **twice**, in `db.py` and again
+in `main.py`, with different nullability, so whichever CREATE runs first
+wins: `db.py`'s comment claimed the column was "nullable so delete_account
+can NULL the FK", which `routes/me.py` contradicts out loud — that policy is
+`artist_invitations`' (nullable, and NULLed), while this column is NOT NULL
+and its rows are DELETEd. Two declarations of one table must agree.
+
+**`is_admin` is TEXT (`'true'`/`'false'`), not boolean — and
+`utils.to_admin_bool(v)` is the one coercion.** Call it; never restate the
+check inline, the same rule as the two access gates below. Never
+`not user.is_admin` — the literal string `'false'` is truthy in Python and
+would pass an admin gate. (One such bug shipped to production; see Changelog
+2026-05-04.) The column really does carry **four** representations in
+production: `NULL` (4 users), `'0'` as TEXT (18), `'1'` as TEXT (1 — the
+only admin) and the literal `'false'` (1), so **19 of 24 users hold a truthy
+value while not being admins**. `to_admin_bool` returns False for every one
+of them and True only for `'1'`/`'true'`/`1`/`True`; all 11 Python call sites
+go through it, and the one SQL predicate
+(`routes/gigs.py`) spells it `LOWER(is_admin) IN ('true','1')`, which is
+right — a check for `'true'` alone would match **nobody**, since the real
+admin is stored as `'1'`. Three declarations disagree on the type and that is
+tolerated rather than a bug: `db.py` says `INTEGER` (the deliberate
+post-2026-05-08 shape for new deploys), `models.py` says `String` and
+production is `VARCHAR`; `to_admin_bool` is what makes all three safe, and it
+is why the disagreement has never surfaced.
 
 **A card charge is synchronous; an ACH debit is not.** A card settles inline off
 `PaymentIntent.create`; an ACH debit parks the parent in `charge_processing` and
