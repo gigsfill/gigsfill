@@ -5237,6 +5237,18 @@ def setup_database():
         )
     """)
     c_aff.execute("CREATE INDEX IF NOT EXISTS idx_aff_payouts_user ON affiliate_payouts(affiliate_user_id)")
+    # 2026-12-18: a payout row is an IMMUTABLE PROMISE -- a fixed amount
+    # covering a fixed set of earnings. The Stripe idempotency key is
+    # `aff_payout_{id}`, scoped to this row, and Stripe REJECTS a reused key
+    # whose parameters changed; so a retry that re-sums the earnings (which
+    # only grow) would be refused for ever. Recording which earnings the
+    # promised amount covers is what lets a retry send the same figure AND
+    # link the same rows. NULL on a legacy row = fall back to this run's SUM.
+    _add_columns(c_aff, "affiliate_payouts", [
+        "snapshot_max_earning_id INTEGER",
+    ])
+
+
 
     # Stripe Connect for affiliate payouts (reuse entity_payment_settings pattern)
     # Ensure recipient_name column exists in existing DBs

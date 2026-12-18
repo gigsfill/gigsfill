@@ -635,6 +635,31 @@ equals sign**, or `{token}` borrows one from a neighbouring line.
 
 Two other places write `payment_status = 'active'` and both are safe **only** because they filter on `payment_suspension_reason`: `billing_mode.clear_no_card_suspension` (whitelisted to the three card-*absence* reasons) and `self_pay_billing` (`LIKE 'Self-pay%'`). A charge failure is stored as `"Payment failed: {reason}"`, and that prefix is the entire thing keeping it out of both filters — including the no-card charge failure, whose bare text would otherwise match the whitelist exactly. A third unscoped site is a venue let back in with its charges still terminal; `tests/test_a_suspension_that_actually_suspends.py` fails if one appears.
 
+**An idempotency key is not a duplicate guard, and a retry must send what
+the row PROMISED.** Stripe expires an idempotency key after **24 hours**, so
+`aff_payout_{payout_id}` protected the affiliate quarterly payout for one day
+and then stopped: a transfer that succeeded with its response lost left the
+row `transfer_failed`, and the next run — the scheduler's, or an admin
+pressing *Run payouts* — sent a **second** quarterly payout. Inside the 24
+hours it failed the other way: the retry re-summed `affiliate_earnings`,
+which only grow, and Stripe **refuses** a reused key whose parameters changed,
+parking the row at `transfer_failed` for ever. So `affiliate_payouts` records
+`total_cents` **plus `snapshot_max_earning_id`** — the amount promised and the
+rows it covers — and every retry sends exactly that, with later accruals
+rolling into next quarter. `transfer_group` is the durable handle the key
+stops being, and `_existing_affiliate_transfer` asks Stripe before any retry
+and **adopts** what it finds. That lookup **fails CLOSED**, unlike every other
+gate here: a late payout is an email, a duplicate is money that cannot be
+pulled back. `no_stripe` is the one refreshable status (that branch provably
+never called Stripe); `processing` is not, because the process can die between
+the INSERT and reading the response. Two traps: skipping the create by
+clearing `has_account` drops into the `else` arm and stamps `no_stripe` over
+the `paid` row, so adoption needs its own flag; and there is **no
+module-level `import stripe`** in `routes/affiliate.py`, so a module-global
+reference raises `NameError` that the helper's own `except` reports as "could
+not ask Stripe" — and a test must patch `stripe.Transfer` on the **real
+module**, never an attribute of the route module.
+
 **Any loop that moves money needs a per-iteration handler.** `process_payouts_now`'s `for txn in pending` body is wrapped in one `try` calling `_isolate_txn_failure`; before 2026-11-18 a defect on one venue's row skipped every venue after it for that hour. The handler must **not** change the transaction's status — the row stays `processing` and the 15-minute reaper reverts it using the deterministic per-(gig, txn) idempotency key, which is the only safe replay. A decline is not a defect: `_handle_charge_failure` runs inside the try and never reaches the isolator.
 
 **A fix that cannot observe the state it was written for is inert, and

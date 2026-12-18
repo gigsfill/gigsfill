@@ -1044,6 +1044,8 @@ class AffiliatePayout(Base):
     notes = Column(Text)
     paid_at = Column(DateTime)
     created_at = Column(DateTime, default=datetime.utcnow)
+    # Which affiliate_earnings rows total_cents covers (see db.py).
+    snapshot_max_earning_id = Column(Integer)
 
     __table_args__ = (UniqueConstraint("affiliate_user_id", "quarter"),)
 

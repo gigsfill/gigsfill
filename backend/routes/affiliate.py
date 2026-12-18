@@ -1311,6 +1311,55 @@ def send_quarterly_affiliate_reminder(db):
 
 # ── Quarterly Payout Runner ───────────────────────────────────────────────────
 
+def _existing_affiliate_transfer(payout_id, destination):
+    """Did a transfer for this payout row ALREADY reach Stripe?
+
+    Returns ``(resolved, transfer_id)``. ``resolved=False`` means **we do not
+    know**, and the caller must then NOT create a transfer: a duplicate
+    quarterly payout is money out of the door that cannot be pulled back,
+    while a late one is an email and a retry. This is the one gate in the
+    affiliate path that fails CLOSED.
+
+    Why it is needed at all: ``idempotency_key=f"aff_payout_{id}"`` protects a
+    retry for **24 hours only** -- Stripe expires the key after that. So a
+    transfer that SUCCEEDED but whose response was lost (a timeout, a dropped
+    connection, the process dying) leaves the row at ``transfer_failed``, and
+    the next quarterly run or admin press a day later would send it again.
+    ``transfer_group`` is the durable handle the key stops being; it is set on
+    every create below, so a row written before 2026-12-18 answers
+    ``(True, None)`` and would be re-sent -- there are none, the program has
+    never paid out, and inventing a second lookup for a row that does not
+    exist is worse than saying so here.
+    """
+    # `stripe` is imported per-function throughout this module (there is no
+    # module-level import), so it has to be imported here too — a bare
+    # reference raises NameError, which this function's own `except` would
+    # then report as "could not ask Stripe", holding every retry for ever.
+    import stripe
+
+    group = f"aff_payout_{payout_id}"
+    try:
+        listing = stripe.Transfer.list(transfer_group=group, limit=10)
+    except Exception as e:
+        logger.error(
+            f"Affiliate payout {payout_id}: could not ask Stripe whether a "
+            f"transfer already exists ({e}) — NOT transferring"
+        )
+        return (False, None)
+    for t in (listing.get("data") or []):
+        # destination is only a sanity check; transfer_group already names
+        # this exact payout row. A mismatch means the row's account pointer
+        # moved after the send, which is not something to pay around.
+        if destination and t.get("destination") not in (destination, None):
+            logger.warning(
+                f"Affiliate payout {payout_id}: existing transfer {t.get('id')} "
+                f"points at {t.get('destination')}, expected {destination}"
+            )
+            return (False, None)
+        return (True, t.get("id"))
+    return (True, None)
+
+
 def run_quarterly_affiliate_payouts(db):
     """
     Run quarterly payout for all eligible affiliates.
@@ -1383,9 +1432,23 @@ def run_quarterly_affiliate_payouts(db):
 
         user_name = f"{user_row['first_name'] or ''} {user_row['last_name'] or ''}".strip() or user_row["email"]
 
+        # 2026-12-18: resolve any EXISTING row for this quarter first, because
+        # the two decisions below both depend on it. A row that already exists
+        # is a RETRY, and a retry is not free: the Stripe idempotency key is
+        # `aff_payout_{id}`, so whatever was already sent under that key
+        # constrains what may be sent now. See `_affiliate_promise` below.
+        existing_row = db.execute(text("""
+            SELECT id, status, total_cents, snapshot_max_earning_id
+            FROM affiliate_payouts WHERE affiliate_user_id = :uid AND quarter = :q
+        """), {"uid": uid, "q": quarter}).mappings().first()
+
         # Below threshold — send notification email but don't create a payout record.
         # Earnings stay with payout_id IS NULL and naturally roll into next quarter.
-        if not meets_min:
+        # A row that already EXISTS is honored regardless: it was above the
+        # threshold when it was written, and earnings never shrink, so this arm
+        # could only be reached by a settings change — which must not strand a
+        # promise Stripe may already have seen.
+        if not meets_min and existing_row is None:
             try:
                 _send_quarterly_affiliate_email(
                     db, uid, user_name, user_row["email"],
@@ -1403,16 +1466,18 @@ def run_quarterly_affiliate_payouts(db):
             if _is_pg:
                 db.execute(text("""
                     INSERT INTO affiliate_payouts
-                        (affiliate_user_id, quarter, total_cents, status)
-                    VALUES (:uid, :q, :total, 'processing')
+                        (affiliate_user_id, quarter, total_cents, status,
+                         snapshot_max_earning_id)
+                    VALUES (:uid, :q, :total, 'processing', :snap)
                     ON CONFLICT (affiliate_user_id, quarter) DO NOTHING
-                """), {"uid": uid, "q": quarter, "total": total})
+                """), {"uid": uid, "q": quarter, "total": total, "snap": snapshot_max_id})
             else:
                 db.execute(text("""
                     INSERT OR IGNORE INTO affiliate_payouts
-                        (affiliate_user_id, quarter, total_cents, status)
-                    VALUES (:uid, :q, :total, 'processing')
-                """), {"uid": uid, "q": quarter, "total": total})
+                        (affiliate_user_id, quarter, total_cents, status,
+                         snapshot_max_earning_id)
+                    VALUES (:uid, :q, :total, 'processing', :snap)
+                """), {"uid": uid, "q": quarter, "total": total, "snap": snapshot_max_id})
             db.commit()
         except Exception:
             db.rollback()
@@ -1429,6 +1494,52 @@ def run_quarterly_affiliate_payouts(db):
             logger.info(f"Affiliate user {uid} already paid for {quarter} — skipping")
             continue
 
+        # 2026-12-18: WHAT THIS ROW PROMISED, and whether Stripe has seen it.
+        #
+        # `total` and `snapshot_max_id` are THIS run's figures. On a retry they
+        # have usually grown, because earnings accrue between runs and stay
+        # `payout_id IS NULL` until one succeeds — and sending a different
+        # amount under an idempotency key Stripe already holds is REFUSED
+        # (`Keys for idempotent requests can only be used with the same
+        # parameters`), which parks the row at `transfer_failed` for ever.
+        #
+        # So the amount a retry sends is the amount the ROW stored, and the
+        # earnings it links are the ones that amount covers. The split is by
+        # whether the code path could have called Stripe at all:
+        #   * no row before this run  -> this run's figures, nothing sent yet.
+        #   * `no_stripe`             -> the else-branch below provably never
+        #                                called Stripe (the affiliate had no
+        #                                Connect account), so the promise is
+        #                                safe to REFRESH to today's larger
+        #                                total once they onboard.
+        #   * `processing` / `transfer_failed` -> a create may have been
+        #                                issued, so honor the stored figures
+        #                                and verify with Stripe first.
+        #                                `processing` counts: the process can
+        #                                die between the INSERT and reading
+        #                                the response.
+        prior_status = (existing_row or {}).get("status") if existing_row else None
+        if existing_row is None or prior_status == "no_stripe":
+            pay_amount, pay_snap, needs_verify = total, snapshot_max_id, False
+            if prior_status == "no_stripe":
+                db.execute(text("""
+                    UPDATE affiliate_payouts
+                    SET total_cents = :total, snapshot_max_earning_id = :snap
+                    WHERE id = :pid
+                """), {"total": total, "snap": snapshot_max_id, "pid": payout_id})
+                db.commit()
+        else:
+            pay_amount = existing_row["total_cents"]
+            pay_snap = existing_row["snapshot_max_earning_id"] or snapshot_max_id
+            needs_verify = True
+            if pay_amount != total:
+                logger.info(
+                    f"Affiliate payout {payout_id}: honoring the promised "
+                    f"{pay_amount}c (this run sums {total}c); the difference "
+                    f"stays unlinked and rolls into next quarter"
+                )
+        meets_min = pay_amount >= min_cents
+
         transfer_id = None
         if meets_min:
             # Attempt Stripe transfer
@@ -1440,42 +1551,83 @@ def run_quarterly_affiliate_payouts(db):
             has_account = bool(stripe_row and stripe_row["affiliate_stripe_connect_account_id"]
                                and stripe_row["affiliate_stripe_connect_onboarding_complete"])
 
-            if has_stripe and has_account:
+            _dest = stripe_row["affiliate_stripe_connect_account_id"] if stripe_row else None
+            _adopted = False  # a transfer Stripe already held; nothing left to send
+
+            def _settle_paid(tid):
+                """Record a transfer that exists, and link exactly what it paid for."""
+                db.execute(text("""
+                    UPDATE affiliate_payouts
+                    SET status = 'paid', stripe_transfer_id = :tid, paid_at = CURRENT_TIMESTAMP
+                    WHERE id = :pid
+                """), {"tid": tid, "pid": payout_id})
+                # Link ONLY the earnings the promised amount covers
+                # (Jul 2026 audit M-H4, re-anchored 2026-12-18 to the row's
+                # own snapshot rather than this run's). Anything accrued
+                # since stays payout_id IS NULL and rolls into next quarter.
+                db.execute(text("""
+                    UPDATE affiliate_earnings SET payout_id = :pid
+                    WHERE affiliate_user_id = :uid
+                      AND payout_id IS NULL
+                      AND id <= :snap
+                """), {"pid": payout_id, "uid": uid, "snap": pay_snap})
+                db.commit()
+
+            # 2026-12-18: on a RETRY, ask Stripe before sending anything. The
+            # idempotency key has very likely expired (24h), so a create here
+            # would be a genuinely new transfer — a second quarterly payout for
+            # the same quarter. Fails CLOSED: an unanswerable lookup leaves the
+            # row alone for a human, it does not pay.
+            if has_stripe and has_account and needs_verify:
+                _resolved, _already = _existing_affiliate_transfer(payout_id, _dest)
+                if not _resolved:
+                    db.execute(text("""
+                        UPDATE affiliate_payouts
+                        SET notes = :note WHERE id = :pid
+                    """), {"note": "Retry held: could not confirm with Stripe whether "
+                                   "a transfer already exists. Check the Stripe "
+                                   "dashboard for transfer_group "
+                                   f"aff_payout_{payout_id} before re-running.",
+                           "pid": payout_id})
+                    db.commit()
+                    continue
+                if _already:
+                    logger.warning(
+                        f"Affiliate payout {payout_id}: Stripe already holds transfer "
+                        f"{_already} for this row — adopting it instead of sending again"
+                    )
+                    _settle_paid(_already)
+                    transfer_id = _already
+                    _adopted = True
+
+            # NOT `has_account = False` to skip the create: the `else` below
+            # would then stamp `no_stripe` over the `paid` row just written.
+            if has_stripe and has_account and not _adopted:
                 try:
                     # Idempotency key tied to (payout_id) — if a network blip
-                    # makes us retry, Stripe returns the existing transfer
-                    # instead of creating a duplicate quarterly payout.
+                    # makes us retry WITHIN 24 HOURS, Stripe returns the existing
+                    # transfer instead of creating a duplicate. Past that the key
+                    # is expired and `_existing_affiliate_transfer` above is the
+                    # only thing standing between a lost response and a second
+                    # payout. `transfer_group` is what makes that lookup possible.
                     transfer = stripe.Transfer.create(
-                        amount=total,
+                        amount=pay_amount,
                         currency="usd",
-                        destination=stripe_row["affiliate_stripe_connect_account_id"],
+                        destination=_dest,
                         metadata={"type": "affiliate_payout", "user_id": str(uid), "quarter": quarter},
                         description=f"GigsFill affiliate payout {quarter}",
+                        transfer_group=f"aff_payout_{payout_id}",
                         idempotency_key=f"aff_payout_{payout_id}",
                     )
                     transfer_id = transfer.id
-                    db.execute(text("""
-                        UPDATE affiliate_payouts
-                        SET status = 'paid', stripe_transfer_id = :tid, paid_at = CURRENT_TIMESTAMP
-                        WHERE id = :pid
-                    """), {"tid": transfer_id, "pid": payout_id})
-                    # Link ONLY the earnings snapshotted at SUM time
-                    # (Jul 2026 audit M-H4). Post-SUM accruals stay
-                    # payout_id IS NULL and roll into next quarter.
-                    db.execute(text("""
-                        UPDATE affiliate_earnings SET payout_id = :pid
-                        WHERE affiliate_user_id = :uid
-                          AND payout_id IS NULL
-                          AND id <= :snap
-                    """), {"pid": payout_id, "uid": uid, "snap": snapshot_max_id})
-                    db.commit()
+                    _settle_paid(transfer_id)
                 except Exception as e:
                     logger.error(f"Affiliate payout transfer failed for user {uid}: {e}")
                     db.execute(text("""
                         UPDATE affiliate_payouts SET status = 'transfer_failed', notes = :note WHERE id = :pid
                     """), {"note": str(e)[:200], "pid": payout_id})
                     db.commit()
-            else:
+            elif not _adopted:
                 # No Stripe account — mark payout record as pending but DO NOT link earnings.
                 # Earnings stay with payout_id IS NULL so they roll into next quarter
                 # once the affiliate sets up Stripe. Admin can manually trigger payment.
@@ -1486,9 +1638,12 @@ def run_quarterly_affiliate_payouts(db):
 
         # Send quarterly email (only eligible affiliates reach this point)
         try:
+            # `pay_amount`, not `total`: on a retry the row's promise is what
+            # was sent, and quoting a figure larger than the transfer is how an
+            # affiliate concludes they were short-paid.
             _send_quarterly_affiliate_email(
                 db, uid, user_name, user_row["email"],
-                total, venue_rows, quarter, True, min_cents, transfer_id
+                pay_amount, venue_rows, quarter, True, min_cents, transfer_id
             )
         except Exception as e:
             logger.error(f"Affiliate quarterly email error for user {uid}: {e}")

@@ -2,11 +2,67 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** December 17, 2026.
+**Last updated:** December 18, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-12-18a (a quarterly payout is a promise, not a re-sum):** the
+  affiliate payout run protected each transfer with
+  `idempotency_key=f"aff_payout_{payout_id}"`, and the manual endpoint's own
+  audit comment stated that this is what prevents a duplicate quarterly
+  payout. It does not, and it failed in two OPPOSITE directions.
+  **Stripe expires an idempotency key after 24 hours**, so a transfer that
+  SUCCEEDED but whose response was lost (a timeout, a dropped connection, the
+  process dying) left the row at `transfer_failed` and the next quarterly run
+  -- or an admin pressing *Run payouts*, which is rate-limited to 2/minute and
+  not otherwise guarded -- sent it again as a genuinely new transfer.
+  **Inside those 24 hours the opposite:** a retry re-summed
+  `affiliate_earnings`, which only grow, so it offered a DIFFERENT amount
+  under a key Stripe already held -- refused outright (*"Keys for idempotent
+  requests can only be used with the same parameters they were first used
+  with"*), which parked the row at `transfer_failed` for ever with the Stripe
+  error in `notes`.
+  The fix makes a payout row an **immutable promise**: `total_cents` plus the
+  new `affiliate_payouts.snapshot_max_earning_id` record how much was promised
+  AND which earnings that figure covers, so a retry sends the same amount and
+  links the same rows, and anything accrued since stays `payout_id IS NULL`
+  and rolls into next quarter. `transfer_group=f"aff_payout_{id}"` is the
+  durable handle the expiring key stops being, and
+  `_existing_affiliate_transfer` asks Stripe, before any retry, whether a
+  transfer for this row already exists -- **adopting it** rather than sending
+  a second. That lookup is the one gate in this path that **fails CLOSED**: an
+  unanswerable Stripe (the lookup raised, or an existing transfer points at a
+  different account) leaves the row alone with a note naming the
+  `transfer_group`, because a late payout is an email and a duplicate is money
+  that cannot be pulled back.
+  **One status is exempt and it matters:** `no_stripe` is written by the
+  branch that provably never called Stripe (the affiliate had no Connect
+  account), so its promise is REFRESHED to today's larger total once they
+  onboard -- freezing it would under-pay them for ever. `processing` is NOT
+  exempt: the process can die between the INSERT and reading the response, so
+  it is treated as possibly-sent.
+  Three defects were found in the fix itself before it ran, and two are worth
+  recording. Skipping the create by clearing `has_account` drops into the
+  `else` arm and stamps **`no_stripe` over the `paid` row** just written, so
+  adoption needs its own flag. And `_existing_affiliate_transfer` referenced a
+  module-global `stripe` that **does not exist** -- every use in
+  `routes/affiliate.py` is a function-local `import stripe` -- so a bare
+  reference raises `NameError`, which the helper's own `except` would have
+  reported as *"could not ask Stripe"*, holding every retry for ever while
+  looking like the safety net working. For the same reason
+  `tests/test_a_quarterly_payout_is_a_promise.py` patches `stripe.Transfer` on
+  the **real module**: patching an attribute of `backend.routes.affiliate`
+  catches nothing. All eight of its cases are mutation-verified, including the
+  `has_account` one. The program is retired behind `affiliate_enabled = false`
+  with zero payout rows ever written, so none of this has run in production.
+  Schema divergence noted in passing: `db.py`'s `CREATE TABLE
+  affiliate_payouts` declares `status TEXT DEFAULT 'pending'` while the live
+  table has `status TEXT NOT NULL DEFAULT 'processing'` and `ON DELETE
+  CASCADE` -- `CREATE TABLE IF NOT EXISTS` never alters an existing table, so
+  the two have simply drifted apart; harmless at zero rows.
+  Doc sections updated: Affiliate program, Changelog.
 
 - **2026-12-17b (the window that escapes into the caller):** the first sweep
   is scoped to ONE function, and that is a real gap -- the 2026-12-07 incident
@@ -14316,6 +14372,44 @@ If matched and not the same user, inserts an `affiliate_referrals` row with `lin
 
 ### Affiliate Stripe Connect reuse
 `POST /api/affiliate/use-artist-stripe` — if the user is already onboarded as an artist, they can reuse that Connect account for affiliate payouts (avoids onboarding twice). Stored in `entity_payment_settings.affiliate_stripe_connect_account_id`.
+
+### A payout row is an immutable promise (2026-12-18)
+`affiliate_payouts` carries **`total_cents` + `snapshot_max_earning_id`**: how
+much was promised, and which `affiliate_earnings` rows that figure covers.
+Every retry of a given row sends **that** amount and links **those** rows;
+anything accrued since stays `payout_id IS NULL` and rolls into next quarter.
+
+The reason is `idempotency_key=f"aff_payout_{payout_id}"`, which is **not** a
+duplicate guard:
+
+- **Stripe expires an idempotency key after 24 hours.** A transfer that
+  succeeded but whose response was lost leaves the row `transfer_failed`, and a
+  later run would send a second one. `transfer_group=f"aff_payout_{id}"` is the
+  durable handle instead, and `_existing_affiliate_transfer(payout_id, dest)`
+  asks Stripe before any retry — **adopting** an existing transfer rather than
+  creating another.
+- **Within 24 hours, a changed amount is refused.** Stripe rejects a reused key
+  whose parameters differ, so re-summing the (ever-growing) earnings parked the
+  row at `transfer_failed` permanently.
+
+`_existing_affiliate_transfer` **fails CLOSED** — an unanswerable lookup, or an
+existing transfer pointing at a different account, leaves the row alone with a
+note naming the `transfer_group`. It is the only gate in this module that does;
+a late payout is an email, a duplicate is money that cannot be recovered.
+
+**`no_stripe` is the one refreshable status.** That branch provably never called
+Stripe, so once the affiliate onboards their promise is updated to the current
+total. **`processing` is not** — the process can die between the INSERT and
+reading the response, so it is treated as possibly-sent.
+
+Two traps when touching this. Skipping the create by clearing `has_account`
+falls into the `else` arm and stamps `no_stripe` **over the `paid` row** —
+adoption needs its own flag. And there is **no module-level `import stripe`** in
+`routes/affiliate.py`; every use is function-local, so a module-global
+reference raises `NameError` (which the helper's own `except` reports as "could
+not ask Stripe", holding every retry for ever), and a test must patch
+`stripe.Transfer` on the **real module**, not an attribute of the route module.
+`tests/test_a_quarterly_payout_is_a_promise.py` is the pin.
 
 ---
 
