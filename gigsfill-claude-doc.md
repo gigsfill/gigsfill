@@ -8,6 +8,37 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-18e (a value in the wrong column is a missing row in the right
+  table):** the database's **only** `foreign_key_check` violation, carried as
+  an open item since 2026-12-15, is gone. `platform_settings` row 4052
+  (`demo_meeting_url`) held the free text `'admin (manual, Meet switch)'` in
+  `updated_by`, which is `INTEGER REFERENCES users(id)`; it got in because a
+  `sqlite3` CLI session has `PRAGMA foreign_keys` **OFF** by default. It was
+  inert day to day -- nothing in `admin.py` writes `updated_by`, and SQLite
+  rechecks only the columns an UPDATE touches -- but it fails a Postgres
+  migration and trips every integrity sweep. **It stayed open for three days
+  on a false cost.** Clearing the column was believed to destroy a
+  hand-written audit note, so it was repeatedly offered rather than done;
+  in fact `admin_audit_log` (written by `log_admin_action` in
+  `backend/utils.py`) is this tree's real audit table, and the 2026-12-15 Meet
+  switch had **no row in it at all**, because a CLI write calls no endpoint.
+  The note was therefore never an audit trail -- it was a stand-in for the
+  missing one, parked in a column that could not hold it. Fixed by writing the
+  proper `admin_audit_log` row (back-dated to the row's own `updated_at`, with
+  both the before-value and the attribution flagged as **reconstructed** in
+  `metadata_json`, since no authenticated session existed for the original
+  write) and then setting `updated_by = NULL`, inside one transaction with
+  `PRAGMA foreign_keys = ON` so the repair itself was validated.
+  `demo_meeting_url` still reads back unchanged. No code changed; the doc's
+  own description of this violation was **wrong** and is corrected in the same
+  pass -- it said the row *"point[ed] at a deleted user"*, which would have
+  been an ordinary dangling reference, when the actual content was a string in
+  an integer column, a different fault with a different cause. The
+  transferable rule: when a repair looks like it costs a record, check whether
+  that record belongs somewhere else first -- a value in the wrong column is
+  often the symptom of a missing row in the right table, and the two go away
+  together.
+
 - **2026-12-18d (who played is never the gig row, and the refactor is
   tidying):** known issue 21 -- the single-slot / multi-slot split, logged as
   a *"post-launch, ~2-3 day project"* to put every gig on `gig_slots` -- was
@@ -322,8 +353,10 @@ The list below tracks meaningful changes after the initial sync from the codebas
   production's two review tables were rebuilt by hand (1 and 2 rows, copied
   row-for-row with the named indexes recreated, `integrity_check` and
   `foreign_key_check` compared before and after -- the single pre-existing
-  violation is a `platform_settings` row pointing at a deleted user, identical
-  on both sides), and `db.py` declares the column nullable now so fresh and
+  violation was a `platform_settings` row, identical on both sides; it did
+  NOT point at a deleted user, it held the free TEXT
+  `'admin (manual, Meet switch)'` in an `INTEGER REFERENCES users(id)`
+  column, and it was cleared on 2026-12-18, so the check is clean now), and `db.py` declares the column nullable now so fresh and
   live agree. The fallback STAYS as the safety net for an unmigrated
   database, and the rating recompute beside it is the only thing it serves:
   on the preserve path no row goes away, so no aggregate moves.
