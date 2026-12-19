@@ -9,6 +9,32 @@
 
   const STORAGE_KEY = 'gf_verify_dismissed';
   let _pollTimer = null;
+  // The page's own paddingTop before this banner pushed it down. Captured
+  // once, so a re-sync sets the padding rather than adding to it.
+  let _basePadTop = 0;
+
+  function _syncBannerPad() {
+    const banner = document.getElementById('_emailVerifyBanner');
+    if (!banner) return;
+    document.body.style.paddingTop = (_basePadTop + banner.offsetHeight) + 'px';
+  }
+
+  /** Show a refusal from the server, on its OWN line.
+   *
+   * Not the button label: that is one short phrase wide, and the reason
+   * that matters here -- `/api/resend-verification-email` is rate limited
+   * at 3/hour -- is a sentence. And not in place of the line above it
+   * either, which names the address being checked: "is that even my
+   * address?" is often the real problem, so the reason is an EXTRA line
+   * rather than a replacement. The banner is `position: fixed`, so a new
+   * line means re-syncing the padding it pushed the page down by. */
+  function _setBannerNote(text) {
+    const row = document.getElementById('_verifyBannerErr');
+    if (!row) return;
+    row.textContent = String(text || '');
+    row.style.display = text ? 'block' : 'none';
+    _syncBannerPad();
+  }
 
   async function checkVerification() {
     // Don't re-show if user already dismissed this session
@@ -35,9 +61,11 @@
   function removeBanner() {
     const banner = document.getElementById('_emailVerifyBanner');
     if (!banner) return;
-    const h = banner.offsetHeight;
     banner.remove();
-    document.body.style.paddingTop = Math.max(0, (parseInt(document.body.style.paddingTop) || 0) - h) + 'px';
+    // Restore the base rather than subtracting the measured height: the
+    // banner's height can change while it is up (a refusal is a sentence),
+    // so "current minus what it is now" no longer lands back where it began.
+    document.body.style.paddingTop = _basePadTop + 'px';
   }
 
   function startPolling() {
@@ -80,12 +108,17 @@
         <button id="_dismissVerifyBtn" style="padding:5px 10px;background:transparent;border:1px solid rgba(245,158,11,0.3);border-radius:6px;color:#d97706;font-size:0.8rem;cursor:pointer;">
           ✕
         </button>
-      </div>`;
+      </div>
+      <div id="_verifyBannerErr" role="status" style="display:none;flex-basis:100%;color:#fecaca;font-size:0.82rem;line-height:1.4;"></div>`;
 
     document.body.prepend(banner);
 
-    // Push page content down so banner doesn't overlap header
-    document.body.style.paddingTop = (parseInt(document.body.style.paddingTop) || 0) + banner.offsetHeight + 'px';
+    // Push page content down so banner doesn't overlap header.
+    // The base is captured ONCE: the banner is `position: fixed`, so if its
+    // text grows (a refusal is a sentence, the original line is two) the
+    // padding has to be recomputed from the base rather than added to.
+    _basePadTop = parseInt(document.body.style.paddingTop) || 0;
+    _syncBannerPad();
 
     document.getElementById('_dismissVerifyBtn').addEventListener('click', () => {
       sessionStorage.setItem(STORAGE_KEY, '1');
@@ -102,10 +135,23 @@
         const r = await fetch('/api/resend-verification-email', {
           method: 'POST', credentials: 'include'
         });
-        btn.textContent = r.ok ? 'Sent! Check your inbox' : 'Failed — try again';
-        if (r.ok) btn.style.color = '#6ee7b7';
-      } catch (_) {
-        btn.textContent = 'Error — try again';
+        // The REASON goes in the NOTE, not the button label: the label is
+        // one short phrase wide and the reason that matters here is a
+        // sentence -- `/api/resend-verification-email` is rate limited at
+        // 3/hour while this button re-enables after 10 seconds, so
+        // "Failed — try again" actively invited the one thing that cannot
+        // work, at somebody locked out of their own account.
+        if (!r.ok) {
+          throw new Error(
+            await window.gfErrText?.(r, 'Could not send the email just now.')
+            || 'Could not send the email just now.');
+        }
+        btn.textContent = 'Sent! Check your inbox';
+        btn.style.color = '#6ee7b7';
+      } catch (e) {
+        btn.textContent = 'Resend Email';
+        _setBannerNote((e && e.message)
+          || 'Could not send the email just now.');
       }
       setTimeout(() => {
         if (document.getElementById('_resendVerifyBtn')) {

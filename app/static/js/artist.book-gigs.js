@@ -9,7 +9,7 @@
  * instantiate the module twice, which is harmless here because it is
  * stateless helpers -- and would not be the moment it holds state.
  * `tests/test_module_imports_are_versioned.py` pins both. */
-import { apiGet, apiPost } from "./api.js?v=2";
+import { apiGet, apiPost } from "./api.js?v=3";
 // REMOVED: notifications.js - now using activity-center.js
 
 // Global closeModal function

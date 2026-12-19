@@ -436,6 +436,21 @@
     try {
       var params = new URLSearchParams(window.location.search);
       var rid = params.get('reply');
+      // `?tab=support` is a legacy alias, handled the way admin-demos.js
+      // handles `?tab=demos`. There is no `support` top-level tab -- the
+      // eight are affiliates, dblogs, directory, messages, payments,
+      // platform, serverstats, templates -- and `switchTab` returns
+      // SILENTLY on a name it does not know, so the "Open admin panel"
+      // button on contact.py's quick-reply confirmation landed on the
+      // default tab with nothing explaining why. The other two
+      // `?tab=support` URLs always worked, because their `reply=<id>`
+      // did the switching below; this is the one without it.
+      if (!rid && params.get('tab') === 'support') {
+        setTimeout(function () {
+          if (window.switchTab) window.switchTab('messages');
+          if (window.switchMessagesSubTab) window.switchMessagesSubTab('contact');
+        }, 100);
+      }
       if (rid && /^\d+$/.test(rid)) {
         _pendingReplyOpen = { id: parseInt(rid, 10), consumed: false };
         // Jul 2026 restructure: Contact Messages now lives under the

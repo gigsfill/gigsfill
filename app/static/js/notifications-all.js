@@ -9,7 +9,7 @@
  * instantiate the module twice, which is harmless here because it is
  * stateless helpers -- and would not be the moment it holds state.
  * `tests/test_module_imports_are_versioned.py` pins both. */
-import { apiGet, apiPost, apiDelete } from "./api.js?v=2";
+import { apiGet, apiPost, apiDelete } from "./api.js?v=3";
 
 // Audit fix (May 2026 part 6): HTML-escape helper for user-controlled fields.
 function _na_esc(s) {

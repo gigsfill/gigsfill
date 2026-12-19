@@ -54,6 +54,45 @@ async function _readError(res) {
   return { message: res.statusText || `HTTP ${res.status}`, detail: null };
 }
 
+/**
+ * The email-verification lock, handled the way `api-globals.js` has handled
+ * it since 2026-08-15. `main.py`'s EmailVerificationMiddleware answers a
+ * WRITE from an unverified session with
+ *
+ *     403 {"detail": "EMAIL_NOT_VERIFIED", "message": "Please verify ..."}
+ *
+ * and `_readError` below prefers `detail` when it is a string -- correctly,
+ * for every other refusal in the tree -- so the sibling `message`, written
+ * to be read by a person, reached nobody. An artist pressing Book on the
+ * calendar saw the literal string `EMAIL_NOT_VERIFIED`: this module is what
+ * `artist.book-gigs.js` books slots through, and it is the only one of the
+ * three API helpers here without the bounce. `email-verify-banner.js` is on
+ * `user-profile.html` alone, so nothing on the calendar explained it either.
+ *
+ * Three real artists are in this state today, each emailed the weekly digest
+ * and invited back to a site that then refuses them.
+ *
+ * This file's own header already makes the argument: "the sibling
+ * api-globals.js carried the same flaw and was fixed in the same change --
+ * a caller moving between them must not find one of them silently poorer."
+ *
+ * `/app/verify-email.html` carries its own working resend button, so the
+ * bounce lands somewhere the person can act.
+ */
+async function _bounceIfUnverified(res) {
+  if (res.status !== 403) return false;
+  try {
+    const body = await res.clone().json();
+    if (body && body.detail === 'EMAIL_NOT_VERIFIED') {
+      const ret = encodeURIComponent(
+        window.location.pathname + window.location.search + window.location.hash);
+      window.location.href = '/app/verify-email.html?redirect=' + ret;
+      return true;
+    }
+  } catch (_) { /* not JSON, or clone failed -- fall through */ }
+  return false;
+}
+
 // One Error shape, matching `api-globals.js:_apiError`.
 async function _apiError(res) {
   const read = await _readError(res);
@@ -66,6 +105,7 @@ async function _apiError(res) {
 export async function apiGet(url) {
   const res = await fetch(url, { credentials: 'include', cache: 'no-store' });
   if (!res.ok) {
+    if (await _bounceIfUnverified(res)) throw new Error('EMAIL_NOT_VERIFIED');
     throw await _apiError(res);
   }
   return res.json();
@@ -79,6 +119,7 @@ export async function apiPost(url, body) {
     body: JSON.stringify(body || {})
   });
   if (!res.ok) {
+    if (await _bounceIfUnverified(res)) throw new Error('EMAIL_NOT_VERIFIED');
     throw await _apiError(res);
   }
   return res.json();
@@ -92,6 +133,7 @@ export async function apiPut(url, body) {
     body: JSON.stringify(body || {})
   });
   if (!res.ok) {
+    if (await _bounceIfUnverified(res)) throw new Error('EMAIL_NOT_VERIFIED');
     throw await _apiError(res);
   }
   return res.json();
@@ -103,6 +145,7 @@ export async function apiDelete(url) {
     credentials: 'include'
   });
   if (!res.ok) {
+    if (await _bounceIfUnverified(res)) throw new Error('EMAIL_NOT_VERIFIED');
     throw await _apiError(res);
   }
   return res.json();

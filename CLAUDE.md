@@ -802,6 +802,54 @@ never appeared — DELETED rather than repointed, because the dialog is
 already gone by then and a re-aimed lookup would have nothing to disable
 while reading as the thing providing feedback.
 
+**There are THREE API helper modules, and only one knew about the
+verification lock.** `main.py`'s `EmailVerificationMiddleware` answers a
+WRITE from an unverified session with
+`403 {"detail": "EMAIL_NOT_VERIFIED", "message": "Please verify ..."}` — and
+every error reader in this tree prefers `detail` when it is a string, which
+is right for every other refusal, so the sibling `message` reached nobody.
+`api-globals.js` has intercepted the code since 2026-08-15 and bounces to
+`/app/verify-email.html?redirect=`. **`api.js` — the ES module
+`artist.book-gigs.js` books slots through — did not**, so an unverified
+artist pressing Book read the literal string `EMAIL_NOT_VERIFIED`, and
+`email-verify-banner.js` lives on `user-profile.html` ALONE so nothing on
+the calendar explained it. The third door is the ~13 raw `fetch` calls in
+`gig-modal.js`, which go through neither helper. `api.js`'s own header
+already made the argument — *"the sibling `api-globals.js` carried the same
+flaw and was fixed in the same change … a caller moving between them must
+not find one of them silently poorer"* — about a different flaw, one of two
+sites fixed. **Bumping `api.js?v=` is not optional and not enough**: an ES
+module import is its own cached request carrying no version, so the
+specifier must move in EVERY importer (three, each on one page) *and* each
+importer's own `<script ?v=>`; `tests/test_module_imports_are_versioned.py`
+pins both halves. **The wall it lands on must be actionable**:
+`/app/verify-email.html` carries its own resend button, and
+`/api/resend-verification-email` is rate limited at **3/hour** while that
+page printed *"Failed to send. Please try again."* and the banner's button
+read *"Failed — try again"* and re-enabled after 10 seconds — advice that
+could not work, at somebody locked out of their own account, where
+`index-init.js` had read the real reason since the `gf-error-text.js` pass.
+Both now read it, the banner's goes in its message SPAN rather than the
+button label (a label is one phrase wide; the reason is a sentence) and the
+banner re-syncs `body.paddingTop` from a captured base, since it is
+`position: fixed` and a sentence can add a line.
+`tests/js/an_unverified_write_lands_on_the_verify_wall.js` runs the REAL
+`api.js` in a `vm` context — a source assertion passes on a
+`_bounceIfUnverified` that is defined and never called — and checks per
+VERB, since deleting the call from `apiPost` alone leaves the others green.
+Two traps there: a cross-realm `instanceof Error` is false however correct
+the code is, so it asserts on the message; and an ORDINARY 403 must still
+not navigate and must still surface the server's own sentence, or the
+bounce is worse than the bug.
+Severity, measured rather than assumed: **three real artists are unverified
+today** (all `is_test = 0`, all with locations), each sent
+`artist_weekly_nothing_new` on 12-01, 12-08 and 12-15, one of whom reset
+their password on 11-19 and logged in on 12-15. No verification email has
+gone to any of them since `email_log` began on 11-13. What they CANNOT
+currently lose is a booking: the only two open gigs at a real venue are at
+Wolfe Canyon Taphouse, which is `is_live = 0` and owned by the platform
+owner, and Aztec Shawnee is 961–1370 miles from all three.
+
 **Account recovery is not a preference.** `send_notification_email` asks
 `user_has_email_enabled(user_id, type)` BEFORE it looks for a template, and
 `/api/forgot-password` answers *"If an account exists with that email, a

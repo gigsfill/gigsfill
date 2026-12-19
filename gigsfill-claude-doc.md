@@ -8,6 +8,77 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-18i (an unverified artist read `EMAIL_NOT_VERIFIED`):** came
+  out of asking whether a real artist can actually use their account. THREE
+  are unverified today -- Faultline (San Diego), Katluna & The Chills
+  (Greenbelt MD) and NadeanSings (Westlake Village), all `is_test = 0`, all
+  with locations -- and each was sent `artist_weekly_nothing_new` on 12-01,
+  12-08 and 12-15, so the platform invites them back every Monday. One reset
+  their password on 11-19 and logged in on 12-15. No verification email has
+  reached any of them since `email_log` began on 11-13.
+
+  `main.py`'s EmailVerificationMiddleware blocks WRITES only, so they can
+  browse; what happens when they press Book is the bug. The 403 carries
+  `{"detail": "EMAIL_NOT_VERIFIED", "message": "Please verify ..."}` and
+  every error reader prefers a string `detail` -- right for every other
+  refusal -- so the `message` written for a person reached nobody.
+  `api-globals.js` has intercepted the code since 2026-08-15 and bounces to
+  `/app/verify-email.html`; **`api.js`, the ES module
+  `artist.book-gigs.js` books slots through, did not**, and
+  `email-verify-banner.js` is on `user-profile.html` alone, so nothing on
+  the calendar explained the raw string either. One of two helpers fixed,
+  the other left -- the same asymmetry as the ticket link in 12-18h, and
+  `api.js`'s own header makes the argument about a different flaw.
+
+  The wall it lands on had its own version of the problem.
+  `/api/resend-verification-email` is rate limited at **3/hour**, and
+  `verify-email.html` printed *"Failed to send. Please try again."* while
+  the banner's button read *"Failed — try again"* and re-enabled after ten
+  seconds -- advice that actively invited the one thing that cannot work,
+  at somebody locked out of their own account. `index-init.js` had read the
+  real reason since the `gf-error-text.js` pass; two of three sites had not.
+  Both fixed; the banner's reason goes in its message SPAN rather than the
+  button label, and the banner now re-syncs `body.paddingTop` from a
+  captured base because it is `position: fixed` and a sentence can add a
+  line (the old code subtracted a measured height on removal, which no
+  longer lands back where it began).
+
+  **The cache-buster cascade is the deploy here**: an ES module import is
+  its own cached request and carries no version, so `api.js?v=2 -> 3` had to
+  move in all three importers AND each importer's own `<script ?v=>`
+  (`artist.book-gigs.js` 224->225, `notifications-all.js` 2->3,
+  `venue.discovery.js` 9->10). That file's own header says so and names
+  `tests/test_module_imports_are_versioned.py`, which pins both halves.
+
+  `tests/js/an_unverified_write_lands_on_the_verify_wall.js` runs the REAL
+  `api.js` in a `vm` context, because a source assertion passes on a
+  `_bounceIfUnverified` that is defined and never called. It checks per
+  VERB (deleting the call from `apiPost` alone leaves the others green --
+  verified by mutation), that an ORDINARY 403 still does not navigate and
+  still surfaces the server's sentence, and that the redirect carries path,
+  query AND hash. Two harness notes: a cross-realm `instanceof Error` is
+  false however correct the code is, so it asserts on the message instead;
+  and `tests/js/a_refusal_says_why.js` caught two REAL faults in the first
+  draft of this fix -- `gf-error-text.js` loaded after the banner that
+  calls it, and a `catch` that printed its own string instead of the thrown
+  reason -- both fixed rather than exempted.
+
+  **Severity, measured rather than assumed.** None of the three can
+  currently lose a booking: the only two open gigs at a real venue are at
+  Wolfe Canyon Taphouse, which is `is_live = 0` and owned by the platform
+  owner, and The Aztec Shawnee Theater is 961-1370 miles from all three.
+  So the cost today is a confusing refusal, not a lost gig. Sending them a
+  verification email is the owner's call and was deliberately not done.
+
+  Also: `/app/admin.html?tab=support`, built in three places in
+  `routes/contact.py`, names a tab that does not exist -- admin's eight are
+  affiliates, dblogs, directory, messages, payments, platform, serverstats,
+  templates -- and `switchTab` returns SILENTLY on a name it does not know.
+  Two of the three always worked because their `reply=<id>` did the
+  switching; the third, the quick-reply confirmation page's "Open admin
+  panel" button, landed on the default tab. Handled as a legacy alias in
+  `admin-contact.js`, the way `admin-demos.js` already treats `?tab=demos`.
+
 - **2026-12-18h (a fixture column the application has never heard of, and
   the six queries it made green):** started as the `users.password_hash`
   rename carried over from 12-18f -- `conftest` declared it `VARCHAR NOT

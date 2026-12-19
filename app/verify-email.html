@@ -194,6 +194,7 @@
     </div>
   </div>
 
+  <script src="/app/static/js/gf-error-text.js?v=1"></script>
   <script src="/app/static/js/security.js?v=2"></script>
   <script>
     // Load user email to display
@@ -240,21 +241,29 @@
           method: 'POST',
           credentials: 'include'
         });
-        if (res.ok) {
-          msg.textContent = '✓ Sent! Check your inbox (and spam folder).';
-          msg.className = 'status-ok';
-          btn.textContent = 'Email Sent';
-          // Re-enable after 30s
-          setTimeout(() => {
-            btn.disabled = false;
-            btn.textContent = 'Resend Verification Email';
-            msg.textContent = '';
-          }, 30000);
-        } else {
-          throw new Error('failed');
+        if (!res.ok) {
+          // The server says WHY, and `/api/resend-verification-email` is
+          // rate limited at 3/hour -- so "Please try again" was advice that
+          // could not work, printed at somebody locked out of their own
+          // account. `index-init.js` reads the reason already; this page is
+          // the one the api-globals / api.js verification bounce LANDS on,
+          // so it is the copy that matters most. Same shape as the sibling:
+          // an absent gf-error-text.js degrades to the old literal.
+          throw new Error(
+            await window.gfErrText?.(res, 'Failed to send. Please try again.')
+            || 'Failed to send. Please try again.');
         }
-      } catch (_) {
-        msg.textContent = 'Failed to send. Please try again.';
+        msg.textContent = '✓ Sent! Check your inbox (and spam folder).';
+        msg.className = 'status-ok';
+        btn.textContent = 'Email Sent';
+        // Re-enable after 30s
+        setTimeout(() => {
+          btn.disabled = false;
+          btn.textContent = 'Resend Verification Email';
+          msg.textContent = '';
+        }, 30000);
+      } catch (e) {
+        msg.textContent = (e && e.message) || 'Failed to send. Please try again.';
         msg.className = 'status-err';
         btn.disabled = false;
         btn.textContent = 'Resend Verification Email';
