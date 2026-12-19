@@ -8,6 +8,51 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-19a (the email a new signup actually gets was on neither
+  carve-out list):** followed 12-18i upstream -- if three real artists are
+  unverified, is the verification email being sent at all? It is, and the
+  answer was more interesting than a broken sender. Since the **2026-08-15
+  welcome+verify merge** a new signup receives exactly ONE message,
+  `welcome`, whose primary CTA is the verify link; `email_verification` is
+  only the RE-SEND template. Both recovery carve-outs --
+  `email_service.MANDATORY_NOTIFICATIONS` ("a user may not switch this off")
+  and `dev_mail_hold.ALWAYS_LIVE` ("do not divert this while the hold is
+  on") -- named the re-send and **not the original**.
+
+  So a stored `enabled = 0` row on `welcome` suppresses the only
+  verification link a new account ever gets, with no trace but an INFO line
+  (`send_notification_email` asks `user_has_email_enabled` BEFORE it looks
+  for a template), and a dev hold diverts it to the admin with
+  `[HELD -> them]` on the subject. **There IS a live `email_preferences` row
+  with `welcome` disabled**, and another with `email_verification` disabled;
+  both belong to users who had already verified, which is the only reason
+  neither has bitten. The hold half has never bitten either, because
+  `automated_email_mode` happened to be `live` whenever anyone signed up --
+  all six welcome/verification sends in `email_log` went to real addresses
+  and exactly one `[HELD ...]` subject exists in the whole table.
+
+  Both lists also carry **`verify_email`, which has never been a
+  `template_key`** -- checked back through the history of
+  `email_templates.py`. It is the PAGE key in `services/traffic_trails.py`
+  and the handler name in `routes/auth.py`; as a notification type it
+  matches nothing, so reading the list's length as coverage overstated it by
+  one. Kept as a named alias rather than deleted, so the exemption is a
+  decision.
+
+  **Why the existing test could not see this.**
+  `test_a_reset_email_cannot_be_switched_off.py` spells its `RECOVERY` set
+  out rather than importing the constants -- deliberately, so a mutation of
+  the constants cannot launder itself -- but that makes it a second copy of
+  the same BELIEF about which mail is recovery mail, so it could not notice
+  a recovery email nobody had thought of. And its one route assertion read
+  `forgot_password` only. It now reads the notification type out of
+  **`auth.signup`'s own source** and requires it on BOTH lists, and asserts
+  every key on either list names a real template or is in a named
+  `ALIAS_ONLY` map with a reason. Three mutations verified: dropping
+  `welcome` from either list, and renaming the phantom key, each fail.
+
+  1567 tests across every file touching the mail resolver still pass.
+
 - **2026-12-18i (an unverified artist read `EMAIL_NOT_VERIFIED`):** came
   out of asking whether a real artist can actually use their account. THREE
   are unverified today -- Faultline (San Diego), Katluna & The Chills

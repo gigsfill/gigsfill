@@ -28,6 +28,7 @@ next addition to either silently rewrite the other. What must stay true of
 BOTH is pinned below.
 """
 import inspect
+import re
 
 import pytest
 from sqlalchemy import text
@@ -38,7 +39,19 @@ from backend.services.dev_mail_hold import ALWAYS_LIVE
 
 # Spelled out rather than taken from the constant: a test that reads the
 # list it is checking agrees with any mutation of it.
-RECOVERY = frozenset({"password_reset", "email_verification", "verify_email"})
+RECOVERY = frozenset({"password_reset", "welcome", "email_verification",
+                      "verify_email"})
+
+# Keys on those lists that name no template, each with why it is there
+# anyway. `verify_email` has never been a template key -- it is the PAGE key
+# in `services/traffic_trails.py` and the handler name in `routes/auth.py` --
+# so a reader counting the list was counting one thing that protects
+# nothing. Named here rather than deleted, so the exemption is a decision.
+ALIAS_ONLY = {
+    "verify_email":
+        "defensive alias for the verify flow; matches no template_key and "
+        "never has, so it protects nothing and costs nothing",
+}
 
 
 def _off(db, user_id, key):
@@ -100,3 +113,57 @@ def test_the_reset_route_sends_a_type_the_list_covers():
     assert sent, (
         "forgot_password does not send any notification_type in "
         f"MANDATORY_NOTIFICATIONS; it sends: {src!r}"[:400])
+
+
+def test_the_signup_route_sends_a_type_both_lists_cover():
+    """The half `RECOVERY` could not see, and the reason `welcome` was
+    missing from both lists until 2026-12-19.
+
+    `RECOVERY` above is spelled out so a mutation of the constants cannot
+    launder itself -- but that makes it a second copy of the same BELIEF
+    about which mail is recovery mail, so it could not notice a recovery
+    email nobody had thought of. This reads the type out of the route
+    instead. Since the 2026-08-15 merge a new signup receives exactly ONE
+    email, `welcome`, and the verify link is its primary CTA;
+    `email_verification` is only the re-send. So the lists covered the
+    recovery mail a user can ASK for and not the one they are given.
+    """
+    import backend.routes.auth as auth
+    src = inspect.getsource(auth.signup)
+    sent = {m for m in re.findall(r'notification_type\s*=\s*["\']([a-z_]+)["\']', src)}
+    assert sent, "signup sends no notification_type at all -- read the route"
+    for key in sorted(sent):
+        assert key in MANDATORY_NOTIFICATIONS, (
+            f"signup sends `{key}`, which a stored `enabled = 0` row can "
+            "suppress -- that is the only verification link a new account "
+            "ever gets")
+        assert key in ALWAYS_LIVE, (
+            f"signup sends `{key}`, which the dev mail hold would divert to "
+            "the admin -- a real signup could then never verify")
+
+
+def test_every_key_on_those_lists_names_a_template_or_is_a_named_alias():
+    """A key that matches no template protects nothing.
+
+    Reading the count as coverage is the mistake: both lists held
+    `verify_email`, which has never been a `template_key`. The authority is
+    `email_templates.TEMPLATES`, not either list.
+    """
+    from backend.email_templates import TEMPLATES
+    for name, lst in (("MANDATORY_NOTIFICATIONS", MANDATORY_NOTIFICATIONS),
+                      ("ALWAYS_LIVE", ALWAYS_LIVE)):
+        for key in sorted(lst):
+            if key in TEMPLATES:
+                continue
+            assert key in ALIAS_ONLY, (
+                f"{name} carries `{key}`, which matches no template in "
+                "email_templates.TEMPLATES. Either the sender renamed it -- "
+                "in which case the carve-out is now protecting nothing -- or "
+                "it is a deliberate alias and belongs in ALIAS_ONLY with a "
+                "reason")
+            assert len(ALIAS_ONLY[key]) > 40, f"{key}: a reason, not a label"
+
+    for key in ALIAS_ONLY:
+        assert key in MANDATORY_NOTIFICATIONS or key in ALWAYS_LIVE, (
+            f"ALIAS_ONLY names `{key}`, which is on neither list -- a stale "
+            "exemption hides the next phantom key")

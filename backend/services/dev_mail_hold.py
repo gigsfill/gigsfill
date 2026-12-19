@@ -55,7 +55,15 @@ LIVE = "live"
 #: somebody's own action in the same minute.
 ALWAYS_LIVE = frozenset({
     "password_reset",
+    # The email a NEW SIGNUP actually gets, carrying the verify link (the
+    # 2026-08-15 welcome+verify merge). Without it, a hold diverted a real
+    # signup's only way to verify to the admin with `[HELD -> them]` on the
+    # subject, and nothing else would have shown it. Never bitten -- the
+    # hold happened to be `live` whenever anyone signed up -- which is why
+    # it survived to 2026-12-19.
+    "welcome",
     "email_verification",
+    # Matches no template; see the note on MANDATORY_NOTIFICATIONS.
     "verify_email",
 })
 

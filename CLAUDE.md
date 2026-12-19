@@ -856,6 +856,22 @@ owner, and Aztec Shawnee is 961–1370 miles from all three.
 reset link has been sent"* either way by design — so a single
 `email_preferences` row with `enabled = 0` makes an account unrecoverable
 by its owner AND by support, with no trace but an INFO line.
+**The email a new signup actually gets is `welcome`, not
+`email_verification`.** The 2026-08-15 change merged welcome and verify into
+ONE message whose primary CTA is the verify link, so `email_verification` is
+only the RE-SEND template — and until 2026-12-19 both carve-out lists named
+the re-send and not the original. A stored `enabled = 0` row on `welcome`
+would therefore have suppressed the only verification link a new account
+ever gets, and a dev hold would have diverted it to the admin with
+`[HELD -> them]` on the subject. **There is a live `email_preferences` row
+with `welcome` disabled** (and another with `email_verification` disabled);
+both belong to users who had already verified, which is the only reason this
+never bit. The lists also both carry **`verify_email`, which has never been a
+`template_key`** — it is the page key in `traffic_trails` and the handler
+name in `auth.py` — so reading the count as coverage overstated it by one.
+The test now derives the protected key from **`auth.signup`'s own source**
+rather than from a second hand-written copy of the same belief, and asserts
+every key on either list either names a real template or is a NAMED alias.
 `email_service.MANDATORY_NOTIFICATIONS` is the carve-out and it lives in
 the RESOLVER, not at the call site, because `scheduler.py` carries inline
 gates reading these same constants — a carve-out at one call site is one
@@ -1515,7 +1531,7 @@ diverted to the admin with `[HELD -> real@person]` on the subject, the
 same treatment a demo address gets. It fails toward holding in every
 direction — missing row, garbage value, unreadable DB, an exception in
 the check itself — because guessing `live` mails real people.
-`ALWAYS_LIVE` is a four-entry list of mail somebody is waiting on
+`ALWAYS_LIVE` is a short list of mail somebody is waiting on
 (password reset, verification); a digest or blast in it is a test
 failure. **Why it is not per-sender:** on 2026-12-01 a scheduler restart
 mailed seventeen real artists a brand-new weekly email. The venue digest

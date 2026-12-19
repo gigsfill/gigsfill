@@ -54,7 +54,22 @@ BLAST_OFF_DEFAULTS = frozenset({
 # does matter -- every recovery key belongs to both.
 MANDATORY_NOTIFICATIONS = frozenset({
     'password_reset',
+    # `welcome` IS the verification email. The 2026-08-15 change merged the
+    # two -- a new signup receives exactly one message, and the verify link
+    # is its primary CTA (`routes/auth.py:signup`, `_send_welcome_bg`).
+    # `email_verification` below is only the RE-SEND template, so until
+    # 2026-12-19 these lists covered the recovery mail a user can ASK for
+    # and not the one they are actually given. Added after finding a live
+    # `email_preferences` row with `welcome` disabled.
+    'welcome',
     'email_verification',
+    # Names no template and never has (checked back through the history of
+    # `email_templates.py`). `verify_email` is the PAGE key in
+    # `services/traffic_trails.py` and the handler name in `routes/auth.py`;
+    # as a notification type it matches nothing, so it is a defensive alias
+    # rather than coverage. Kept, and named as an alias in
+    # `tests/test_a_reset_email_cannot_be_switched_off.py`, so the count
+    # here is not read as protecting three things.
     'verify_email',
 })
 
