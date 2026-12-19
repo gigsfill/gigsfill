@@ -889,6 +889,40 @@ carve-out is a blanket repeal — and that the route still sends a type the
 list covers, since renaming the key in `forgot_password` alone puts the
 hole straight back.
 
+**And a fallback gated on an exception cannot see a refusal that
+RETURNS.** `send_notification_email` signals every refusal with a FALSE
+RETURN, never a raise — service disabled, preference off, and
+`get_template` finding no row, which also swallows its own query errors
+into a `None`. `/api/forgot-password` discarded that value and put
+`_send_reset_email_direct` in an `except` arm commented *"Fall back to
+direct SMTP send if email template doesn't exist"* — the one condition it
+provably could not observe. A missing or unreadable `password_reset`
+template therefore meant the route answered *"If an account exists with
+that email, a reset link has been sent."*, sent nothing, logged one INFO
+line, and left a complete working fallback body twenty lines below it
+unreached: the May 2026 lockout its own surviving comment describes
+(*"user retried, hit rate limit, locked out, never knew why"*), restored.
+**The sibling in the same file was always right** —
+`_send_verification_email` does `sent = send_notification_email(...)` /
+`if sent: return` / fallback — which is this repo's usual shape for such a
+defect, one of two call sites written correctly. A tree sweep found
+exactly ONE exception-gated fallback around this sender, which is why the
+fix is three lines. Falling back on a false return is safe **for this type
+only**, and the two halves are one decision: `password_reset` is in
+`MANDATORY_NOTIFICATIONS`, so the preference arm cannot be what returned
+False, and no `venue_id` is passed, so neither can the demo-venue
+redirect — on a type without both, the same change mails somebody who
+asked not to be mailed.
+`tests/test_a_reset_falls_back_when_nothing_sent.py` pins it from both
+ends, because reverting the fix leaves every "is the fallback there?"
+source assertion green: both shapes hold the same call on the same line,
+so the property is WHERE it sits. Its end-to-end case stubs **nothing**
+between the route and the transport — a stub on
+`_send_reset_email_direct` sees only whether the fallback was reached,
+not whether it then refused — and it runs with a **blank**
+`platform_email_password`, which is the correct production state and the
+guard this tree has broken five times.
+
 **A guard that gives one reason for every failure cannot be read, and the
 ZERO in its other column was the instrument, not the world.**
 `auth.guard.js` bounced to the sign-in screen on a 401, on a 5xx, on a

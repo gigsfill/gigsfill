@@ -8,6 +8,71 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-19b (a fallback gated on an exception could not see a refusal
+  that returns):** followed the same account-recovery thread one step
+  further -- `/api/forgot-password` has a hand-built reset email,
+  `_send_reset_email_direct`, as a fallback for when the template system
+  fails. It sat in an `except` arm, commented *"Fall back to direct SMTP
+  send if email template doesn't exist"*, and the route discarded
+  `send_notification_email`'s return value.
+
+  `send_notification_email` signals every refusal by RETURNING FALSE and
+  never raises: `self.enabled` false, the preference arm, and
+  `get_template` finding no row -- which also swallows its own query
+  errors into a `None`. So the fallback could not fire for the condition
+  its own comment named, or for any condition but a raise. A missing,
+  unpopulated or unreadable `password_reset` template meant the endpoint
+  answered its usual *"If an account exists with that email, a reset link
+  has been sent."* -- deliberately, to prevent enumeration -- having sent
+  nothing, with one INFO line as the only trace, and a complete working
+  fallback twenty lines below it unreached. That is exactly the lockout
+  the May 2026 audit comment still in that function was written to stop:
+  *"user retried, hit rate limit, locked out, never knew why"*.
+
+  The proof it is a defect rather than a reading is in the same file:
+  `_send_verification_email`, the sibling recovery sender, has always
+  captured the value and branched on it (`sent = ...` / `if sent: return`
+  / fallback). One of two call sites written correctly is this repo's
+  standing shape -- the contract-resend idempotency key, the
+  support-ticket link, `routes/contracts.py`'s lone cleared dedup key. An
+  AST sweep of `backend/` found **exactly one** exception-gated fallback
+  around this sender, so the fix is three lines in `forgot_password`:
+  capture the value, branch on it, and log a WARNING naming the drop.
+
+  Falling back on a false return is safe **for this type only**, and that
+  is one decision with the carve-out rather than two: `password_reset` is
+  in `MANDATORY_NOTIFICATIONS`, so the preference arm cannot be what
+  returned False, and the route passes no `venue_id`, so neither can the
+  demo-venue redirect. A false return here therefore means nothing was
+  sent, never that somebody opted out -- on a type without both
+  properties the same change would mail a person who had asked not to be.
+
+  `tests/test_a_reset_falls_back_when_nothing_sent.py` (7 tests) pins it
+  from both ends. The structural half exists because reverting the fix
+  leaves every *"is the fallback there?"* source assertion green -- both
+  shapes carry the same call on the same line, so the property is WHERE it
+  sits, the same reason the delete-ordering test pins a position. The
+  end-to-end case stubs **nothing** between the route and the transport,
+  since a stub on `_send_reset_email_direct` can only see whether the
+  fallback was reached and not whether it then refused; it runs with a
+  **blank** `platform_email_password`, the correct production state and
+  the guard this tree has broken five times. Both mutations verified: the
+  original shape trips 4 of the 7, and falling back unconditionally --
+  which double-sends two different reset links -- trips 2.
+
+  Doc: Authentication / account recovery. CLAUDE.md: a new paragraph under
+  *"Account recovery is not a preference"*.
+
+  Negative results from the same pass, worth not re-sweeping. Every
+  **literal** template key named by a sender resolves to a real template
+  (72 distinct keys across 11 senders), and the computed ones do too. All
+  **31** switchable notification types in the preferences UI are honored
+  by whatever sends them -- three of them through inline
+  `email_preferences` SELECTs rather than `user_has_email_enabled`, which
+  is why a grep for the helper reads as a gap and is not one. Four keys
+  passed to `send_email` / `pooled_send` name no template on purpose: that
+  argument is the Email Log LABEL, not a selector.
+
 - **2026-12-19a (the email a new signup actually gets was on neither
   carve-out list):** followed 12-18i upstream -- if three real artists are
   unverified, is the verification email being sent at all? It is, and the

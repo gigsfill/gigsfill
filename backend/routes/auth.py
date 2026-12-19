@@ -1357,12 +1357,39 @@ def forgot_password(request: Request, data: dict):
         base_url = _get_base_url(db)
         reset_url = f"{base_url}/app/reset_password.html?token={reset_token}"
 
-        # Send email
+        # Send email.
+        #
+        # `send_notification_email` signals every refusal by RETURNING
+        # FALSE -- it does not raise. Three of those returns are the
+        # exact conditions the fallback below exists for: the service
+        # being disabled, `get_template` finding no row, and
+        # `get_template` swallowing a query error into a None. So until
+        # 2026-12-19 the fallback sat in an `except` and could not fire
+        # for the reason its own comment named ("if email template
+        # doesn't exist"), while `/api/forgot-password` went on
+        # answering "If an account exists with that email, a reset link
+        # has been sent" -- which is the May 2026 lockout noted below,
+        # restored. The working fallback body sat twenty lines away,
+        # unreachable.
+        #
+        # `_send_verification_email` -- the sibling recovery sender in
+        # this same file -- has always captured the value and branched on
+        # it. One of two call sites written correctly is this repo's
+        # usual shape for such a defect, so this one now matches it.
+        #
+        # Falling back on a false return is safe for THIS type and is not
+        # a general licence: `password_reset` is in
+        # `email_service.MANDATORY_NOTIFICATIONS`, so the preference arm
+        # cannot be what returned False, and no `venue_id` is passed, so
+        # neither can the demo-venue redirect. A false return here
+        # therefore means nothing was sent, never that somebody opted
+        # out.
+        _sent = False
         try:
             from backend.email_service import EmailService
             email_service = EmailService(db)
             user_name = f"{user.first_name or ''} {user.last_name or ''}".strip() or email
-            email_service.send_notification_email(
+            _sent = bool(email_service.send_notification_email(
                 user_email=email,
                 user_id=user.id,
                 notification_type="password_reset",
@@ -1371,11 +1398,17 @@ def forgot_password(request: Request, data: dict):
                     "reset_url": reset_url,
                     "user_email": email,
                 }
-            )
+            ))
         except Exception as e:
             logger.error(f"[AUTH][RESET_FAIL] Failed to send password reset email to {email}: {e}")
-            # Fall back to direct SMTP send if email template doesn't exist
+
+        if not _sent:
+            # Fall back to direct SMTP send: the template is missing, the
+            # service is disabled, or the send above raised.
             try:
+                logger.warning(
+                    "[AUTH][RESET_FAIL] template path did not send to %s - "
+                    "using the direct SMTP fallback", email)
                 _send_reset_email_direct(db, email, user.first_name or "there", reset_url)
             except Exception as e2:
                 # Audit fix (May 2026): tag SMTP failures so admin alerting can
