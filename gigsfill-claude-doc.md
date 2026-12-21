@@ -8,6 +8,64 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-21 (five access gates let a tombstoned entity through):** swept
+  every function in the tree whose job is *"may this user touch this
+  entity"* and found nine. Four already carried `deleted_at IS NULL`
+  (`utils`' two, `venue_emails._venue_access_ok`,
+  `onboarding._check_entity_access`); FIVE did not -- `tax.py`'s
+  `_check_artist_access` / `_check_venue_access`, `media.py`'s
+  `user_can_access_artist` / `user_can_access_venue`, and
+  `artists.artist_access_check`, the probe the frontend gates the artist
+  edit pages on. `backend.utils.check_venue_access` states the policy in
+  its own docstring: the row survives so historical joins render
+  "[Deleted] X", *"but no write operation (edit, create gig, upload flyer,
+  etc.) should ever succeed against a tombstoned venue"*. W-9 and 1099
+  endpoints hang off `tax.py`'s pair, media upload off `media.py`'s.
+
+  **How they survived is the useful half.** `tax.py`'s two carry a
+  2026-11-18 audit comment citing `venue_emails._venue_access_ok` as their
+  precedent -- and THAT function's docstring says *"`deleted_at IS NULL`
+  matches utils: a tombstoned venue sends no mail and changes no
+  settings."* The audit read the right precedent, copied its
+  argument-order lesson, and left the tombstone one. `media.py`'s pair was
+  invisible to `tests/test_access_helper_signatures.py` altogether,
+  because that sweep matches `check_*_access` and `*_access_ok` and these
+  are spelled `user_can_access_*`; its regex is widened now, with route
+  HANDLERS explicitly out (FastAPI fixes their parameter order from the
+  URL, so `artist_access_check` cannot take `db` first).
+
+  **Severity, measured rather than assumed.** `entity_delete` has NULLed
+  `user_id` and removed the `entity_users` rows at tombstone since
+  2026-07-26, so for a properly tombstoned entity BOTH arms of an inline
+  gate already fail and the missing clause changes nothing. Production
+  holds exactly one row predating that migration with its owner intact --
+  venue 9, tombstoned 2026-07-21, `user_id = 1`, the platform owner -- so
+  the live gap was one row wide and it was the admin's own. What is fixed
+  is the next one: any future path that tombstones without clearing the
+  owner reopens all five at once.
+
+  Also checked and CLEAN, recorded so it is not re-swept: every endpoint
+  in `tax.py` and `media.py` has a gate (`/api/users/{user_id}/w9`
+  GET+PUT and the affiliate 1099 read go through `_check_admin(user)` when
+  `user.id != user_id` -- a spelling the first sweep's gate list lacked, so
+  they read as ungated and are not); the two ungated reads are deliberate
+  and documented (`w9-status` returns two booleans behind authentication
+  per a May 2026 audit fix, `requires-w9` one config boolean the booking
+  gate needs); and media reads are public profile content. Separately, a
+  tree-wide AST sweep for `.get` on a row from an `execute` chain without
+  `.mappings()` -- the `sqlite3.Row` / SQLAlchemy `Row` trap -- found **0
+  across 2,336 scopes**, verified against planted positives.
+
+  `tests/test_a_tombstoned_entity_refuses_every_gate.py` (14 tests) pins
+  all nine helpers by AST-sliced source AND behaviorally, with a LIVE
+  entity control beside every refusal, since a gate that refuses
+  everything satisfies the tombstone assertions by itself; it holds the
+  roster against discovery so a tenth helper cannot arrive unnoticed, and
+  names the four non-gates (`is_artist_owner`, `_artist_for_user`,
+  `request_access`, `_block_direct_contract_pdf_access`) with reasons.
+  Each of the three fixes was mutation-verified. Doc sections updated:
+  CLAUDE.md's `backend/utils.py` bullet.
+
 - **2026-12-19b (a fallback gated on an exception could not see a refusal
   that returns):** followed the same account-recovery thread one step
   further -- `/api/forgot-password` has a hand-built reset email,

@@ -2970,5 +2970,28 @@ Cross-cutting helpers worth knowing:
   **Import the two access gates, never restate them.** `flyers.py` kept its own copy
   that was missing `deleted_at IS NULL`, so all 13 of its gates accepted a tombstoned
   venue; a local copy of a gate is correct exactly until the real one is tightened.
+  **Five more copies were found on 2026-12-21** and the way they survived is the
+  transferable part. `tax.py`'s two carry a 2026-11-18 audit comment naming
+  `venue_emails._venue_access_ok` as their precedent — whose own docstring says
+  *"`deleted_at IS NULL` matches utils: a tombstoned venue sends no mail and changes
+  no settings"* — so that audit read the right precedent, copied its ARGUMENT-ORDER
+  lesson and left the tombstone one behind. `media.py`'s pair and
+  `artists.artist_access_check` had neither. `media.py`'s were invisible to
+  `test_access_helper_signatures.py` because its name regex knows `check_*_access`
+  and `*_access_ok` and not **`user_can_access_*`** — a sweep reports full coverage
+  of exactly the spellings it can see, the same blindness as the aliased imports in
+  `test_every_notification_knows_its_side.py`. Three shapes matter when adding one:
+  a bool-returning helper is legitimate (`media.py`'s is asked of an artist **OR** a
+  venue, which a 403-raising gate cannot express), a route HANDLER cannot take `db`
+  first because FastAPI fixes its order from the URL, and either way the clause is
+  still required. **Severity was measured, not assumed**: the tombstone path has
+  NULLed `user_id` and deleted the `entity_users` rows since 2026-07-26, so for a
+  properly tombstoned entity both arms of an inline gate already fail — production
+  holds exactly one pre-migration row with its owner intact (venue 9, tombstoned
+  2026-07-21, owner user 1, the platform owner), so the live gap was one row wide and
+  it was the admin's own. `tests/test_a_tombstoned_entity_refuses_every_gate.py`
+  pins all nine helpers, carries a LIVE-entity control beside every refusal (a gate
+  that refuses everything satisfies the tombstone half on its own), and holds the
+  roster against discovery so a tenth helper cannot be added unnoticed.
 
 When you change a backend route, the dispatch layer (`notification_service`, `email_dispatch`) almost always needs touching too — most actions have email/notification side effects.

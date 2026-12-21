@@ -185,9 +185,17 @@ def _check_artist_access(db, artist_id, user_id):
     first convention cost four months of 500s on the Email Center's delete
     button (see venue_emails._venue_access_ok). Every access helper takes the
     session first now, and tests/test_access_helper_signatures.py says so.
+
+    `deleted_at IS NULL` matches utils (added 2026-12-21). It was missing
+    here for five months while the 2026-11-18 audit comment above cited
+    `venue_emails._venue_access_ok` as its precedent -- whose own docstring
+    says "a tombstoned venue sends no mail and changes no settings". The
+    argument-order lesson was copied across and the tombstone one was not.
+    W-9 and 1099 endpoints hang off these two, so a deleted entity must not
+    reach them.
     """
     return db.execute(
-        text("""SELECT 1 FROM artists a WHERE a.id = :aid AND (a.user_id = :uid
+        text("""SELECT 1 FROM artists a WHERE a.id = :aid AND a.deleted_at IS NULL AND (a.user_id = :uid
             OR EXISTS (SELECT 1 FROM entity_users eu WHERE eu.entity_type = 'artist' AND eu.entity_id = a.id AND eu.user_id = :uid))"""),
         {"aid": artist_id, "uid": user_id}
     ).first()
@@ -195,9 +203,9 @@ def _check_artist_access(db, artist_id, user_id):
 
 def _check_venue_access(db, venue_id, user_id):
     """Access to this venue, as a bool. See `_check_artist_access` for why
-    `db` comes first."""
+    `db` comes first and why `deleted_at IS NULL` is here."""
     return db.execute(
-        text("""SELECT 1 FROM venues v WHERE v.id = :vid AND (v.user_id = :uid
+        text("""SELECT 1 FROM venues v WHERE v.id = :vid AND v.deleted_at IS NULL AND (v.user_id = :uid
             OR EXISTS (SELECT 1 FROM entity_users eu WHERE eu.entity_type = 'venue' AND eu.entity_id = v.id AND eu.user_id = :uid))"""),
         {"vid": venue_id, "uid": user_id}
     ).first()

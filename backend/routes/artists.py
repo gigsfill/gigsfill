@@ -395,12 +395,17 @@ def artist_access_check(artist_id: int, user=Depends(get_current_user), db=Depen
     call written in the utils order would have passed a Session where this
     one reads `artist_id`. The route path is unchanged -- it is what the
     frontend calls; only the Python name moved.
+
+    `deleted_at IS NULL` matches utils (added 2026-12-21). The frontend uses
+    this probe to decide whether to show the edit UI for an act, so a
+    tombstoned one answering 200 offers controls the real gates refuse.
     """
     from sqlalchemy import text as _t
     row = db.execute(
         _t("""
             SELECT 1 FROM artists a
             WHERE a.id = :id
+              AND a.deleted_at IS NULL
               AND (
                 a.user_id = :uid
                 OR EXISTS (

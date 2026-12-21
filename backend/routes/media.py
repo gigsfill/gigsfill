@@ -123,11 +123,22 @@ def venue_media_path(venue_id: int, media_type: str):
     return f"{VENUE_UPLOAD_ROOT}/{venue_id}/{media_type}"
 
 def user_can_access_artist(db, artist_id: int, user_id: int) -> bool:
-    """Check if user owns artist OR has entity_users access"""
+    """Check if user owns artist OR has entity_users access.
+
+    Answers rather than raising because `update_media` / `delete_media` ask
+    it of BOTH an artist and a venue -- a media row belongs to one or the
+    other -- which a 403-raising gate cannot express.
+
+    `deleted_at IS NULL` matches `backend.utils.check_artist_access` (added
+    2026-12-21): no upload may land against a tombstoned act. These two were
+    missed by `test_access_helper_signatures.py` because its name regex knows
+    `check_*_access` and `*_access_ok` and not `user_can_access_*`.
+    """
     result = db.execute(
         text("""
             SELECT 1 FROM artists a
-            WHERE a.id = :aid 
+            WHERE a.id = :aid
+              AND a.deleted_at IS NULL
               AND (
                 a.user_id = :uid
                 OR EXISTS (
@@ -143,11 +154,16 @@ def user_can_access_artist(db, artist_id: int, user_id: int) -> bool:
     return result is not None
 
 def user_can_access_venue(db, venue_id: int, user_id: int) -> bool:
-    """Check if user owns venue OR has entity_users access"""
+    """Check if user owns venue OR has entity_users access.
+
+    See `user_can_access_artist` for why this answers instead of raising and
+    why `deleted_at IS NULL` is here.
+    """
     result = db.execute(
         text("""
             SELECT 1 FROM venues v
-            WHERE v.id = :vid 
+            WHERE v.id = :vid
+              AND v.deleted_at IS NULL
               AND (
                 v.user_id = :uid
                 OR EXISTS (

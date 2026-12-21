@@ -35,8 +35,20 @@ BACKEND = ROOT / "backend"
 
 # The helpers this is about: a function whose job is to decide whether this
 # user may touch this entity.
+# 2026-12-21: `user_can_access_(artist|venue)` added. `routes/media.py`
+# spells its two gates that way, so they matched none of the patterns here
+# and were invisible to this sweep -- which is how they kept a gate copy
+# with no `deleted_at IS NULL` through the 2026-11-18 audit that fixed the
+# argument order everywhere else. A sweep reports full coverage of exactly
+# the spellings it can see.
+#
+# Route HANDLERS are deliberately out (`artists.artist_access_check`):
+# FastAPI fixes their parameter order from the URL and the Depends() chain,
+# so they cannot take `db` first and the rule below does not apply to them.
+# `tests/test_a_tombstoned_entity_refuses_every_gate.py` covers that one.
 NAME = re.compile(r"^_?(check_(venue|artist|entity)_access"
                   r"|_?(venue|artist)_access_ok"
+                  r"|user_can_access_(artist|venue)"
                   r"|check_artist_payout_owner)$")
 
 # A first argument that is a database session, by the names this tree uses.
