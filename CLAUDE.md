@@ -268,6 +268,40 @@ roster row shapes the way `has_completed_gig` is, since a column on the
 first query would leave the banned and non-preferred rows without it --
 which is exactly where a note about a difficult act lives.
 
+**Every line in that record takes Edit and Delete, and the two words mean
+three different things.** The controls were gated on
+`isNote && source === 'note'`, so the automatic half had neither; the owner
+asked for both on everything the same day (*"just always have an Edit and
+Delete button even on the auto derived entries"*), pointing at a Dec 2 line
+reading *"Hey accept!!"* -- which is `preferred_artists.request_note`, **the
+ACT's own words**, and so the clearest case for why Edit cannot mean
+*rewrite*. A typed note is edited in place. A per-NIGHT note writes the row
+Past Gigs already owns, never a second copy here. A derived line gets the
+venue's words **attached underneath it** (`venue_artist_notes.source_key`,
+one per line by UNIQUE index, so a second Edit re-opens the same note);
+overwriting the sentence would let the record contradict the tables it is
+read from, which is the one failure deriving it was meant to rule out.
+**Delete on a derived line HIDES it** (`venue_artist_log_hides`, per
+venue+artist), because there is no source row it would be safe to remove --
+the night really was cancelled, and `DELETE FROM gigs` takes the contract and
+the money with it -- and the hide is REVERSIBLE behind a *"N removed lines"*
+toggle, since a reliability record that can be pruned beyond recall is
+whatever the venue felt like keeping. Every entry therefore carries a stable
+`key` built from the SOURCE ROW's id (`cancellation:12`), never its position:
+both writers outlive the render. Three traps. The migration is TWO-part --
+`CREATE TABLE IF NOT EXISTS` never alters a live table, so `source_key` needs
+`_add_columns` as well, and its UNIQUE index must be created **after** that
+ALTER and not beside the CREATE, or it names a column that does not exist
+yet. An attached note whose line is gone (the gig deleted, the offer swept)
+is kept as a free-standing entry rather than dropped: the site's sentence may
+vanish with its row, but the venue TYPED that. And **a source assertion that
+searches the actions block for `>Edit<` cannot see the bug** -- re-gating the
+whole block on `e.source === 'note'` leaves every such assertion green,
+because the words are legitimately three lines below picking which Delete to
+call. That mutation survived the first draft; the test now slices the
+`} else if (` CONDITION and fails if `source`, `kind` or `isNote` appears in
+it.
+
 **`preferred_artists.status` has FOUR live values and `invited` is the
 one nothing reads.** `make_artist_preferred` has written it since
 2026-09-29 (`invited` grants nothing — every privilege check tests

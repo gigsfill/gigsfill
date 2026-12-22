@@ -1667,6 +1667,15 @@ def setup_database():
             note_date TEXT,
             body      TEXT NOT NULL,
             author_user_id INTEGER,
+            -- The derived line this note is attached to, as
+            -- `venue_artist_log` spells it (`cancellation:12`), or NULL for
+            -- a free-standing note. The owner asked for an Edit button on
+            -- the automatic lines too (2026-12-22), and this is what it
+            -- writes: the site's own sentence is a FACT and stays, the
+            -- venue's words sit under it. Overwriting the sentence instead
+            -- would let the record contradict the tables it is read from,
+            -- which is the one thing deriving it was meant to prevent.
+            source_key TEXT,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME,
             FOREIGN KEY (venue_id)  REFERENCES venues(id),
@@ -1675,6 +1684,29 @@ def setup_database():
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_venue_artist_notes "
                    "ON venue_artist_notes(venue_id, artist_id, id)")
+    # A line the venue has removed from its own copy of the record. The
+    # automatic half is DERIVED, so there is nothing to delete -- the night
+    # was really cancelled and the review was really left -- and a Delete
+    # that quietly dropped the source row would destroy the booking, the
+    # review or the message it was read from. So Delete hides the LINE, per
+    # (venue, artist), and the screen offers it back: this is a reliability
+    # record, and a venue that hides four cancellations and forgets is worse
+    # served than one that cannot hide them at all.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS venue_artist_log_hides (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            venue_id   INTEGER NOT NULL,
+            artist_id  INTEGER NOT NULL,
+            source_key TEXT NOT NULL,
+            author_user_id INTEGER,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (venue_id, artist_id, source_key),
+            FOREIGN KEY (venue_id)  REFERENCES venues(id),
+            FOREIGN KEY (artist_id) REFERENCES artists(id)
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_venue_artist_log_hides "
+                   "ON venue_artist_log_hides(venue_id, artist_id)")
 
     # ==========================================
     # NOTIFICATIONS
@@ -5007,6 +5039,25 @@ def setup_database():
     _add_columns(c4, "gig_cancelled_artists", [
         "cancelled_by TEXT",
     ])
+
+    # `venue_artist_notes` shipped the same morning without this, so the
+    # live table needs the ALTER as well as the CREATE above -- a
+    # CREATE TABLE IF NOT EXISTS never alters a table that already exists.
+    _add_columns(c4, "venue_artist_notes", [
+        "source_key TEXT",
+    ])
+    # Created HERE and not beside the CREATE TABLE: on a database that
+    # already carries the table the column only arrives on the line above,
+    # so an index declared earlier would name a column that does not exist.
+    try:
+        c4.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_venue_artist_notes_src "
+                   "ON venue_artist_notes(venue_id, artist_id, source_key) "
+                   "WHERE source_key IS NOT NULL")
+    except Exception as _vansrc_err:
+        import logging as _lg
+        _lg.getLogger("gigsfill.db").warning(
+            f"[MIGRATION] idx_venue_artist_notes_src skipped: {_vansrc_err}"
+        )
 
     # Correspondence with a user, as a thread.
     #

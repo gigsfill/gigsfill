@@ -34,6 +34,7 @@ already name the variable for the emails.
 import ast
 import io
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import text
 
 from backend.services import venue_artist_log as val
@@ -422,3 +423,466 @@ def test_the_view_gig_link_is_gated_on_the_opener_finding_it():
     assert "this.artists" in src[g:g + 400], (
         "_gigIsOnTheRoster no longer reads the array showGigDetails searches, "
         "so the link and the opener can disagree")
+
+
+# ════════════════════════════════════════════════════════════════════════
+# Edit and Delete on EVERY line, derived ones included
+#
+# 2026-12-22, the owner, on the Dec 2 line reading "Hey accept!!": *"just
+# always have an Edit and Delete button even on the auto derived entries. I
+# see a note on Dec 2 'Hey Accept!!' but user can't edit or delete it."*
+#
+# That line is `preferred_artists.request_note` -- the ACT's own words on its
+# preferred request -- which is exactly why Edit cannot mean "rewrite the
+# sentence". The two gestures therefore resolve differently per half, and the
+# tests below pin WHICH, because both are plausible implementations of the
+# same two words and only one of them keeps the record true.
+# ════════════════════════════════════════════════════════════════════════
+
+def _derived_entry(db, e, source="relationship"):
+    entries, failed = val.timeline(db, e["venue"], e["artist"])
+    assert failed == [], failed
+    hit = [x for x in entries if x["source"] == source]
+    assert hit, f"no {source} line to work with: {_titles(entries)}"
+    return hit[0]
+
+
+def test_every_line_carries_a_stable_handle(db):
+    """Edit and Delete on a derived line both need to name it, and the name
+    has to survive the next render -- a positional key would silently re-aim
+    at whatever moved into that slot."""
+    e = _seed(db)
+    _gig(db, 101, "2026-11-10", "Past Night")
+    db.execute(text("INSERT INTO gig_slots (gig_id, slot_number, artist_id, status) "
+                    "VALUES (101, 1, 20, 'booked')"))
+    db.execute(text("INSERT INTO gig_cancelled_artists (gig_id, artist_id, cancelled_by) "
+                    "VALUES (101, 20, 'artist')"))
+    db.execute(text("INSERT INTO preferred_artists (id, venue_id, artist_id, status, request_note) "
+                    "VALUES (7, 10, 20, 'pending', 'Hey accept!!')"))
+    db.execute(text("INSERT INTO artist_reviews "
+                    "(venue_id, artist_id, gig_id, reviewer_user_id, rating, review_text) "
+                    "VALUES (10, 20, 101, 1, 5, 'Great band')"))
+    db.execute(text("INSERT INTO venue_artist_notes "
+                    "(venue_id, artist_id, note_date, body) VALUES (10, 20, '2026-12-01', 'mine')"))
+    db.commit()
+
+    entries, failed = val.timeline(db, e["venue"], e["artist"])
+    assert failed == [], failed
+    assert entries, "nothing to key"
+    missing = [x["title"] or x["source"] for x in entries if not x.get("key")]
+    assert not missing, f"lines with no handle, so no Edit or Delete: {missing}"
+    keys = [x["key"] for x in entries]
+    assert len(keys) == len(set(keys)), f"two lines share a handle: {keys}"
+    # The handle names the source ROW, so it survives a re-render.
+    assert _derived_entry(db, e, "relationship")["key"] == "relationship:7"
+
+
+def test_a_handle_is_the_row_id_not_the_position(db):
+    """The same line keys the same way across two reads, and the key is not
+    an index: inserting an older line must not re-aim an existing handle."""
+    e = _seed(db)
+    db.execute(text("INSERT INTO preferred_artists (id, venue_id, artist_id, status) "
+                    "VALUES (7, 10, 20, 'approved')"))
+    db.commit()
+    before = _derived_entry(db, e)["key"]
+    # A line that sorts ABOVE it afterwards.
+    db.execute(text("INSERT INTO venue_artist_notes "
+                    "(venue_id, artist_id, note_date, body) VALUES (10, 20, '2099-01-01', 'newer')"))
+    db.commit()
+    assert _derived_entry(db, e)["key"] == before, (
+        "a derived line's handle moved when another line was added -- every "
+        "hide and every attached note would now point at the wrong event")
+
+
+def test_edit_on_a_derived_line_adds_to_it_and_never_rewrites_it(db):
+    """The site's sentence is a FACT. The venue's words go under it.
+
+    This is the half that keeps the record from contradicting the tables it
+    is read from, and on the line that prompted the request it is also the
+    difference between annotating the act's message and rewriting it.
+    """
+    e = _seed(db)
+    db.execute(text("INSERT INTO preferred_artists (id, venue_id, artist_id, status, request_note) "
+                    "VALUES (7, 10, 20, 'pending', 'Hey accept!!')"))
+    db.commit()
+    db.execute(text("INSERT INTO venue_artist_notes "
+                    "(venue_id, artist_id, body, author_user_id, source_key) "
+                    "VALUES (10, 20, 'Chased us for weeks.', 1, 'relationship:7')"))
+    db.commit()
+
+    row = _derived_entry(db, e)
+    assert row["title"] == "They asked you for preferred status", (
+        "the site's own sentence was rewritten by the venue's note")
+    assert "Hey accept!!" in row["body"], (
+        "the ACT's own words were replaced -- the venue would be editing "
+        "something it never said")
+    assert row["note_body"] == "Chased us for weeks."
+    assert row["note_author"] == "Vic Manager"
+    assert row["note_id"]
+
+
+def test_a_note_attached_to_an_event_is_not_also_listed_on_its_own(db):
+    """Or the venue's one comment appears twice: once under the event it is
+    about and once as a free-standing note with no context."""
+    e = _seed(db)
+    db.execute(text("INSERT INTO preferred_artists (id, venue_id, artist_id, status) "
+                    "VALUES (7, 10, 20, 'approved')"))
+    db.execute(text("INSERT INTO venue_artist_notes "
+                    "(venue_id, artist_id, body, source_key) "
+                    "VALUES (10, 20, 'Chased us.', 'relationship:7')"))
+    db.commit()
+    entries, _ = val.timeline(db, e["venue"], e["artist"])
+    standalone = [x for x in entries
+                  if x["source"] == "note" and x.get("body") == "Chased us."]
+    assert not standalone, "the attached note is listed twice"
+    assert _derived_entry(db, e)["note_body"] == "Chased us."
+
+
+def test_a_note_outlives_the_event_it_was_attached_to(db):
+    """The site's sentence can vanish with its row (the gig is deleted, the
+    offer is swept). The venue TYPED this, so losing it silently is the one
+    outcome a notepad may not have."""
+    e = _seed(db)
+    db.execute(text("INSERT INTO venue_artist_notes "
+                    "(venue_id, artist_id, body, source_key) "
+                    "VALUES (10, 20, 'Worth keeping.', 'offer:999')"))
+    db.commit()
+    entries, failed = val.timeline(db, e["venue"], e["artist"])
+    assert failed == [], failed
+    kept = [x for x in entries if x.get("body") == "Worth keeping."]
+    assert kept, "the venue's own words went with the row they were attached to"
+    assert kept[0]["source"] == "note" and kept[0].get("note_id")
+
+
+def test_delete_on_a_derived_line_hides_the_line_and_keeps_the_event(db):
+    """It cannot delete the thing it describes: the night really was
+    cancelled, and dropping the booking row would take the gig, its contract
+    and its money with it."""
+    e = _seed(db)
+    _gig(db, 101, "2026-11-10", "Past Night")
+    db.execute(text("INSERT INTO gig_cancelled_artists (id, gig_id, artist_id, cancelled_by) "
+                    "VALUES (3, 101, 20, 'artist')"))
+    db.commit()
+
+    row = _derived_entry(db, e, "cancellation")
+    assert row["key"] == "cancellation:3"
+    db.execute(text("INSERT INTO venue_artist_log_hides "
+                    "(venue_id, artist_id, source_key) VALUES (10, 20, 'cancellation:3')"))
+    db.commit()
+
+    entries, failed = val.timeline(db, e["venue"], e["artist"])
+    assert failed == [], failed
+    hit = [x for x in entries if x["key"] == "cancellation:3"]
+    assert hit, "the hidden line was dropped, so nothing can offer it back"
+    assert hit[0]["hidden"] is True, "the line is not marked hidden"
+    # And the event itself is untouched.
+    assert db.execute(text("SELECT COUNT(*) FROM gig_cancelled_artists")).scalar() == 1
+    assert db.execute(text("SELECT COUNT(*) FROM gigs WHERE id = 101")).scalar() == 1
+
+
+def test_a_hide_is_scoped_to_the_one_pair(db):
+    """Another venue's copy of the record is not this venue's to edit."""
+    e = _seed(db)
+    db.execute(text("INSERT INTO venues (id, user_id, venue_name, city, state) "
+                    "VALUES (11, 1, 'Other Room', 'Topeka', 'KS')"))
+    _gig(db, 101, "2026-11-10", "Past Night")
+    db.execute(text("INSERT INTO gigs (id, venue_id, date, title, status) "
+                    "VALUES (102, 11, '2026-11-11', 'Theirs', 'open')"))
+    db.execute(text("INSERT INTO gig_cancelled_artists (id, gig_id, artist_id, cancelled_by) "
+                    "VALUES (3, 101, 20, 'artist')"))
+    db.execute(text("INSERT INTO gig_cancelled_artists (id, gig_id, artist_id, cancelled_by) "
+                    "VALUES (4, 102, 20, 'artist')"))
+    db.execute(text("INSERT INTO venue_artist_log_hides "
+                    "(venue_id, artist_id, source_key) VALUES (10, 20, 'cancellation:3')"))
+    db.commit()
+    other, _ = val.timeline(db, 11, e["artist"])
+    assert not any(x.get("hidden") for x in other), (
+        "one venue's hide reached another venue's record")
+
+
+def test_an_unreadable_hide_list_shows_the_record_rather_than_hiding_it(db):
+    """A failed read must not blank the screen, and must SAY so -- quietly
+    serving nine tenths of a reliability record reads as "nothing
+    happened"."""
+    e = _seed(db)
+    db.execute(text("INSERT INTO preferred_artists (id, venue_id, artist_id, status) "
+                    "VALUES (7, 10, 20, 'approved')"))
+    db.commit()
+    db.execute(text("DROP TABLE venue_artist_log_hides"))
+    db.commit()
+    entries, failed = val.timeline(db, e["venue"], e["artist"])
+    assert "hidden" in failed, f"a broken hide list was not reported: {failed}"
+    assert any(x["source"] == "relationship" for x in entries), (
+        "the record emptied because the hide list could not be read")
+
+
+def test_a_broken_annotation_read_costs_the_notes_and_not_the_record(db):
+    e = _seed(db)
+    db.execute(text("INSERT INTO preferred_artists (id, venue_id, artist_id, status) "
+                    "VALUES (7, 10, 20, 'approved')"))
+    db.commit()
+    real = val._attached_notes
+
+    def boom(*a, **k):
+        raise RuntimeError("no")
+    val._attached_notes = boom
+    try:
+        entries, failed = val.timeline(db, e["venue"], e["artist"])
+    finally:
+        val._attached_notes = real
+    assert "notes_on_events" in failed, failed
+    assert any(x["source"] == "relationship" for x in entries)
+
+
+def test_only_one_note_can_attach_to_one_line(db):
+    """Edit re-opens the same note rather than stacking another under the
+    event. Without the constraint the route's race handler has nothing to
+    catch and a double press leaves two comments on one line."""
+    import sqlalchemy.exc
+    e = _seed(db)
+    db.execute(text("INSERT INTO venue_artist_notes "
+                    "(venue_id, artist_id, body, source_key) "
+                    "VALUES (10, 20, 'first', 'relationship:7')"))
+    db.commit()
+    with pytest.raises(sqlalchemy.exc.IntegrityError):
+        db.execute(text("INSERT INTO venue_artist_notes "
+                        "(venue_id, artist_id, body, source_key) "
+                        "VALUES (10, 20, 'second', 'relationship:7')"))
+        db.commit()
+    db.rollback()
+    # ...while free-standing notes stay unlimited: that is the log.
+    for b in ("a", "b", "c"):
+        db.execute(text("INSERT INTO venue_artist_notes "
+                        "(venue_id, artist_id, body) VALUES (10, 20, :b)"), {"b": b})
+    db.commit()
+    assert db.execute(text("SELECT COUNT(*) FROM venue_artist_notes "
+                           "WHERE source_key IS NULL")).scalar() == 3
+
+
+# ── the four doors, driven for real ──────────────────────────────────────
+class _FakeUser:
+    def __init__(self, uid=1):
+        self.id = uid
+
+
+class _FakeReq:
+    def __init__(self, body):
+        self._body = body
+
+    async def json(self):
+        return self._body
+
+
+def _log_api(db, e, uid=1):
+    import backend.routes.preferred_artists as pa
+    return pa.get_venue_artist_log(e["venue"], e["artist"],
+                                   user=_FakeUser(uid), db=db)
+
+
+def _note_api(db, e, body, source_key=None, uid=1):
+    import asyncio
+    import backend.routes.preferred_artists as pa
+    payload = {"body": body}
+    if source_key:
+        payload["source_key"] = source_key
+    return asyncio.run(pa.add_venue_artist_note(
+        e["venue"], e["artist"], _FakeReq(payload), user=_FakeUser(uid), db=db))
+
+
+def _hide_api(db, e, source_key, uid=1):
+    import asyncio
+    import backend.routes.preferred_artists as pa
+    return asyncio.run(pa.hide_venue_artist_log_entry(
+        e["venue"], e["artist"], _FakeReq({"source_key": source_key}),
+        user=_FakeUser(uid), db=db))
+
+
+def _unhide_api(db, e, source_key, uid=1):
+    import asyncio
+    import backend.routes.preferred_artists as pa
+    return asyncio.run(pa.unhide_venue_artist_log_entry(
+        e["venue"], e["artist"], _FakeReq({"source_key": source_key}),
+        user=_FakeUser(uid), db=db))
+
+
+def _relationship_fixture(db):
+    e = _seed(db)
+    db.execute(text("INSERT INTO preferred_artists (id, venue_id, artist_id, status, request_note) "
+                    "VALUES (7, 10, 20, 'pending', 'Hey accept!!')"))
+    db.commit()
+    return e
+
+
+def test_the_screen_is_handed_the_hidden_lines_and_their_count(db):
+    """Withheld, they could not be offered back; and a count the screen
+    cannot see is a count it cannot show, so a venue reading a short record
+    would not know it is a short record."""
+    e = _relationship_fixture(db)
+    out = _log_api(db, e)
+    assert out["hidden_count"] == 0 and out["hidden"] == []
+    assert any(x["source"] == "relationship" for x in out["entries"])
+
+    _hide_api(db, e, "relationship:7")
+    out = _log_api(db, e)
+    assert out["hidden_count"] == 1, out
+    assert [x["key"] for x in out["hidden"]] == ["relationship:7"]
+    assert not any(x["source"] == "relationship" for x in out["entries"]), (
+        "a hidden line is still on the visible list")
+
+
+def test_a_removed_line_comes_back(db):
+    """Hiding must be reversible. A reliability record that can be pruned
+    beyond recall becomes whatever the venue felt like keeping."""
+    e = _relationship_fixture(db)
+    _hide_api(db, e, "relationship:7")
+    assert _log_api(db, e)["hidden_count"] == 1
+    _unhide_api(db, e, "relationship:7")
+    out = _log_api(db, e)
+    assert out["hidden_count"] == 0
+    assert any(x["source"] == "relationship" for x in out["entries"])
+
+
+def test_hiding_twice_is_not_an_error(db):
+    """Two presses, or a retry after a dropped response, must not 500."""
+    e = _relationship_fixture(db)
+    _hide_api(db, e, "relationship:7")
+    _hide_api(db, e, "relationship:7")
+    assert _log_api(db, e)["hidden_count"] == 1
+
+
+def test_the_hide_door_refuses_the_venues_own_note(db):
+    """A typed note has a real row and a real Delete. Hiding it instead would
+    leave the venue's own words on the screen with no way to edit them."""
+    e = _seed(db)
+    db.execute(text("INSERT INTO venue_artist_notes "
+                    "(venue_id, artist_id, body) VALUES (10, 20, 'mine')"))
+    db.commit()
+    key = [x for x in _log_api(db, e)["entries"] if x["source"] == "note"][0]["key"]
+    with pytest.raises(HTTPException) as ex:
+        _hide_api(db, e, key)
+    assert ex.value.status_code == 400
+
+
+def test_the_hide_door_refuses_an_unnamed_line(db):
+    e = _relationship_fixture(db)
+    for bad in ("", "   "):
+        with pytest.raises(HTTPException) as ex:
+            _hide_api(db, e, bad)
+        assert ex.value.status_code == 400
+
+
+def test_pressing_edit_twice_edits_the_one_note(db):
+    """The route UPDATEs before it INSERTs, so a second Edit re-opens the
+    same note rather than stacking another under the event -- and a double
+    click does not 500 against the unique index."""
+    e = _relationship_fixture(db)
+    _note_api(db, e, "First thought.", source_key="relationship:7")
+    _note_api(db, e, "Second thought.", source_key="relationship:7")
+    assert db.execute(text("SELECT COUNT(*) FROM venue_artist_notes "
+                           "WHERE source_key = 'relationship:7'")).scalar() == 1
+    row = [x for x in _log_api(db, e)["entries"]
+           if x["source"] == "relationship"][0]
+    assert row["note_body"] == "Second thought."
+    assert row["title"] == "They asked you for preferred status", (
+        "the site's own sentence was overwritten by the venue's note")
+
+
+def test_the_count_beside_the_link_counts_attached_notes_too(db):
+    """It promises "your writing about this act", and a note on an event is
+    writing about this act -- a count that skipped them would read as zero
+    for a venue whose notes are all annotations."""
+    e = _relationship_fixture(db)
+    assert _log_api(db, e)["note_count"] == 0
+    _note_api(db, e, "Chased us for weeks.", source_key="relationship:7")
+    assert _log_api(db, e)["note_count"] == 1
+    _note_api(db, e, "Free-standing.")
+    assert _log_api(db, e)["note_count"] == 2
+
+
+def test_a_note_cannot_be_attached_to_another_venues_line(db):
+    """The write is scoped to the pair in the row it inserts, so a guessed
+    key writes into this venue's own record and reaches nobody else's."""
+    e = _relationship_fixture(db)
+    db.execute(text("INSERT INTO venues (id, user_id, venue_name, city, state) "
+                    "VALUES (11, 1, 'Other Room', 'Topeka', 'KS')"))
+    db.commit()
+    _note_api(db, e, "mine", source_key="relationship:999")
+    assert db.execute(text("SELECT venue_id FROM venue_artist_notes "
+                           "WHERE source_key = 'relationship:999'")).scalar() == 10
+    other, _ = val.timeline(db, 11, e["artist"])
+    assert not any(x.get("note_body") for x in other)
+
+
+# ── the screen draws both, on every line ────────────────────────────────
+def test_every_line_on_the_screen_draws_edit_and_delete():
+    """The reported bug: *"I see a note on Dec 2 'Hey Accept!!' but user can't
+    edit or delete it."* The controls used to be gated on
+    `isNote && e.source === 'note'`, so every automatic line had neither.
+
+    Pinned as source because jsdom is not loaded for this suite; the property
+    is that the actions block has no `source`-based gate left on it, and that
+    the derived arm reaches the HIDE door rather than deleting anything.
+    """
+    src = io.open("app/static/js/my-artists.js", encoding="utf-8").read()
+    i = src.index("let actions = '';")
+    block = src[i:i + 1900]
+    assert ">Edit<" in block and ">Delete<" in block, (
+        "the row no longer draws both controls")
+    assert "isHidden" in block and ">Restore<" in block, (
+        "a removed line must offer Restore instead, not Edit on a line "
+        "nothing can see")
+    assert "hideArtistLogEntry" in block, (
+        "Delete on a derived line no longer reaches the hide door")
+    assert "e.source === 'note'" in block and "e.source === 'gig_note'" in block, (
+        "the three Delete shapes collapsed -- a derived line would reach a "
+        "note endpoint, or a real note would be hidden instead of deleted")
+
+    # THE property, and the one a "does it mention Edit?" assertion cannot
+    # see: what DECIDES whether the pair is drawn. Restoring the reported
+    # bug means putting `e.source` back on this condition, and the words
+    # `e.source === 'note'` are legitimately three lines below it picking
+    # which Delete to call -- so a mutation gating the whole block survives
+    # any assertion that merely searches the block for them. It survived the
+    # first draft of this test for exactly that reason.
+    j = block.index("} else if (")
+    gate = block[j:block.index("{", j)]
+    for forbidden in ("source", "kind", "isNote"):
+        assert forbidden not in gate, (
+            f"the Edit/Delete pair is gated on `{forbidden}` ({gate.strip()}), "
+            "so some kind of line has neither again -- which is the reported "
+            "bug: *\"I see a note on Dec 2 'Hey Accept!!' but user can't edit "
+            "or delete it\"*")
+    assert "key" in gate, (
+        "the pair is drawn without checking the line has a handle, so Edit "
+        "would post an empty key and Delete would hide nothing")
+
+
+def test_delete_on_a_derived_line_never_calls_a_destructive_endpoint():
+    """There is no source row it would be safe to remove. The one DELETE this
+    screen issues against a gig is the venue's own per-night NOTE."""
+    src = io.open("app/static/js/my-artists.js", encoding="utf-8").read()
+    i = src.index("hideArtistLogEntry(key) {")
+    body = src[i:i + 2600]
+    assert "/log/hide" in body, "the hide handler does not call the hide door"
+    assert "method: 'POST'" in body
+    assert "method: 'DELETE'" not in body, (
+        "Delete on a derived line issues a DELETE -- the night really was "
+        "cancelled and the booking row is not this screen's to remove")
+
+
+def test_edit_on_a_derived_line_posts_a_note_rather_than_rewriting_the_line():
+    src = io.open("app/static/js/my-artists.js", encoding="utf-8").read()
+    i = src.index("async saveArtistEntryNote(key) {")
+    body = src[i:i + 1800]
+    assert "source_key: sk" in body, (
+        "the annotation is not attached to its line, so it would appear as a "
+        "free-standing note with no context")
+    assert "/notes" in body and "method: 'POST'" in body
+
+
+def test_the_cache_buster_moved_with_the_file():
+    """A fix in this file is not live until the page's ?v= moves; a stale
+    copy has none of these handlers and every Edit is a dead button."""
+    html = io.open("app/venue-create-gigs.html", encoding="utf-8").read()
+    assert "my-artists.js?v=26" in html, (
+        "my-artists.js changed and the page still asks for the old version")

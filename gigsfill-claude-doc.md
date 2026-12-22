@@ -8,6 +8,50 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-22 (every line in that record takes Edit and Delete, and the two
+  words mean three different things):** the controls were gated on
+  `isNote && e.source === 'note'`, so the whole automatic half of the record
+  had neither. The owner, pointing at a Dec 2 line: *"just always have an
+  Edit and Delete button even on the auto derived entries. I see a note on
+  Dec 2 'Hey Accept!!' but user can't edit or delete it."* That line is
+  `preferred_artists.request_note` -- the ACT's own message on its preferred
+  request -- which is also the clearest reason Edit cannot mean *rewrite*.
+  Resolved per kind. A typed note is edited and deleted in place. A per-NIGHT
+  note writes the `venue_gig_notes` row Past Gigs already owns (new DELETE
+  beside the existing PUT; it removes the row rather than blanking it,
+  because the log filters on a non-empty body and an empty string would
+  vanish here while still looking saved in Past Gigs). A **derived** line
+  gets the venue's words attached underneath it -- new
+  `venue_artist_notes.source_key`, one note per line by UNIQUE index, so a
+  second Edit re-opens the same note and a double click cannot stack two --
+  and the site's own sentence stays, because overwriting it would let the
+  record contradict the tables it is read from. **Delete on a derived line
+  hides the line**: new `venue_artist_log_hides`, keyed per (venue, artist,
+  source_key), reversible behind a *"N removed lines"* toggle, since there is
+  no source row it would be safe to remove and a hide with no way back makes
+  a reliability record whatever the venue felt like keeping. Every entry now
+  carries a stable `key` built from the SOURCE ROW's id (`cancellation:12`),
+  never its position -- both writers outlive the render that produced it. An
+  attached note whose line is gone is kept as a free-standing entry, because
+  the venue typed it. New doors:
+  `POST /api/venues/{vid}/artists/{aid}/log/hide` and `.../log/unhide`, plus
+  `DELETE /api/venues/{vid}/gigs/{gid}/artist-note/{aid}`; `POST .../notes`
+  takes an optional `source_key`; `/log` now returns `hidden` and
+  `hidden_count` beside `entries`, and `note_count` counts attached notes
+  too. `entity_delete` clears the hides on both directions.
+  `my-artists.js?v=26`. 12 new tests in
+  `tests/test_the_venue_keeps_notes_on_an_artist.py` (44 total). Three traps
+  worth knowing: the migration is TWO-part, since
+  `CREATE TABLE IF NOT EXISTS` never alters a live table, and the new UNIQUE
+  index must be created AFTER that ALTER rather than beside the CREATE or it
+  names a column that does not exist yet; and a source assertion searching
+  the actions block for `>Edit<` **cannot see the bug** -- re-gating the whole
+  block on `e.source === 'note'` leaves it green, because those words are
+  legitimately three lines below picking which Delete to call, so the test
+  slices the `} else if (` condition instead. That mutation survived the
+  first draft. Doc sections updated: Data Model (both tables),
+  `routes/preferred_artists.py`, Known Issues.
+
 - **2026-12-22 (the venue keeps notes on an artist, and one sentence in them
   could have been a lie):** the owner asked for *"a specific text box area
   where the user can just keep a running notepad going with notes about

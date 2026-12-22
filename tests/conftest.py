@@ -703,12 +703,26 @@ def _create_fixture_tables(session):
         # The venue's running record of one artist (2026-12-22).
         "CREATE TABLE venue_artist_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, "
         "venue_id INTEGER NOT NULL, artist_id INTEGER NOT NULL, note_date TEXT, "
-        "body TEXT NOT NULL, author_user_id INTEGER, "
+        "body TEXT NOT NULL, author_user_id INTEGER, source_key TEXT, "
         "created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME)",
-        # The per-NIGHT notes the log folds in read-only.
+        # The constraint behind "Edit re-opens the same note": without it a
+        # second press stacks another note under one event, and the route's
+        # race handler has nothing to catch. Declared here because the
+        # fixture copies COLUMNS out of the real schema and never indexes.
+        "CREATE UNIQUE INDEX idx_venue_artist_notes_src ON venue_artist_notes"
+        "(venue_id, artist_id, source_key) WHERE source_key IS NOT NULL",
+        # Delete on a DERIVED line hides it -- there is no source row it
+        # would be safe to remove.
+        "CREATE TABLE venue_artist_log_hides (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "venue_id INTEGER NOT NULL, artist_id INTEGER NOT NULL, "
+        "source_key TEXT NOT NULL, author_user_id INTEGER, "
+        "created_at DATETIME DEFAULT CURRENT_TIMESTAMP, "
+        "UNIQUE (venue_id, artist_id, source_key))",
+        # The per-NIGHT notes the log folds in.
         "CREATE TABLE venue_gig_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, "
         "venue_id INTEGER NOT NULL, gig_id INTEGER NOT NULL, artist_id INTEGER NOT NULL, "
-        "notes TEXT, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+        "notes TEXT, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, "
+        "UNIQUE (venue_id, gig_id, artist_id))",
         # 2026-11-20: `/api/gigs/public` sub-selects a vanity slug per
         # venue/artist, so driving that endpoint from a test needs the
         # table. Mirrors production's shape (slug/entity_type/entity_id).

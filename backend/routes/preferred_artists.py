@@ -1382,14 +1382,26 @@ def get_venue_artist_log(venue_id: int, artist_id: int,
     check_venue_access(db, venue_id, user.id)
 
     from backend.services import venue_artist_log as _val
-    entries, failed = _val.timeline(db, venue_id, artist_id)
+    all_entries, failed = _val.timeline(db, venue_id, artist_id)
+
+    # A hidden line is sent SEPARATELY rather than withheld, so the screen
+    # can say how many there are and offer them back. Delete on a derived
+    # line hides it -- there is no source row it would be safe to remove --
+    # and a hide nothing can undo turns a reliability record into whatever
+    # the venue felt like keeping.
+    entries = [e for e in all_entries if not e.get("hidden")]
+    hidden = [e for e in all_entries if e.get("hidden")]
 
     artist_name = db.execute(
         text("SELECT name FROM artists WHERE id = :aid"), {"aid": artist_id}
     ).scalar() or "Artist"
-    note_count = sum(1 for e in entries if e.get("source") == "note")
+    # Counts the venue's OWN writing, free-standing or attached to an event,
+    # because that is what the roster link's number promises.
+    note_count = sum(1 for e in all_entries
+                     if e.get("source") == "note" or e.get("note_id"))
     return {"artist_id": artist_id, "artist_name": artist_name,
-            "entries": entries, "note_count": note_count,
+            "entries": entries, "hidden": hidden,
+            "hidden_count": len(hidden), "note_count": note_count,
             "today": _venue_today(db, venue_id), "failed": failed}
 
 
@@ -1417,14 +1429,45 @@ async def add_venue_artist_note(venue_id: int, artist_id: int, request: Request,
     if not exists:
         raise HTTPException(404, "Artist not found")
 
-    db.execute(text("""
-        INSERT INTO venue_artist_notes
-            (venue_id, artist_id, note_date, body, author_user_id)
-        VALUES (:vid, :aid, :nd, :body, :uid)
-    """), {"vid": venue_id, "aid": artist_id, "nd": note_date,
-           "body": body, "uid": user.id})
+    # Attaching to a derived line (2026-12-22). The site's own sentence is a
+    # fact and is never rewritten -- the venue's words go UNDER it -- so Edit
+    # on an automatic entry lands here with its `key`, and pressing Edit
+    # again re-opens the same note rather than stacking a second one.
+    source_key = (data.get("source_key") or "").strip()[:120] or None
+
+    if source_key:
+        # UPDATE first: the SELECT-then-INSERT shape races a double click
+        # into two notes under one event, and the unique index would then
+        # 500 the second press rather than saving it.
+        res = db.execute(text("""
+            UPDATE venue_artist_notes
+               SET body = :body, updated_at = CURRENT_TIMESTAMP
+             WHERE venue_id = :vid AND artist_id = :aid AND source_key = :sk
+        """), {"body": body, "vid": venue_id, "aid": artist_id, "sk": source_key})
+        if res.rowcount:
+            db.commit()
+            return {"ok": True, "attached": True}
+
+    try:
+        db.execute(text("""
+            INSERT INTO venue_artist_notes
+                (venue_id, artist_id, note_date, body, author_user_id, source_key)
+            VALUES (:vid, :aid, :nd, :body, :uid, :sk)
+        """), {"vid": venue_id, "aid": artist_id, "nd": note_date,
+               "body": body, "uid": user.id, "sk": source_key})
+    except Exception:
+        # Two presses landed together. The other one wrote the row, so this
+        # one carries the later text.
+        if not source_key:
+            raise
+        db.rollback()
+        db.execute(text("""
+            UPDATE venue_artist_notes
+               SET body = :body, updated_at = CURRENT_TIMESTAMP
+             WHERE venue_id = :vid AND artist_id = :aid AND source_key = :sk
+        """), {"body": body, "vid": venue_id, "aid": artist_id, "sk": source_key})
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "attached": bool(source_key)}
 
 
 @router.put("/api/venues/{venue_id}/artist-notes/{note_id}")
@@ -1467,6 +1510,83 @@ def delete_venue_artist_note(venue_id: int, note_id: int,
                      {"nid": note_id, "vid": venue_id})
     if not res.rowcount:
         raise HTTPException(404, "Note not found")
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/api/venues/{venue_id}/artists/{artist_id}/log/hide")
+async def hide_venue_artist_log_entry(venue_id: int, artist_id: int, request: Request,
+                                      user=Depends(get_current_user), db=Depends(get_db)):
+    """Remove one DERIVED line from this venue's copy of the record.
+
+    Delete on an automatic entry cannot mean "delete the thing it describes":
+    the night really was cancelled, the review really was left, and dropping
+    a booking row to tidy a notepad would take the gig, its contract and its
+    money with it. So it hides the LINE, scoped to this (venue, artist) pair,
+    and `/log` keeps returning it under `hidden` so the screen can put it
+    back. A note the venue typed is not hidden -- it is deleted outright
+    through the note endpoints, because there it really is theirs to remove.
+    """
+    from backend.utils import check_venue_access
+    check_venue_access(db, venue_id, user.id)
+
+    data = await request.json()
+    source_key = (data.get("source_key") or "").strip()[:120]
+    if not source_key:
+        raise HTTPException(400, "Nothing to hide \u2014 no entry was named.")
+    if source_key.startswith("note:"):
+        # A free-standing note has a real row; hiding it would leave the
+        # venue's own words on the screen with no way to edit them.
+        raise HTTPException(400, "Delete your own note from the note itself.")
+
+    db.execute(text("""
+        INSERT OR IGNORE INTO venue_artist_log_hides
+            (venue_id, artist_id, source_key, author_user_id)
+        VALUES (:vid, :aid, :sk, :uid)
+    """), {"vid": venue_id, "aid": artist_id, "sk": source_key, "uid": user.id})
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/api/venues/{venue_id}/artists/{artist_id}/log/unhide")
+async def unhide_venue_artist_log_entry(venue_id: int, artist_id: int, request: Request,
+                                        user=Depends(get_current_user), db=Depends(get_db)):
+    """Put a hidden line back. Ungated beyond access: restoring a true line
+    is always safe, the same reasoning as clearing an availability answer."""
+    from backend.utils import check_venue_access
+    check_venue_access(db, venue_id, user.id)
+
+    data = await request.json()
+    source_key = (data.get("source_key") or "").strip()[:120]
+    if not source_key:
+        raise HTTPException(400, "Nothing to restore \u2014 no entry was named.")
+    db.execute(text("""
+        DELETE FROM venue_artist_log_hides
+         WHERE venue_id = :vid AND artist_id = :aid AND source_key = :sk
+    """), {"vid": venue_id, "aid": artist_id, "sk": source_key})
+    db.commit()
+    return {"ok": True}
+
+
+@router.delete("/api/venues/{venue_id}/gigs/{gig_id}/artist-note/{artist_id}")
+def clear_venue_gig_note(venue_id: int, gig_id: int, artist_id: int,
+                         user=Depends(get_current_user), db=Depends(get_db)):
+    """Delete the venue's private note for one NIGHT.
+
+    The running record folds these in, so the owner's "Edit and Delete on
+    every entry" needs a delete for them too. It removes the row rather than
+    blanking it: `venue_artist_log` filters on a non-empty body, so an empty
+    string would vanish from this screen and sit on in Past Gigs as a note
+    that looks saved. The PUT above is the editor, already owned by the
+    per-night screen -- deliberately not a second editor here, which could
+    disagree with the first.
+    """
+    from backend.utils import check_venue_access
+    check_venue_access(db, venue_id, user.id)
+    db.execute(text("""
+        DELETE FROM venue_gig_notes
+         WHERE venue_id = :vid AND gig_id = :gid AND artist_id = :aid
+    """), {"vid": venue_id, "gid": gig_id, "aid": artist_id})
     db.commit()
     return {"ok": True}
 

@@ -46,6 +46,31 @@ Each source is fetched in its own try. A source that fails costs ONE kind of
 line; an exception that escaped would empty the screen, and an empty record
 tells the venue this act has no history with them, which is the same class
 of accurate-sounding falsehood.
+
+**Every line can be edited and deleted, including the derived ones**
+(2026-12-22, the owner: *"just always have an Edit and Delete button even on
+the auto derived entries"*), and what those two words MEAN differs by half:
+
+  * A note the venue typed is edited and deleted in place -- it is theirs.
+  * A derived line has no row of its own to rewrite, so **Edit attaches the
+    venue's own words to it** (a `venue_artist_notes` row carrying
+    `source_key`). The site's sentence is a fact and stays; the venue's note
+    sits under it. Letting the sentence itself be overwritten would let the
+    record contradict the tables it is read from, which is the one failure
+    deriving it was meant to rule out -- and on the line that carries the
+    ACT's own words (a message, a preferred request) it would be rewriting
+    something the venue did not say.
+  * **Delete hides the LINE**, per (venue, artist), via
+    `venue_artist_log_hides`. There is no source row it would be safe to
+    remove: the night really was cancelled, the review really was left, and
+    dropping the booking row to tidy a notepad is not a trade worth making.
+    Hiding is REVERSIBLE and the count is reported, because this is a
+    reliability record -- a venue that buried four cancellations and forgot
+    is worse served than one that could not bury them.
+
+Every entry therefore carries a stable `key`, which is the handle both of
+those write paths use. A key must survive a rebuild of the screen, so it is
+the SOURCE ROW's id and never the position in the list.
 """
 from __future__ import annotations
 
@@ -81,6 +106,19 @@ def _day(value):
     return str(value or "")[:10] or None
 
 
+def _key(source, ident):
+    """The stable handle for one line: `cancellation:12`.
+
+    Built from the SOURCE ROW's id, never from the line's position, because
+    both writers that use it (the attached note and the hide) outlive the
+    render that produced it -- a positional key would silently re-aim at
+    whatever moved into that slot. A source whose row has no id of its own
+    keys on the thing it is one-per: a booking on its gig, the relationship
+    on its roster row.
+    """
+    return f"{source}:{ident}"
+
+
 # ── the venue's own notes ────────────────────────────────────────────────
 def _typed_notes(db, venue_id, artist_id):
     out = []
@@ -88,6 +126,7 @@ def _typed_notes(db, venue_id, artist_id):
         -- `users` has first_name / last_name and NO `name` column; a
         -- `u.name` here parses, passes review and 500s in production.
         SELECT n.id, n.note_date, n.body, n.created_at, n.updated_at,
+               n.source_key,
                TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, ''))
                    AS author_name,
                u.email AS author_email
@@ -96,9 +135,16 @@ def _typed_notes(db, venue_id, artist_id):
         WHERE n.venue_id = :vid AND n.artist_id = :aid
         ORDER BY n.id DESC
     """, {"vid": venue_id, "aid": artist_id}):
+        if (r["source_key"] or "").strip():
+            # Attached to a derived line. It is folded INTO that line by
+            # `_attach_notes` rather than listed on its own, or the screen
+            # would show the venue's comment twice: once under the event it
+            # is about and once as a free-standing note with no context.
+            continue
         out.append({
             "kind": "note",
             "source": "note",
+            "key": _key("note", r["id"]),
             "note_id": r["id"],
             "date": _day(r["note_date"]) or _day(r["created_at"]),
             "at": str(r["created_at"] or ""),
@@ -133,6 +179,9 @@ def _gig_notes(db, venue_id, artist_id):
         out.append({
             "kind": "note",
             "source": "gig_note",
+            # Edited and deleted through the per-night endpoint that already
+            # owns this row, so the two screens cannot disagree about it.
+            "key": _key("gig_note", r["gig_id"]),
             "gig_id": r["gig_id"],
             "date": _day(r["gig_date"]) or _day(r["updated_at"]),
             "at": str(r["updated_at"] or ""),
@@ -147,7 +196,7 @@ def _cancellations(db, venue_id, artist_id):
     """Who came off which night, and — where it is known — who ended it."""
     out = []
     for r in _rows(db, """
-        SELECT gca.gig_id, gca.cancelled_at, gca.cancelled_by,
+        SELECT gca.id, gca.gig_id, gca.cancelled_at, gca.cancelled_by,
                g.date AS gig_date, g.title
         FROM gig_cancelled_artists gca
         JOIN gigs g ON g.id = gca.gig_id
@@ -168,6 +217,7 @@ def _cancellations(db, venue_id, artist_id):
         out.append({
             "kind": "event",
             "source": "cancellation",
+            "key": _key("cancellation", r["id"]),
             "gig_id": r["gig_id"],
             # Dated by when the cancellation happened, not by the night: the
             # question this log answers is "when did they do that", and a
@@ -242,6 +292,7 @@ def _bookings(db, venue_id, artist_id, cancelled_gig_ids):
         out.append({
             "kind": "event",
             "source": "booking",
+            "key": _key("booking", r["gig_id"]),
             "gig_id": r["gig_id"],
             "date": day,
             "at": "",
@@ -263,6 +314,9 @@ def _declines(db, venue_id, artist_id):
         out.append({
             "kind": "event",
             "source": "decline",
+            # One decline per (gig, artist) and the screen is already scoped
+            # to the artist, so the gig is the stable handle.
+            "key": _key("decline", r["gig_id"]),
             "gig_id": r["gig_id"],
             "date": _day(r["created_at"]) or _day(r["gig_date"]),
             "at": str(r["created_at"] or ""),
@@ -282,8 +336,8 @@ def _offers(db, venue_id, artist_id):
     """
     out = []
     for r in _rows(db, """
-        SELECT wl.gig_id, wl.offer_sent_at, wl.offer_declined, wl.decline_reason,
-               g.date AS gig_date, g.title
+        SELECT wl.id, wl.gig_id, wl.offer_sent_at, wl.offer_declined,
+               wl.decline_reason, g.date AS gig_date, g.title
         FROM gig_waitlist wl
         JOIN gigs g ON g.id = wl.gig_id
         WHERE g.venue_id = :vid AND wl.artist_id = :aid
@@ -299,6 +353,7 @@ def _offers(db, venue_id, artist_id):
         out.append({
             "kind": "event",
             "source": "offer",
+            "key": _key("offer", r["id"]),
             "gig_id": r["gig_id"],
             "date": _day(r["offer_sent_at"]) or _day(r["gig_date"]),
             "at": str(r["offer_sent_at"] or ""),
@@ -324,6 +379,7 @@ def _messages(db, venue_id, artist_id):
         out.append({
             "kind": "event",
             "source": "message",
+            "key": _key("vamsg", r["id"]),
             "date": _day(r["created_at"]),
             "at": str(r["created_at"] or ""),
             "title": who,
@@ -347,6 +403,7 @@ def _messages(db, venue_id, artist_id):
         out.append({
             "kind": "event",
             "source": "message",
+            "key": _key("gigmsg", r["id"]),
             "gig_id": r["gig_id"],
             "date": _day(r["created_at"]),
             "at": str(r["created_at"] or ""),
@@ -368,6 +425,7 @@ def _reviews(db, venue_id, artist_id):
         out.append({
             "kind": "event",
             "source": "review",
+            "key": _key("review", r["id"]),
             "gig_id": r["gig_id"],
             "date": _day(r["created_at"]),
             "at": str(r["created_at"] or ""),
@@ -386,6 +444,7 @@ def _bans(db, venue_id, artist_id):
         out.append({
             "kind": "event",
             "source": "ban",
+            "key": _key("ban", r["id"]),
             "date": _day(r["created_at"]),
             "at": str(r["created_at"] or ""),
             "title": "You banned them from your venue",
@@ -403,7 +462,7 @@ def _relationship(db, venue_id, artist_id):
     current status is on the roster row itself, which is where it belongs.
     """
     r = db.execute(text("""
-        SELECT status, created_at, request_note, decision_note
+        SELECT id, status, created_at, request_note, decision_note
         FROM preferred_artists WHERE venue_id = :vid AND artist_id = :aid
     """), {"vid": venue_id, "aid": artist_id}).mappings().first()
     if not r:
@@ -419,11 +478,50 @@ def _relationship(db, venue_id, artist_id):
     return [{
         "kind": "event",
         "source": "relationship",
+        "key": _key("relationship", r["id"]),
         "date": _day(r["created_at"]),
         "at": str(r["created_at"] or ""),
         "title": title,
         "body": body,
     }]
+
+
+# ── what the venue has done to the derived half ─────────────────────────
+def _attached_notes(db, venue_id, artist_id):
+    """The venue's own words on derived lines, keyed by `source_key`.
+
+    Read as its own source so a failure here costs the annotations and not
+    the record: an exception escaping would empty the screen, and an empty
+    reliability record reads as "nothing happened".
+    """
+    out = {}
+    for r in _rows(db, """
+        SELECT n.id, n.source_key, n.body, n.created_at, n.updated_at,
+               TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, ''))
+                   AS author_name,
+               u.email AS author_email
+        FROM venue_artist_notes n
+        LEFT JOIN users u ON u.id = n.author_user_id
+        WHERE n.venue_id = :vid AND n.artist_id = :aid
+          AND COALESCE(n.source_key, '') != ''
+        ORDER BY n.id ASC
+    """, {"vid": venue_id, "aid": artist_id}):
+        out[r["source_key"]] = {
+            "note_id": r["id"],
+            "note_at": str(r["created_at"] or ""),
+            "note_body": r["body"] or "",
+            "note_author": (r["author_name"] or r["author_email"] or "").strip(),
+            "note_edited": bool(r["updated_at"]),
+        }
+    return out
+
+
+def _hidden_keys(db, venue_id, artist_id):
+    """Lines this venue has removed from its own copy of the record."""
+    return {r["source_key"] for r in _rows(db, """
+        SELECT source_key FROM venue_artist_log_hides
+        WHERE venue_id = :vid AND artist_id = :aid
+    """, {"vid": venue_id, "aid": artist_id})}
 
 
 _SOURCES = (
@@ -474,6 +572,51 @@ def timeline(db, venue_id, artist_id):
             logger.warning("venue_artist_log %s failed v=%s a=%s: %s",
                            name, venue_id, artist_id, e)
             failed.append(name)
+
+    # The venue's own words on a derived line, folded into that line rather
+    # than listed beside it. A note whose line is gone (the gig was deleted,
+    # the offer row swept) is kept as a free-standing entry instead of being
+    # dropped -- the site's sentence may vanish with its row, but the
+    # venue typed this and losing it silently is the one outcome a notepad
+    # may not have.
+    attached = {}
+    try:
+        attached = _attached_notes(db, venue_id, artist_id)
+    except Exception as e:  # pragma: no cover - defensive
+        logger.warning("venue_artist_log attached notes failed v=%s a=%s: %s",
+                       venue_id, artist_id, e)
+        failed.append("notes_on_events")
+    if attached:
+        for e in entries:
+            extra = attached.pop(e.get("key") or "", None)
+            if extra:
+                e.update(extra)
+        for key, orphan in attached.items():
+            entries.append({
+                "kind": "note", "source": "note",
+                "key": _key("note", orphan["note_id"]),
+                "note_id": orphan["note_id"],
+                "date": _day(orphan.get("note_at")) or None,
+                "at": str(orphan.get("note_at") or ""),
+                "title": "Your note (the event it was on is gone)",
+                "body": orphan["note_body"],
+                "author": orphan["note_author"],
+                "edited": orphan["note_edited"],
+            })
+
+    # Hidden lines are MARKED, never dropped here: the screen offers them
+    # back, and a count it cannot see is a count it cannot offer.
+    try:
+        hidden = _hidden_keys(db, venue_id, artist_id)
+    except Exception as e:  # pragma: no cover - defensive
+        logger.warning("venue_artist_log hides failed v=%s a=%s: %s",
+                       venue_id, artist_id, e)
+        failed.append("hidden")
+        hidden = set()
+    if hidden:
+        for e in entries:
+            if (e.get("key") or "") in hidden:
+                e["hidden"] = True
 
     # Newest first. A row with no date at all sorts last rather than first:
     # an empty sort key would otherwise put an unreadable row at the top of

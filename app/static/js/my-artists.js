@@ -23,6 +23,18 @@ function _ma_attr(s) {
     .replace(/>/g, '&gt;');
 }
 
+/* A log entry's handle, as `venue_artist_log._key` spells it
+   (`cancellation:12`). It goes into an inline onclick as a quoted string,
+   so it is reduced to the alphabet the server can actually produce rather
+   than escaped -- nothing downstream needs a key that is not one, and a key
+   that cannot be built is better than a key that breaks out of its quotes.
+   An empty result means no Edit or Delete is drawn for that line, which is
+   the safe way to be wrong here. */
+function _ma_key(k) {
+  const v = String(k == null ? '' : k);
+  return /^[A-Za-z0-9_]+:[0-9]+$/.test(v) ? v : '';
+}
+
 class MyArtists {
   constructor(venueId) {
     this.venueId = venueId;
@@ -1541,7 +1553,8 @@ class MyArtists {
    * on screen while the list below it re-renders.
    */
   async openArtistLog(artistId, artistName) {
-    this._log = { artistId, artistName, entries: [], today: '', failed: [], editing: null };
+    this._log = { artistId, artistName, entries: [], hidden: [], today: '',
+                  failed: [], editingKey: null, showHidden: false };
     let overlay = document.getElementById('artistLogOverlay');
     if (overlay) overlay.remove();
     overlay = document.createElement('div');
@@ -1575,6 +1588,7 @@ class MyArtists {
       }
       const d = await r.json();
       this._log.entries = d.entries || [];
+      this._log.hidden = d.hidden || [];
       this._log.today = d.today || '';
       this._log.failed = d.failed || [];
     } catch (e) {
@@ -1623,25 +1637,76 @@ class MyArtists {
         <div id="_valMsg" style="font-size:0.76rem;margin-top:8px;"></div>
       </div>`;
 
+    /* Lines the venue has removed. Offered BACK rather than gone for
+       good: Delete on an automatic line hides it, because there is no
+       source row it would be safe to remove, and a hide with no way back
+       lets a reliability record become whatever the venue felt like
+       keeping. The count is stated even while the section is closed, so a
+       venue reading a short record knows it is a short record. */
+    const nHidden = (L.hidden || []).length;
+    let hiddenBlock = '';
+    if (nHidden) {
+      const label = nHidden === 1 ? '1 removed line' : `${nHidden} removed lines`;
+      hiddenBlock = `
+        <div style="margin-top:16px;border-top:1px solid #2a3040;padding-top:12px;">
+          <span onclick="myArtists.toggleHiddenLog()" style="font-size:0.74rem;color:#94a3b8;cursor:pointer;" onmouseover="this.style.color='#e2e8f0'" onmouseout="this.style.color='#94a3b8'"
+            title="Lines you removed from this record. The gigs, offers and messages themselves are untouched — only this list.">
+            ${L.showHidden ? '▾' : '▸'} ${label}
+          </span>
+          ${L.showHidden
+            ? `<div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;opacity:0.72;">
+                 ${(L.hidden || []).map(e => this._artistLogRow(e, fmtDate)).join('')}
+               </div>`
+            : ''}
+        </div>`;
+    }
+
     if (!L.entries.length) {
       body.innerHTML = failedNote + composer +
         `<div style="text-align:center;color:#94a3b8;padding:24px 12px;font-size:0.85rem;">
            Nothing recorded yet. Anything you write here stays private to your venue, and bookings, cancellations, offers and messages with this artist appear on this list on their own.
-         </div>`;
+         </div>` + hiddenBlock;
       return;
     }
 
     const rows = L.entries.map(e => this._artistLogRow(e, fmtDate)).join('');
     body.innerHTML = failedNote + composer +
-      `<div style="display:flex;flex-direction:column;gap:8px;">${rows}</div>`;
+      `<div style="display:flex;flex-direction:column;gap:8px;">${rows}</div>` + hiddenBlock;
   }
 
-  /* One line of the record. `kind` decides everything: a typed note is the
-     venue's own words and is editable; an automatic line is a fact and is
-     not. Both say which they are in words. */
+  toggleHiddenLog() {
+    if (!this._log) return;
+    this._log.showHidden = !this._log.showHidden;
+    this._renderArtistLog();
+  }
+
+  /* One line of the record, with Edit and Delete on EVERY one of them.
+
+     2026-12-22, the owner: *"just always have an Edit and Delete button
+     even on the auto derived entries"*. What those two words mean differs
+     by what the line IS, and the difference is the whole of this method:
+
+       * A note the venue typed is edited and deleted in place. It is
+         theirs.
+       * A note about one NIGHT belongs to the per-night row that Past Gigs
+         also shows, so Edit writes that same row rather than a second copy
+         that could disagree with it.
+       * An automatic line has no row of its own to rewrite, so **Edit
+         attaches the venue's own words underneath it** and the site's
+         sentence stays. Overwriting it would let the record contradict the
+         gigs it is read from, and on the lines carrying the ACT's own words
+         -- a message, "Hey accept!!" on a preferred request -- it would be
+         rewriting something the venue never said. **Delete hides the
+         line**, reversibly, because the night really was cancelled and
+         there is no source row it would be safe to remove.
+
+     Which half a line came from is still said in WORDS, never by colour
+     alone: the owner is colour-blind. */
   _artistLogRow(e, fmtDate) {
     const L = this._log;
     const isNote = e.kind === 'note';
+    const key = _ma_key(e.key);
+    const isHidden = !!e.hidden;
     const edge = isNote ? '#7c6bff' : '#475569';
     const dateStr = fmtDate(e.date) || '';
     /* Only where the link really works. `showGigDetails` searches
@@ -1655,18 +1720,41 @@ class MyArtists {
        printed on every line, so there is no information lost by leaving the
        link off. */
     const gigLink = (e.gig_id && this._gigIsOnTheRoster(e.gig_id))
-      ? `<span onclick="myArtists.showGigDetails(${parseInt(e.gig_id, 10)})" style="color:#3b82f6;cursor:pointer;font-size:0.72rem;white-space:nowrap;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">View gig ›</span>`
+      ? `<span onclick="myArtists.showGigDetails(${parseInt(e.gig_id, 10)})" style="color:#3b82f6;cursor:pointer;font-size:0.72rem;white-space:nowrap;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">View gig &rsaquo;</span>`
       : '';
 
     // Editing in place, so the venue can see the rest of the record while
     // correcting one line of it.
-    if (isNote && L.editing === e.note_id) {
+    if (!isHidden && key && L.editingKey === key) {
+      const isGigNote = e.source === 'gig_note';
+      const isOwnNote = e.source === 'note';
+      // An automatic line is annotated, never rewritten, so the editor
+      // opens on the venue's OWN words -- empty the first time -- and says
+      // so above the box.
+      const editorBody = isOwnNote ? (e.body || '') : (e.note_body || '');
+      const lead = isOwnNote
+        ? ''
+        : (isGigNote
+            ? `<div style="font-size:0.72rem;color:#94a3b8;margin-bottom:6px;">Your note on the night of ${_ma_esc(dateStr)}. It also shows in Past Gigs.</div>`
+            : `<div style="font-size:0.72rem;color:#94a3b8;margin-bottom:6px;">Your note on &ldquo;${_ma_esc(e.title || 'this')}&rdquo;. What GigsFill recorded stays as it is &mdash; your words go underneath it.</div>`);
+      const saveCall = isOwnNote
+        ? `myArtists.saveArtistNoteEdit(${parseInt(e.note_id, 10)})`
+        : (isGigNote
+            ? `myArtists.saveArtistGigNote(${parseInt(e.gig_id, 10)})`
+            : `myArtists.saveArtistEntryNote('${key}')`);
+      // Only a free-standing note owns its date. A night's note is dated by
+      // the night and an annotation by the event, so offering a date picker
+      // there would be a control that changes nothing.
+      const dateField = isOwnNote
+        ? `<input id="_valEditDate" type="date" value="${_ma_attr(e.date || '')}" style="background:rgba(21,27,40,0.8);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:#e2e8f0;font-size:0.8rem;padding:5px 8px;">`
+        : '';
       return `
         <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(124,107,255,0.4);border-left:3px solid ${edge};border-radius:6px;padding:10px 12px;">
-          <textarea id="_valEditBody" rows="3" style="width:100%;box-sizing:border-box;background:rgba(21,27,40,0.8);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:#e2e8f0;font-size:0.85rem;padding:8px 10px;resize:vertical;font-family:inherit;">${_ma_esc(e.body)}</textarea>
+          ${lead}
+          <textarea id="_valEditBody" rows="3" placeholder="${isOwnNote ? '' : 'Gave us three weeks notice, no hard feelings.'}" style="width:100%;box-sizing:border-box;background:rgba(21,27,40,0.8);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:#e2e8f0;font-size:0.85rem;padding:8px 10px;resize:vertical;font-family:inherit;">${_ma_esc(editorBody)}</textarea>
           <div style="display:flex;align-items:center;gap:8px;margin-top:8px;">
-            <input id="_valEditDate" type="date" value="${_ma_attr(e.date || '')}" style="background:rgba(21,27,40,0.8);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:#e2e8f0;font-size:0.8rem;padding:5px 8px;">
-            <button onclick="myArtists.saveArtistNoteEdit(${parseInt(e.note_id, 10)})" class="btn" style="padding:4px 12px;font-size:0.75rem;background:#22c55e;border:1px solid #22c55e;margin-left:auto;">Save</button>
+            ${dateField}
+            <button onclick="${saveCall}" class="btn" style="padding:4px 12px;font-size:0.75rem;background:#22c55e;border:1px solid #22c55e;margin-left:auto;">Save</button>
             <button onclick="myArtists.cancelArtistNoteEdit()" class="btn ghost" style="padding:4px 12px;font-size:0.75rem;">Cancel</button>
           </div>
           <div id="_valEditMsg" style="font-size:0.76rem;margin-top:6px;"></div>
@@ -1679,25 +1767,45 @@ class MyArtists {
        the one distinction on this screen that has to survive without
        colour. */
     const who = isNote
-      ? `<span style="font-size:0.72rem;color:#a78bfa;font-weight:700;">${e.source === 'gig_note' ? 'Your note on this night' : 'Your note'}${e.author ? ' · ' + _ma_esc(e.author) : ''}${e.edited ? ' · edited' : ''}</span>`
+      ? `<span style="font-size:0.72rem;color:#a78bfa;font-weight:700;">${e.source === 'gig_note' ? 'Your note on this night' : 'Your note'}${e.author ? ' &middot; ' + _ma_esc(e.author) : ''}${e.edited ? ' &middot; edited' : ''}</span>`
       : `<span style="font-size:0.72rem;color:#94a3b8;font-weight:700;">${_ma_esc(e.title || '')}</span>`;
     const tag = isNote
       ? ''
-      : `<span style="font-size:0.64rem;color:#64748b;border:1px solid rgba(100,116,139,0.4);border-radius:4px;padding:1px 6px;white-space:nowrap;" title="GigsFill recorded this from your gigs, offers and messages. It is not something anybody typed, and it cannot be edited here.">Recorded by GigsFill</span>`;
+      : `<span style="font-size:0.64rem;color:#64748b;border:1px solid rgba(100,116,139,0.4);border-radius:4px;padding:1px 6px;white-space:nowrap;" title="GigsFill recorded this from your gigs, offers and messages. Edit adds your own note under it; the recorded line itself stays as it is.">Recorded by GigsFill</span>`;
 
-    // A per-night note lives in Past Gigs, where it is editable; a second
-    // editor here could disagree with the first, so this view shows it and
-    // points at its home.
-    const actions = (isNote && e.source === 'note')
-      ? `<span onclick="myArtists.startArtistNoteEdit(${parseInt(e.note_id, 10)})" style="font-size:0.7rem;color:#94a3b8;cursor:pointer;" onmouseover="this.style.color='#e2e8f0'" onmouseout="this.style.color='#94a3b8'">Edit</span>
-         <span onclick="myArtists.deleteArtistNote(${parseInt(e.note_id, 10)})" style="font-size:0.7rem;color:#f87171;cursor:pointer;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">Delete</span>`
-      : '';
+    /* Both controls, on every line. A hidden line swaps them for the one
+       gesture that applies to it -- offering Edit on a line that is not on
+       the record would write a note nobody can see. */
+    let actions = '';
+    if (isHidden) {
+      actions = `<span onclick="myArtists.unhideArtistLogEntry('${key}')" style="font-size:0.7rem;color:#34d399;cursor:pointer;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'" title="Put this line back on the record.">Restore</span>`;
+    } else if (key) {
+      const delCall = (e.source === 'note')
+        ? `myArtists.deleteArtistNote(${parseInt(e.note_id, 10)})`
+        : (e.source === 'gig_note'
+            ? `myArtists.deleteArtistGigNote(${parseInt(e.gig_id, 10)})`
+            : `myArtists.hideArtistLogEntry('${key}')`);
+      const editTitle = isNote
+        ? 'Edit what you wrote.'
+        : 'Add your own note under this. What GigsFill recorded stays as it is.';
+      actions = `<span onclick="myArtists.startArtistNoteEdit('${key}')" style="font-size:0.7rem;color:#94a3b8;cursor:pointer;" onmouseover="this.style.color='#e2e8f0'" onmouseout="this.style.color='#94a3b8'" title="${_ma_attr(editTitle)}">Edit</span>
+         <span onclick="${delCall}" style="font-size:0.7rem;color:#f87171;cursor:pointer;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">Delete</span>`;
+    }
 
     const bodyHtml = (e.body || '').trim()
       ? `<div style="font-size:0.84rem;color:#e2e8f0;line-height:1.5;white-space:pre-wrap;margin-top:4px;">${_ma_esc(e.body)}</div>`
       : '';
     const sender = (!isNote && e.sender)
       ? `<div style="font-size:0.7rem;color:#64748b;margin-top:2px;">${_ma_esc(e.sender)}</div>`
+      : '';
+    /* The venue's own words on an automatic line, under the site's. Marked
+       in words as well as indentation, because this is the one place on the
+       screen where two voices share a card. */
+    const annotation = (!isNote && (e.note_body || '').trim())
+      ? `<div style="margin-top:8px;padding:6px 10px;border-left:2px solid #7c6bff;background:rgba(124,107,255,0.06);border-radius:0 4px 4px 0;">
+           <div style="font-size:0.68rem;color:#a78bfa;font-weight:700;">Your note${e.note_author ? ' &middot; ' + _ma_esc(e.note_author) : ''}${e.note_edited ? ' &middot; edited' : ''}</div>
+           <div style="font-size:0.82rem;color:#e2e8f0;line-height:1.5;white-space:pre-wrap;margin-top:2px;">${_ma_esc(e.note_body)}</div>
+         </div>`
       : '';
 
     return `
@@ -1710,6 +1818,7 @@ class MyArtists {
         </div>
         ${sender}
         ${bodyHtml}
+        ${annotation}
       </div>`;
   }
 
@@ -1745,17 +1854,207 @@ class MyArtists {
     try { await this.loadArtists(); this.render(); } catch (_e) { /* the record is saved either way */ }
   }
 
-  startArtistNoteEdit(noteId) {
+  /* Keyed on the ENTRY, not on a note id, because an automatic line has no
+     note until the venue writes one -- so the thing being edited has to be
+     identifiable before it exists. */
+  startArtistNoteEdit(key) {
     if (!this._log) return;
-    this._log.editing = noteId;
+    this._log.editingKey = _ma_key(key) || null;
     this._renderArtistLog();
-    document.getElementById('_valEditBody')?.focus();
+    const ta = document.getElementById('_valEditBody');
+    if (ta) { ta.focus(); ta.selectionStart = ta.selectionEnd = ta.value.length; }
   }
 
   cancelArtistNoteEdit() {
     if (!this._log) return;
-    this._log.editing = null;
+    this._log.editingKey = null;
     this._renderArtistLog();
+  }
+
+  /* Edit on a DERIVED line: the venue's own words go under the site's. The
+     same POST the composer uses, carrying the entry's key, so a second Edit
+     re-opens the one note rather than stacking another under the event. */
+  async saveArtistEntryNote(key) {
+    const sk = _ma_key(key);
+    const ta = document.getElementById('_valEditBody');
+    const msg = document.getElementById('_valEditMsg');
+    const body = (ta?.value || '').trim();
+    if (!sk) {
+      if (msg) { msg.style.color = '#fca5a5'; msg.textContent = 'Could not tell which line that was — close and re-open these notes.'; }
+      return;
+    }
+    if (!body) {
+      if (msg) { msg.style.color = '#fcd34d'; msg.textContent = 'Write something first — use Delete to remove the line instead.'; }
+      return;
+    }
+    if (msg) { msg.style.color = '#94a3b8'; msg.textContent = 'Saving…'; }
+    try {
+      const r = await fetch(`/api/venues/${this.venueId}/artists/${this._log.artistId}/notes`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body, source_key: sk })
+      });
+      if (!r.ok) {
+        const t = await (window.gfErrText?.(r, 'Could not save that note.') || 'Could not save that note.');
+        if (msg) { msg.style.color = '#fca5a5'; msg.textContent = t; }
+        return;
+      }
+    } catch (e) {
+      if (msg) { msg.style.color = '#fca5a5'; msg.textContent = 'Network error — that note was not saved.'; }
+      return;
+    }
+    this._log.editingKey = null;
+    await this._reloadArtistLog();
+    try { await this.loadArtists(); this.render(); } catch (_e) { /* the note is saved either way */ }
+  }
+
+  /* Edit on a per-NIGHT note writes the row Past Gigs already owns, rather
+     than a second copy here that could disagree with it. */
+  async saveArtistGigNote(gigId) {
+    const gid = parseInt(gigId, 10);
+    const ta = document.getElementById('_valEditBody');
+    const msg = document.getElementById('_valEditMsg');
+    const body = (ta?.value || '').trim();
+    if (!gid) {
+      if (msg) { msg.style.color = '#fca5a5'; msg.textContent = 'Could not tell which night that was — close and re-open these notes.'; }
+      return;
+    }
+    if (!body) {
+      if (msg) { msg.style.color = '#fcd34d'; msg.textContent = 'Write something first — use Delete to remove the note.'; }
+      return;
+    }
+    if (msg) { msg.style.color = '#94a3b8'; msg.textContent = 'Saving…'; }
+    try {
+      const r = await fetch(`/api/venues/${this.venueId}/gigs/${gid}/artist-note/${this._log.artistId}`, {
+        method: 'PUT', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notes: body })
+      });
+      if (!r.ok) {
+        const t = await (window.gfErrText?.(r, 'Could not save that note.') || 'Could not save that note.');
+        if (msg) { msg.style.color = '#fca5a5'; msg.textContent = t; }
+        return;
+      }
+    } catch (e) {
+      if (msg) { msg.style.color = '#fca5a5'; msg.textContent = 'Network error — that note was not saved.'; }
+      return;
+    }
+    this._log.editingKey = null;
+    await this._reloadArtistLog();
+    try { await this.loadArtists(); this.render(); } catch (_e) { /* the note is saved either way */ }
+  }
+
+  deleteArtistGigNote(gigId) {
+    const gid = parseInt(gigId, 10);
+    if (!gid) return;
+    const self = this;
+    window.showStyledModal(
+      'Delete this note?',
+      '<p>This is your private note on that one night. It also shows under Past Gigs, and it goes from there too. The gig itself is untouched.</p>',
+      [
+        { text: 'Keep it', style: 'ghost' },
+        {
+          text: 'Delete Note', style: 'danger',
+          onClick: async () => {
+            if (typeof window.closeAllModals === 'function') {
+              try { window.closeAllModals(); } catch (_e) { /* none open */ }
+            }
+            try {
+              const r = await fetch(`/api/venues/${self.venueId}/gigs/${gid}/artist-note/${self._log.artistId}`, {
+                method: 'DELETE', credentials: 'include'
+              });
+              if (!r.ok) {
+                const t = await (window.gfErrText?.(r, 'Could not delete that note.') || 'Could not delete that note.');
+                window.showErrorModal('Delete Failed', t);
+                return false;
+              }
+            } catch (e) {
+              window.showErrorModal('Delete Failed', 'Network error — that note was not deleted.');
+              return false;
+            }
+            await self._reloadArtistLog();
+            try { await self.loadArtists(); self.render(); } catch (_e) { /* the note is gone either way */ }
+            return false;
+          }
+        },
+      ],
+      { tone: 'error' }
+    );
+  }
+
+  /* Delete on a DERIVED line. It cannot mean "delete the thing it
+     describes" -- the night really was cancelled and the review really was
+     left, and removing those rows would take the gig, its contract and its
+     money with them -- so it takes the LINE off this record and the dialog
+     says exactly that. Reversible, and the screen says where from. */
+  hideArtistLogEntry(key) {
+    const sk = _ma_key(key);
+    if (!sk) return;
+    const self = this;
+    const entry = (this._log?.entries || []).find(e => e.key === sk);
+    const what = (entry && entry.title) ? `&ldquo;${_ma_esc(entry.title)}&rdquo;` : 'this line';
+    const hasNote = !!(entry && (entry.note_body || '').trim());
+    window.showStyledModal(
+      'Remove this from the record?',
+      `<p>${what} comes off this list. GigsFill read it from your own gigs, offers and messages, so the booking, the offer or the message itself is <strong>not</strong> touched &mdash; only what this screen shows.</p>
+       ${hasNote ? '<p>Your own note on it is kept and comes back with the line.</p>' : ''}
+       <p style="opacity:0.85;">You can put it back any time: it moves to <em>removed lines</em> at the bottom of this screen.</p>`,
+      [
+        { text: 'Keep it', style: 'ghost' },
+        {
+          text: 'Remove From Record', style: 'danger',
+          onClick: async () => {
+            /* Closed BEFORE the first await, per gf-modals' contract: a
+               handler returning a Promise keeps its dialog open, and the
+               failure path below opens its own. */
+            if (typeof window.closeAllModals === 'function') {
+              try { window.closeAllModals(); } catch (_e) { /* none open */ }
+            }
+            try {
+              const r = await fetch(`/api/venues/${self.venueId}/artists/${self._log.artistId}/log/hide`, {
+                method: 'POST', credentials: 'include',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ source_key: sk })
+              });
+              if (!r.ok) {
+                const t = await (window.gfErrText?.(r, 'Could not remove that line.') || 'Could not remove that line.');
+                window.showErrorModal('Remove Failed', t);
+                return false;
+              }
+            } catch (e) {
+              window.showErrorModal('Remove Failed', 'Network error — that line is still on the record.');
+              return false;
+            }
+            await self._reloadArtistLog();
+            return false;
+          }
+        },
+      ],
+      { tone: 'error' }
+    );
+  }
+
+  /* Putting a true line back is always safe, so it asks nothing -- the same
+     reasoning as clearing an availability answer. */
+  async unhideArtistLogEntry(key) {
+    const sk = _ma_key(key);
+    if (!sk || !this._log) return;
+    try {
+      const r = await fetch(`/api/venues/${this.venueId}/artists/${this._log.artistId}/log/unhide`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source_key: sk })
+      });
+      if (!r.ok) {
+        const t = await (window.gfErrText?.(r, 'Could not restore that line.') || 'Could not restore that line.');
+        window.showErrorModal('Restore Failed', t);
+        return;
+      }
+    } catch (e) {
+      window.showErrorModal('Restore Failed', 'Network error — that line was not restored.');
+      return;
+    }
+    await this._reloadArtistLog();
   }
 
   async saveArtistNoteEdit(noteId) {
@@ -1783,7 +2082,7 @@ class MyArtists {
       if (msg) { msg.style.color = '#fca5a5'; msg.textContent = 'Network error — that change was not saved.'; }
       return;
     }
-    this._log.editing = null;
+    this._log.editingKey = null;
     await this._reloadArtistLog();
   }
 
@@ -1850,6 +2149,7 @@ class MyArtists {
       if (r.ok) {
         const d = await r.json();
         this._log.entries = d.entries || [];
+        this._log.hidden = d.hidden || [];
         this._log.today = d.today || this._log.today;
         this._log.failed = d.failed || [];
       }

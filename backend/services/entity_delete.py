@@ -693,6 +693,7 @@ def delete_artist(db, artist_id: int, user_id: int) -> None:
         # to be gone.
         "DELETE FROM venue_gig_notes WHERE artist_id = :aid",
         "DELETE FROM venue_artist_notes WHERE artist_id = :aid",
+        "DELETE FROM venue_artist_log_hides WHERE artist_id = :aid",
         # invalidate any pending review-link tokens tied to this artist.
         "DELETE FROM review_link_tokens WHERE artist_id = :aid",
         # Notifications ABOUT this artist, on both sides.
@@ -903,6 +904,10 @@ def delete_venue(db, venue_id: int, user_id: int) -> None:
         # mirror of the per-night notes -- the same both-directions gap the
         # artist branch had.
         db.execute(text("DELETE FROM venue_artist_notes WHERE venue_id = :vid"), {"vid": venue_id})
+    except Exception:
+        pass
+    try:
+        db.execute(text("DELETE FROM venue_artist_log_hides WHERE venue_id = :vid"), {"vid": venue_id})
     except Exception:
         pass
     try:
