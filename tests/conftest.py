@@ -623,6 +623,8 @@ def _create_fixture_tables(session):
             source TEXT DEFAULT 'cancellation',
             position INTEGER DEFAULT 0,
             reminder_sent_at DATETIME,
+            -- Why they turned it down, quoted by the venue's artist log.
+            decline_reason TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """))
@@ -679,13 +681,34 @@ def _create_fixture_tables(session):
     # rather than on the behavior a test is checking.
     for _ddl in (
         "CREATE TABLE venue_artist_bans (id INTEGER PRIMARY KEY AUTOINCREMENT, "
-        "venue_id INTEGER NOT NULL, artist_id INTEGER NOT NULL)",
+        "venue_id INTEGER NOT NULL, artist_id INTEGER NOT NULL, banned_by INTEGER, "
+        "reason TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+        # The pre-booking pair thread. Both message tables feed the unread
+        # badge, so the venue's artist log reads both or disagrees with it.
+        "CREATE TABLE venue_artist_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "venue_id INTEGER NOT NULL, artist_id INTEGER NOT NULL, "
+        "sender_user_id INTEGER NOT NULL, sender_type TEXT NOT NULL, "
+        "sender_name TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, "
+        "is_read INTEGER DEFAULT 0, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE gig_artist_declines (id INTEGER PRIMARY KEY AUTOINCREMENT, "
         "gig_id INTEGER NOT NULL, artist_id INTEGER NOT NULL, user_id INTEGER, "
         "source TEXT DEFAULT 'email', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, "
         "UNIQUE(gig_id, artist_id))",
+        # `cancelled_by` ("artist" | "venue" | "expired" | NULL) since
+        # 2026-12-22: this table records both directions, so the venue's
+        # artist log needs to know which one before it prints a sentence.
         "CREATE TABLE gig_cancelled_artists (id INTEGER PRIMARY KEY AUTOINCREMENT, "
-        "gig_id INTEGER NOT NULL, artist_id INTEGER NOT NULL)",
+        "gig_id INTEGER NOT NULL, artist_id INTEGER NOT NULL, cancelled_by TEXT, "
+        "cancelled_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+        # The venue's running record of one artist (2026-12-22).
+        "CREATE TABLE venue_artist_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "venue_id INTEGER NOT NULL, artist_id INTEGER NOT NULL, note_date TEXT, "
+        "body TEXT NOT NULL, author_user_id INTEGER, "
+        "created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME)",
+        # The per-NIGHT notes the log folds in read-only.
+        "CREATE TABLE venue_gig_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "venue_id INTEGER NOT NULL, gig_id INTEGER NOT NULL, artist_id INTEGER NOT NULL, "
+        "notes TEXT, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
         # 2026-11-20: `/api/gigs/public` sub-selects a vanity slug per
         # venue/artist, so driving that endpoint from a test needs the
         # table. Mirrors production's shape (slug/entity_type/entity_id).
@@ -822,6 +845,10 @@ def _create_fixture_tables(session):
             pay_dollars_override INTEGER,
             pay_cents_override INTEGER,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            -- The note each side wrote with its ask / its answer. Shown as
+            -- context on the venue's running record of the act.
+            request_note TEXT,
+            decision_note TEXT,
             UNIQUE(venue_id, artist_id)
         )
     """))

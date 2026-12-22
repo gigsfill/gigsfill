@@ -290,24 +290,47 @@ logger = logging.getLogger("gigsfill.gigs")
 # Who is on a gig -- all of them. See services/gig_artists.py.
 from backend.services import gig_artists as _ga
 
-def _record_artist_cancellation(db, gig_id, artist_id):
+def _record_artist_cancellation(db, gig_id, artist_id, cancelled_by=None):
     """Audit fix (May 2026 part 9): track every cancellation in gig_cancelled_artists
     so the blast filter can exclude ALL previously-cancelled artists. Also writes the
     legacy gigs.last_cancelled_artist_id (which only retains the most-recent canceller —
     insufficient for multi-slot gigs where multiple artists may have cancelled the same gig).
+
+    `cancelled_by` ('artist' | 'venue' | 'expired' | None) — 2026-12-22. This table
+    records BOTH directions on purpose: the venue-cancels branch below
+    writes it so the re-blast does not reach the act just taken off the
+    night. For the blast filter that is exactly right and the direction
+    does not matter; for anything that puts a SENTENCE on screen it is
+    the whole question, because "the artist cancelled" about a night the
+    venue called off is a false mark on a real act's reliability. Every
+    call site passes it; None is reserved for a row written before the
+    column existed, and `services/venue_artist_log` words those
+    neutrally rather than guessing.
     """
     if not gig_id or not artist_id:
         return
+    # 'expired' is the contract-hold lapse in
+    # `contracts._cleanup_expired_holds_impl`: the act was never booked
+    # and never cancelled, the hold simply ran out. It is kept apart from
+    # 'artist' because "they cancelled on me" and "they never got round
+    # to signing" are different complaints, and the venue's notes screen
+    # prints both.
+    if cancelled_by not in ("artist", "venue", "expired", None):
+        cancelled_by = None
     try:
         db.execute(
             text("UPDATE gigs SET last_cancelled_artist_id = :aid WHERE id = :gid"),
             {"aid": artist_id, "gid": gig_id}
         )
-        # Idempotent insert — UNIQUE(gig_id, artist_id) blocks duplicates
+        # Idempotent insert — UNIQUE(gig_id, artist_id) blocks duplicates.
+        # A second cancellation of the same pair keeps the FIRST row's
+        # attribution; that is the honest answer, since the earlier event
+        # is the one the row is dated by.
         try:
             db.execute(
-                text("INSERT INTO gig_cancelled_artists (gig_id, artist_id) VALUES (:gid, :aid)"),
-                {"gid": gig_id, "aid": artist_id}
+                text("INSERT INTO gig_cancelled_artists (gig_id, artist_id, cancelled_by) "
+                     "VALUES (:gid, :aid, :by)"),
+                {"gid": gig_id, "aid": artist_id, "by": cancelled_by}
             )
         except Exception:
             # Duplicate or backfill conflict — safe to ignore
@@ -4600,7 +4623,7 @@ async def cancel_gig(gig_id: int, request: Request, db=Depends(get_db), user=Dep
                 {"gid": gig_id, "aid": aid}
             )
             # Track who cancelled so blast emails can exclude them
-            _record_artist_cancellation(db, gig_id, aid)
+            _record_artist_cancellation(db, gig_id, aid, cancelled_by=cancelled_by)
             # Remove any stale waitlist_offered for the cancelling artist
             db.execute(
                 text("DELETE FROM waitlist_offered WHERE gig_id = :gid AND artist_id = :aid"),
@@ -4667,7 +4690,7 @@ async def cancel_gig(gig_id: int, request: Request, db=Depends(get_db), user=Dep
             # done in the artist-cancels branch, so a venue-cancelled gig would
             # blast back to the artist whose booking was just cancelled — they
             # received "🎵 Gig just opened up" for the gig they were just on.
-            _record_artist_cancellation(db, gig_id, effective_result["artist_id"])
+            _record_artist_cancellation(db, gig_id, effective_result["artist_id"], cancelled_by=cancelled_by)
             db.commit()
             try:
                 notify_all_entity_users_cancelled(
@@ -8345,7 +8368,7 @@ def cancel_slot(
     )
     # Always record last_cancelled_artist_id so blast emails exclude the canceller
     if slot.get("artist_id"):
-        _record_artist_cancellation(db, gig_id, slot["artist_id"])
+        _record_artist_cancellation(db, gig_id, slot["artist_id"], cancelled_by=cancelled_by)
     # Remove any stale waitlist_offered row for the cancelling artist
     # (they cannot be offered their own cancelled gig)
     if slot.get("artist_id"):
@@ -8705,7 +8728,7 @@ async def delete_gig_with_slots(gig_id: int, request: Request, db=Depends(get_db
                         for _bs in booked_slots:
                             _aid = _bs.get("artist_id")
                             if _aid:
-                                _record_artist_cancellation(db, gig_id, int(_aid))
+                                _record_artist_cancellation(db, gig_id, int(_aid), cancelled_by="venue")
                         db.commit()
                 except Exception as _lce:
                     logger.warning(f"[CANCEL_WITH_SLOTS] last_cancelled_artist_id set failed for gig {gig_id}: {_lce}")

@@ -684,6 +684,15 @@ def delete_artist(db, artist_id: int, user_id: int) -> None:
         "DELETE FROM flyers WHERE artist_id = :aid",
         # owner-private per-venue notes.
         "DELETE FROM artist_gig_notes WHERE artist_id = :aid",
+        # The other side of the same pair. These are a VENUE's private notes
+        # about THIS artist, and before 2026-12-22 only the artist's own
+        # direction was swept -- so deleting an act left every venue's notes
+        # about it behind, pointing at an id with no row. Nothing is blocked
+        # by them (neither table declares a foreign key), which is why it
+        # went unnoticed; they are simply orphans about a person who asked
+        # to be gone.
+        "DELETE FROM venue_gig_notes WHERE artist_id = :aid",
+        "DELETE FROM venue_artist_notes WHERE artist_id = :aid",
         # invalidate any pending review-link tokens tied to this artist.
         "DELETE FROM review_link_tokens WHERE artist_id = :aid",
         # Notifications ABOUT this artist, on both sides.
@@ -887,6 +896,17 @@ def delete_venue(db, venue_id: int, user_id: int) -> None:
         pass
     try:
         db.execute(text("DELETE FROM venue_gig_notes WHERE venue_id = :vid"), {"vid": venue_id})
+    except Exception:
+        pass
+    try:
+        # The venue's running record of each artist, and the artist-side
+        # mirror of the per-night notes -- the same both-directions gap the
+        # artist branch had.
+        db.execute(text("DELETE FROM venue_artist_notes WHERE venue_id = :vid"), {"vid": venue_id})
+    except Exception:
+        pass
+    try:
+        db.execute(text("DELETE FROM artist_gig_notes WHERE venue_id = :vid"), {"vid": venue_id})
     except Exception:
         pass
     try:

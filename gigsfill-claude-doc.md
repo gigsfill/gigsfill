@@ -8,6 +8,71 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-22 (the venue keeps notes on an artist, and one sentence in them
+  could have been a lie):** the owner asked for *"a specific text box area
+  where the user can just keep a running notepad going with notes about
+  artist. if they cancel a gig, pain to deal with etc?"*, plus *"auto fill
+  info in here that we track in the site, like messages, etc, if they cancel
+  a gig we should auto add a line so user see it, date and note"*. What
+  existed was `venue_gig_notes`, a note per NIGHT behind My Artists -> Past
+  Gigs (four live rows); nothing per ACT, and nothing automatic. New:
+  `venue_artist_notes` (venue_id, artist_id, note_date, body,
+  author_user_id), a dated LOG rather than one box, for the reason
+  `venue_prospect_notes` is one -- working with an act is a sequence of
+  things that happened and a single field means each one erases the last.
+  `note_date` is the day the note is ABOUT and `created_at` when it was
+  typed, so Saturday's show written up on Monday files under Saturday;
+  `author_user_id` because a venue is a team and *"showed up late"* is worth
+  more attributed. Four endpoints in `routes/preferred_artists.py` beside
+  the existing per-night ones (`GET .../artists/{aid}/log`, `POST
+  .../notes`, `PUT|DELETE .../artist-notes/{id}`), all through the imported
+  `check_venue_access`. The UI is a 📝 Notes link beside 📅 Past Gigs on
+  every roster row, with a count of the venue's own notes stamped onto all
+  THREE roster row shapes the way `has_completed_gig` is -- a column on the
+  first query would leave the banned and non-preferred rows without it,
+  which is exactly where a note about a difficult act is most likely to be.
+  `my-artists.js` is `?v=25`.
+  **The automatic half is DERIVED, never written** (`services/venue_artist_log`):
+  bookings, cancellations, declines, offers and their outcomes, both message
+  tables, reviews, bans, and the relationship's own start, read at request
+  time from the tables that already hold them. Written "auto notes" would
+  start at the deploy, need a write at every event site -- cancellation
+  alone has FIVE -- and could contradict their source; derived, the record
+  reaches back to the venue's first gig and cannot drift. Each source is
+  fetched in its own `try` and a failure is REPORTED to the screen rather
+  than hidden, because quietly serving nine tenths of a reliability record
+  reads as *"nothing happened"*.
+  **The lie that had to be prevented:** `gig_cancelled_artists` records BOTH
+  directions and has since May 2026, deliberately -- the venue-cancels
+  branch of `cancel_gig` writes it so the re-blast does not reach the act
+  just taken off the night, and its own comment at that call site says so.
+  So a line derived from that table alone prints *"they cancelled"* onto a
+  real act's reliability record for a night the VENUE called off. New
+  column `gig_cancelled_artists.cancelled_by`
+  (`artist` | `venue` | `expired` | NULL), taken from the value `cancel_gig`
+  has always FORCED to match the caller's real role, passed at all five
+  sites; `expired` is the contract-hold lapse in
+  `contracts._cleanup_expired_holds_impl`, kept apart because *"they
+  cancelled on me"* and *"they never got round to signing"* are different
+  complaints. A pre-column row says the neutral thing rather than the likely
+  one -- a guess here is an accusation.
+  Also fixed in passing: `entity_delete` swept only ONE direction of each
+  per-pair notes table, so deleting an act left every venue's notes about it
+  behind and deleting a venue left the artist-side mirror; nothing was
+  blocked by them (neither table declares a foreign key), which is why it
+  went unnoticed. Both directions now, for all three tables.
+  `tests/test_the_venue_keeps_notes_on_an_artist.py` (21) pins it, asking
+  the AST per CALL SITE rather than per function -- three of the five sites
+  sit in functions that already name `cancelled_by` for the emails, so a
+  grep of the enclosing function passes with the argument deleted, and the
+  recorder's own default is None, which prints the neutral line. A silent
+  downgrade: no error, no empty screen, just a record that stops saying who
+  let whom down. Two things the suite itself corrected: a first draft
+  asserted a dateless note sorts LAST and the code disagreed (the premise
+  was wrong -- `created_at` is the honest fallback), and the empty-sort-key
+  case had to use an empty-string date because `gigs.date` is NOT NULL in
+  production as well as in the fixture. Doc sections: Data model, Route
+  modules (preferred_artists), Known issues.
 - **2026-12-21 (five access gates let a tombstoned entity through):** swept
   every function in the tree whose job is *"may this user touch this
   entity"* and found nine. Four already carried `deleted_at IS NULL`

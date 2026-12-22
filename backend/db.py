@@ -1636,6 +1636,46 @@ def setup_database():
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_artist_gig_notes ON artist_gig_notes(artist_id, venue_id)")
 
+    # The venue's running record of ONE ARTIST — 2026-12-22.
+    #
+    # `venue_gig_notes` directly above is a note per NIGHT, which answers
+    # "how did that gig go" and not "what is this act like to deal with".
+    # The owner's ask: *"a specific text box area where the user can just
+    # keep a running notepad going with notes about artist. if they cancel
+    # a gig, pain to deal with etc?"*
+    #
+    # A LOG, not a box, for the reason `venue_prospect_notes` is one:
+    # working with an act is a sequence of things that happened, and a
+    # single overwritable field means each one erases the last. Each entry
+    # carries the date it is ABOUT (`note_date`, venue-local, defaulting to
+    # today) separately from when it was typed (`created_at`) — so a venue
+    # writing up Saturday's show on Monday files it under Saturday.
+    #
+    # `author_user_id` because a venue is a TEAM (see utils.get_all_entity_users):
+    # "showed up late" is worth more when the reader knows which of them
+    # wrote it. Nullable, since a row may outlive the person.
+    #
+    # No `gig_id`: notes here are about the ACT, and the per-night notes
+    # already have a home. That also keeps this table out of the way of
+    # `DELETE FROM gigs` — see the nine tables that FK to `gigs` with
+    # ON DELETE NO ACTION, any surviving row of which fails the delete.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS venue_artist_notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            venue_id  INTEGER NOT NULL,
+            artist_id INTEGER NOT NULL,
+            note_date TEXT,
+            body      TEXT NOT NULL,
+            author_user_id INTEGER,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME,
+            FOREIGN KEY (venue_id)  REFERENCES venues(id),
+            FOREIGN KEY (artist_id) REFERENCES artists(id)
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_venue_artist_notes "
+                   "ON venue_artist_notes(venue_id, artist_id, id)")
+
     # ==========================================
     # NOTIFICATIONS
     # ==========================================
@@ -4949,6 +4989,24 @@ def setup_database():
         )
     """)
     c4.execute("CREATE INDEX IF NOT EXISTS idx_cancelled_artists_gig ON gig_cancelled_artists(gig_id)")
+    # WHO cancelled — 2026-12-22. This table has always recorded both
+    # directions, deliberately: the venue-cancels branch of `cancel_gig`
+    # writes it too so the re-blast does not reach the act just removed
+    # from the night (see the May 2026 comment at that call site). So the
+    # row means "this artist came off this gig", and reading it as "this
+    # artist cancelled" is an accurate-sounding sentence saying the
+    # opposite of the truth — about a real act's reliability, on the
+    # venue's own notes screen.
+    #
+    # `cancelled_by` is 'artist' | 'venue' | NULL, taken from the value
+    # `cancel_gig` has always FORCED to match the caller's real role (it
+    # refuses a venue user claiming `cancelled_by="artist"`), so it is an
+    # attribution rather than a claim. NULL means a row written before
+    # this column existed, and `venue_artist_log` words those neutrally
+    # rather than guessing — a guess here is a false accusation.
+    _add_columns(c4, "gig_cancelled_artists", [
+        "cancelled_by TEXT",
+    ])
 
     # Correspondence with a user, as a thread.
     #

@@ -792,6 +792,32 @@ def get_preferred_artists_with_gigs(venue_id: int, db=Depends(get_db), user=Depe
     for artist_dict in result:
         artist_dict["has_completed_gig"] = artist_dict.get("artist_id") in played
 
+    # How many notes this venue has typed about each act (2026-12-22).
+    #
+    # Stamped here for the same reason `has_completed_gig` is: all THREE row
+    # shapes are in `result` by this line, and a column on the first query
+    # would leave the banned and non-preferred rows without it -- which is
+    # precisely where a venue's note about a difficult act is most likely to
+    # be.
+    #
+    # One query for the whole roster. It is a COUNT of the venue's OWN notes
+    # only: the derived half of the record is every act's gig history and
+    # would put a number on every row, which says nothing.
+    try:
+        _note_counts = {r[0]: r[1] for r in db.execute(
+            text("""SELECT artist_id, COUNT(*) FROM venue_artist_notes
+                     WHERE venue_id = :vid GROUP BY artist_id"""),
+            {"vid": venue_id}
+        ).fetchall()}
+    except Exception as _nce:
+        # Absent reads as none, which hides a count and nothing else; the
+        # link itself is always drawn.
+        logger.warning("note count failed for venue %s: %s", venue_id, _nce)
+        _note_counts = {}
+    for artist_dict in result:
+        artist_dict["note_count"] = int(
+            _note_counts.get(artist_dict.get("artist_id"), 0))
+
     return result
 
 
@@ -1312,6 +1338,135 @@ async def save_venue_gig_note(venue_id: int, gig_id: int, artist_id: int,
         ON CONFLICT(venue_id, gig_id, artist_id)
         DO UPDATE SET notes = :notes, updated_at = CURRENT_TIMESTAMP
     """), {"vid": venue_id, "gid": gig_id, "aid": artist_id, "notes": notes})
+    db.commit()
+    return {"ok": True}
+
+
+# ── The venue's running record of one artist (2026-12-22) ───────────────
+#
+# `venue_gig_notes` above is a note per NIGHT. These four are the note per
+# ACT, plus the merged record the screen reads. See
+# `services/venue_artist_log` for why the automatic half is DERIVED rather
+# than written at each event.
+#
+# Access is `check_venue_access`, imported and never restated. A local copy
+# of a gate is correct exactly until the real one is tightened: six copies
+# in this tree were missing `deleted_at IS NULL` and admitted a tombstoned
+# venue until 2026-12-21.
+
+
+def _venue_today(db, venue_id):
+    """This venue's own today, for dating a note typed tonight.
+
+    Never `date.today()`: this process runs in UTC, so from about 4pm
+    Pacific a note written about tonight would be filed under tomorrow.
+    """
+    try:
+        # `_VenueClock` is already imported at module level in this file.
+        return str(_VenueClock(db=db).today(venue_id))[:10]
+    except Exception:
+        from datetime import date as _d
+        return _d.today().isoformat()
+
+
+@router.get("/api/venues/{venue_id}/artists/{artist_id}/log")
+def get_venue_artist_log(venue_id: int, artist_id: int,
+                         user=Depends(get_current_user), db=Depends(get_db)):
+    """Everything this venue typed about this act, merged with what happened.
+
+    `failed` names any part of the record that could not be read, so the
+    screen can say so: quietly serving nine tenths of a reliability record
+    reads as "nothing happened".
+    """
+    from backend.utils import check_venue_access
+    check_venue_access(db, venue_id, user.id)
+
+    from backend.services import venue_artist_log as _val
+    entries, failed = _val.timeline(db, venue_id, artist_id)
+
+    artist_name = db.execute(
+        text("SELECT name FROM artists WHERE id = :aid"), {"aid": artist_id}
+    ).scalar() or "Artist"
+    note_count = sum(1 for e in entries if e.get("source") == "note")
+    return {"artist_id": artist_id, "artist_name": artist_name,
+            "entries": entries, "note_count": note_count,
+            "today": _venue_today(db, venue_id), "failed": failed}
+
+
+@router.post("/api/venues/{venue_id}/artists/{artist_id}/notes")
+async def add_venue_artist_note(venue_id: int, artist_id: int, request: Request,
+                                user=Depends(get_current_user), db=Depends(get_db)):
+    """Add one entry to the running record."""
+    from backend.utils import check_venue_access
+    check_venue_access(db, venue_id, user.id)
+
+    data = await request.json()
+    body = (data.get("body") or "").strip()[:4000]
+    if not body:
+        raise HTTPException(400, "Write something first \u2014 an empty note saves nothing.")
+    # The date the note is ABOUT. A venue writing up Saturday's show on
+    # Monday files it under Saturday, so the record reads in the order
+    # things happened rather than the order they were typed.
+    note_date = (data.get("note_date") or "").strip()[:10] or _venue_today(db, venue_id)
+
+    # The artist has to exist, or the note is about nobody. Not
+    # `check_artist_access` -- a venue writes notes about acts it does not
+    # own, which is the entire point of the screen.
+    exists = db.execute(text("SELECT 1 FROM artists WHERE id = :aid AND deleted_at IS NULL"),
+                        {"aid": artist_id}).first()
+    if not exists:
+        raise HTTPException(404, "Artist not found")
+
+    db.execute(text("""
+        INSERT INTO venue_artist_notes
+            (venue_id, artist_id, note_date, body, author_user_id)
+        VALUES (:vid, :aid, :nd, :body, :uid)
+    """), {"vid": venue_id, "aid": artist_id, "nd": note_date,
+           "body": body, "uid": user.id})
+    db.commit()
+    return {"ok": True}
+
+
+@router.put("/api/venues/{venue_id}/artist-notes/{note_id}")
+async def edit_venue_artist_note(venue_id: int, note_id: int, request: Request,
+                                 user=Depends(get_current_user), db=Depends(get_db)):
+    """Edit one entry. Scoped by venue_id in the WHERE as well as the gate,
+    so a note id from another venue cannot be reached by guessing."""
+    from backend.utils import check_venue_access
+    check_venue_access(db, venue_id, user.id)
+
+    data = await request.json()
+    body = (data.get("body") or "").strip()[:4000]
+    if not body:
+        raise HTTPException(400, "Write something first \u2014 an empty note saves nothing.")
+    note_date = (data.get("note_date") or "").strip()[:10] or None
+
+    res = db.execute(text("""
+        UPDATE venue_artist_notes
+           SET body = :body,
+               note_date = COALESCE(:nd, note_date),
+               updated_at = CURRENT_TIMESTAMP
+         WHERE id = :nid AND venue_id = :vid
+    """), {"body": body, "nd": note_date, "nid": note_id, "vid": venue_id})
+    if not res.rowcount:
+        raise HTTPException(404, "Note not found")
+    db.commit()
+    return {"ok": True}
+
+
+@router.delete("/api/venues/{venue_id}/artist-notes/{note_id}")
+def delete_venue_artist_note(venue_id: int, note_id: int,
+                             user=Depends(get_current_user), db=Depends(get_db)):
+    """Remove one entry the venue typed. Only the venue's OWN notes can be
+    deleted here \u2014 the automatic half is derived from other tables and
+    has nothing to remove, which is also why it cannot be edited away."""
+    from backend.utils import check_venue_access
+    check_venue_access(db, venue_id, user.id)
+    res = db.execute(text("DELETE FROM venue_artist_notes "
+                          "WHERE id = :nid AND venue_id = :vid"),
+                     {"nid": note_id, "vid": venue_id})
+    if not res.rowcount:
+        raise HTTPException(404, "Note not found")
     db.commit()
     return {"ok": True}
 

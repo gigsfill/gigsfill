@@ -4036,7 +4036,9 @@ def _cleanup_expired_holds_impl(db):
         # the blast filter, not just the most recent.
         try:
             from backend.routes.gigs import _record_artist_cancellation as _rac
-            _rac(db, gig_id, held_aid)
+            # 'expired', not 'artist': the hold lapsed, which is not the
+            # same event as the act cancelling a booking it held.
+            _rac(db, gig_id, held_aid, cancelled_by="expired")
         except Exception as _rae:
             logger.warning(f"_record_artist_cancellation failed for gig {gig_id} artist {held_aid}: {_rae}")
 

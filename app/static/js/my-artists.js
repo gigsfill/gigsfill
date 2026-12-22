@@ -1051,6 +1051,10 @@ class MyArtists {
     const _canRate = (artist && artist.has_completed_gig === true)
       ? `<button onclick="event.stopPropagation(); openReviewModal({ artistId: ${_aid_safe}, artistName: '${_aname_a}' })" class="btn ghost _rateArtistBtn" data-artist-id="${_aid_safe}" style="padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500; color:#f59e0b; border-color:rgba(245,158,11,0.3);" title="Leave a review for this artist">Rate Artist</button>`
       : `<span class="_rateArtistPlaceholder" tabindex="0" title="You can&#39;t rate this artist until they&#39;ve played at your venue." style="display:inline-flex; align-items:center; padding: 3px 10px; font-size: 0.7rem; line-height: 1.4; font-weight: 500; border-radius: 6px; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.07); color: rgba(255,255,255,0.22); cursor: not-allowed; white-space: nowrap; user-select: none;">Rate Artist</span>`;
+    // Absent reads as zero: an older cached payload then shows the link
+    // with no number rather than the word "undefined", and the record
+    // behind it is unaffected.
+    const _noteCount = Number(artist.note_count || 0) || 0;
     const _city_h  = _ma_esc(artist.artist_city || '');
     const _state_h = _ma_esc(artist.artist_state || '');
     return `
@@ -1075,7 +1079,14 @@ class MyArtists {
                    template literal, where one opens a nested one.) -->
               ${statusBadge}
             </div>
-            <span onclick="myArtists.openPastGigsModal(${_aid_safe}, '${_aname_a}')" style="font-size: 0.68rem; color: #3b82f6; white-space: nowrap; cursor: pointer; width: fit-content;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'" title="View past gigs with this artist">📅 Past Gigs ›</span>
+            <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+              <span onclick="myArtists.openPastGigsModal(${_aid_safe}, '${_aname_a}')" style="font-size: 0.68rem; color: #3b82f6; white-space: nowrap; cursor: pointer; width: fit-content;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'" title="View past gigs with this artist">📅 Past Gigs ›</span>
+              <!-- The running record of this ACT, as against Past Gigs'
+                   note per NIGHT. The count is of the venue's OWN notes
+                   only: the derived half of the record is every act's gig
+                   history, so a number on every row would say nothing. -->
+              <span onclick="event.stopPropagation(); myArtists.openArtistLog(${_aid_safe}, '${_aname_a}')" style="font-size: 0.68rem; color: #a78bfa; white-space: nowrap; cursor: pointer; width: fit-content;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'" title="Your private running notes on this artist, plus everything the site has recorded between you">📝 Notes${_noteCount > 0 ? ` (${_noteCount})` : ''} ›</span>
+            </div>
           </div>
           ${showOverrideChip ? `<div class="ma-pref-ovr" onclick="event.stopPropagation()" style="display: flex; align-items: center; gap: 12px; background: rgba(99,91,255,0.08); border: 1px solid rgba(99,91,255,0.2); border-radius: 6px; padding: 5px 12px; white-space: nowrap;">
             <span style="font-size: 0.7rem; color: rgba(124,107,255,0.7); font-weight: 600; letter-spacing: 0.02em;">Override Settings:</span>
@@ -1505,6 +1516,347 @@ class MyArtists {
       console.error('openGigModal not available');
     }
   }
+
+  /* ── The venue's running record of one artist (2026-12-22) ─────────────
+   *
+   * The owner: *"a specific text box area where the user can just keep a
+   * running notepad going with notes about artist. if they cancel a gig,
+   * pain to deal with etc? ... auto fill info in here that we track in the
+   * site, like messages, etc, if they cancel a gig we should auto add a
+   * line so user see it, date and note"*.
+   *
+   * ONE list, two kinds of line, and the difference is printed in WORDS:
+   * a line the venue typed is headed with who typed it and carries Edit and
+   * Delete; a line the site worked out says so. The owner is colour-blind,
+   * so the violet edge on a typed note is the second cue and never the
+   * first -- a reader who cannot see it must still never mistake the site's
+   * record of a cancellation for somebody's opinion of the act.
+   *
+   * The automatic half is DERIVED from the tables that already hold it (see
+   * services/venue_artist_log), so it reaches back past this deploy and
+   * cannot drift from the gigs it describes. Nothing here writes it.
+   *
+   * Hand-rolled overlay rather than gf-modals, matching openPastGigsModal
+   * directly above: same page, same furniture, and the composer has to stay
+   * on screen while the list below it re-renders.
+   */
+  async openArtistLog(artistId, artistName) {
+    this._log = { artistId, artistName, entries: [], today: '', failed: [], editing: null };
+    let overlay = document.getElementById('artistLogOverlay');
+    if (overlay) overlay.remove();
+    overlay = document.createElement('div');
+    overlay.id = 'artistLogOverlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,0.7);display:flex;align-items:center;justify-content:center;padding:20px;';
+    // Clicking the backdrop must not fall through to the roster row behind
+    // it, which would toggle a gig section nobody asked to toggle.
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) e.stopPropagation(); });
+    overlay.innerHTML = `
+      <div style="background:#1a1f2e;border:1px solid #2a3040;border-radius:14px;width:100%;max-width:760px;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,0.5);">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px;border-bottom:1px solid #2a3040;">
+          <div>
+            <div style="font-size:1.05rem;font-weight:700;color:#e2e8f0;">Notes — ${_ma_esc(artistName)}</div>
+            <div style="font-size:0.72rem;color:#94a3b8;margin-top:2px;">Private to your venue. The artist never sees this.</div>
+          </div>
+          <button onclick="document.getElementById('artistLogOverlay').remove()" style="background:transparent;border:none;color:#94a3b8;font-size:1.3rem;cursor:pointer;line-height:1;">✕</button>
+        </div>
+        <div id="artistLogBody" style="overflow:auto;padding:16px 24px 24px;">
+          <div style="text-align:center;color:#94a3b8;padding:30px;font-size:0.85rem;">Loading…</div>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+
+    try {
+      const r = await fetch(`/api/venues/${this.venueId}/artists/${artistId}/log`, { credentials: 'include' });
+      if (!r.ok) {
+        const msg = await (window.gfErrText?.(r, 'Could not load these notes.') || 'Could not load these notes.');
+        const body = document.getElementById('artistLogBody');
+        if (body) body.innerHTML = `<div style="color:#fca5a5;font-size:0.85rem;padding:20px;text-align:center;">${_ma_esc(msg)}</div>`;
+        return;
+      }
+      const d = await r.json();
+      this._log.entries = d.entries || [];
+      this._log.today = d.today || '';
+      this._log.failed = d.failed || [];
+    } catch (e) {
+      const body = document.getElementById('artistLogBody');
+      if (body) body.innerHTML = '<div style="color:#fca5a5;font-size:0.85rem;padding:20px;text-align:center;">Network error — could not load these notes.</div>';
+      return;
+    }
+    this._renderArtistLog();
+  }
+
+  _renderArtistLog() {
+    const body = document.getElementById('artistLogBody');
+    if (!body || !this._log) return;
+    const L = this._log;
+
+    const fmtDate = (d) => {
+      if (!d) return '';
+      const [y, mo, da] = String(d).split('-');
+      if (!da) return String(d);
+      return new Date(parseInt(y), parseInt(mo) - 1, parseInt(da))
+        .toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+    };
+
+    /* A part of the record that could not be read is SAID, not hidden.
+       Quietly serving nine tenths of a reliability record reads as
+       "nothing happened", which is the one wrong answer this screen
+       must not give. */
+    const failedNote = (L.failed && L.failed.length)
+      ? `<div style="margin-bottom:12px;padding:8px 12px;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.3);border-radius:6px;font-size:0.76rem;color:#fcd34d;">
+           Some of this record could not be read just now (${_ma_esc(L.failed.join(', '))}), so lines of that kind may be missing. Your own notes are unaffected.
+         </div>`
+      : '';
+
+    const composer = `
+      <div style="background:rgba(124,107,255,0.06);border:1px solid rgba(124,107,255,0.25);border-radius:8px;padding:12px;margin-bottom:16px;">
+        <div style="font-size:0.72rem;text-transform:uppercase;letter-spacing:0.06em;color:rgba(167,139,250,0.9);font-weight:700;margin-bottom:8px;">Add a note</div>
+        <textarea id="_valBody" rows="3" placeholder="Cancelled on us two days out. Sound guy said they were fine to work with."
+          style="width:100%;box-sizing:border-box;background:rgba(21,27,40,0.8);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:#e2e8f0;font-size:0.85rem;padding:8px 10px;resize:vertical;font-family:inherit;"></textarea>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;">
+          <label style="font-size:0.74rem;color:#94a3b8;">Date this is about</label>
+          <input id="_valDate" type="date" value="${_ma_attr(L.today)}"
+            title="The day the note is ABOUT, not the day you typed it — so writing up Saturday's show on Monday files it under Saturday."
+            style="background:rgba(21,27,40,0.8);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:#e2e8f0;font-size:0.8rem;padding:5px 8px;">
+          <button onclick="myArtists.saveArtistNote()" class="btn" style="padding:5px 14px;font-size:0.78rem;background:#7c6bff;border:1px solid #7c6bff;margin-left:auto;">Save Note</button>
+        </div>
+        <div id="_valMsg" style="font-size:0.76rem;margin-top:8px;"></div>
+      </div>`;
+
+    if (!L.entries.length) {
+      body.innerHTML = failedNote + composer +
+        `<div style="text-align:center;color:#94a3b8;padding:24px 12px;font-size:0.85rem;">
+           Nothing recorded yet. Anything you write here stays private to your venue, and bookings, cancellations, offers and messages with this artist appear on this list on their own.
+         </div>`;
+      return;
+    }
+
+    const rows = L.entries.map(e => this._artistLogRow(e, fmtDate)).join('');
+    body.innerHTML = failedNote + composer +
+      `<div style="display:flex;flex-direction:column;gap:8px;">${rows}</div>`;
+  }
+
+  /* One line of the record. `kind` decides everything: a typed note is the
+     venue's own words and is editable; an automatic line is a fact and is
+     not. Both say which they are in words. */
+  _artistLogRow(e, fmtDate) {
+    const L = this._log;
+    const isNote = e.kind === 'note';
+    const edge = isNote ? '#7c6bff' : '#475569';
+    const dateStr = fmtDate(e.date) || '';
+    /* Only where the link really works. `showGigDetails` searches
+       `this.artists[].gigs`, which the roster feed fills with UPCOMING
+       BOOKED gigs only -- so on a past or cancelled night it finds nothing,
+       console.warns and returns, which on screen is a link that does
+       nothing when pressed. This record is mostly past nights, so that
+       would have been the common case: the dead-button failure this tree
+       has shipped before, where the work lands nowhere, nothing visibly
+       changes, and the user presses again. The night's own date is already
+       printed on every line, so there is no information lost by leaving the
+       link off. */
+    const gigLink = (e.gig_id && this._gigIsOnTheRoster(e.gig_id))
+      ? `<span onclick="myArtists.showGigDetails(${parseInt(e.gig_id, 10)})" style="color:#3b82f6;cursor:pointer;font-size:0.72rem;white-space:nowrap;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">View gig ›</span>`
+      : '';
+
+    // Editing in place, so the venue can see the rest of the record while
+    // correcting one line of it.
+    if (isNote && L.editing === e.note_id) {
+      return `
+        <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(124,107,255,0.4);border-left:3px solid ${edge};border-radius:6px;padding:10px 12px;">
+          <textarea id="_valEditBody" rows="3" style="width:100%;box-sizing:border-box;background:rgba(21,27,40,0.8);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:#e2e8f0;font-size:0.85rem;padding:8px 10px;resize:vertical;font-family:inherit;">${_ma_esc(e.body)}</textarea>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:8px;">
+            <input id="_valEditDate" type="date" value="${_ma_attr(e.date || '')}" style="background:rgba(21,27,40,0.8);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:#e2e8f0;font-size:0.8rem;padding:5px 8px;">
+            <button onclick="myArtists.saveArtistNoteEdit(${parseInt(e.note_id, 10)})" class="btn" style="padding:4px 12px;font-size:0.75rem;background:#22c55e;border:1px solid #22c55e;margin-left:auto;">Save</button>
+            <button onclick="myArtists.cancelArtistNoteEdit()" class="btn ghost" style="padding:4px 12px;font-size:0.75rem;">Cancel</button>
+          </div>
+          <div id="_valEditMsg" style="font-size:0.76rem;margin-top:6px;"></div>
+        </div>`;
+    }
+
+    /* The heading. A typed note names its author, because a venue is a
+       team and "showed up late" is worth more when the reader knows which
+       of them wrote it. An automatic line says the site recorded it --
+       the one distinction on this screen that has to survive without
+       colour. */
+    const who = isNote
+      ? `<span style="font-size:0.72rem;color:#a78bfa;font-weight:700;">${e.source === 'gig_note' ? 'Your note on this night' : 'Your note'}${e.author ? ' · ' + _ma_esc(e.author) : ''}${e.edited ? ' · edited' : ''}</span>`
+      : `<span style="font-size:0.72rem;color:#94a3b8;font-weight:700;">${_ma_esc(e.title || '')}</span>`;
+    const tag = isNote
+      ? ''
+      : `<span style="font-size:0.64rem;color:#64748b;border:1px solid rgba(100,116,139,0.4);border-radius:4px;padding:1px 6px;white-space:nowrap;" title="GigsFill recorded this from your gigs, offers and messages. It is not something anybody typed, and it cannot be edited here.">Recorded by GigsFill</span>`;
+
+    // A per-night note lives in Past Gigs, where it is editable; a second
+    // editor here could disagree with the first, so this view shows it and
+    // points at its home.
+    const actions = (isNote && e.source === 'note')
+      ? `<span onclick="myArtists.startArtistNoteEdit(${parseInt(e.note_id, 10)})" style="font-size:0.7rem;color:#94a3b8;cursor:pointer;" onmouseover="this.style.color='#e2e8f0'" onmouseout="this.style.color='#94a3b8'">Edit</span>
+         <span onclick="myArtists.deleteArtistNote(${parseInt(e.note_id, 10)})" style="font-size:0.7rem;color:#f87171;cursor:pointer;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">Delete</span>`
+      : '';
+
+    const bodyHtml = (e.body || '').trim()
+      ? `<div style="font-size:0.84rem;color:#e2e8f0;line-height:1.5;white-space:pre-wrap;margin-top:4px;">${_ma_esc(e.body)}</div>`
+      : '';
+    const sender = (!isNote && e.sender)
+      ? `<div style="font-size:0.7rem;color:#64748b;margin-top:2px;">${_ma_esc(e.sender)}</div>`
+      : '';
+
+    return `
+      <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-left:3px solid ${edge};border-radius:6px;padding:10px 12px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <strong style="font-size:0.78rem;color:#e2e8f0;white-space:nowrap;">${_ma_esc(dateStr)}</strong>
+          ${who}
+          ${tag}
+          <span style="margin-left:auto;display:flex;align-items:center;gap:10px;">${gigLink}${actions}</span>
+        </div>
+        ${sender}
+        ${bodyHtml}
+      </div>`;
+  }
+
+  async saveArtistNote() {
+    const ta = document.getElementById('_valBody');
+    const dt = document.getElementById('_valDate');
+    const msg = document.getElementById('_valMsg');
+    const body = (ta?.value || '').trim();
+    if (!body) {
+      if (msg) { msg.style.color = '#fcd34d'; msg.textContent = 'Write something first — an empty note saves nothing.'; }
+      ta?.focus();
+      return;
+    }
+    if (msg) { msg.style.color = '#94a3b8'; msg.textContent = 'Saving…'; }
+    try {
+      const r = await fetch(`/api/venues/${this.venueId}/artists/${this._log.artistId}/notes`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body, note_date: (dt?.value || '') })
+      });
+      if (!r.ok) {
+        const t = await (window.gfErrText?.(r, 'Could not save that note.') || 'Could not save that note.');
+        if (msg) { msg.style.color = '#fca5a5'; msg.textContent = t; }
+        return;
+      }
+    } catch (e) {
+      if (msg) { msg.style.color = '#fca5a5'; msg.textContent = 'Network error — that note was not saved.'; }
+      return;
+    }
+    // The note is in. Reload the record, and the roster behind it so the
+    // count beside the link moves.
+    await this._reloadArtistLog();
+    try { await this.loadArtists(); this.render(); } catch (_e) { /* the record is saved either way */ }
+  }
+
+  startArtistNoteEdit(noteId) {
+    if (!this._log) return;
+    this._log.editing = noteId;
+    this._renderArtistLog();
+    document.getElementById('_valEditBody')?.focus();
+  }
+
+  cancelArtistNoteEdit() {
+    if (!this._log) return;
+    this._log.editing = null;
+    this._renderArtistLog();
+  }
+
+  async saveArtistNoteEdit(noteId) {
+    const ta = document.getElementById('_valEditBody');
+    const dt = document.getElementById('_valEditDate');
+    const msg = document.getElementById('_valEditMsg');
+    const body = (ta?.value || '').trim();
+    if (!body) {
+      if (msg) { msg.style.color = '#fcd34d'; msg.textContent = 'Write something first — use Delete to remove the note.'; }
+      return;
+    }
+    if (msg) { msg.style.color = '#94a3b8'; msg.textContent = 'Saving…'; }
+    try {
+      const r = await fetch(`/api/venues/${this.venueId}/artist-notes/${noteId}`, {
+        method: 'PUT', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body, note_date: (dt?.value || '') })
+      });
+      if (!r.ok) {
+        const t = await (window.gfErrText?.(r, 'Could not save that change.') || 'Could not save that change.');
+        if (msg) { msg.style.color = '#fca5a5'; msg.textContent = t; }
+        return;
+      }
+    } catch (e) {
+      if (msg) { msg.style.color = '#fca5a5'; msg.textContent = 'Network error — that change was not saved.'; }
+      return;
+    }
+    this._log.editing = null;
+    await this._reloadArtistLog();
+  }
+
+  deleteArtistNote(noteId) {
+    const self = this;
+    window.showStyledModal(
+      'Delete this note?',
+      '<p>Only this one note goes. Everything GigsFill recorded by itself — bookings, cancellations, offers, messages — stays, because it is read from your gigs rather than stored here.</p>',
+      [
+        { text: 'Keep it', style: 'ghost' },
+        {
+          text: 'Delete Note', style: 'danger',
+          onClick: async () => {
+            /* Closed BEFORE the first await, per gf-modals' contract: a
+               handler returning a Promise keeps its dialog open, and the
+               failure path below opens its own — stacking an error under a
+               live confirmation is the same bug twice. */
+            if (typeof window.closeAllModals === 'function') {
+              try { window.closeAllModals(); } catch (_e) { /* none open */ }
+            }
+            try {
+              const r = await fetch(`/api/venues/${self.venueId}/artist-notes/${noteId}`, {
+                method: 'DELETE', credentials: 'include'
+              });
+              if (!r.ok) {
+                const t = await (window.gfErrText?.(r, 'Could not delete that note.') || 'Could not delete that note.');
+                window.showErrorModal('Delete Failed', t);
+                return false;
+              }
+            } catch (e) {
+              window.showErrorModal('Delete Failed', 'Network error — that note was not deleted.');
+              return false;
+            }
+            await self._reloadArtistLog();
+            try { await self.loadArtists(); self.render(); } catch (_e) { /* the note is gone either way */ }
+            return false;
+          }
+        },
+      ],
+      { tone: 'error' }
+    );
+  }
+
+  /* Can `showGigDetails` actually open this one? It reads the same roster
+     array this asks, so the two cannot disagree -- a second predicate here
+     would eventually draw a link for a gig the opener cannot find, which is
+     precisely the state this check exists to avoid. */
+  _gigIsOnTheRoster(gigId) {
+    const want = parseInt(gigId, 10);
+    if (!want) return false;
+    for (const a of (this.artists || [])) {
+      if ((a.gigs || []).some(g => parseInt(g.id, 10) === want)) return true;
+    }
+    return false;
+  }
+
+  /* Re-read the record. The modal is rebuilt from the response rather than
+     patched in place, so a line the server worded differently from what the
+     browser guessed cannot persist on screen. */
+  async _reloadArtistLog() {
+    if (!this._log) return;
+    try {
+      const r = await fetch(`/api/venues/${this.venueId}/artists/${this._log.artistId}/log`, { credentials: 'include' });
+      if (r.ok) {
+        const d = await r.json();
+        this._log.entries = d.entries || [];
+        this._log.today = d.today || this._log.today;
+        this._log.failed = d.failed || [];
+      }
+    } catch (e) { /* leave what is on screen alone */ }
+    this._renderArtistLog();
+  }
+
 }
 
 // Global instance

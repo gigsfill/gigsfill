@@ -228,6 +228,46 @@ what the server refused. Not waived: a rotation hold at an
 reached it; and a bare "must not raise" there tests Stripe onboarding,
 since W-9 and payout gates run after the frequency one.
 
+**A note about a NIGHT and a note about an ACT are two screens, and the
+automatic half of the second must not accuse anybody.** `venue_gig_notes`
+is the per-(venue, gig, artist) box behind My Artists -> Past Gigs and has
+held live rows since May 2026; `venue_artist_notes` (2026-12-22) is the
+running record of the ACT, a dated LOG for the reason `venue_prospect_notes`
+is one -- working with an act is a sequence of things that happened and one
+overwritable field means each erases the last. `note_date` is the day the
+note is ABOUT, `created_at` when it was typed (Saturday's show written up on
+Monday files under Saturday), and `author_user_id` is there because a venue
+is a TEAM. **The site's own lines are DERIVED, never written**
+(`services/venue_artist_log.timeline`): a written copy starts at the deploy,
+needs a write at every event site -- cancellation alone has FIVE -- and can
+contradict its source, while a derived line IS the source and reaches back
+to the venue's first gig. Each source runs in its own `try` and a failure is
+REPORTED to the screen, because quietly serving nine tenths of a reliability
+record reads as *"nothing happened"*. **`gig_cancelled_artists` records BOTH
+directions**, deliberately since May 2026 -- the venue-cancels branch of
+`cancel_gig` writes it so the re-blast does not reach the act just taken off
+the night -- so reading it as *"they cancelled"* prints a false mark on a
+real act for a night the VENUE called off. `cancelled_by`
+(`artist` | `venue` | `expired` | NULL) is the fix, taken from the value
+`cancel_gig` already FORCES to match the caller's real role rather than
+trusting the body; `expired` is `contracts._cleanup_expired_holds_impl`'s
+hold lapse, apart from `artist` because *"they cancelled on me"* and *"they
+never got round to signing"* are different complaints; and a pre-column row
+says the neutral `UNATTRIBUTED_CANCEL` rather than the likely thing, because
+a guess here is an accusation. The sweep is per CALL SITE, not per function:
+three of the five sites sit in functions that already name `cancelled_by`
+for the emails, so a grep of the enclosing function passes with the argument
+deleted -- and the recorder's default is None, which prints the neutral
+line, so the mutation is a SILENT downgrade with no error and no empty
+screen. Two traps found while testing: `users` has `first_name`/`last_name`
+and **no `name` column**, so a `u.name` join parses, reads correctly and
+500s in production; and `gigs.date` is NOT NULL in production as well as in
+the fixture, so the undated-row case is reachable only as an empty STRING.
+Severity note for the count beside the link: it is stamped onto all THREE
+roster row shapes the way `has_completed_gig` is, since a column on the
+first query would leave the banned and non-preferred rows without it --
+which is exactly where a note about a difficult act lives.
+
 **`preferred_artists.status` has FOUR live values and `invited` is the
 one nothing reads.** `make_artist_preferred` has written it since
 2026-09-29 (`invited` grants nothing — every privilege check tests
