@@ -2563,6 +2563,96 @@
   background: var(--bg);
   padding: 6px 0 0;
 }
+/* ── Licensing panel rows (2026-12-23) ────────────────────────────────
+   The grid lives HERE and not in the inline style the JS writes, because
+   an inline `grid-template-columns` beats every stylesheet rule that is
+   not `!important`, so a media query could not reach it -- and the five
+   columns are ~356px of FIXED width plus a 1fr plus a button, which on a
+   390px phone cannot fit and cannot break. Same fault as the admin demo
+   card's `display:flex` with no `flex-wrap`: a row that can neither fit
+   nor wrap scrolls the page sideways.
+
+   Below 700px it becomes two columns and the PRO name spans both, so each
+   licence reads as its own labelled block instead of a squeeze. Keyed on
+   WIDTH rather than `pointer: coarse` on purpose -- this is about how much
+   room the row has, not about what is pointing at it. */
+.pro-license-row {
+  display: grid;
+  grid-template-columns: 76px 1fr 150px 130px auto;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+}
+.pro-license-head {
+  display: grid;
+  grid-template-columns: 76px 1fr 150px 130px auto;
+  gap: 10px;
+  align-items: center;
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  padding-bottom: 4px;
+}
+/* Every child may shrink: without this a `<input>`'s default intrinsic
+   width keeps a grid column wider than its track and the row overflows
+   anyway. */
+.pro-license-row > *, .pro-license-head > * { min-width: 0; }
+/* The per-field captions carried by the row itself. Hidden on desktop,
+   where the column headings above the rows say the same thing -- and shown
+   on a phone, where those headings are gone and an unlabelled "$ 800.00"
+   beside a date is a figure the venue has to guess at. */
+.pro-fld-lbl { display: none; }
+@media (max-width: 700px) {
+  .pro-license-row {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 10px;
+  }
+  .pro-license-row > :first-child { grid-column: 1 / -1; }
+  /* The licence number is the long one, so it takes the full width too. */
+  .pro-license-row > :nth-child(2) { grid-column: 1 / -1; }
+  /* The column headings describe a layout that no longer exists. */
+  .pro-license-head { display: none; }
+  .pro-fld-lbl {
+    display: block;
+    font-size: 0.62rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+    margin-bottom: 3px;
+  }
+}
+/* The calculator is label + value. Two columns stop being two columns on a
+   phone: "Annual licence fees, all PROs" wrapped to three lines against a
+   figure on one. */
+@media (max-width: 560px) {
+  #proRecoveryCalc > div {
+    grid-template-columns: 1fr !important;
+    gap: 2px 0 !important;
+  }
+  #proRecoveryCalc > div > span[style*="text-align: right"],
+  #proRecoveryCalc > div > span[style*="text-align:right"] {
+    text-align: left !important;
+    margin-bottom: 8px;
+  }
+}
+/* `.btn-secondary` is not defined anywhere in this tree, so the suggestion
+   control rendered as bare text -- a button nobody could see was a button.
+   Styled here rather than inline, so the hover state has somewhere to live. */
+.pro-use-suggested {
+  background: rgba(139,92,246,0.12);
+  border: 1px solid rgba(139,92,246,0.4);
+  color: #c4b5fd;
+  border-radius: 5px;
+  padding: 6px 12px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pro-use-suggested:hover { background: rgba(139,92,246,0.22); }
+
 .ec-subtab {
   padding: 8px 14px;
   background: transparent;
@@ -3874,7 +3964,7 @@
       </p>
 
       <div id="proLicenseFields">
-        <div class="pro-license-head" style="display: grid; grid-template-columns: 76px 1fr 150px 130px auto; gap: 10px; align-items: center; font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); padding-bottom: 4px;">
+        <div class="pro-license-head">
           <span>PRO</span><span>License Number</span><span>Expires</span><span>Annual Fee</span><span></span>
         </div>
         <!-- Rows are generated below so the four cannot drift apart; the
@@ -3914,7 +4004,7 @@
             <span style="text-align: right;"><span style="color: var(--text-muted);">$</span> <input type="text" inputmode="decimal" id="pro_per_show_dollars" placeholder="0.00" style="width: 92px; text-align: right; font-size: 0.85rem; font-weight: 700;"></span>
 
             <span style="grid-column: 1 / -1;">
-              <button type="button" id="proUseSuggested" class="btn btn-secondary" style="font-size: 0.72rem; padding: 4px 10px;" title="Fill the box above with the calculator's answer: annual fees × your percentage ÷ your expected shows.">Use calculated figure (<span id="proSuggested">$0.00</span>)</button>
+              <button type="button" id="proUseSuggested" class="pro-use-suggested" title="Fill the box above with the calculator's answer: annual fees &times; your percentage &divide; your expected shows.">Use calculated figure (<span id="proSuggested">$0.00</span>)</button>
             </span>
           </div>
 
@@ -5492,7 +5582,7 @@
      after api-globals.js and gf-error-text.js, both of which it uses:
      `gfBindMoneyInput` for the money boxes and `gfErrText` so a refused
      save or upload prints the server's own reason. -->
-<script src="/app/static/js/venue-pro-licensing.js?v=1"></script>
+<script src="/app/static/js/venue-pro-licensing.js?v=2"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
 <script src="/app/static/js/gig-hover-card.js?v=31"></script>

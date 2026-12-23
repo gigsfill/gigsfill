@@ -76,14 +76,25 @@
     var html = '';
     PROS.forEach(function (pro) {
       var k = pro.toLowerCase();
-      html += '<div class="pro-license-row" style="display: grid; grid-template-columns: 76px 1fr 150px 130px auto; gap: 10px; align-items: center; margin-bottom: 8px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.04);">'
+      /* No inline grid: the placement lives in the page's stylesheet so a
+         media query can reach it. An inline `grid-template-columns` beats
+         every rule that is not `!important`, and these five columns are
+         ~356px of FIXED width -- on a phone the row could neither fit nor
+         break, which scrolls the whole page sideways. */
+      html += '<div class="pro-license-row">'
         + '<span style="font-size: 0.8rem; font-weight: 600; color: var(--cyan);">' + _esc(pro) + '</span>'
         + '<input type="text" id="pro_' + k + '_number" placeholder="License Number (optional)" style="font-size: 0.85rem;">'
-        + '<input type="date" id="pro_' + k + '_expiration" style="font-size: 0.85rem;" title="When this licence expires. Nothing is enforced on it — it is your own record.">'
+        + '<span><span class="pro-fld-lbl">Expires</span>'
+        + '<input type="date" id="pro_' + k + '_expiration" style="font-size: 0.85rem; width: 100%;" title="When this licence expires. Nothing is enforced on it — it is your own record."></span>'
+        /* The captions are hidden on desktop, where the column headings say
+           the same thing, and shown on a phone where those headings are
+           gone -- an unlabelled "$ 800.00" beside a date is a figure the
+           venue would have to guess at. */
+        + '<span><span class="pro-fld-lbl">Annual fee</span>'
         + '<span style="white-space:nowrap;"><span style="color: var(--text-muted);">$</span> '
         + '<input type="text" inputmode="decimal" id="pro_' + k + '_fee" placeholder="0.00" '
         + 'title="What ' + _esc(pro) + ' costs you per year. Used only to work out the per-show figure below; never shown to artists." '
-        + 'style="font-size: 0.85rem; width: 96px; text-align: right;"></span>'
+        + 'style="font-size: 0.85rem; width: 96px; text-align: right;"></span></span>'
         + '<button type="button" onclick="window.gfUploadProLicense(\'' + _esc(pro) + '\')" '
         + 'title="Attach a PDF of this licence for your own records. GigsFill does not share it with artists." '
         + 'style="padding: 4px 12px; background: rgba(139,92,246,0.12); border: 1px solid rgba(139,92,246,0.4); color: #c4b5fd; border-radius: 5px; font-size: 0.72rem; font-weight: 600; white-space: nowrap; cursor: pointer;">Upload</button>'
