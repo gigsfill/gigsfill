@@ -2965,7 +2965,7 @@
      render and door split terms are invisible on the slot row. This
      was the root cause of door deals showing as just the guarantee
      amount on the venue calendar's gig modal. -->
-<script src="/app/static/js/api-globals.js?v=19"></script>
+<script src="/app/static/js/api-globals.js?v=20"></script>
 <script src="/app/static/js/gf-yesno-toggle.js?v=1"></script>
 <script src="/app/static/js/event-delegate.js?v=1"></script>
 <script src="/app/static/js/timezone-utils.js?v=4"></script>
@@ -3708,6 +3708,7 @@
          every other tab bar on this page opens on its first tab, and a
          leftmost tab that is not the active one reads as a mistake. -->
     <button class="ec-subtab active" onclick="switchEmailSubTab('preferences', this)">Preferences</button>
+    <button class="ec-subtab" onclick="switchEmailSubTab('licensing', this)">Licensing</button>
     <button class="ec-subtab" onclick="switchEmailSubTab('notifications', this)">Email Notifications</button>
     <button class="ec-subtab" onclick="switchEmailSubTab('sendemail', this)">Send Email</button>
   </div>
@@ -3828,6 +3829,105 @@
            `_flashSaved()`. -->
       <div style="text-align: center; margin-top: 8px; color: var(--cyan); font-weight: 600; opacity: 0; transition: opacity 0.3s; font-size: 0.8rem;" class="gf-save-indicator">✓ Settings Saved</div>
       </div>
+  </div>
+
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       LICENSING (2026-12-23)
+
+       Moved here from `venue-edit.html` on the owner's ask -- *"currently
+       this is in the Venue Edit page, thinking we remove this from here and
+       put it under Settings tab"* -- and extended with the annual fee and
+       the artist-pay recovery, because *"some venues take these fees out of
+       their artist pay!"*
+
+       Its own sub-tab rather than a block inside Preferences: it now
+       carries four licence records, four fee figures and a deduction that
+       changes what every act on this calendar is paid, which is a section
+       and not a setting.
+
+       Same payment guard as the rest of this tab (block mode), so a
+       suspended venue cannot reach it -- no worse off than Venue Visibility
+       or Booking Policies beside it, and a deliberate consequence rather
+       than an oversight.
+  ═══════════════════════════════════════════════════════════════════ -->
+  <div class="ec-subtab-content" id="ec-licensing">
+    <div class="content-card" style="background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px;">
+      <div style="margin-bottom: 16px;">
+        <span class="section-header gradient-title" style="font-size: 1rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;">Public Performance Licensing</span>
+        <span style="font-size: 0.8rem; color: var(--text-gray); font-style: italic; margin-left: 10px;">Your PRO licences, and what you recover from artist pay.</span>
+      </div>
+
+      <div style="margin-bottom: 18px;">
+        <label style="display: flex; align-items: flex-start; gap: 12px; cursor: pointer;">
+          <input type="checkbox" id="pro_certified" style="width: 20px; height: 20px; min-width: 20px; margin-top: 3px; accent-color: #8b5cf6;">
+          <span style="font-size: 0.8rem; color: var(--text-gray); line-height: 1.6;">I represent and warrant that this venue maintains active public performance licenses from all applicable Performing Rights Organizations ("PROs"), including but not limited to ASCAP, BMI, SESAC, GMR, and any other organization required for the lawful public performance of musical works at this venue. I understand that maintaining such licenses is solely the responsibility of the venue.</span>
+        </label>
+      </div>
+
+      <!-- ─── The four licences ─────────────────────────────────────── -->
+      <div style="font-size: 0.72rem; font-weight: 700; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.06em; margin: 0 0 4px 0;">Your Licences</div>
+      <p style="font-size: 0.75rem; color: var(--text-gray); line-height: 1.55; margin: 0 0 12px 0;">
+        Every field here is optional. The <strong>Annual Fee</strong> is what that one PRO
+        costs you for the year &mdash; it is only used to work out the per-show figure below,
+        and it is never shown to artists.
+      </p>
+
+      <div id="proLicenseFields">
+        <div class="pro-license-head" style="display: grid; grid-template-columns: 76px 1fr 150px 130px auto; gap: 10px; align-items: center; font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); padding-bottom: 4px;">
+          <span>PRO</span><span>License Number</span><span>Expires</span><span>Annual Fee</span><span></span>
+        </div>
+        <!-- Rows are generated below so the four cannot drift apart; the
+             ids are the ones `venue-pro-licensing.js` reads. -->
+      </div>
+
+      <div style="margin-top: 6px; min-height: 20px;">
+        <span id="proSaveStatus" style="font-size: 0.8rem; opacity: 0; transition: opacity 0.3s; color: #22c55e;"></span>
+      </div>
+
+      <!-- ─── Recovering it from artist pay ─────────────────────────── -->
+      <div style="margin: 22px 0 0 0; padding: 14px 16px; border-radius: 10px; background: rgba(245,158,11,0.08); border: 1px solid #f59e0b;">
+        <div style="font-size: 0.75rem; font-weight: 700; color: #f59e0b; text-transform: uppercase; letter-spacing: 0.05em; margin: 0 0 10px 0;">Recover From Artist Pay</div>
+
+        <div style="display: flex; align-items: flex-start; gap: 10px; margin-bottom: 14px;">
+          <label class="toggle-switch" style="flex-shrink: 0; margin-top: 2px;"><input type="checkbox" id="pro_recover_from_artist"><span class="toggle-slider"></span></label>
+          <span style="flex: 1; min-width: 0; color: var(--text-gray); font-size: 0.8rem; line-height: 1.5;"><strong style="color: var(--text);">Take part of my licence fees out of artist pay</strong><br><em style="color: var(--cyan);">When ON, a fixed amount comes off each act's pay for every gig you book. The act is told before it books, the amount is written into the performance agreement, and it shows on their Payments tab. When OFF, nothing is deducted and nobody is told anything.</em></span>
+        </div>
+
+        <!-- The calculator. Everything in here is working-out; the only
+             figure that is stored and applied is "Deducted per show". -->
+        <div id="proRecoveryCalc" style="opacity: 0.45; pointer-events: none; transition: opacity 0.2s;">
+          <div style="display: grid; grid-template-columns: 1fr 160px; gap: 8px 12px; align-items: center; font-size: 0.8rem; color: var(--text-gray); max-width: 520px;">
+
+            <span title="The sum of the Annual Fee boxes above. Four PROs means four fees — a room carrying ASCAP and BMI pays two licences, not one.">Annual licence fees, all PROs <span style="color:var(--text-muted);">&#9432;</span></span>
+            <span id="proAnnualTotal" style="text-align: right; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums;">$0.00</span>
+
+            <label for="pro_recover_pct" title="How much of your annual fees you want artists to carry. 50% means you absorb half and recover half. This is a share of the FEE, not of anybody's pay.">Recover from artists <span style="color:var(--text-muted);">&#9432;</span></label>
+            <span style="text-align: right;"><input type="number" id="pro_recover_pct" min="0" max="100" step="1" placeholder="0" style="width: 92px; text-align: right; font-size: 0.85rem;"> <span style="color: var(--text-muted);">%</span></span>
+
+            <label for="pro_expected_shows" title="Roughly how many nights of live music you book in a year. Only used to divide the figure — a guess is fine, and if you book more than you expected you simply recover a little over.">Shows you expect this year <span style="color:var(--text-muted);">&#9432;</span></label>
+            <span style="text-align: right;"><input type="number" id="pro_expected_shows" min="1" step="1" placeholder="e.g. 100" style="width: 92px; text-align: right; font-size: 0.85rem;"></span>
+
+            <span style="grid-column: 1 / -1; border-top: 1px solid rgba(255,255,255,0.08); margin: 4px 0 2px 0;"></span>
+
+            <label for="pro_per_show_dollars" title="THIS is the figure that is actually applied. The three rows above are a calculator — you can ignore them and type a number straight in. It stays fixed until you change it, so a contract signed in January means the same thing in December.">Deducted per show <strong style="color:#f59e0b;">&mdash; this is what applies</strong> <span style="color:var(--text-muted);">&#9432;</span></label>
+            <span style="text-align: right;"><span style="color: var(--text-muted);">$</span> <input type="text" inputmode="decimal" id="pro_per_show_dollars" placeholder="0.00" style="width: 92px; text-align: right; font-size: 0.85rem; font-weight: 700;"></span>
+
+            <span style="grid-column: 1 / -1;">
+              <button type="button" id="proUseSuggested" class="btn btn-secondary" style="font-size: 0.72rem; padding: 4px 10px;" title="Fill the box above with the calculator's answer: annual fees × your percentage ÷ your expected shows.">Use calculated figure (<span id="proSuggested">$0.00</span>)</button>
+            </span>
+          </div>
+
+          <p id="proRecoveryExplain" style="font-size: 0.78rem; color: var(--text-gray); line-height: 1.6; margin: 14px 0 0 0; padding: 10px 12px; background: rgba(0,0,0,0.20); border-radius: 8px; border-left: 3px solid #f59e0b;"></p>
+        </div>
+      </div>
+
+      <p style="font-size: 0.75rem; color: var(--text-gray); font-style: italic; line-height: 1.6; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border);">
+        Venue assumes all liability if they fail to maintain proper performing rights licenses with all applicable agencies. License documentation may be requested for verification purposes. Failure to maintain required licenses may result in suspension or removal from the platform. Recovering part of the cost from artist pay does not change that obligation.
+      </p>
+
+      <input type="file" id="proLicenseFileInput" style="display: none;" accept=".pdf">
+    </div>
   </div>
 
   <div class="ec-subtab-content" id="ec-notifications">
@@ -5352,7 +5452,7 @@
 <script src="/app/static/js/artist-reviews.js?v=4"></script>
 <script src="/app/static/js/gig-lineup-text.js?v=5"></script>
 <script src="/app/static/js/gf-lineup-row.js?v=34"></script>
-<script src="/app/static/js/gig-modal.js?v=115"></script>
+<script src="/app/static/js/gig-modal.js?v=116"></script>
 <script src="/app/static/js/venue-gig-details-modal.js?v=7"></script>
 <script src="/app/static/js/gf-modals.js?v=15"></script>
 <script src="/app/static/js/hold-mgmt.js?v=18"></script>
@@ -5387,7 +5487,12 @@
 </footer>
 
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
-<script src="/app/static/js/venue-create-gigs-init.js?v=40"></script>
+<script src="/app/static/js/venue-create-gigs-init.js?v=41"></script>
+<!-- Public Performance Licensing panel (Settings -> Licensing). Loaded
+     after api-globals.js and gf-error-text.js, both of which it uses:
+     `gfBindMoneyInput` for the money boxes and `gfErrText` so a refused
+     save or upload prints the server's own reason. -->
+<script src="/app/static/js/venue-pro-licensing.js?v=1"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
 <script src="/app/static/js/gig-hover-card.js?v=31"></script>

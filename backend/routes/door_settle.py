@@ -106,6 +106,36 @@ def settle_door_deal(gig_id: int, slot_id: int, data: dict,
         slot["guarantee_cents"], slot["door_pct"], receipts
     )
 
+    # ── Public performance licensing recovery (2026-12-23) ───────────────
+    # A door slot takes NOTHING at booking -- its guarantee is the booking
+    # figure and the act's real pay arrives with the receipts -- so this is
+    # where the venue's licence share comes off, against the settled gross.
+    # The settings are read NOW rather than snapshotted at booking, because
+    # on this path there was no booking-time deduction to snapshot; a door
+    # deal re-prices at settlement by design.
+    #
+    # `settled_pay_cents` and `gig_slots.pay` stay GROSS -- they record what
+    # the act earned on the night, which is what the door maths and every
+    # report mean by settled pay. Only the transaction carries the net.
+    _pro_deduction_cents = 0
+    try:
+        from backend.services import pro_license as _prol
+        _pro_deduction_cents = _prol.deduction_cents(
+            db, gig_id, slot["venue_id"], final_pay_cents
+        )
+    except Exception as _pro_err:
+        _pro_deduction_cents = 0
+        logger.warning(
+            "[PRO_LICENSE] settle deduction skipped for gig %s slot %s: %s",
+            gig_id, slot_id, _pro_err
+        )
+    _net_pay_cents = max(0, final_pay_cents - _pro_deduction_cents)
+    if _pro_deduction_cents > 0:
+        logger.info(
+            "[PRO_LICENSE] settle gig=%s slot=%s gross=%sc deduction=%sc net=%sc",
+            gig_id, slot_id, final_pay_cents, _pro_deduction_cents, _net_pay_cents
+        )
+
     db.execute(
         text("""
             UPDATE gig_slots
@@ -191,9 +221,11 @@ def settle_door_deal(gig_id: int, slot_id: int, data: dict,
     for r in _cur:
         new_notes = (_strip_settle_suffix(r["notes"]) or '') + audit_note
         _res = db.execute(
-            text("UPDATE transactions SET amount_cents = :final, notes = :notes "
+            text("UPDATE transactions SET amount_cents = :final, notes = :notes, "
+                 "pro_license_deduction_cents = :pro "
                  "WHERE id = :id AND status = 'scheduled'"),
-            {"final": final_pay_cents, "notes": new_notes, "id": r["id"]}
+            {"final": _net_pay_cents, "notes": new_notes,
+             "pro": _pro_deduction_cents or None, "id": r["id"]}
         )
         if (_res.rowcount or 0) > 0:
             txn_updated_count += 1
@@ -224,8 +256,10 @@ def settle_door_deal(gig_id: int, slot_id: int, data: dict,
         for r in _legacy:
             new_notes = (_strip_settle_suffix(r["notes"]) or '') + audit_note
             db.execute(
-                text("UPDATE transactions SET amount_cents = :final, notes = :notes WHERE id = :id"),
-                {"final": final_pay_cents, "notes": new_notes, "id": r["id"]}
+                text("UPDATE transactions SET amount_cents = :final, notes = :notes, "
+                     "pro_license_deduction_cents = :pro WHERE id = :id"),
+                {"final": _net_pay_cents, "notes": new_notes,
+                 "pro": _pro_deduction_cents or None, "id": r["id"]}
             )
             txn_updated_count += 1
 

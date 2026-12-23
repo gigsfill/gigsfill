@@ -692,12 +692,14 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
         # check, a stale gs.pay (or a wrong pay_amount handed in) could
         # over- or under-charge for door deals; this anchors the booking
         # row to the deal's intent.
+        _is_door_booking = False
         if slot_id:
             _deal_row = db.execute(
                 text("SELECT deal_type, guarantee_cents FROM gig_slots WHERE id = :sid"),
                 {"sid": slot_id}
             ).mappings().first()
             if _deal_row and (_deal_row.get("deal_type") or "").lower() == "door":
+                _is_door_booking = True
                 _g_cents = int(_deal_row.get("guarantee_cents") or 0)
                 pay_amount = _g_cents / 100.0
                 # Skip override application for door deals — overrides are
@@ -706,6 +708,42 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
                 pay_amount = _get_effective_pay(db, venue_id, artist_id, pay_amount)
         else:
             pay_amount = _get_effective_pay(db, venue_id, artist_id, pay_amount)
+
+        # ── Public performance licensing recovery (2026-12-23) ───────────
+        # The venue's PRO licence share comes off the act's pay HERE, after
+        # the preferred-artist override has raised the floor and before
+        # `amount_cents` is computed -- which makes it exactly equivalent to
+        # the venue having posted a lower figure, so the platform fee, the
+        # venue's charge, the payout, `_recompute_gig_fees` and the 1099 are
+        # all coherent with no second money path. See
+        # `services/pro_license.py` for why it is not routed as a credit.
+        #
+        # A door slot takes nothing here: its guarantee is the booking
+        # figure and its real pay arrives with the receipts, so the
+        # deduction belongs to `/settle`. `pro_license` falls CLOSED, so a
+        # failed lookup leaves the pay alone.
+        _pro_deduction_cents = 0
+        try:
+            if not _is_door_booking:
+                from backend.services import pro_license as _prol
+                _pro_deduction_cents = _prol.deduction_cents(
+                    db, gig_id, venue_id, int(round(float(pay_amount or 0) * 100))
+                )
+                if _pro_deduction_cents > 0:
+                    pay_amount = (
+                        int(round(float(pay_amount) * 100)) - _pro_deduction_cents
+                    ) / 100.0
+                    logger.info(
+                        "[PRO_LICENSE] gig=%s artist=%s venue=%s deduction=%sc "
+                        "net_pay=%.2f", gig_id, artist_id, venue_id,
+                        _pro_deduction_cents, pay_amount
+                    )
+        except Exception as _pro_err:
+            _pro_deduction_cents = 0
+            logger.warning(
+                "[PRO_LICENSE] deduction skipped for gig %s artist %s: %s",
+                gig_id, artist_id, _pro_err
+            )
 
         # Check if venue is on free trial — Stripe charge is skipped (free trial
         # venues pay artists directly), but we still record a 'free_trial' audit
@@ -751,12 +789,14 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
                                 (gig_id, from_user_id, to_user_id, artist_id,
                                  amount_cents, venue_charge_cents, artist_payout_cents, commission_cents,
                                  credit_card_fee_cents, payment_method_type, status,
-                                 created_at, notes, transaction_type)
+                                 created_at, notes, transaction_type,
+                                 pro_license_deduction_cents)
                             VALUES
                                 (:gig_id, :from_uid, :to_uid, :artist_id,
                                  :amount, :vcharge, :amount, :fee,
                                  0, :pmethod, :status,
-                                 :now, :notes, :ttype)
+                                 :now, :notes, :ttype,
+                                 :pro_deduction)
                         """),
                         {
                             "gig_id": gig_id,
@@ -780,6 +820,12 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
                                 if _self_pay else
                                 f"Free-trial booking — venue {venue_id} pays artist directly"
                             ),
+                            # The venue pays the act directly on this
+                            # branch, so the deduction is between the two of
+                            # them -- but `_ft_amt` above is already net of
+                            # it and the act's Payments tab reads this row,
+                            # so the figure still has to be explainable.
+                            "pro_deduction": _pro_deduction_cents or None,
                         }
                     )
                     db.commit()
@@ -1058,13 +1104,15 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
                      amount_cents, venue_charge_cents, artist_payout_cents, commission_cents,
                      credit_card_fee_cents, payment_method_type, status,
                      scheduled_process_at, created_at, notes,
-                     transaction_type, parent_transaction_id, slot_id)
+                     transaction_type, parent_transaction_id, slot_id,
+                     pro_license_deduction_cents)
                 VALUES
                     (:gig_id, :from_uid, :to_uid, :artist_id,
                      :amount, 0, :artist_payout, :commission,
                      0, 'stripe', 'scheduled',
                      :scheduled, :now, :notes,
-                     'artist_payout', :parent_id, :slot_id)
+                     'artist_payout', :parent_id, :slot_id,
+                     :pro_deduction)
             """),
             {
                 "gig_id":        gig_id,
@@ -1079,6 +1127,11 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
                 "notes":         f"Slot {slot_id}" if slot_id else f"Artist {artist_id}",
                 "parent_id":     parent_id,
                 "slot_id":       slot_id,
+                # Snapshot, so the act's Payments tab can still explain the
+                # figure after the venue's settings move on. `amount_cents`
+                # above is already NET, so nothing downstream subtracts this
+                # a second time.
+                "pro_deduction": _pro_deduction_cents or None,
             }
         )
         logger.info(f"Created artist_payout txn: gig={gig_id}, artist={artist_id}, payout=${artist_payout_cents/100:.2f}")

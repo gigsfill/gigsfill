@@ -367,7 +367,15 @@ async function loadArtistEarningsHistory() {
         // deal; null/undefined for flat-pay rows. Powers the
         // "$10 guarantee + 50% door · $15 receipts" sub-line under
         // the Gig Pay column.
-        slot_detail: t.slot_detail || null
+        slot_detail: t.slot_detail || null,
+        // What the venue took out of this booking for its public
+        // performance licences (2026-12-23). `gig_fee` above is already
+        // NET of it -- `amount_cents` carries the net, which is what the
+        // payout really moves -- so this is the only thing on the row that
+        // can explain why the figure is lower than the gig said. A snapshot
+        // taken at booking, so it stays true after the venue's settings
+        // change.
+        pro_deduction: (t.pro_license_deduction_cents || 0) / 100
       };
     });
     window._artistEarnSort = { col: 'gig_date_sort', dir: -1 };  // descending: most recent first
@@ -460,6 +468,11 @@ function renderArtistEarningsTable() {
         artist_name: null,         // counterparty handled by 2nd arg
         pay: t.gig_fee,            // dollars, helper detects via sd.pay
         deal_type: 'flat',
+        // A legacy row has no gig_slots entry, and the licence deduction
+        // lives on the transaction either way -- so it has to be carried
+        // onto the synthesized slot as well, or the hover explains the
+        // figure on modern rows and not on old ones.
+        pro_license_deduction_cents: t.pro_deduction * 100,
       };
       hoverHtml = window.buildPaySlotTooltip([slotForHover], t.venue_name);
     }
@@ -473,6 +486,24 @@ function renderArtistEarningsTable() {
     var gigFeeCell = hoverHtml
       ? '<span class="gf-pay-hover-host" style="position:relative;cursor:help;border-bottom:1px dashed rgba(255,255,255,0.25);">' + feeStyled + hoverHtml + '</span>'
       : feeStyled;
+    // Public performance licensing (2026-12-23). The venue recovered part
+    // of its ASCAP/BMI fees from this booking, and `gig_fee` is ALREADY the
+    // net -- so without this line the act sees a smaller number than the
+    // gig quoted and nothing that says why. The sub-line names the amount
+    // and the `title` carries the whole explanation, which is where the
+    // sentence a contract also states lives.
+    if (t.pro_deduction > 0) {
+      var _proTip = 'The venue recovered $' + t.pro_deduction.toFixed(2)
+        + ' of its public performance licence fees (ASCAP, BMI and the like)'
+        + ' from this booking. The pay shown here is after that deduction.'
+        + ' Your contract for this gig states it too. Keeping those licences'
+        + ' is the venue\'s own responsibility; this is a share of what they'
+        + ' cost.';
+      gigFeeCell += '<div style="font-size:0.7rem;color:#f59e0b;margin-top:2px;cursor:help;'
+        + 'border-bottom:1px dotted rgba(245,158,11,0.5);display:inline-block;" title="'
+        + _asp_esc(_proTip) + '">&minus;$' + t.pro_deduction.toFixed(2)
+        + ' licensing \u24D8</div>';
+    }
     // Total paid: just $0.00 for cancelled — artist gets nothing, no parenthetical needed
     var totalPaidCell = isCancelled
       ? '<span style="color:#ef4444;font-weight:700;">$0.00</span>'

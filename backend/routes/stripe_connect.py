@@ -3135,7 +3135,14 @@ def _enrich_venue_txns_with_slot_details(db, txns):
                    a.name as artist_name,
                    ap.status as payout_status,
                    ap.bank_settlement_status,
-                   ap.payout_expected_at
+                   ap.payout_expected_at,
+                   -- What this venue recovered from the act for its public
+                   -- performance licences (2026-12-23). On the payout row,
+                   -- because the booking already netted it off
+                   -- `amount_cents` -- so without it the venue's own
+                   -- breakdown shows a figure lower than the pay it set and
+                   -- nothing saying the difference is its own licence share.
+                   ap.pro_license_deduction_cents
             FROM gig_slots gs
             LEFT JOIN artists a ON a.id = gs.artist_id
             LEFT JOIN transactions ap
@@ -3403,7 +3410,16 @@ def _enrich_artist_txns_with_deal_info(db, txns):
         # Prefer the door slot if any; else first row.
         door = next((c for c in candidates
                      if (c.get("deal_type") or "").lower() == "door"), None)
-        t["slot_detail"] = door or (candidates[0] if candidates else None)
+        _sd = door or (candidates[0] if candidates else None)
+        # Carry the licence deduction from the TRANSACTION onto the slot
+        # detail (2026-12-23). The shared `buildPaySlotTooltip` reads it off
+        # the slot entry -- it is the one builder both Payments tables use --
+        # but the figure lives on the payout row, where it was snapshotted
+        # at booking, not on `gig_slots`.
+        if _sd is not None:
+            _sd = dict(_sd)
+            _sd["pro_license_deduction_cents"] = t.get("pro_license_deduction_cents")
+        t["slot_detail"] = _sd
 
 
 @router.get("/api/stripe/venue/{venue_id}/upcoming-charges")

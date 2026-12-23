@@ -5101,7 +5101,15 @@ def test_everything_about_artists_is_on_the_my_artists_tab():
                    "and not in the Settings tab any more",
                    "its counters came with it",
                    "and so is its sub-tab button",
-                   "the other Settings sub-tabs are untouched",
+                   # Repointed 2026-12-23. The JS check was
+                   # `.ec-subtab.length === 3`, which pinned the number of
+                   # sub-tabs left over after Invite Artists was removed --
+                   # so adding Licensing reddened this test about a
+                   # different feature. It asserts the three by NAME now,
+                   # which is the property, and this list follows it.
+                   "the preferences sub-tab is still reachable",
+                   "the notifications sub-tab is still reachable",
+                   "the sendemail sub-tab is still reachable",
                    "every other tab panel still exists",
                    "switchTab(\"artists\") asks for the invited list",
                    "and another tab does not"):

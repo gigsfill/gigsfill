@@ -130,6 +130,27 @@ document.addEventListener('DOMContentLoaded', () => {
     setTimeout(function () { switchTab(_tabParam); }, 0);
   }
 
+  /* `&sub=<name>` opens a SUB-tab inside it (2026-12-23), added so the
+     pointer left behind on the venue profile can land on Settings ->
+     Licensing rather than on whichever sub-tab is leftmost. The button is
+     found by its own onclick so it lights up too -- calling the switcher
+     with no button moves the panel and leaves the bar showing the wrong
+     one as active, which reads as a rendering fault.
+
+     Unknown names are inert, because `switchEmailSubTab` resolves the
+     panel first and bails; this runs after the tab switch above for the
+     same reason the activity auto-switch defers to it. */
+  const _subParam = (params.get('sub') || '').trim();
+  if (_subParam) {
+    setTimeout(function () {
+      const btn = document.querySelector(
+        '.ec-subtab[onclick*="\'' + _subParam + '\'"]');
+      if (typeof switchEmailSubTab === 'function') {
+        switchEmailSubTab(_subParam, btn);
+      }
+    }, 0);
+  }
+
   // Auto-switch to Activity tab on first load only if unread notifications exist
   // (NOT on every poll cycle — that would yank the user away from whatever tab they're on)
   // An explicit ?tab= beats it: the deep link has already opened its tab by
@@ -319,11 +340,17 @@ function switchLegalSubtab(name, btn) {
 }
 
 function switchEmailSubTab(subTab, button) {
+  /* RESOLVE THE PANEL FIRST and bail on an unknown name, the same order
+     the My Artists sub-tabs below use. `switchTab`'s own blank-page bug was
+     exactly this shape: it moved `active` off everything and then threw on
+     a null deref, leaving the page with no visible panel at all. */
+  const panel = document.getElementById('ec-' + subTab);
+  if (!panel) return;
   document.querySelectorAll('.ec-subtab').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.ec-subtab-content').forEach(c => c.classList.remove('active'));
-  button.classList.add('active');
-  document.getElementById('ec-' + subTab).classList.add('active');
-  
+  if (button) button.classList.add('active');
+  panel.classList.add('active');
+
   // Initialize Send Email sub-tab when first opened
   if (subTab === 'sendemail') {
     const vid = window.venueId || new URLSearchParams(window.location.search).get('venue_id');
@@ -331,7 +358,14 @@ function switchEmailSubTab(subTab, button) {
       initEmailCenterForVenue(vid);
     }
   }
-  
+  /* Licensing fetches nothing until it is opened (2026-12-23). Behind a
+     `typeof` guard like every other optional panel here -- but note that a
+     guard is only as live as the cache-buster on the file it guards, so
+     `venue-pro-licensing.js` carries a `?v=` on this page. */
+  if (subTab === 'licensing' && typeof window.gfOpenLicensingPanel === 'function') {
+    window.gfOpenLicensingPanel();
+  }
+
 }
 
 /* MY ARTISTS SUB-TABS (2026-12-04) ------------------------------------

@@ -88,6 +88,21 @@ def _pay_var(dollars):
         return PAY_TBD
 
 
+def _booking_pay_dollars(db, gig, slot, artist_id):
+    """The act's resolved flat pay for this slot, in dollars, or None.
+
+    Split out of `_booking_pay_var` on 2026-12-23 because the licensing
+    block needs the FIGURE and not the words. One resolution, because the
+    email's pay line and the email's licensing line describing a deduction
+    from it may not disagree.
+    """
+    stated = _gp.first_stated(slot.get('pay'), gig.get('pay'))
+    if stated is None:
+        return None
+    return _get_effective_pay_for_slot(
+        db, gig['venue_id'], artist_id, float(stated))
+
+
 def _booking_pay_var(db, gig, slot, artist_id):
     """The `{{pay}}` variable for a flat booking confirmation.
 
@@ -96,13 +111,63 @@ def _booking_pay_var(db, gig, slot, artist_id):
     the `or 0` told the artist "$0.00" about a gig nobody had priced, and a
     slot's real ZERO fell through to the gig's figure, so a charity night
     on a $200 gig promised the artist $200.
+
+    The GROSS, deliberately, even where the venue recovers a licensing
+    share from it: `{{pay}}` is the fee that was agreed, and the deduction
+    is disclosed as its own line by `_pro_license_vars`. Netting it here
+    would leave the act a smaller number and no explanation of it.
     """
-    stated = _gp.first_stated(slot.get('pay'), gig.get('pay'))
-    if stated is None:
+    eff = _booking_pay_dollars(db, gig, slot, artist_id)
+    if eff is None:
         return PAY_TBD
-    eff = _get_effective_pay_for_slot(
-        db, gig['venue_id'], artist_id, float(stated))
     return _pay_var(eff)
+
+
+def _pro_license_vars(db, gig, slot, artist_id, venue_name=None) -> dict:
+    """The venue's public performance licence share, as template variables.
+
+    Worded in `services/pro_license.py` and nowhere else, the same rule
+    `_pays_vars` follows: this sentence also appears on the gig modal, in
+    the signed contract and on the act's Payments tab.
+
+    A DOOR slot takes nothing at booking -- its guarantee is the booking
+    figure and its pay arrives with the receipts -- so it gets the sentence
+    about settlement rather than a figure, which is the honest version of
+    the same disclosure. Falls SILENT on any failure, like every other
+    reader of this setting.
+    """
+    try:
+        from backend.services import pro_license as _prol
+        _venue_id = gig['venue_id']
+        if (slot.get('deal_type') or '').lower() == 'door':
+            share = _prol.per_show_cents(db, _venue_id)
+            if share <= 0:
+                return {"pro_fee_applies": "", "pro_fee_line": ""}
+            acts = _prol.acts_on_night(db, gig.get('id') or gig.get('gig_id'))
+            each = share // max(1, acts)
+            who = venue_name or "The venue"
+            return {
+                "pro_fee_applies": "1",
+                "pro_fee_label": _prol.LABEL,
+                "pro_fee_amount": f"${each / 100:,.2f}",
+                "pro_fee_line": (
+                    f"{who} recovers up to ${each / 100:,.2f} of its public "
+                    f"performance licence fees (ASCAP, BMI and the like) from "
+                    f"this booking. Because this is a door deal, it comes off "
+                    f"the figure settled after the show rather than the "
+                    f"guarantee, and it never takes more than "
+                    f"{int(_prol.MAX_SHARE_OF_PAY * 100)}% of what you are "
+                    f"paid."
+                ),
+            }
+        pay = _booking_pay_dollars(db, gig, slot, artist_id)
+        cents = None if pay is None else int(round(float(pay) * 100))
+        return _prol.email_vars(db, gig.get('id') or gig.get('gig_id'),
+                                _venue_id, cents, venue_name=venue_name)
+    except Exception as err:
+        logger.warning("could not build licensing vars for gig %s: %s",
+                       gig.get('id'), err)
+        return {"pro_fee_applies": "", "pro_fee_line": ""}
 
 
 def format_slot_pay_summary(slot_or_gig, fallback_pay=None):
@@ -578,6 +643,12 @@ def send_booking_emails(db, gig_id_or_details, slot_id: int = None, skip_artist:
                 # Who pays the artist, worded once in billing_mode.
                 **_pays_vars(db, gig_id, gig["venue_id"],
                              venue_vars.get('venue_name')),
+                # The venue's public performance licence share, if it takes
+                # one out of artist pay. Worded once in pro_license. The
+                # flag is POSITIVE -- there is no inverted section pass --
+                # so an absent key leaves nothing behind.
+                **_pro_license_vars(db, {**gig, 'id': gig_id}, slot, aid,
+                                    venue_vars.get('venue_name')),
                 # The WHOLE bill, for the venue copy (2026-11-18). The venue
                 # email names the one act that just booked -- correct, it is
                 # a booking notice -- but on a multi-act night the venue also
@@ -1785,6 +1856,18 @@ def send_approval_decision_emails(db, gig_details: dict, artist_id: int,
             'end_time':    format_time_12hr(_slot_end),
             'pay':         pay_display,
             'far_notice_artist': '',
+            # The venue's licence share, on the APPROVAL copy too: when the
+            # venue approves, `approve_booking` skips the artist half of
+            # `send_booking_emails` (2026-08-24), so this is the only
+            # booking confirmation that act receives -- the one place the
+            # deduction could have gone undisclosed entirely. A DENIAL
+            # renders nothing from it, there being no booking to deduct
+            # from, and the positive flag takes care of that by itself.
+            **(_pro_license_vars(db, {'id': gig_id, 'venue_id': venue_id,
+                                      'pay': gig_details.get('pay')},
+                                 dict(_slot_row) if _slot_row else {},
+                                 artist_id, gig_details.get('venue_name'))
+               if (approved and gig_id and venue_id) else {}),
             **_gig_extras,
             **_venue_extras,
             **slot_vars,

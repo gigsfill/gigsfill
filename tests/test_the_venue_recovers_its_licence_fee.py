@@ -1,0 +1,776 @@
+"""A venue recovers its PRO licence fees from artist pay, and says so.
+
+2026-12-23, the owner: *"some venues take these fees out of their artist
+pay! We need to implement this."* And on the follow-up: *"split the acts"*
+-- the licence covers the NIGHT, so a three-act bill carries a third each.
+
+WHAT THIS FILE IS DEFENDING. Three things, in the order they would hurt.
+
+1. The money. The deduction reduces the act's pay and nothing else, which
+   makes it equivalent to the venue having posted a lower figure -- so the
+   platform fee, the venue's charge, the payout and the 1099 are coherent
+   with no second money path. A test here that only checks the helper would
+   miss the one thing that matters, which is whether the TRANSACTION
+   carries the net.
+
+2. The disclosure. A deduction the act discovers on its payout would be
+   indefensible, so it has to appear before booking (the gig modal), in the
+   booking email, in the signed agreement and on the Payments tab. Each of
+   those is pinned at the SOURCE that produces it, not at the formatter --
+   the `$0 should be TBD` lesson: three correct frontend fixes were inert
+   because the feed could never send the value they branched on.
+
+3. The guardrails. A TBD night has nothing to deduct from; a door deal's
+   pay is not known until the receipts are; and a fixed share of a $20
+   open-mic slot stops being a cost recovery. The last one is also
+   MECHANICAL: a deduction that reached the whole pay would make
+   `amount_cents` zero, and `_create_booking_transaction` returns early on a
+   flat zero -- so the act would be booked with no payout row at all.
+"""
+import asyncio
+import ast
+import re
+
+import pytest
+from sqlalchemy import text
+
+from backend.services import pro_license as pl
+
+
+# ── helpers ───────────────────────────────────────────────────────────────
+
+class _User:
+    def __init__(self, uid):
+        self.id = uid
+
+
+def _recovering(db, venue_id=20, per_show_cents=1400, pct=50, shows=100,
+                fees=(("ASCAP", 80000), ("BMI", 60000)), enabled=True):
+    """Put `venue_id` on licence recovery, the way the panel would."""
+    for name, cents in fees:
+        db.execute(text(
+            "INSERT INTO pro_licenses (venue_id, pro_name, annual_fee_cents) "
+            "VALUES (:v, :p, :c)"), {"v": venue_id, "p": name, "c": cents})
+    db.execute(text(
+        "UPDATE venues SET pro_recover_from_artist = :en, pro_recover_pct = :p, "
+        "pro_expected_shows = :s, pro_per_show_cents = :c WHERE id = :v"),
+        {"en": 1 if enabled else 0, "p": pct, "s": shows,
+         "c": per_show_cents, "v": venue_id})
+    db.commit()
+
+
+def _gig(db, gig_id=300, venue_id=20, pay=200.00, slots=1, slot_pay=None,
+         artist_id=None):
+    db.execute(text(
+        "INSERT INTO gigs (id, venue_id, artist_id, date, start_time, end_time, "
+        "pay, status) VALUES (:g, :v, :a, '2027-03-01', '20:00', '23:00', "
+        ":p, 'open')"),
+        {"g": gig_id, "v": venue_id, "a": artist_id, "p": pay})
+    for n in range(1, slots + 1):
+        db.execute(text(
+            "INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, "
+            "pay, status) VALUES (:g, :n, '20:00', '23:00', :p, 'open')"),
+            {"g": gig_id, "n": n, "p": slot_pay if slot_pay is not None else pay})
+    db.commit()
+    return gig_id
+
+
+# ── 1. the arithmetic ─────────────────────────────────────────────────────
+
+def test_the_calculator_divides_the_year_and_rounds_down():
+    """Annual fees x the venue's percentage / the shows it expects.
+
+    Rounds DOWN, because over-recovering by a cent on every show for a year
+    is the direction a venue would rather not be wrong in -- and because the
+    browser mirrors this arithmetic, so the two have to agree exactly.
+    """
+    assert pl.suggested_per_show_cents(140000, 50, 100) == 700
+    # 1400 * 50% = 700.00 over 99 shows = 7.0707..., floored.
+    assert pl.suggested_per_show_cents(140000, 50, 99) == 707
+    # Any missing input answers zero rather than guessing one.
+    assert pl.suggested_per_show_cents(140000, 50, 0) == 0
+    assert pl.suggested_per_show_cents(140000, 0, 100) == 0
+    assert pl.suggested_per_show_cents(0, 50, 100) == 0
+    assert pl.suggested_per_show_cents(None, None, None) == 0
+    # A percentage out of range is clamped, never multiplied.
+    assert pl.suggested_per_show_cents(140000, 500, 100) == 1400
+
+
+def test_the_annual_total_sums_every_pro(db, seed_entities):
+    """Four PROs means four fees. A room carrying ASCAP and BMI pays two
+    licences, and recovering against one of them under-recovers by half."""
+    _recovering(db, fees=(("ASCAP", 80000), ("BMI", 60000), ("SESAC", 20000)))
+    assert pl.annual_total_cents(db, 20) == 160000
+    # A PRO with no fee entered is "not told", not zero-cost -- but it
+    # contributes nothing to a sum either way.
+    db.execute(text("INSERT INTO pro_licenses (venue_id, pro_name) "
+                    "VALUES (20, 'GMR')"))
+    db.commit()
+    assert pl.annual_total_cents(db, 20) == 160000
+
+
+def test_the_split_is_by_slot_count_not_by_who_has_booked(db, seed_entities):
+    """THE reason the split is stable.
+
+    Bookings arrive one at a time. Counting BOOKED acts would charge the
+    first act the whole figure and then have to re-cut it when the second
+    signed -- after the first act's contract had already stated a number.
+    The slots are the venue's own statement of how many acts the night has,
+    and they exist before anybody books.
+    """
+    _recovering(db, per_show_cents=900)
+    gid = _gig(db, slots=3)
+    assert pl.acts_on_night(db, gid) == 3
+    assert pl.deduction_cents(db, gid, 20, 20000) == 300
+
+    # One act books. The figure must not move.
+    db.execute(text("UPDATE gig_slots SET artist_id = 10, status = 'booked' "
+                    "WHERE gig_id = :g AND slot_number = 1"), {"g": gid})
+    db.commit()
+    assert pl.deduction_cents(db, gid, 20, 20000) == 300
+
+
+def test_a_cancelled_slot_carries_nothing(db, seed_entities):
+    """A cancelled slot is neither booked nor outstanding, the same rule the
+    Line-Up card's slot strip uses -- so a three-slot night with one
+    cancelled splits two ways, not three."""
+    _recovering(db, per_show_cents=900)
+    gid = _gig(db, slots=3)
+    db.execute(text("UPDATE gig_slots SET status = 'cancelled' "
+                    "WHERE gig_id = :g AND slot_number = 3"), {"g": gid})
+    db.commit()
+    assert pl.acts_on_night(db, gid) == 2
+    assert pl.deduction_cents(db, gid, 20, 20000) == 450
+
+
+def test_a_legacy_gig_with_no_slot_rows_is_one_act(db, seed_entities):
+    """A single-slot gig keeps its act on `gigs.artist_id` and may have NO
+    `gig_slots` rows at all. Answering 0 there would divide by nothing."""
+    _recovering(db, per_show_cents=700)
+    gid = _gig(db, slots=0)
+    assert pl.acts_on_night(db, gid) == 1
+    assert pl.deduction_cents(db, gid, 20, 20000) == 700
+
+
+# ── 2. the guardrails ─────────────────────────────────────────────────────
+
+def test_a_tbd_night_is_never_deducted_from(db, seed_entities):
+    """`gigs.pay` NULL means nobody has priced the night.
+
+    `_create_booking_transaction` writes no row at all for a flat zero and
+    the venue settles with the act directly after the show, so there is
+    nothing on this side to subtract from -- and promising a deduction
+    against a figure neither side has agreed is a sentence nobody can act
+    on.
+    """
+    _recovering(db)
+    gid = _gig(db, pay=None, slot_pay=None)
+    assert pl.deduction_cents(db, gid, 20, None) == 0
+    assert pl.explain(db, gid, 20, None) is None
+
+
+def test_a_zero_pay_night_is_never_deducted_from(db, seed_entities):
+    """A charity night and a pure-door slot both book at zero. Neither has
+    a fee to take a share of; a door slot's share lands at settlement."""
+    _recovering(db)
+    gid = _gig(db, pay=0)
+    assert pl.deduction_cents(db, gid, 20, 0) == 0
+
+
+def test_the_deduction_never_takes_more_than_a_quarter_of_a_slots_pay(db, seed_entities):
+    """The guardrail, and it has two reasons.
+
+    A $14 share of a $20 open-mic slot has stopped being a cost recovery.
+    And mechanically: a deduction that reached the whole pay would make
+    `amount_cents` zero, at which point `_create_booking_transaction`
+    returns early and writes NO transaction -- so the act would be booked
+    with no payout row at all.
+    """
+    _recovering(db, per_show_cents=1400)
+    gid = _gig(db, pay=20.00)
+    assert pl.deduction_cents(db, gid, 20, 2000) == 500
+    # And the cap is a share of THIS slot, so a well-paid night takes the
+    # venue's whole figure.
+    big = _gig(db, gig_id=301, pay=400.00)
+    assert pl.deduction_cents(db, big, 20, 40000) == 1400
+
+
+def test_the_cap_leaves_a_payout_row_behind(db, seed_entities):
+    """The mechanical half of the cap, asserted as the property it protects
+    rather than as the constant: whatever the venue sets, the net pay stays
+    above zero, so the booking still writes a transaction."""
+    _recovering(db, per_show_cents=10_000_000)
+    gid = _gig(db, pay=1.00)
+    ded = pl.deduction_cents(db, gid, 20, 100)
+    assert ded < 100, "a deduction that takes the whole fee writes no payout row"
+
+
+def test_a_venue_that_has_not_switched_it_on_deducts_nothing(db, seed_entities):
+    """BOTH halves are required. The checkbox alone recovers nothing and a
+    figure alone is a calculation the venue has not switched on -- and a
+    surface disclosing a deduction nobody is taking is worse than one
+    disclosing none."""
+    _recovering(db, per_show_cents=1400, enabled=False)
+    gid = _gig(db)
+    assert pl.per_show_cents(db, 20) == 0
+    assert pl.deduction_cents(db, gid, 20, 20000) == 0
+
+    db.execute(text("UPDATE venues SET pro_recover_from_artist = 1, "
+                    "pro_per_show_cents = NULL WHERE id = 20"))
+    db.commit()
+    assert pl.per_show_cents(db, 20) == 0
+    assert pl.settings(db, 20)["active"] is False
+
+
+def test_every_lookup_falls_closed(db, seed_entities):
+    """A failure means NO deduction -- the opposite of the blocking gates in
+    this tree, which fall open.
+
+    Which way each is wrong decides it: a missed deduction costs the venue a
+    few dollars it can see on its own settings page, while a wrongly-applied
+    one underpays a real musician and nobody finds out.
+    """
+    _recovering(db)
+    gid = _gig(db)
+    assert pl.deduction_cents(db, gid, 20, 20000) > 0
+    db.execute(text("DROP TABLE pro_licenses"))
+    db.commit()
+    # `pro_licenses` is gone, so the annual total cannot be read. The stored
+    # per-show figure survives that, deliberately -- it is the figure, not a
+    # derivation of the fees -- so the test drops the real input instead.
+    db.execute(text("UPDATE venues SET pro_per_show_cents = NULL WHERE id = 20"))
+    db.commit()
+    assert pl.deduction_cents(db, gid, 20, 20000) == 0
+    assert pl.explain(db, gid, 20, 20000) is None
+
+
+def test_an_unreadable_settings_row_deducts_nothing(db, seed_entities):
+    """The hard version of falling closed: the settings query itself RAISES,
+    which must not propagate into a booking.
+
+    Staged by renaming the column out from under it rather than by dropping
+    `venues`, which foreign keys refuse -- and a test that cannot stage the
+    failure it names is a test that passes for the wrong reason.
+    """
+    _recovering(db)
+    gid = _gig(db)
+    db.execute(text("ALTER TABLE venues RENAME COLUMN pro_per_show_cents "
+                    "TO pro_per_show_cents_gone"))
+    db.commit()
+    assert pl.deduction_cents(db, gid, 20, 20000) == 0
+    assert pl.explain(db, gid, 20, 20000) is None
+    assert pl.settings(db, 20)["active"] is False
+
+
+# ── 3. the words ──────────────────────────────────────────────────────────
+
+def test_nothing_to_say_returns_none_and_never_a_zero(db, seed_entities):
+    """Every caller renders `None` as nothing. A "$0.00 licensing" line on a
+    night with no deduction invents a charge."""
+    gid = _gig(db)
+    assert pl.explain(db, gid, 20, 20000) is None
+    assert pl.contract_clause(0, 20000) == ""
+    assert pl.email_vars(db, gid, 20, 20000)["pro_fee_applies"] == ""
+
+
+def test_the_sentence_names_the_figure_the_gross_and_the_net(db, seed_entities):
+    _recovering(db, per_show_cents=700)
+    gid = _gig(db)
+    e = pl.explain(db, gid, 20, 20000, venue_name="Bobs Bar")
+    assert e["cents"] == 700
+    assert e["gross_cents"] == 20000
+    assert e["net_cents"] == 19300
+    for part in ("$7.00", "$193.00", "$200.00", "Bobs Bar"):
+        assert part in e["detail"], f"the explanation drops {part}"
+
+
+def test_a_split_night_says_it_is_split(db, seed_entities):
+    """A venue's figure divided three ways reads as a mistake unless the
+    sentence says the licence covers the night."""
+    _recovering(db, per_show_cents=900)
+    gid = _gig(db, slots=3)
+    e = pl.explain(db, gid, 20, 20000)
+    assert e["cents"] == 300
+    assert "3 acts" in e["detail"]
+    assert "$9.00" in e["detail"], "the sentence must name the whole night's figure"
+    # One act: no split clause at all, because there is nothing to explain.
+    solo = _gig(db, gig_id=302, slots=1)
+    assert "acts on it" not in pl.explain(db, solo, 20, 20000)["detail"]
+
+
+def test_a_capped_slot_says_why_it_is_lower(db, seed_entities):
+    """Otherwise the act compares notes with the headliner and reads the
+    difference as a mistake."""
+    _recovering(db, per_show_cents=1400)
+    gid = _gig(db, pay=20.00)
+    e = pl.explain(db, gid, 20, 2000)
+    assert e["capped"] is True
+    assert "25%" in e["detail"]
+    uncapped = pl.explain(db, _gig(db, gig_id=303, pay=400.00), 20, 40000)
+    assert uncapped["capped"] is False
+    assert "25%" not in uncapped["detail"]
+
+
+def test_the_venue_reads_it_as_recovering_not_as_losing(db, seed_entities):
+    _recovering(db, per_show_cents=700)
+    gid = _gig(db)
+    v = pl.explain(db, gid, 20, 20000, viewer="venue")["detail"]
+    a = pl.explain(db, gid, 20, 20000, viewer="artist")["detail"]
+    assert v != a
+    assert "recovering" in v
+    assert "$7.00" in v and "$193.00" in v
+
+
+def test_the_contract_clause_is_third_person_and_names_the_net(db, seed_entities):
+    """A signed document says what the parties agree, not what "you" do --
+    the same rule `billing_mode.contract_payment_clause` follows."""
+    c = pl.contract_clause(700, 20000, acts=1, venue_name="Bobs Bar")
+    assert "$7.00" in c and "$193.00" in c
+    assert "Performer" in c and "Bobs Bar" in c
+    assert " you " not in c.lower(), "the contract must not address a reader"
+    # And it says whose obligation the licence remains.
+    assert "responsibility" in c
+    # A split night says so in the document too.
+    assert "3 acts" in pl.contract_clause(300, 20000, acts=3, venue_name="Bobs Bar")
+
+
+def test_the_email_flag_is_positive(db, seed_entities):
+    """`render_template` has no inverted-section pass, so an inverted tag
+    mails as literal text. Absent means "no deduction"."""
+    _recovering(db, per_show_cents=700)
+    gid = _gig(db)
+    v = pl.email_vars(db, gid, 20, 20000, venue_name="Bobs Bar")
+    assert v["pro_fee_applies"] == "1"
+    assert "$7.00" in v["pro_fee_line"]
+    assert v["pro_fee_amount"] == "$7.00"
+    assert v["pro_fee_net"] == "$193.00"
+
+
+# ── 4. the money path ─────────────────────────────────────────────────────
+
+def _book(db, gig_id, artist_id=10, venue_id=20, pay=200.0, slot_id=None):
+    from backend.routes.gigs import _create_booking_transaction
+    _create_booking_transaction(db, gig_id, venue_id, artist_id, pay,
+                                "2027-03-01", slot_id=slot_id)
+
+
+def _payout(db, gig_id, artist_id=10):
+    return db.execute(text(
+        "SELECT amount_cents, artist_payout_cents, pro_license_deduction_cents "
+        "FROM transactions WHERE gig_id = :g AND artist_id = :a "
+        "AND transaction_type IN ('artist_payout','single','free_trial') "
+        "ORDER BY id DESC LIMIT 1"), {"g": gig_id, "a": artist_id}).mappings().first()
+
+
+def test_the_booking_carries_the_net_and_remembers_the_deduction(db, seed_entities):
+    """The one that matters.
+
+    The deduction reduces `amount_cents`, which is what makes it equivalent
+    to the venue having posted a lower figure -- fee, charge, payout and
+    1099 all follow from that one number. And the figure itself is
+    SNAPSHOTTED, so the act's Payments tab can still explain the payout a
+    year later when the venue's settings have moved on.
+    """
+    _recovering(db, per_show_cents=700)
+    gid = _gig(db, pay=200.00)
+    sid = db.execute(text("SELECT id FROM gig_slots WHERE gig_id = :g"),
+                     {"g": gid}).scalar()
+    _book(db, gid, pay=200.0, slot_id=sid)
+    row = _payout(db, gid)
+    assert row is not None, "the booking wrote no payout row at all"
+    assert row["amount_cents"] == 19300, "the payout must carry the NET pay"
+    assert row["pro_license_deduction_cents"] == 700
+
+
+def test_a_venue_not_recovering_books_the_whole_fee(db, seed_entities):
+    """The control beside every assertion above: without it a function that
+    always returns zero satisfies half this file."""
+    gid = _gig(db, pay=200.00)
+    sid = db.execute(text("SELECT id FROM gig_slots WHERE gig_id = :g"),
+                     {"g": gid}).scalar()
+    _book(db, gid, pay=200.0, slot_id=sid)
+    row = _payout(db, gid)
+    assert row["amount_cents"] == 20000
+    assert not row["pro_license_deduction_cents"]
+
+
+def test_a_door_slot_is_not_deducted_at_booking(db, seed_entities):
+    """Its guarantee is the booking figure and its real pay arrives with the
+    receipts, so the deduction belongs to `/settle`. Taking it here would
+    charge the act against a number that is not its pay."""
+    _recovering(db, per_show_cents=700)
+    gid = _gig(db, pay=100.00)
+    sid = db.execute(text("SELECT id FROM gig_slots WHERE gig_id = :g"),
+                     {"g": gid}).scalar()
+    db.execute(text("UPDATE gig_slots SET deal_type = 'door', door_pct = 20, "
+                    "guarantee_cents = 10000 WHERE id = :s"), {"s": sid})
+    db.commit()
+    _book(db, gid, pay=100.0, slot_id=sid)
+    row = _payout(db, gid)
+    assert row["amount_cents"] == 10000, "the guarantee must book untouched"
+    assert not row["pro_license_deduction_cents"]
+
+
+def test_the_platform_fee_follows_the_net(db, seed_entities):
+    """A consequence worth pinning rather than discovering: because the
+    deduction moves `amount_cents`, the gig's fee base moves with it. That
+    is the whole point of reducing the pay instead of routing a credit --
+    one number, and every downstream figure derived from it."""
+    db.execute(text("INSERT OR REPLACE INTO platform_settings "
+                    "(setting_key, setting_value) VALUES "
+                    "('platform_fee_percent', '10'), ('platform_min_fee', '0'), "
+                    "('platform_fee_split', 'venue_only')"))
+    db.commit()
+    _recovering(db, per_show_cents=2000)
+    gid = _gig(db, pay=200.00)
+    sid = db.execute(text("SELECT id FROM gig_slots WHERE gig_id = :g"),
+                     {"g": gid}).scalar()
+    _book(db, gid, pay=200.0, slot_id=sid)
+    parent = db.execute(text(
+        "SELECT amount_cents, venue_charge_cents FROM transactions "
+        "WHERE gig_id = :g AND transaction_type = 'venue_charge'"),
+        {"g": gid}).mappings().first()
+    assert parent["amount_cents"] == 18000, "the gig's fee base is the net pay"
+    assert parent["venue_charge_cents"] > 18000, "the venue still pays a fee"
+
+
+def test_a_free_trial_booking_records_the_net_too(db, seed_entities):
+    """The venue pays the act directly on this branch, so the deduction is
+    between the two of them -- but the act's Payments tab reads this row, so
+    the figure still has to be explainable."""
+    db.execute(text("INSERT INTO venue_payment_overrides (venue_id, "
+                    "payments_suspended, billing_mode) VALUES (20, 1, 'free_trial')"))
+    db.commit()
+    _recovering(db, per_show_cents=700)
+    gid = _gig(db, pay=200.00)
+    sid = db.execute(text("SELECT id FROM gig_slots WHERE gig_id = :g"),
+                     {"g": gid}).scalar()
+    _book(db, gid, pay=200.0, slot_id=sid)
+    row = _payout(db, gid)
+    assert row["amount_cents"] == 19300
+    assert row["pro_license_deduction_cents"] == 700
+
+
+# ── 5. the disclosure, pinned at its source ───────────────────────────────
+
+def _src(path):
+    return open(path).read()
+
+
+def _strip_py_comments(path):
+    """Comments and docstrings out, so prose quoting a rule does not pass as
+    the rule. Third time this has bitten in this repo."""
+    src = _src(path)
+    tree = ast.parse(src)
+    out = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                             ast.ClassDef, ast.Module)):
+            ds = ast.get_docstring(node, clean=False)
+            if ds:
+                out.append(ds)
+    body = re.sub(r'#.*', '', src)
+    for ds in out:
+        body = body.replace(ds, '')
+    return body
+
+
+def test_the_booking_email_carries_the_licensing_block():
+    """At the SOURCE, not at the formatter. `_pro_license_vars` could be
+    perfect and the booking email still say nothing, which is exactly the
+    `$0 should be TBD` shape: three correct frontend fixes, all inert."""
+    disp = _strip_py_comments('backend/services/email_dispatch.py')
+    assert '_pro_license_vars(' in disp
+    # Twice: the standard confirmation, and the APPROVAL copy -- which is
+    # the only booking email an approved act receives, because
+    # `approve_booking` skips the artist half of `send_booking_emails`.
+    assert disp.count('**_pro_license_vars(') + disp.count('**(_pro_license_vars(') >= 2, (
+        "the approval path is the one booking email an approved act gets; "
+        "without the block there the deduction reaches that act nowhere"
+    )
+    tpl = _src('backend/email_templates.py')
+    assert tpl.count('{{#pro_fee_applies}}') == 2
+    assert tpl.count('{{/pro_fee_applies}}') == 2
+    assert '{{^pro_fee' not in tpl, "there is no inverted-section pass"
+
+
+def test_the_contract_states_it():
+    """Both builders. The per-gig agreement is the document somebody signs;
+    the preview is the screen a venue checks before its name goes out, and a
+    preview silent about a deduction the signed copy carries is its own
+    bug."""
+    con = _strip_py_comments('backend/routes/contracts.py')
+    assert 'pro_license' in con
+    assert '_pro_note' in con, "the per-gig contract must append the clause"
+    assert con.count('per_show_cents(db, venue_id)') >= 1, (
+        "the preview has no gig, so it quotes the venue's own figure")
+
+
+def test_the_gig_modal_tells_the_act_before_it_books():
+    """A deduction discovered on the payout is the one shape of this feature
+    that would be indefensible."""
+    gm = _strip_py_comments('backend/routes/gig_modal.py')
+    assert '"pro_fee": _pro_fee' in gm
+    assert 'pro_deduction_cents' in gm
+    js = _src('app/static/js/gig-modal.js')
+    assert 'data.pro_fee' in js
+    assert 'window.gfProFeeNote' in js
+
+
+def test_the_payments_tab_explains_the_figure():
+    """`gig_fee` on that row is already the net, so without this line the
+    act sees a smaller number than the gig quoted and nothing saying why."""
+    sc = _strip_py_comments('backend/routes/stripe_connect.py')
+    assert 'pro_license_deduction_cents' in sc
+    js = _src('app/static/js/artist-stripe-payment.js')
+    assert 'pro_deduction' in js
+    assert 'licensing' in js
+    # The shared breakdown tooltip serves BOTH Payments tables, so one edit
+    # reaches the venue's copy as well.
+    assert 'pro_license_deduction_cents' in _src('app/static/js/api-globals.js')
+
+
+def test_the_panel_lives_where_the_owner_asked_and_the_old_page_points_at_it():
+    """Moved, not copied. `venue-email-center.html` is a whole page nothing
+    loads because the live one became a tab and the old one was kept."""
+    cal = _src('app/venue-create-gigs.html')
+    assert 'id="ec-licensing"' in cal
+    assert "switchEmailSubTab('licensing'" in cal
+    assert 'id="pro_recover_from_artist"' in cal
+    assert 'id="pro_per_show_dollars"' in cal
+    edit = _src('app/venue-edit.html')
+    assert 'proLicensingLink' in edit
+    for dead in ('pro_ascap_number', 'proLicenseFileInput', 'pro_certified'):
+        assert dead not in edit, (
+            f"{dead} is still on the profile page, so there are two panels "
+            "with one set of ids")
+
+
+def test_the_cache_busters_moved_with_the_files():
+    """A `typeof` guard with a stale cache-buster is an inert fix, which is
+    exactly how `gfToday` shipped dead."""
+    cal = _src('app/venue-create-gigs.html')
+    assert 'venue-pro-licensing.js?v=' in cal, (
+        "an unversioned script is the worst case for the `typeof` guard in "
+        "switchEmailSubTab: the guard falls through and the tab does nothing")
+    # Every page loading api-globals.js must agree, or the shared pay
+    # tooltip explains the deduction on some pages and not others.
+    import glob
+    seen = set()
+    for page in glob.glob('app/*.html'):
+        for m in re.finditer(r'api-globals\.js\?v=(\d+)', _src(page)):
+            seen.add(m.group(1))
+    assert len(seen) == 1, f"api-globals.js is at mixed versions: {sorted(seen)}"
+
+
+def test_the_panel_asks_the_shared_gate(db, seed_entities):
+    """The three pro-licence endpoints restated the access gate inline and
+    every inline copy in this tree has turned out to be missing
+    `deleted_at IS NULL` -- so a tombstoned venue passed."""
+    from backend.routes import venues as vr
+    vn = _strip_py_comments('backend/routes/venues.py')
+    assert 'check_venue_access' in vn
+    db.execute(text("UPDATE venues SET deleted_at = '2027-01-01' WHERE id = 20"))
+    db.commit()
+    with pytest.raises(Exception):
+        vr.get_pro_licenses(20, user=_User(2), db=db)
+
+
+# ── 6. the endpoints ──────────────────────────────────────────────────────
+
+def test_the_panel_saves_and_reads_back_what_it_saved(db, seed_entities):
+    from backend.routes import venues as vr
+    vr.save_pro_licenses(20, {
+        "licenses": [
+            {"pro_name": "ASCAP", "license_number": "A-1",
+             "expiration_date": "2027-12-31", "annual_fee_cents": 80000},
+            {"pro_name": "BMI", "annual_fee_cents": 60000},
+        ],
+        "recovery": {"enabled": True, "pct": 50, "expected_shows": 100,
+                     "per_show_cents": 700},
+    }, user=_User(2), db=db)
+    got = vr.get_pro_licenses(20, user=_User(2), db=db)
+    fees = {l["pro_name"]: l["annual_fee_cents"] for l in got["licenses"]}
+    assert fees == {"ASCAP": 80000, "BMI": 60000}
+    rec = got["recovery"]
+    assert rec["enabled"] is True
+    assert rec["per_show_cents"] == 700
+    assert rec["annual_total_cents"] == 140000
+    assert rec["suggested_per_show_cents"] == 700
+    assert rec["active"] is True
+
+
+def test_a_save_that_omits_the_fee_does_not_blank_it(db, seed_entities):
+    """A client that does not know about the column must not wipe the
+    figures -- and a blank box is "not told", which is not the same answer
+    as "this licence is free"."""
+    from backend.routes import venues as vr
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "ASCAP", "annual_fee_cents": 80000}]},
+        user=_User(2), db=db)
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "ASCAP", "license_number": "A-2"}]},
+        user=_User(2), db=db)
+    assert pl.annual_total_cents(db, 20) == 80000
+    # An explicitly empty value, though, really does clear it.
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "ASCAP", "annual_fee_cents": ""}]},
+        user=_User(2), db=db)
+    assert pl.annual_total_cents(db, 20) == 0
+
+
+def test_a_nonsense_setting_is_clamped_rather_than_refused(db, seed_entities):
+    """The browser already holds the range; a refusal here would lose the
+    rest of the save, which includes the licence numbers."""
+    from backend.routes import venues as vr
+    vr.save_pro_licenses(20, {"recovery": {
+        "enabled": True, "pct": 5000, "expected_shows": 0,
+        "per_show_cents": -40}}, user=_User(2), db=db)
+    rec = vr.get_pro_licenses(20, user=_User(2), db=db)["recovery"]
+    assert rec["pct"] == 100
+    assert rec["expected_shows"] is None, "zero shows would divide by nothing"
+    assert rec["per_show_cents"] == 0
+
+
+# ── 7. the door, which settles after the show ─────────────────────────────
+
+def test_a_door_deal_is_deducted_when_it_settles(db, seed_entities):
+    """The other half of the door carve-out.
+
+    A door slot takes nothing at booking, so if nothing took it at
+    settlement the deduction would simply never happen on a door night --
+    which is the silent half of a carve-out, and the shape a test of the
+    booking path alone cannot see.
+
+    `settled_pay_cents` and `gig_slots.pay` stay GROSS: they record what the
+    act earned on the night, which is what the door maths and every report
+    mean by settled pay. Only the transaction carries the net.
+    """
+    from backend.routes import door_settle as ds
+    _recovering(db, per_show_cents=700)
+    gid = _gig(db, pay=100.00)
+    sid = db.execute(text("SELECT id FROM gig_slots WHERE gig_id = :g"),
+                     {"g": gid}).scalar()
+    db.execute(text("UPDATE gig_slots SET deal_type = 'door', door_pct = 20, "
+                    "guarantee_cents = 10000, artist_id = 10, status = 'booked' "
+                    "WHERE id = :s"), {"s": sid})
+    db.execute(text(
+        "INSERT INTO transactions (gig_id, from_user_id, to_user_id, artist_id, "
+        "amount_cents, venue_charge_cents, artist_payout_cents, commission_cents, "
+        "status, transaction_type, slot_id, notes) "
+        "VALUES (:g, 2, 1, 10, 10000, 10000, 10000, 0, 'scheduled', "
+        "'artist_payout', :s, :n)"),
+        {"g": gid, "s": sid, "n": f"Slot {sid}"})
+    db.commit()
+
+    ds.settle_door_deal(gid, sid, {"door_receipts_cents": 50000},
+                        user=_User(2), db=db)
+
+    slot = db.execute(text("SELECT pay, settled_pay_cents FROM gig_slots "
+                           "WHERE id = :s"), {"s": sid}).mappings().first()
+    # $100 guarantee + 20% of $500 receipts = $200 earned on the night.
+    assert slot["settled_pay_cents"] == 20000, "the slot records the GROSS"
+    assert abs(float(slot["pay"]) - 200.00) < 0.01
+
+    row = _payout(db, gid)
+    assert row["amount_cents"] == 19300, "the payout carries the net"
+    assert row["pro_license_deduction_cents"] == 700
+
+
+def test_re_settling_a_door_deal_does_not_compound_the_deduction(db, seed_entities):
+    """The venue re-files its receipts. `final_pay_cents` is recomputed from
+    the guarantee and the receipts each time, so the deduction applies to a
+    fresh gross -- but a version that subtracted from the stored net would
+    take it twice, and nothing on screen would say so."""
+    from backend.routes import door_settle as ds
+    _recovering(db, per_show_cents=700)
+    gid = _gig(db, pay=100.00)
+    sid = db.execute(text("SELECT id FROM gig_slots WHERE gig_id = :g"),
+                     {"g": gid}).scalar()
+    db.execute(text("UPDATE gig_slots SET deal_type = 'door', door_pct = 20, "
+                    "guarantee_cents = 10000, artist_id = 10, status = 'booked' "
+                    "WHERE id = :s"), {"s": sid})
+    db.execute(text(
+        "INSERT INTO transactions (gig_id, from_user_id, to_user_id, artist_id, "
+        "amount_cents, venue_charge_cents, artist_payout_cents, commission_cents, "
+        "status, transaction_type, slot_id, notes) "
+        "VALUES (:g, 2, 1, 10, 10000, 10000, 10000, 0, 'scheduled', "
+        "'artist_payout', :s, :n)"),
+        {"g": gid, "s": sid, "n": f"Slot {sid}"})
+    # A re-settle is gated on the PARENT charge still being 'scheduled', so
+    # the parent has to exist for this case to reach the arithmetic at all.
+    db.execute(text(
+        "INSERT INTO transactions (gig_id, from_user_id, to_user_id, "
+        "amount_cents, venue_charge_cents, artist_payout_cents, "
+        "commission_cents, status, transaction_type) "
+        "VALUES (:g, 2, 2, 10000, 10000, 0, 0, 'scheduled', 'venue_charge')"),
+        {"g": gid})
+    db.commit()
+
+    ds.settle_door_deal(gid, sid, {"door_receipts_cents": 50000},
+                        user=_User(2), db=db)
+    ds.settle_door_deal(gid, sid, {"door_receipts_cents": 50000},
+                        user=_User(2), db=db)
+    row = _payout(db, gid)
+    assert row["amount_cents"] == 19300, "the second settle took it again"
+
+
+# ── 8. the rendered email, not the variables dict ─────────────────────────
+#
+# `pro_fee_line` reaches the artist as `{{pro_fee_line}}` inside a
+# `{{#pro_fee_applies}}` section, so a dict assertion passes even if the
+# template stops carrying the block -- and the whole point of the paragraph
+# is that somebody reads it. Same reasoning as
+# `test_the_waitlist_paragraph_tells_the_truth.py`, whose harness this
+# copies.
+
+def _render(template_key, variables):
+    """The REAL template through the REAL renderer."""
+    from backend.email_service import EmailService
+    from backend.email_templates import TEMPLATES
+
+    class _Svc:
+        _HTML_SAFE_KEYS = EmailService._HTML_SAFE_KEYS
+    # `render_template` takes the BODY, not the template record.
+    body = TEMPLATES[template_key]["body"]
+    return EmailService.render_template(_Svc(), body, variables)
+
+
+def test_the_block_renders_into_the_booking_email(db, seed_entities):
+    _recovering(db, per_show_cents=700)
+    gid = _gig(db)
+    v = pl.email_vars(db, gid, 20, 20000, venue_name="Bobs Bar")
+    body = _render('artist_gig_booked', dict(v, artist_name='Alice',
+                                             venue_name='Bobs Bar', pay='200.00'))
+    assert '$7.00' in body, "the deduction never reached the rendered body"
+    assert '$193.00' in body
+    assert 'Public performance licensing' in body
+    # No literal tags left behind, which is what a missing section pass or a
+    # misspelled key looks like in a real inbox.
+    assert '{{pro_fee' not in body
+
+
+def test_a_night_with_no_deduction_renders_no_licensing_block(db, seed_entities):
+    """The control. A section whose flag is empty is DELETED, so an
+    unaffected act's email must read exactly as it did -- and an empty
+    `{{pro_fee_line}}` with its label still around it would print a heading
+    over nothing."""
+    gid = _gig(db)
+    v = pl.email_vars(db, gid, 20, 20000, venue_name="Bobs Bar")
+    body = _render('artist_gig_booked', dict(v, artist_name='Alice',
+                                             venue_name='Bobs Bar', pay='200.00'))
+    assert 'licensing' not in body.lower()
+    assert '{{pro_fee' not in body
+
+
+def test_the_approval_email_renders_it_too(db, seed_entities):
+    """The only booking confirmation an APPROVED act receives, because
+    `approve_booking` skips the artist half of `send_booking_emails`."""
+    _recovering(db, per_show_cents=700)
+    gid = _gig(db)
+    v = pl.email_vars(db, gid, 20, 20000, venue_name="Bobs Bar")
+    body = _render('artist_booking_approved', dict(v, artist_name='Alice',
+                                                   venue_name='Bobs Bar',
+                                                   pay='200.00'))
+    assert '$7.00' in body and '$193.00' in body
+    assert '{{pro_fee' not in body

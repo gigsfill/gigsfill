@@ -2,11 +2,72 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** December 18, 2026.
+**Last updated:** December 23, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-12-23 (a venue recovers its PRO licence fees from artist pay, and
+  every surface says so):** the owner, *"some venues take these fees out of
+  their artist pay! We need to implement this."* Public Performance
+  Licensing moved from `venue-edit.html` to **Settings -> Licensing** on the
+  venue calendar (`#ec-licensing`), gained an **Annual Fee** box per PRO
+  (`pro_licenses.annual_fee_cents` -- four PROs, four fees) and a recovery
+  block: a checkbox, a percentage of the fee, an expected show count and the
+  per-show figure.
+  **Running proration was considered and rejected**, which is the design.
+  The owner named it himself -- *"this fee is a yearly fee, so it should be
+  prorated for the entire year ... depends on how many dates venue books
+  gigs, but we don't have that number"* -- and the denominator really is
+  missing (measured: Venue Demo has 23 gigs in a year and is `is_test`;
+  Aztec Shawnee, the venue this is for, has zero). But prorating as the year
+  runs would make the deduction on show #3 differ from show #40, charge two
+  bands differently for the same room three weeks apart, leave a January
+  contract unable to state a figure and make a true-up impossible once
+  somebody had been paid. So the annual total, `venues.pro_recover_pct` and
+  `pro_expected_shows` are a CALCULATOR and the stored figure is one number,
+  `venues.pro_per_show_cents`; a venue that does not want to think about it
+  types it in and ignores the rest.
+  **It reaches the money by reducing `pay_amount` in
+  `_create_booking_transaction`** -- equivalent to the venue having posted a
+  lower figure, so the platform fee, the venue charge, the payout,
+  `_recompute_gig_fees`, the door settle and the 1099 are coherent with no
+  second money path. `transactions.pro_license_deduction_cents` is a
+  display-only snapshot (`amount_cents` is already net), so *"why is this
+  $193 and not $200"* stays answerable after the venue's settings move on.
+  **Split by SLOT COUNT, not by who has booked** (the owner: *"split the
+  acts"*), because bookings arrive one at a time and a figure re-cut after
+  the first contract was signed is a figure that lied. Three carve-outs: a
+  TBD night has nothing to deduct from, a **door slot is deducted at
+  `/settle`** against the settled gross (with `settled_pay_cents` left
+  GROSS, and a re-settle recomputing rather than compounding), and
+  `MAX_SHARE_OF_PAY = 0.25` caps it per slot -- fair, and mechanical, since
+  a deduction reaching the whole pay makes `amount_cents` zero and
+  `_create_booking_transaction` then writes NO payout row at all.
+  **Disclosed at five surfaces, each pinned at its source**: the gig modal
+  (`pro_fee` plus `slots[].pro_deduction_cents`), the booking email, the
+  **approval** email (the only confirmation an approved act receives), both
+  contract builders, and both Payments tabs through the shared
+  `buildPaySlotTooltip`. `services/pro_license.py` is the one speller and
+  every lookup in it falls CLOSED -- a missed deduction costs the venue a few
+  dollars it can see, a wrongly-applied one underpays a musician silently.
+  The old profile section is a POINTER rather than a second copy (the
+  `venue-email-center.html` lesson) and the ~130 dead lines in
+  `venue-edit-init.js` were deleted.
+  New: `backend/services/pro_license.py`,
+  `app/static/js/venue-pro-licensing.js`,
+  `tests/test_the_venue_recovers_its_licence_fee.py` (39 tests; 14 mutants
+  planted, 13 caught, the 14th provably equivalent -- the cap already forces
+  zero where the explicit TBD guard does). Touched: `db.py`, `models.py`,
+  `conftest.py`, `routes/venues.py` (three inline access-gate copies
+  replaced with `check_venue_access`, all three missing
+  `deleted_at IS NULL`), `routes/gigs.py`, `routes/door_settle.py`,
+  `routes/gig_modal.py`, `routes/contracts.py`, `routes/stripe_connect.py`,
+  `services/email_dispatch.py`, `email_templates.py`, `gig-modal.js`,
+  `api-globals.js`, `artist-stripe-payment.js`, `venue-create-gigs-init.js`
+  (sub-tab deep links via `&sub=`, and `switchEmailSubTab` now resolves the
+  panel first and bails -- the blank-page shape), `venue-edit-init.js`.
 
 - **2026-12-22 (every line in that record takes Edit and Delete, and the two
   words mean three different things):** the controls were gated on

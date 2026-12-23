@@ -215,9 +215,18 @@ const header = (w) => $(w, 'myArtists').querySelector('div');
     check('the old sub-tab panel is gone', !$(w, 'ec-inviteartists'));
     check('and so is its sub-tab button',
           !d.querySelector('[onclick*="switchEmailSubTab(\'inviteartists\'"]'));
-    check('the other Settings sub-tabs are untouched',
-          d.querySelectorAll('.ec-subtab').length === 3,
-          String(d.querySelectorAll('.ec-subtab').length));
+    /* The other Settings sub-tabs are untouched. Asserted by NAME rather
+       than by count (2026-12-23): this was `length === 3`, which pins the
+       number of sub-tabs that happened to be left after Invite Artists was
+       removed -- so adding Licensing reddened a test about a different
+       feature, and a future removal of one of the three would keep it
+       green if something else were added in the same change. The property
+       is which panels are reachable, not how many. */
+    ['preferences', 'notifications', 'sendemail'].forEach(function (name) {
+      check('the ' + name + ' sub-tab is still reachable',
+            !!d.querySelector('[onclick*="switchEmailSubTab(\'' + name + '\'"]')
+            && !!$(w, 'ec-' + name));
+    });
     /* `lineup-tab` is NOT in this list any more: the Gig Line-Up tab
        became a collapsible section at the top of the Calendar page on
        2026-12-04, so the panel is `#lineupSectionBody` and there is no

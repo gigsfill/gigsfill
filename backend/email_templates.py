@@ -907,6 +907,7 @@ TEMPLATES = {
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #059669;">You&#39;re Booked!</h1>
 <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, your booking at <strong>{{venue_name}}</strong> is confirmed. Here are the full details:</p>
 {{#pays_artist}}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px 0;"><tr><td style="background:#f9fafb;border-left:3px solid #8b5cf6;border-radius:4px;padding:12px 14px;font-size:13px;line-height:1.6;color:#374151;"><strong style="color:#1a1a2e;">{{pays_label}}:</strong><br>{{pays_artist}}</td></tr></table>{{/pays_artist}}
+{{#pro_fee_applies}}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px 0;"><tr><td style="background:#fffbeb;border-left:3px solid #f59e0b;border-radius:4px;padding:12px 14px;font-size:13px;line-height:1.6;color:#374151;"><strong style="color:#1a1a2e;">{{pro_fee_label}}:</strong><br>{{pro_fee_line}}</td></tr></table>{{/pro_fee_applies}}
 {{far_notice_artist}}
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa; border-radius: 6px; margin-bottom: 24px;">
 <tbody>
@@ -2123,6 +2124,7 @@ TEMPLATES = {
 <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #059669;">You&#39;re Approved!</h1>
 <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, <strong>{{venue_name}}</strong> has approved your booking request. You&#39;re confirmed &mdash; full gig details below.</p>
 {{far_notice_artist}}
+{{#pro_fee_applies}}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px 0;"><tr><td style="background:#fffbeb;border-left:3px solid #f59e0b;border-radius:4px;padding:12px 14px;font-size:13px;line-height:1.6;color:#374151;"><strong style="color:#1a1a2e;">{{pro_fee_label}}:</strong><br>{{pro_fee_line}}</td></tr></table>{{/pro_fee_applies}}
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f0fdf4; border: 1px solid #86efac; border-radius: 6px; margin-bottom: 24px;">
 <tbody>
 <tr>

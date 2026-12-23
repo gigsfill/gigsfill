@@ -949,6 +949,30 @@ def setup_database():
     _add_columns(cursor, "venues", [
         "absorbs_artist_fee INTEGER DEFAULT 0",
     ])
+    # ── PRO licensing cost recovery (2026-12-23) ─────────────────────────
+    # Some venues take their public performance licence fees out of artist
+    # pay. The annual fee per PRO lives on `pro_licenses.annual_fee_cents`;
+    # these four decide whether and how much of it an act is asked to carry.
+    #
+    # `pro_per_show_cents` is THE FIGURE, and it is stored rather than
+    # derived on the fly. The annual total, the percentage and the expected
+    # show count are a CALCULATOR -- running proration (what is left to
+    # recover divided by shows left in the year) would make the deduction on
+    # show #3 differ from show #40, charge two bands differently for the same
+    # room three weeks apart, leave a January contract unable to state a
+    # number, and make a true-up impossible once somebody has been paid.
+    # So the venue sets one per-show figure and every downstream surface --
+    # contract, booking email, payout, 1099 -- sees one deterministic amount.
+    #
+    # `pro_recover_pct` is a percentage of the FEE, not of the pay: the
+    # owner's own framing (2026-12-23), *"a % text field too, so the user can
+    # say 50% of this fee should be deducted from artists pay"*.
+    _add_columns(cursor, "venues", [
+        "pro_recover_from_artist INTEGER DEFAULT 0",
+        "pro_recover_pct INTEGER",
+        "pro_expected_shows INTEGER",
+        "pro_per_show_cents INTEGER",
+    ])
     _add_columns(cursor, "venues", [
         "pro_certified INTEGER DEFAULT 0",
         "pro_certified_at TIMESTAMP",
@@ -3855,6 +3879,11 @@ def setup_database():
             license_number TEXT,
             expiration_date TEXT,
             license_file_path TEXT,
+            -- What this one PRO costs the venue per year, in cents
+            -- (2026-12-23). Four PROs means four fees, and the recovery
+            -- settings on `venues` work off their SUM -- a venue carrying
+            -- ASCAP and BMI pays two licences, not one.
+            annual_fee_cents INTEGER,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(venue_id, pro_name),
@@ -5058,6 +5087,26 @@ def setup_database():
         _lg.getLogger("gigsfill.db").warning(
             f"[MIGRATION] idx_venue_artist_notes_src skipped: {_vansrc_err}"
         )
+
+    # PRO licensing cost recovery (2026-12-23). `pro_licenses` is created
+    # far above with `annual_fee_cents` in its body, which does nothing to a
+    # table that already exists -- every live venue's row predates the
+    # column. The recovery settings on `venues` go in with the rest of that
+    # table's columns; this is the one table whose CREATE had to be edited
+    # as well as ALTERed.
+    _add_columns(c4, "pro_licenses", [
+        "annual_fee_cents INTEGER",
+    ])
+    # The deduction as it was AT BOOKING, on the artist's payout row.
+    # `amount_cents` already carries the NET pay, so this column is not
+    # what the payout reads -- it is how the artist's Payments tab, the
+    # venue's ledger and support can answer "why is this $193 and not
+    # $200" a year later, when the venue's settings have moved on. Same
+    # snapshot reasoning as `venue_absorbed_artist_fee`: an arrangement
+    # the act booked under may not be re-read after the fact.
+    _add_columns(c4, "transactions", [
+        "pro_license_deduction_cents INTEGER",
+    ])
 
     # Correspondence with a user, as a thread.
     #

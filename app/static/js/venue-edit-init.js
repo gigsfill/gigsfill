@@ -77,144 +77,43 @@ document.addEventListener('DOMContentLoaded', function() {
   }
 })();
 
-// === Additional Block (Phase 5 pass 2) ===
-// PRO License Management - Auto-save
-let _proUploadTarget = '';
-
-function showProStatus(msg, color) {
-  const el = document.getElementById('proSaveStatus');
-  if (!el) return;
-  el.textContent = msg;
-  el.style.color = color || '#22c55e';
-  el.style.opacity = '1';
-  if (msg === '✓ Saved') setTimeout(() => { el.style.opacity = '0'; }, 2000);
-}
-
-async function autoSaveProCert() {
-  const venueId = window.venueId;
-  if (!venueId) return;
-  showProStatus('Saving...', 'var(--text-gray)');
-  try {
-    const certified = document.getElementById('pro_certified').checked ? 1 : 0;
-    const res = await fetch(`/api/venues/${venueId}`, {
-      method: 'PUT', credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pro_certified: certified, pro_certified_at: certified ? new Date().toISOString() : null })
-    });
-    if (!res.ok) throw new Error(res.status);
-    showProStatus('✓ Saved', '#22c55e');
-  } catch (e) {
-    console.error('PRO cert save:', e);
-    showProStatus('✗ Save failed', '#ef4444');
+/* PRO licence management MOVED 2026-12-23 to
+ * `app/static/js/venue-pro-licensing.js`, behind Settings -> Licensing on
+ * the venue calendar page. The ~130 lines that lived here are DELETED
+ * rather than left guarded: every element they addressed
+ * (`pro_ascap_number`, `proLicenseFileInput`, `proSaveStatus`, ...) is gone
+ * from this page, so they were dead -- and dead code that still looks like
+ * the thing running a feature is what makes the next reader call it again.
+ * This page keeps only the pointer to the new home.
+ *
+ * The pointer needs `venue_id`: `venue-create-gigs.html` bounces to the
+ * profile without one, so the stamp is not cosmetic -- the same reason
+ * `_stampGoLiveLink` exists on that page. `sub=licensing` opens the right
+ * sub-tab rather than the leftmost one, or a link that promises Licensing
+ * lands on Preferences.
+ */
+(function _stampLicensingLink() {
+  function stamp() {
+    const a = document.getElementById('proLicensingLink');
+    if (!a) return;
+    const vid = window.venueId
+      || new URLSearchParams(window.location.search).get('venue_id');
+    if (!vid) return;
+    a.href = '/app/venue-create-gigs.html?venue_id='
+      + encodeURIComponent(vid) + '&tab=emailcenter&sub=licensing';
   }
-}
-
-async function autoSaveProLicenses() {
-  const venueId = window.venueId;
-  if (!venueId) return;
-  showProStatus('Saving...', 'var(--text-gray)');
-  try {
-    const licenses = ['ASCAP', 'BMI', 'SESAC', 'GMR'].map(pro => ({
-      pro_name: pro,
-      license_number: document.getElementById(`pro_${pro.toLowerCase()}_number`)?.value || '',
-      expiration_date: document.getElementById(`pro_${pro.toLowerCase()}_expiration`)?.value || ''
-    }));
-    const res = await fetch(`/api/venues/${venueId}/pro-licenses`, {
-      method: 'PUT', credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ licenses })
-    });
-    if (!res.ok) throw new Error(res.status);
-    showProStatus('✓ Saved', '#22c55e');
-  } catch (e) {
-    console.error('PRO licenses save:', e);
-    showProStatus('✗ Save failed', '#ef4444');
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', stamp);
+  } else {
+    stamp();
   }
-}
-
-async function saveProLicenses() { await autoSaveProCert(); await autoSaveProLicenses(); }
-
-async function loadProLicenses() {
-  const venueId = window.venueId;
-  if (!venueId) return;
-  
-  try {
-    const res = await fetch(`/api/venues/${venueId}`, { credentials: 'include' });
-    if (res.ok) {
-      const data = await res.json();
-      const cb = document.getElementById('pro_certified');
-      if (cb) cb.checked = !!data.pro_certified;
-    }
-  } catch (e) {}
-  
-  try {
-    const res = await fetch(`/api/venues/${venueId}/pro-licenses`, { credentials: 'include' });
-    if (!res.ok) return;
-    const data = await res.json();
-    (data.licenses || []).forEach(lic => {
-      const key = lic.pro_name.toLowerCase();
-      const numEl = document.getElementById(`pro_${key}_number`);
-      const expEl = document.getElementById(`pro_${key}_expiration`);
-      const fileEl = document.getElementById(`pro_${key}_file`);
-      if (numEl && lic.license_number) numEl.value = lic.license_number;
-      if (expEl && lic.expiration_date) expEl.value = lic.expiration_date;
-      if (fileEl && lic.license_file_path) {
-        fileEl.innerHTML = `<a href="${escAttr(lic.license_file_path)}" target="_blank" style="color: var(--cyan);">📄 View uploaded license</a>`;
-      }
-    });
-  } catch (e) {}
-}
-
-function uploadProLicense(proName) {
-  _proUploadTarget = proName;
-  document.getElementById('proLicenseFileInput').click();
-}
-
-function bindProAutosave() {
-  const cb = document.getElementById('pro_certified');
-  if (cb) cb.addEventListener('change', autoSaveProCert);
-  
-  ['ascap', 'bmi', 'sesac', 'gmr'].forEach(pro => {
-    const numEl = document.getElementById(`pro_${pro}_number`);
-    const expEl = document.getElementById(`pro_${pro}_expiration`);
-    [numEl, expEl].forEach(el => {
-      if (!el) return;
-      let timer = null;
-      el.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(autoSaveProLicenses, 500); });
-      el.addEventListener('blur', () => { clearTimeout(timer); autoSaveProLicenses(); });
-      el.addEventListener('change', () => { clearTimeout(timer); autoSaveProLicenses(); });
-    });
-  });
-}
-
-document.addEventListener('DOMContentLoaded', function() {
-  document.getElementById('proLicenseFileInput')?.addEventListener('change', async function() {
-    if (!this.files.length || !_proUploadTarget) return;
-    const venueId = window.venueId;
-    if (!venueId) return;
-    const formData = new FormData();
-    formData.append('file', this.files[0]);
-    const key = _proUploadTarget.toLowerCase();
-    const fileEl = document.getElementById(`pro_${key}_file`);
-    if (fileEl) fileEl.innerHTML = '<span style="color: var(--cyan);">Uploading...</span>';
-    try {
-      const res = await fetch(`/api/venues/${venueId}/pro-licenses/${_proUploadTarget}/upload`, {
-        method: 'POST', credentials: 'include', body: formData
-      });
-      if (!res.ok) throw new Error(res.status);
-      const data = await res.json();
-      if (fileEl) fileEl.innerHTML = `<a href="${escAttr(data.file_path)}" target="_blank" style="color: var(--cyan);">📄 View uploaded license</a>`;
-    } catch (e) {
-      if (fileEl) fileEl.innerHTML = '<span style="color: #ef4444;">Upload failed</span>';
-    }
-    this.value = '';
-  });
-  
+  /* `window.venueId` is set asynchronously on this page, so re-stamp once
+     it lands -- the same short poll the removed loader used. */
   const wait = setInterval(() => {
-    if (window.venueId) { clearInterval(wait); loadProLicenses(); bindProAutosave(); }
+    if (window.venueId) { clearInterval(wait); stamp(); }
   }, 200);
   setTimeout(() => clearInterval(wait), 5000);
-});
+})();
 
 // === Auto-Flyers Setting — auto-save on toggle ===
 document.addEventListener('DOMContentLoaded', function() {

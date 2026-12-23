@@ -234,6 +234,13 @@ def _create_fixture_tables(session):
             social_order TEXT,
             pro_certified INTEGER DEFAULT 0,
             pro_certified_at TIMESTAMP,
+            -- PRO licensing cost recovery (2026-12-23). `pro_per_show_cents`
+            -- is the figure that is actually deducted from artist pay; the
+            -- other three are the calculator behind it.
+            pro_recover_from_artist INTEGER DEFAULT 0,
+            pro_recover_pct INTEGER,
+            pro_expected_shows INTEGER,
+            pro_per_show_cents INTEGER,
             require_same_day_approval INTEGER DEFAULT 1,
             hero_media_id INTEGER,
             hero_focal_x REAL,
@@ -469,6 +476,11 @@ def _create_fixture_tables(session):
             -- billing sweep's backlog is "self_pay_invoice_id IS NULL", with
             -- no date window, which is what makes it safe to re-run.
             self_pay_invoice_id INTEGER,
+            -- The public performance licence share taken off this payout, as
+            -- it stood AT BOOKING. `amount_cents` above already carries the
+            -- net, so nothing downstream subtracts this again -- it exists so
+            -- the figure stays explainable after the venue's settings move on.
+            pro_license_deduction_cents INTEGER,
             notes TEXT,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (gig_id) REFERENCES gigs(id)
@@ -718,6 +730,16 @@ def _create_fixture_tables(session):
         "source_key TEXT NOT NULL, author_user_id INTEGER, "
         "created_at DATETIME DEFAULT CURRENT_TIMESTAMP, "
         "UNIQUE (venue_id, artist_id, source_key))",
+        # PRO licences, one row per (venue, PRO). Absent from this fixture
+        # until 2026-12-23, so `pro_license.annual_total_cents` raised
+        # `no such table` the first time a test reached it -- the same shape
+        # as `venue_tax_settings` missing from `_run_prebooking_checks`.
+        "CREATE TABLE pro_licenses (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "venue_id INTEGER NOT NULL, pro_name TEXT NOT NULL, license_number TEXT, "
+        "expiration_date TEXT, license_file_path TEXT, annual_fee_cents INTEGER, "
+        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+        "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+        "UNIQUE(venue_id, pro_name))",
         # The per-NIGHT notes the log folds in.
         "CREATE TABLE venue_gig_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, "
         "venue_id INTEGER NOT NULL, gig_id INTEGER NOT NULL, artist_id INTEGER NOT NULL, "

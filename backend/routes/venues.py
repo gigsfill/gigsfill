@@ -1779,19 +1779,24 @@ def delete_venue(venue_id: int, user=Depends(get_current_user), db=Depends(get_d
 
 @router.get("/api/venues/{venue_id}/pro-licenses")
 def get_pro_licenses(venue_id: int, user=Depends(get_current_user), db=Depends(get_db)):
-    venue = db.execute(
-        text("""SELECT 1 FROM venues v WHERE v.id = :vid AND (v.user_id = :uid
-            OR EXISTS (SELECT 1 FROM entity_users eu WHERE eu.entity_type = 'venue' AND eu.entity_id = v.id AND eu.user_id = :uid))"""),
-        {"vid": venue_id, "uid": user.id}
-    ).first()
-    if not venue:
-        raise HTTPException(403)
+    # The shared gate, never a fourth restatement of it: every inline copy
+    # in this tree has turned out to be missing `deleted_at IS NULL`, so a
+    # tombstoned venue passed (CLAUDE.md, and the 2026-12-21 sweep).
+    from backend.utils import check_venue_access as _cva
+    _cva(db, venue_id, user.id)
     
     licenses = db.execute(
         text("SELECT * FROM pro_licenses WHERE venue_id = :vid ORDER BY pro_name"),
         {"vid": venue_id}
     ).mappings().fetchall()
-    return {"licenses": [dict(l) for l in licenses]}
+    # The recovery settings ride along on the same GET (2026-12-23): the
+    # panel is one panel, and a second fetch is a second chance for half of
+    # it to paint. `recovery` carries the calculator's own answer beside the
+    # stored figure, because the venue may type a figure the calculator did
+    # not suggest and the panel has to be able to say so.
+    from backend.services import pro_license as _pl
+    return {"licenses": [dict(l) for l in licenses],
+            "recovery": _pl.settings(db, venue_id)}
 
 
 # ==========================================
@@ -1799,33 +1804,112 @@ def get_pro_licenses(venue_id: int, user=Depends(get_current_user), db=Depends(g
 # ==========================================
 @router.put("/api/venues/{venue_id}/pro-licenses")
 def save_pro_licenses(venue_id: int, data: dict, user=Depends(get_current_user), db=Depends(get_db)):
-    venue = db.execute(
-        text("""SELECT 1 FROM venues v WHERE v.id = :vid AND (v.user_id = :uid
-            OR EXISTS (SELECT 1 FROM entity_users eu WHERE eu.entity_type = 'venue' AND eu.entity_id = v.id AND eu.user_id = :uid))"""),
-        {"vid": venue_id, "uid": user.id}
-    ).first()
-    if not venue:
-        raise HTTPException(403)
+    # The shared gate, never a fourth restatement of it: every inline copy
+    # in this tree has turned out to be missing `deleted_at IS NULL`, so a
+    # tombstoned venue passed (CLAUDE.md, and the 2026-12-21 sweep).
+    from backend.utils import check_venue_access as _cva
+    _cva(db, venue_id, user.id)
     
+    from backend.services import pro_license as _pl
+
     now = utcnow_naive().isoformat()
     licenses = data.get("licenses", [])
-    
+
     for lic in licenses:
         pro_name = lic.get("pro_name", "").strip()
         if not pro_name:
             continue
         license_number = lic.get("license_number", "").strip() or None
         expiration_date = lic.get("expiration_date", "").strip() or None
-        
+        # The annual fee is OPTIONAL and absent means "not told", which is
+        # not the same as zero -- a venue that has typed a number in one PRO
+        # row and left the others blank must not have the blanks read as
+        # "this licence is free". Only a key that is actually present is
+        # written, so a save from an older client cannot blank the figures.
+        _fee_given = "annual_fee_cents" in lic
+        _fee = _coerce_fee_cents(lic.get("annual_fee_cents"))
+
+        if _fee_given:
+            db.execute(text("""
+                INSERT INTO pro_licenses (venue_id, pro_name, license_number,
+                                          expiration_date, annual_fee_cents,
+                                          updated_at)
+                VALUES (:vid, :pro, :num, :exp, :fee, :now)
+                ON CONFLICT(venue_id, pro_name) DO UPDATE SET
+                    license_number = :num, expiration_date = :exp,
+                    annual_fee_cents = :fee, updated_at = :now
+            """), {"vid": venue_id, "pro": pro_name, "num": license_number,
+                   "exp": expiration_date, "fee": _fee, "now": now})
+        else:
+            db.execute(text("""
+                INSERT INTO pro_licenses (venue_id, pro_name, license_number,
+                                          expiration_date, updated_at)
+                VALUES (:vid, :pro, :num, :exp, :now)
+                ON CONFLICT(venue_id, pro_name) DO UPDATE SET
+                    license_number = :num, expiration_date = :exp,
+                    updated_at = :now
+            """), {"vid": venue_id, "pro": pro_name, "num": license_number,
+                   "exp": expiration_date, "now": now})
+
+    # ── recovery settings ────────────────────────────────────────────────
+    # Same endpoint because it is the same panel. A venue switching the
+    # recovery ON and setting the figure in two requests would, between
+    # them, be recovering a stale number.
+    _rec = data.get("recovery")
+    if isinstance(_rec, dict):
+        _enabled = 1 if _rec.get("enabled") else 0
+        _pct = _coerce_pct(_rec.get("pct"))
+        _shows = _coerce_shows(_rec.get("expected_shows"))
+        _per = _coerce_fee_cents(_rec.get("per_show_cents"))
         db.execute(text("""
-            INSERT INTO pro_licenses (venue_id, pro_name, license_number, expiration_date, updated_at)
-            VALUES (:vid, :pro, :num, :exp, :now)
-            ON CONFLICT(venue_id, pro_name) DO UPDATE SET
-                license_number = :num, expiration_date = :exp, updated_at = :now
-        """), {"vid": venue_id, "pro": pro_name, "num": license_number, "exp": expiration_date, "now": now})
-    
+            UPDATE venues
+               SET pro_recover_from_artist = :en,
+                   pro_recover_pct = :pct,
+                   pro_expected_shows = :shows,
+                   pro_per_show_cents = :per
+             WHERE id = :vid
+        """), {"en": _enabled, "pct": _pct, "shows": _shows,
+               "per": _per, "vid": venue_id})
+
     db.commit()
-    return {"status": "saved"}
+    return {"status": "saved", "recovery": _pl.settings(db, venue_id)}
+
+
+def _coerce_fee_cents(v):
+    """A money field from the panel: cents, never negative, or None.
+
+    None and 0 are different answers here -- None is "not told" and 0 is
+    "this licence costs nothing" -- so an empty string stays None rather
+    than collapsing to zero.
+    """
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    try:
+        return max(0, int(round(float(v))))
+    except (TypeError, ValueError):
+        return None
+
+
+def _coerce_pct(v):
+    """0-100, or None. Clamped rather than refused: the browser already
+    holds the range, and a refusal here would lose the rest of the save."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    try:
+        return max(0, min(100, int(round(float(v)))))
+    except (TypeError, ValueError):
+        return None
+
+
+def _coerce_shows(v):
+    """A show count: at least 1, or None. Zero would divide by nothing."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    try:
+        n = int(round(float(v)))
+    except (TypeError, ValueError):
+        return None
+    return max(1, n) if n > 0 else None
 
 
 # ==========================================
@@ -1842,13 +1926,11 @@ def upload_pro_license(
     user=Depends(get_current_user),
     db=Depends(get_db)
 ):
-    venue = db.execute(
-        text("""SELECT 1 FROM venues v WHERE v.id = :vid AND (v.user_id = :uid
-            OR EXISTS (SELECT 1 FROM entity_users eu WHERE eu.entity_type = 'venue' AND eu.entity_id = v.id AND eu.user_id = :uid))"""),
-        {"vid": venue_id, "uid": user.id}
-    ).first()
-    if not venue:
-        raise HTTPException(403)
+    # The shared gate, never a fourth restatement of it: every inline copy
+    # in this tree has turned out to be missing `deleted_at IS NULL`, so a
+    # tombstoned venue passed (CLAUDE.md, and the 2026-12-21 sweep).
+    from backend.utils import check_venue_access as _cva
+    _cva(db, venue_id, user.id)
 
     import os, re as _re_pro
     # Audit fix (May 2026 part 8): four security upgrades.

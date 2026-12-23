@@ -541,7 +541,7 @@
 <script src="/app/static/js/security.js?v=2"></script>
 <script src="/app/static/js/event-delegate.js?v=1"></script>
   <script src="/app/static/js/auth.guard.js?v=6"></script>
-  <script src="/app/static/js/api-globals.js?v=19"></script>
+  <script src="/app/static/js/api-globals.js?v=20"></script>
   <script src="/app/static/js/gf-yesno-toggle.js?v=1"></script>
   <script src="/app/static/js/time-format.js?v=1"></script>
   <script src="/app/static/js/city-autocomplete.js?v=5"></script>
@@ -1135,62 +1135,30 @@
     </div>
 
     <!-- SECTION 12B: PUBLIC PERFORMANCE LICENSING -->
+    <!-- MOVED 2026-12-23 to Settings -> Licensing on the venue calendar
+         page, on the owner's ask. Left as a POINTER rather than deleted:
+         the section had a heading venues recognise, and a panel that
+         simply vanishes reads as a feature that was removed. It also now
+         carries the annual fee per PRO and the artist-pay recovery, which
+         is a section rather than a card on a profile form.
+
+         A pointer and not a second copy, for the Email Center reason:
+         `venue-email-center.html` is a whole page nothing loads, because
+         the live one became a tab and the old one was kept. One panel,
+         one set of ids. -->
     <div class="content-card">
       <div class="section-header-row">
         <h2>Public Performance Licensing</h2>
-        <span class="description">(PRO licensing certification)</span>
+        <span class="description">(moved)</span>
       </div>
-      
-      <div style="margin-bottom: 16px;">
-        <label style="display: flex; align-items: flex-start; gap: 12px; cursor: pointer;">
-          <input type="checkbox" id="pro_certified" style="width: 20px; height: 20px; min-width: 20px; margin-top: 3px; accent-color: #8b5cf6;">
-          <span style="font-size: 0.8rem; color: var(--text-gray); line-height: 1.6;">I represent and warrant that this venue maintains active public performance licenses from all applicable Performing Rights Organizations ("PROs"), including but not limited to ASCAP, BMI, SESAC, GMR, and any other organization required for the lawful public performance of musical works at this venue. I understand that maintaining such licenses is solely the responsibility of the venue.</span>
-        </label>
-      </div>
-      
-      <div id="proLicenseFields" style="margin-top: 16px;">
-        <div class="pro-license-row" style="display: grid; grid-template-columns: 90px 1fr 1fr auto; gap: 10px; align-items: center; margin-bottom: 8px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.04);">
-          <span style="font-size: 0.8rem; font-weight: 600; color: var(--cyan);">ASCAP</span>
-          <input type="text" id="pro_ascap_number" placeholder="License Number (optional)" style="font-size: 0.85rem;">
-          <input type="date" id="pro_ascap_expiration" style="font-size: 0.85rem;">
-          <button onclick="uploadProLicense('ASCAP')" style="padding: 4px 12px; background: rgba(139,92,246,0.12); border: 1px solid rgba(139,92,246,0.4); color: #c4b5fd; border-radius: 5px; font-size: 0.72rem; font-weight: 600; white-space: nowrap; cursor: pointer;">Upload</button>
-        </div>
-        <div id="pro_ascap_file" style="font-size: 0.75rem; color: var(--text-muted); margin: -4px 0 8px 100px;"></div>
-        
-        <div class="pro-license-row" style="display: grid; grid-template-columns: 90px 1fr 1fr auto; gap: 10px; align-items: center; margin-bottom: 8px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.04);">
-          <span style="font-size: 0.8rem; font-weight: 600; color: var(--cyan);">BMI</span>
-          <input type="text" id="pro_bmi_number" placeholder="License Number (optional)" style="font-size: 0.85rem;">
-          <input type="date" id="pro_bmi_expiration" style="font-size: 0.85rem;">
-          <button onclick="uploadProLicense('BMI')" style="padding: 4px 12px; background: rgba(139,92,246,0.12); border: 1px solid rgba(139,92,246,0.4); color: #c4b5fd; border-radius: 5px; font-size: 0.72rem; font-weight: 600; white-space: nowrap; cursor: pointer;">Upload</button>
-        </div>
-        <div id="pro_bmi_file" style="font-size: 0.75rem; color: var(--text-muted); margin: -4px 0 8px 100px;"></div>
-        
-        <div class="pro-license-row" style="display: grid; grid-template-columns: 90px 1fr 1fr auto; gap: 10px; align-items: center; margin-bottom: 8px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.04);">
-          <span style="font-size: 0.8rem; font-weight: 600; color: var(--cyan);">SESAC</span>
-          <input type="text" id="pro_sesac_number" placeholder="License Number (optional)" style="font-size: 0.85rem;">
-          <input type="date" id="pro_sesac_expiration" style="font-size: 0.85rem;">
-          <button onclick="uploadProLicense('SESAC')" style="padding: 4px 12px; background: rgba(139,92,246,0.12); border: 1px solid rgba(139,92,246,0.4); color: #c4b5fd; border-radius: 5px; font-size: 0.72rem; font-weight: 600; white-space: nowrap; cursor: pointer;">Upload</button>
-        </div>
-        <div id="pro_sesac_file" style="font-size: 0.75rem; color: var(--text-muted); margin: -4px 0 8px 100px;"></div>
-        
-        <div class="pro-license-row" style="display: grid; grid-template-columns: 90px 1fr 1fr auto; gap: 10px; align-items: center; margin-bottom: 8px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.04);">
-          <span style="font-size: 0.8rem; font-weight: 600; color: var(--cyan);">GMR</span>
-          <input type="text" id="pro_gmr_number" placeholder="License Number (optional)" style="font-size: 0.85rem;">
-          <input type="date" id="pro_gmr_expiration" style="font-size: 0.85rem;">
-          <button onclick="uploadProLicense('GMR')" style="padding: 4px 12px; background: rgba(139,92,246,0.12); border: 1px solid rgba(139,92,246,0.4); color: #c4b5fd; border-radius: 5px; font-size: 0.72rem; font-weight: 600; white-space: nowrap; cursor: pointer;">Upload</button>
-        </div>
-        <div id="pro_gmr_file" style="font-size: 0.75rem; color: var(--text-muted); margin: -4px 0 8px 100px;"></div>
-      </div>
-      
-      <div style="margin-top: 8px; min-height: 20px;">
-        <span id="proSaveStatus" style="font-size: 0.8rem; opacity: 0; transition: opacity 0.3s; color: #22c55e;"></span>
-      </div>
-      
-      <p style="font-size: 0.75rem; color: var(--text-gray); font-style: italic; line-height: 1.6; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border);">
-        Venue assumes all liability if they fail to maintain proper performing rights licenses with all applicable agencies. License documentation may be requested for verification purposes. Failure to maintain required licenses may result in suspension or removal from the platform.
+      <p style="font-size: 0.85rem; color: var(--text-gray); line-height: 1.7; margin: 0;">
+        Your ASCAP, BMI, SESAC and GMR records now live under
+        <strong style="color: var(--text);">Settings &rarr; Licensing</strong> on your
+        calendar, alongside the annual fee for each and the option to recover part of it
+        from artist pay.
+        <a id="proLicensingLink" href="/app/venue-create-gigs.html?tab=emailcenter"
+           style="color: var(--cyan); text-decoration: none; border-bottom: 1px solid rgba(6,182,212,0.4);">Open Licensing settings &rarr;</a>
       </p>
-      
-      <input type="file" id="proLicenseFileInput" style="display: none;" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx">
     </div>
 
     <!-- SECTION: FLYER SETTINGS -->
@@ -1324,7 +1292,7 @@
 <!-- Vanity URL editor: must load BEFORE the init scripts that want
      to use window.applyVanityToLinks for the header profile button. -->
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
-<script src="/app/static/js/venue-edit-init.js?v=1"></script>
+<script src="/app/static/js/venue-edit-init.js?v=2"></script>
 <script src="/app/static/js/onboarding-checklist.js?v=13" defer></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
 <script src="/app/static/js/sw-register.js?v=1"></script>

@@ -523,6 +523,15 @@
       } else {
         detail = '<span style="color:var(--text-muted, #94a3b8);">flat</span>';
       }
+      // Public performance licensing (2026-12-23). Shown in BOTH Payments
+      // tables because this one builder serves both: the act needs to know
+      // why the payout is under the quoted fee, and the venue needs to see
+      // what it recovered. `sd.pay` above is the GROSS the venue set, so
+      // this line is the difference between that and what actually moves.
+      const proC = parseInt(sd.pro_license_deduction_cents, 10) || 0;
+      if (proC > 0) {
+        detail += `<span style="color:#f59e0b;"> &middot; less ${money(proC)} licensing</span>`;
+      }
       let statusCell = '';
       if (showStatusCol) {
         const st = _payoutStatusForSlot(sd);

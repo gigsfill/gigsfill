@@ -204,6 +204,13 @@ class Venue(Base):
     # PRO / Payment status
     pro_certified = Column(Integer, default=0)
     pro_certified_at = Column(DateTime)
+    # PRO licensing cost recovery (2026-12-23). `pro_per_show_cents` is the
+    # stored figure that is actually deducted; the other three are the
+    # calculator that produced it. Mirrored by hand per CLAUDE.md.
+    pro_recover_from_artist = Column(Integer, default=0)
+    pro_recover_pct = Column(Integer)
+    pro_expected_shows = Column(Integer)
+    pro_per_show_cents = Column(Integer)
     payment_status = Column(String, default='active')
     payment_suspended_at = Column(DateTime)
     payment_suspension_reason = Column(Text)
@@ -720,6 +727,13 @@ class Transaction(Base):
     # invoice. See SelfPayInvoice.
     self_pay_invoice_id = Column(Integer)
 
+    # The public performance licensing deduction as it stood AT BOOKING
+    # (2026-12-23). `amount_cents` already carries the net pay, so nothing
+    # downstream reads this -- it exists so the act's Payments tab and
+    # support can still explain the figure after the venue's settings move
+    # on. Snapshot, never re-read as live policy.
+    pro_license_deduction_cents = Column(Integer)
+
     gig = relationship("Gig")
     from_user = relationship("User", foreign_keys=[from_user_id])
     to_user = relationship("User", foreign_keys=[to_user_id])
@@ -958,6 +972,9 @@ class ProLicense(Base):
     license_number = Column(Text)
     expiration_date = Column(Text)
     license_file_path = Column(Text)
+    # What this one PRO costs per year (2026-12-23). The recovery settings
+    # on `venues` work off the SUM across the venue's PROs.
+    annual_fee_cents = Column(Integer)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

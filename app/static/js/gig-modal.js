@@ -393,6 +393,29 @@ async function renderGigModal(data, callbacks = {}) {
     html += `<div style="font-weight:600;color:var(--text-primary);">${_esc(_p.label)}:</div>
              <div style="color:${_warn ? '#fbbf24' : 'var(--text-primary)'};">${_esc(_say)}</div>`;
   }
+
+  /* ── Public performance licensing ──────────────────────────────────────
+   * 2026-12-23. This venue takes part of its ASCAP/BMI licence fees out of
+   * artist pay, so the act has to be told BEFORE it books -- a deduction
+   * discovered on the payout is the one shape of this feature that would be
+   * indefensible. Beside "who pays the artist" rather than down in the slot
+   * rows, because it is the same kind of fact: a standing arrangement of
+   * this venue's that changes what the figures above mean.
+   *
+   * `gfProFeeNote` owns both sentences. The venue sees what it is
+   * recovering, the act what is coming off; a present `pro_fee` with no
+   * per-slot figure (a TBD night, a door deal) still says so, naming the
+   * share instead of a net -- which is the honest version of the same
+   * disclosure and the one a silent branch would have dropped. */
+  if (data.pro_fee) {
+    const _pn = window.gfProFeeNote
+      ? window.gfProFeeNote(data.pro_fee, data.slots || [], _isVenueView)
+      : null;
+    if (_pn) {
+      html += `<div style="font-weight:600;color:var(--text-primary);">${_esc(_pn.label)}:</div>
+               <div style="color:#fbbf24;cursor:help;border-bottom:1px dotted rgba(251,191,36,0.45);display:inline-block;" title="${_esc(_pn.hover)}">${_esc(_pn.line)} &#9432;</div>`;
+    }
+  }
   html += `</div>`;
 
   /* ── Gig-level banners ────────────────────────────────────────────────── */
@@ -2144,6 +2167,85 @@ window.gfCantPlayTitle = function () {
   return 'Tell this venue you cannot play this date. It stops asking you '
     + 'about this night, and your silence stops being mistaken for not '
     + 'having looked at it.';
+};
+
+/* window.gfProFeeNote(proFee, slots, isVenueView)
+ *
+ * The venue's public performance licence recovery, as the one sentence
+ * every surface says about it. ONE speller for the same reason
+ * `billing_mode.disclosure` is one: this fact also reaches the booking
+ * email, the signed contract and both Payments tabs, and a venue deducting
+ * one figure while four surfaces describe it four ways is exactly the drift
+ * those shared spellers exist to end.
+ *
+ * Returns null when there is nothing to say, which the caller must render
+ * as NOTHING -- a "$0.00 licensing" line invents a charge.
+ *
+ * THREE SHAPES, and the third is the one a careless version drops.
+ *   * a figure, when the slots carry one: the act sees exactly what comes
+ *     off, and on a multi-slot night the range, because an opener at $60
+ *     and a headliner at $400 cap differently.
+ *   * the venue's own wording, which is about recovering rather than losing.
+ *   * NO per-slot figure at all -- a night nobody has priced, or a door
+ *     deal, where the pay is not known until the receipts are in. The
+ *     deduction is still real, so it names the share and says where it
+ *     lands. Rendering nothing here would be a silent omission on exactly
+ *     the nights whose pay is least predictable.
+ */
+window.gfProFeeNote = function (proFee, slots, isVenueView) {
+  if (!proFee) return null;
+  var money = function (c) {
+    return '$' + ((Number(c) || 0) / 100).toLocaleString(
+      'en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+  var label = proFee.label || 'Public performance licensing';
+  var cap = parseInt(proFee.cap_pct, 10) || 25;
+  var acts = parseInt(proFee.acts, 10) || 1;
+  var who = proFee.venue_name || 'The venue';
+  /* Collected off the slots rather than recomputed: the server already
+     applied the cap per slot, and a second implementation of that
+     arithmetic here would be a second thing to keep in step. */
+  var amounts = (slots || [])
+    .map(function (s) { return parseInt(s && s.pro_deduction_cents, 10) || 0; })
+    .filter(function (c) { return c > 0; });
+  var lo = amounts.length ? Math.min.apply(null, amounts) : 0;
+  var hi = amounts.length ? Math.max.apply(null, amounts) : 0;
+  var amountText = !amounts.length ? ''
+    : (lo === hi ? money(lo) : money(lo) + '\u2013' + money(hi));
+
+  var splitPart = acts > 1
+    ? ' The licence covers the night, so ' + money(proFee.per_act_cents * acts)
+      + ' is split between the ' + acts + ' acts on it.'
+    : '';
+  var capPart = ' It never takes more than ' + cap + '% of an act\'s pay for '
+    + 'a slot.';
+
+  if (isVenueView) {
+    return {
+      label: label,
+      line: amountText
+        ? 'You recover ' + amountText + ' per act from this night\'s pay'
+        : 'You recover up to ' + money(proFee.per_act_cents)
+          + ' per act once this night is priced',
+      hover: 'Your public performance licence fees are being recovered from '
+        + 'artist pay, which you set in Settings \u2192 Licensing.' + splitPart
+        + capPart + ' The act is told before it books, and the figure is '
+        + 'stated in the contract.'
+    };
+  }
+  return {
+    label: label,
+    line: amountText
+      ? who + ' takes ' + amountText + ' out of your pay for this booking'
+      : who + ' takes up to ' + money(proFee.per_act_cents)
+        + ' out of your pay for this booking',
+    hover: who + ' recovers part of its public performance licence fees '
+      + '(ASCAP, BMI and the like) from what it pays acts.' + splitPart
+      + capPart + (amountText ? '' : ' The exact figure is set once your pay '
+        + 'for the night is.')
+      + ' It is stated in your contract and shown on your Payments tab, and '
+      + 'keeping those licences is still the venue\'s own responsibility.'
+  };
 };
 
 window.gfAvailabilityTitle = function (full, multi) {

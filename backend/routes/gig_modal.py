@@ -1008,6 +1008,43 @@ def get_gig_modal_data(
             for _lu in _gp_slots.accepted_lineups(dict(gig), dict(_slot))
         ] if _gp_slots.ladder_for(dict(gig), dict(_slot)) else []
 
+    # ── What the venue's licence recovery takes off each slot ────────────
+    # 2026-12-23. Per SLOT and not per gig, because the cap is a share of
+    # THIS slot's pay: an opener at $60 and a headliner at $400 on the same
+    # night can land on different figures, and quoting one of them for both
+    # is the headliner's-fee-on-the-opener's-contract fault in miniature.
+    #
+    # The number is attached for every viewer, not just an artist: the
+    # venue's own modal should show what its acts are being charged.
+    # Absent (None) means nothing is taken, which `gig-modal.js` renders as
+    # nothing -- a "$0.00 licensing" line invents a charge.
+    _pro_fee = None
+    try:
+        from backend.services import pro_license as _prol
+        if _prol.per_show_cents(db, gig["venue_id"]) > 0:
+            _pro_any = False
+            for _sd, _slot in zip(slot_data, slots):
+                _p = _gp_slots.first_stated(_slot.get("pay"), gig.get("pay"))
+                _c = None if _p is None else int(round(float(_p) * 100))
+                _ded = _prol.deduction_cents(db, gig_id, gig["venue_id"], _c)
+                if _ded > 0:
+                    _sd["pro_deduction_cents"] = _ded
+                    _sd["pro_net_cents"] = max(0, (_c or 0) - _ded)
+                    _pro_any = True
+            _share_each = (_prol.per_show_cents(db, gig["venue_id"])
+                           // max(1, _prol.acts_on_night(db, gig_id)))
+            _pro_fee = {
+                "label": _prol.LABEL,
+                "per_act_cents": _share_each,
+                "acts": _prol.acts_on_night(db, gig_id),
+                "cap_pct": int(_prol.MAX_SHARE_OF_PAY * 100),
+                "applies_to_a_slot": _pro_any,
+                "venue_name": gig.get("venue_name") or "The venue",
+            }
+    except Exception as _pro_err:
+        _pro_fee = None
+        logger.warning("licensing block skipped for gig %s: %s", gig_id, _pro_err)
+
     # ── Gig-level status for header ───────────────────────────────────────
     # "gig_state" summarises the overall state for the viewer
     all_open      = all(s["status"] == "open" for s in slots)
@@ -1272,6 +1309,12 @@ def get_gig_modal_data(
         # in force when the gig ENDS governs it, so an upcoming gig says
         # what will happen and a finished one says what did.
         "pays": _pays,
+        # The venue's public performance licence recovery, when it takes
+        # one out of artist pay (2026-12-23). None when it does not, which
+        # every surface must render as nothing rather than as a zero. The
+        # per-slot figures ride on `slots[].pro_deduction_cents`, because
+        # the cap is a share of each slot's own pay.
+        "pro_fee": _pro_fee,
         "is_same_day":                  _is_same_day,
         "same_day_requires_approval":   _same_day_requires_approval,
         "will_require_venue_approval":  _will_require_venue_approval,

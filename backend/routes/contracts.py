@@ -175,7 +175,28 @@ AUTO_CONTRACT_DISCLAIMER = """DISCLAIMER: This contract template is provided by 
 
 
 def _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=None, lineup=None):
-    """Get the effective pay for a gig considering pay overrides from preferred_artists.
+    """The contract's pay line. A thin wrapper over `_effective_pay_parts`.
+
+    Kept as the name five call sites already use; the parts form exists
+    because the licensing clause needs the FIGURE, and a second resolution
+    of "what is this act paid" would drift from this one -- which is the
+    fault this very function was written to end (see the 2026-11-20 note
+    about the headliner's fee on the opener's contract).
+    """
+    return _effective_pay_parts(db, gig, venue_id, artist_id,
+                                slot_id=slot_id, lineup=lineup)[0]
+
+
+def _effective_pay_parts(db, gig, venue_id, artist_id, slot_id=None, lineup=None):
+    """`(pay_text, pay_cents_or_None)` for this act on this gig.
+
+    `pay_cents` is None whenever there is no single figure a document may
+    state: a TBD night, a published RANGE (a contract may not pick one end
+    of it), or a DOOR deal, whose real figure arrives with the receipts. The
+    licensing clause reads that None and words itself accordingly rather
+    than inventing a base.
+
+    Get the effective pay for a gig considering pay overrides from preferred_artists.
 
     `lineup` (2026-11-15): on a gig that prices per lineup, the rung the
     artist is booking replaces the gig's flat figure as the base. It has to
@@ -234,7 +255,9 @@ def _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=None, lineup=No
         pass
     if deal_type == "door" and (guarantee_cents > 0 or door_pct > 0):
         gua_dollars = guarantee_cents / 100.0
-        return f"${gua_dollars:,.2f} guarantee + {door_pct}% of door receipts"
+        # No single figure: the guarantee is a floor, not the pay.
+        return (f"${gua_dollars:,.2f} guarantee + {door_pct}% of door receipts",
+                None)
 
     from backend.services import gig_pay as _gp
     _slot_d = dict(slot_row) if slot_row else None
@@ -263,7 +286,7 @@ def _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=None, lineup=No
             if _rng and _rng != _gp.PAY_TBD:
                 # A single-figure range is a figure; a span stays a span,
                 # because a contract may not pick one end of it.
-                return _rng
+                return (_rng, None)
 
     pay_override = db.execute(
         text("SELECT pay_dollars_override, pay_cents_override FROM preferred_artists WHERE venue_id = :vid AND artist_id = :aid AND status = 'approved'"),
@@ -280,7 +303,8 @@ def _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=None, lineup=No
 
     # TBD, $0.00 or $N.NN -- never the old `"$0"`, which said both "free"
     # and "nobody has priced this" in a document somebody signs.
-    return _gp.pay_text(pay)
+    return (_gp.pay_text(pay),
+            None if pay is None else int(round(float(pay) * 100)))
 
 
 def generate_auto_contract(db, gig_id: int, venue_id: int, artist_id: int, slot_id: int = None,
@@ -439,8 +463,45 @@ def generate_auto_contract(db, gig_id: int, venue_id: int, artist_id: int, slot_
     end_time   = _ce(format_time_12hr(eff_end))
     # Door-aware pay line. `_get_effective_pay_str` returns content built
     # from numeric fields only — safe to interpolate without escaping.
-    pay_str = _get_effective_pay_str(db, gig, venue_id, artist_id, slot_id=slot_id,
-                                     lineup=lineup)
+    pay_str, _pay_cents = _effective_pay_parts(db, gig, venue_id, artist_id,
+                                               slot_id=slot_id, lineup=lineup)
+    # The venue's public performance licence share, if it recovers one
+    # (2026-12-23). Section 5 states it as its own clause rather than
+    # folding it into the compensation figure above: the agreed fee is the
+    # agreed fee, and a deduction a reader cannot see as a deduction is the
+    # thing this disclosure exists to prevent.
+    _pro_note = ""
+    try:
+        from backend.services import pro_license as _prol
+        if _pay_cents is not None:
+            _pro_e = _prol.explain(db, gig_id, venue_id, _pay_cents,
+                                   viewer="artist", venue_name=venue_name)
+            if _pro_e:
+                _pro_note = _prol.contract_clause(
+                    _pro_e["cents"], _pro_e["gross_cents"], _pro_e["acts"],
+                    venue_name=venue_name)
+        elif _prol.per_show_cents(db, venue_id) > 0:
+            # No single figure to subtract from -- a door deal, a published
+            # range, or a night nobody has priced. The deduction is real and
+            # still has to be disclosed, so the clause names the share and
+            # says where it lands instead of quoting a net nobody can
+            # compute yet.
+            _acts = _prol.acts_on_night(db, gig_id)
+            _share = _prol.per_show_cents(db, venue_id) // max(1, _acts)
+            _pro_note = (
+                f"{venue_name} shall deduct up to ${_share / 100:,.2f} from "
+                f"Performer's compensation for this engagement as Performer's "
+                f"contribution toward {venue_name}'s public performance licence "
+                f"fees payable to performing rights organizations, applied once "
+                f"the amount payable is determined, and never exceeding "
+                f"{int(_prol.MAX_SHARE_OF_PAY * 100)}% of that amount. "
+                f"Maintaining those licences remains solely the responsibility "
+                f"of {venue_name}."
+            )
+    except Exception as _pro_err:
+        _pro_note = ""
+        logger.warning("contract licensing clause skipped for gig %s: %s",
+                       gig_id, _pro_err)
     gig_title = _ce(gig.get("title", "Live Performance"))
     
     # Build performance time string
@@ -553,6 +614,11 @@ Phone: {artist_owner_phone or '{{artist_phone}}'}</p>""")
     payment_section = f"""<h3>5. COMPENSATION &amp; PAYMENT</h3>
 <p>Venue agrees to pay Performer <strong>{pay_str}</strong> for the performance described in Section 2.</p>
 <p>{_pay_clause}</p>"""
+    if _pro_note:
+        # Not escaped, and deliberately: the only non-numeric thing in that
+        # sentence is `venue_name`, which was `_ce`'d at the top of this
+        # function -- escaping again would print the entities.
+        payment_section += f'\n<p><strong>Public Performance Licensing:</strong> {_pro_note}</p>'
     
     if venue.get("bar_tab_details"):
         payment_section += f"\n<p><strong>Bar Tab:</strong> {venue['bar_tab_details']}</p>"
@@ -2769,6 +2835,31 @@ Compensation: {{gig_pay}}
         # best available answer; the real contract is built per gig.
         _bm.contract_clause_for_venue(db, venue_id),
     ]
+    # The venue's public performance licence recovery (2026-12-23). This is
+    # the PREVIEW, so there is no gig and therefore no night to split the
+    # figure across and no fee to subtract it from -- the clause names the
+    # per-performance figure and the two rules that bound it, and the real
+    # per-gig contract states the exact dollars. A preview that stayed
+    # silent about a deduction the signed document carries is the kind of
+    # drift this screen exists to catch.
+    try:
+        from backend.services import pro_license as _prol
+        _pv_share = _prol.per_show_cents(db, venue_id)
+        if _pv_share > 0:
+            payment_lines.append(
+                f"Venue shall deduct up to ${_pv_share / 100:,.2f} per "
+                f"performance date from Performer's compensation as "
+                f"Performer's contribution toward Venue's public performance "
+                f"licence fees payable to performing rights organizations. "
+                f"Where more than one act is engaged for a date, that amount "
+                f"is divided among them, and in no case shall the deduction "
+                f"exceed {int(_prol.MAX_SHARE_OF_PAY * 100)}% of Performer's "
+                f"compensation. Maintaining those licences remains solely the "
+                f"responsibility of Venue."
+            )
+    except Exception as _pro_err:
+        logger.warning("preview licensing clause skipped for venue %s: %s",
+                       venue_id, _pro_err)
     if venue.get("bar_tab_details"):
         payment_lines.append(f"Bar Tab: {venue['bar_tab_details']}")
     if venue.get("food_tab_details"):

@@ -228,6 +228,77 @@ what the server refused. Not waived: a rotation hold at an
 reached it; and a bare "must not raise" there tests Stripe onboarding,
 since W-9 and payout gates run after the frequency one.
 
+**A licence fee is ANNUAL and a gig is one night, and prorating it as the
+year runs is the trap.** Some venues take their PRO fees out of artist pay
+(2026-12-23, the owner: *"some venues take these fees out of their artist
+pay! We need to implement this"*), and the owner's own instinct --
+*"prorated for the entire year ... depends on how many dates venue books
+gigs, but we don't have that number"* -- names the problem and the wrong
+fix. **The denominator was measured, not assumed**: the only venue with a
+booking history is Venue Demo (23 in a year, `is_test`), and Aztec Shawnee,
+the venue this is for, has ZERO gigs -- so for the venue in question there is
+nothing to divide by. But running proration is the thing to avoid even with
+the number: the deduction on show #3 would differ from show #40, two bands
+playing the same room three weeks apart would be charged differently, a
+contract signed in January could not state a figure, and a true-up is
+impossible once somebody has been paid. So the annual total,
+`venues.pro_recover_pct` and `pro_expected_shows` are a **CALCULATOR**, and
+the thing stored and applied is one figure, `venues.pro_per_show_cents` -- a
+venue that does not want to think about it types it straight in.
+**It reaches the money by reducing `pay_amount` in
+`_create_booking_transaction`**, which makes it exactly equivalent to the
+venue having posted a lower figure: the platform fee, the venue's charge,
+`artist_payout_cents`, `_recompute_gig_fees`, the door settle and the 1099
+all follow from that one number, with no second money path. Keeping the fee
+on the gross and crediting the venue back needs the deduction threaded
+through the parent charge AND every child, which is the shape that produces
+ghost transactions. `transactions.pro_license_deduction_cents` is a
+**snapshot for display only** -- `amount_cents` is already net, so nothing
+subtracts it twice -- and it exists because *"why is this $193 and not
+$200"* has to be answerable a year later, when the venue's settings have
+moved on. **The split is by SLOT COUNT, not by who has booked**
+(*"split the acts"*): bookings arrive one at a time, so counting booked acts
+would charge the first act the whole figure and re-cut it when the second
+signed, after the first contract had stated a number. A cancelled slot is
+excluded; a legacy gig with NO `gig_slots` rows answers 1.
+**Three carve-outs, and the third is mechanical as well as fair.** A TBD
+night (`gigs.pay` NULL) is skipped -- `_create_booking_transaction` writes no
+row and the venue settles directly, so there is nothing to deduct from. A
+**door slot takes nothing at booking** and is deducted in
+`door_settle.settle_door_deal` instead, against the settled gross, with
+`settled_pay_cents` and `gig_slots.pay` left GROSS because they record what
+the act earned; a re-settle recomputes from the receipts so the deduction
+cannot compound. And `MAX_SHARE_OF_PAY = 0.25` caps it per slot: a $14 share
+of a $20 open-mic slot is not a cost recovery, AND a deduction reaching the
+whole pay would make `amount_cents` zero, at which point
+`_create_booking_transaction` **returns early and writes no payout row at
+all** -- so the act would be booked with nothing to pay it. Every lookup in
+`services/pro_license.py` falls **CLOSED**, unlike the blocking gates here
+which fall open: a missed deduction costs the venue a few dollars it can see,
+a wrongly-applied one underpays a musician and nobody finds out.
+**`pro_license.explain` is the one speller** and `gfProFeeNote` in
+`gig-modal.js` is its browser twin; `None` means render NOTHING, because a
+"$0.00 licensing" line invents a charge. Disclosure is at FIVE surfaces and
+each is pinned at its SOURCE, not its formatter: the gig modal (`pro_fee` on
+the payload plus `slots[].pro_deduction_cents`, per slot because the cap is a
+share of each slot's own pay), the booking email, **the approval email**
+(`approve_booking` skips the artist half of `send_booking_emails`, so that is
+the only confirmation an approved act gets -- the one place the deduction
+could have gone undisclosed entirely), both contract builders, and the
+Payments tabs via the shared `buildPaySlotTooltip`, which serves the venue's
+table too. The settings panel moved from `venue-edit.html` to **Settings ->
+Licensing** on the calendar (`#ec-licensing`, `switchEmailSubTab('licensing')`,
+deep-linked with `&sub=licensing`), and the old section is a **pointer, not a
+second copy** -- `venue-email-center.html` is a whole page nothing loads
+because the live one became a tab and the old one was kept. The ~130 dead
+lines in `venue-edit-init.js` were DELETED rather than left guarded. Three
+test traps: `pro_licenses` was absent from `tests/conftest.py` entirely, so
+`annual_total_cents` raised `no such table` the first time a test reached it
+(the `venue_tax_settings` shape); a mutation removing the explicit TBD guard
+SURVIVES, because the cap already forces zero there -- an equivalent mutant,
+not a gap; and `DROP TABLE venues` cannot stage a read failure (foreign keys
+refuse it), so the unreadable-settings case renames the column instead.
+
 **A note about a NIGHT and a note about an ACT are two screens, and the
 automatic half of the second must not accuse anybody.** `venue_gig_notes`
 is the per-(venue, gig, artist) box behind My Artists -> Past Gigs and has
