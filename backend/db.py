@@ -5156,6 +5156,10 @@ def setup_database():
         # which is the owner's ask. The readers still COALESCE, for a
         # row some other path inserts without naming the column.
         "expiry_alerts INTEGER DEFAULT 1",
+        # And this one goes in at 0, so no venue's suggested per-show
+        # figure moves because of a migration. No live row carries an
+        # annual fee yet, which is what makes that safe as well as right.
+        "include_in_recovery INTEGER DEFAULT 0",
     ])
     # The deduction as it was AT BOOKING, on the artist's payout row.
     # `amount_cents` already carries the NET pay, so this column is not

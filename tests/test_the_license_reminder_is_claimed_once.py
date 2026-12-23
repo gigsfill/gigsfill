@@ -140,7 +140,7 @@ def room(real_schema, monkeypatch):
     db = real_schema()
     db.execute(text("""
         INSERT OR IGNORE INTO users (id, first_name, last_name, email, password)
-        VALUES (:u, 'Pat', 'Licence', 'venue@license.test', 'h')"""),
+        VALUES (:u, 'Pat', 'Licensing', 'venue@license.test', 'h')"""),
         {"u": USER})
     db.execute(text("""
         INSERT OR IGNORE INTO venues (id, user_id, venue_name, city, state, timezone)

@@ -1803,6 +1803,10 @@ def get_pro_licenses(venue_id: int, user=Depends(get_current_user), db=Depends(g
         # browser must not have to re-derive that -- `alerts_on` is the one
         # reader of the rule and this is where it reaches the panel.
         d["expiry_alerts"] = 1 if _pl.alerts_on(l) else 0
+        # Opposite default, deliberately: a reminder is opt-OUT and a fee
+        # that comes out of artist pay is opt-IN. `recovered` is the one
+        # reader of that rule on this side too.
+        d["include_in_recovery"] = 1 if _pl.recovered(l) else 0
         # Which rows the venue may delete. Derived from `PRO_NAMES`, never
         # stored, so the four fixed rows are fixed because they are in that
         # tuple and there is no second fact to keep in step.
@@ -1881,6 +1885,8 @@ def save_pro_licenses(venue_id: int, data: dict, user=Depends(get_current_user),
             _cols["annual_fee_cents"] = _coerce_fee_cents(lic.get("annual_fee_cents"))
         if "expiry_alerts" in lic:
             _cols["expiry_alerts"] = 1 if lic.get("expiry_alerts") else 0
+        if "include_in_recovery" in lic:
+            _cols["include_in_recovery"] = 1 if lic.get("include_in_recovery") else 0
 
         # The column NAMES come from the literal dict above, never from the
         # request, so this is a fixed set of identifiers with every value

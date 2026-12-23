@@ -978,6 +978,10 @@ class ProLicense(Base):
     # Remind this venue before it expires (2026-12-23). Default 1, and NULL
     # is read as 1 by `pro_license.alerts_on` -- only an explicit 0 is off.
     expiry_alerts = Column(Integer, default=1)
+    # Does this license's fee feed the recovery calculator (2026-12-23)?
+    # Default 0, the opposite of the switch above: a reminder costs nobody
+    # anything, a deduction reaches a musician's pay.
+    include_in_recovery = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

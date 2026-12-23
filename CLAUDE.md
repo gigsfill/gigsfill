@@ -407,6 +407,36 @@ on by default and a row written before the column existed must not read as
 *"they switched it off"*. It is deliberately NOT an `email_preferences`
 type: the tick box beside the date IS the setting. Absent from a PUT means
 "not told", the same rule the annual fee follows.
+**And the venue says which licenses artists help carry.**
+`pro_licenses.include_in_recovery`, DEFAULT **0**, and NULL reads as 0 --
+the exact opposite of `expiry_alerts` beside it, deliberately: a reminder
+costs nobody anything so it is opt-OUT, and a figure that comes out of a
+musician's pay is opt-IN (2026-12-23, the owner: *"some may just be for
+themselves to track, cost of doing business"*). `annual_total_cents` sums
+only the ticked rows, which is where it reaches: **the tick moves the
+CALCULATOR and never the money.** `per_show_cents` reads
+`venues.pro_per_show_cents`, the figure the venue stored, so unticking a
+license changes what the panel suggests and re-prices nothing already
+contracted -- making it reach the deduction would be a second money path,
+which is the shape this whole feature was designed to avoid, and a test
+pins that the stored figure does not move. The fee STAYS on the row when
+it is unticked, because the row records what the venue pays. The panel's
+own `_recalc` applies the same filter, or it suggests a figure the server
+will not, and the first calculator row stopped saying *"all PROs"* --
+with a `#proRecoverCount` line under it, since a $0.00 total under a
+switched-on recovery is the one state a venue reads as a fault. The row
+is **eight cells** now and its fixed tracks take ~780px, so the stacked
+layout starts at **1100px** rather than 1024 and the uploaded-license
+label may WRAP; both grid templates, the heading row's cell count and
+the narrow layout's `nth-child` list move together, and this was
+MEASURED in headless chromium at seven widths rather than reasoned
+about. Three mutations that survived a first draft and are now pinned:
+the GET's normalization is invisible unless a test sets the column to
+**NULL** (a row the save path wrote already reads 0), nothing checked
+that the panel SENDS the tick it draws, and nothing pinned the narrow
+layout's span list -- a cell dropped from it silently pairs with
+whatever follows.
+
 **`payout_scheduler.remind_expiring_pro_licenses` is the sweep, and its
 CLAIM is the whole rate limit** -- an `INSERT OR IGNORE` into
 `pro_license_alerts` on `(pro_license_id, expiration_date, tier)`,

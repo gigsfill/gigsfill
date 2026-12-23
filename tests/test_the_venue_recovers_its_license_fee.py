@@ -46,11 +46,19 @@ class _User:
 
 def _recovering(db, venue_id=20, per_show_cents=1400, pct=50, shows=100,
                 fees=(("ASCAP", 80000), ("BMI", 60000)), enabled=True):
-    """Put `venue_id` on license recovery, the way the panel would."""
+    """Put `venue_id` on license recovery, the way the panel would.
+
+    `include_in_recovery` is set on every row here, because since
+    2026-12-23 that is what "recovering against this license" means --
+    the venue ticks Recover on the ones artists help carry and leaves it
+    off for a cost of doing business. A fixture that skipped it would
+    stage a venue recovering against NOTHING, and every arithmetic
+    assertion downstream would be about zero."""
     for name, cents in fees:
         db.execute(text(
-            "INSERT INTO pro_licenses (venue_id, pro_name, annual_fee_cents) "
-            "VALUES (:v, :p, :c)"), {"v": venue_id, "p": name, "c": cents})
+            "INSERT INTO pro_licenses (venue_id, pro_name, annual_fee_cents, "
+            "                          include_in_recovery) "
+            "VALUES (:v, :p, :c, 1)"), {"v": venue_id, "p": name, "c": cents})
     db.execute(text(
         "UPDATE venues SET pro_recover_from_artist = :en, pro_recover_pct = :p, "
         "pro_expected_shows = :s, pro_per_show_cents = :c WHERE id = :v"),
@@ -583,8 +591,10 @@ def test_the_panel_saves_and_reads_back_what_it_saved(db, seed_entities):
     vr.save_pro_licenses(20, {
         "licenses": [
             {"pro_name": "ASCAP", "license_number": "A-1",
-             "expiration_date": "2027-12-31", "annual_fee_cents": 80000},
-            {"pro_name": "BMI", "annual_fee_cents": 60000},
+             "expiration_date": "2027-12-31", "annual_fee_cents": 80000,
+             "include_in_recovery": 1},
+            {"pro_name": "BMI", "annual_fee_cents": 60000,
+             "include_in_recovery": 1},
         ],
         "recovery": {"enabled": True, "pct": 50, "expected_shows": 100,
                      "per_show_cents": 700},
@@ -606,7 +616,8 @@ def test_a_save_that_omits_the_fee_does_not_blank_it(db, seed_entities):
     as "this license is free"."""
     from backend.routes import venues as vr
     vr.save_pro_licenses(20, {"licenses": [
-        {"pro_name": "ASCAP", "annual_fee_cents": 80000}]},
+        {"pro_name": "ASCAP", "annual_fee_cents": 80000,
+         "include_in_recovery": 1}]},
         user=_User(2), db=db)
     vr.save_pro_licenses(20, {"licenses": [
         {"pro_name": "ASCAP", "license_number": "A-2"}]},
@@ -984,17 +995,17 @@ def test_the_headings_line_up_with_the_boxes_they_head():
     # The two columns that hold an input, and only those, carry the inset.
     assert ".pro-license-head > :nth-child(2)" in css
     assert ".pro-license-head > :nth-child(4) { padding-left: 13px; }" in css
-    # Seven cells in the heading row and seven in the row, so column n heads
-    # column n. It was six until 2026-12-23, when Remind Me went in between
-    # Expires and Annual Fee -- a cell added to one and not the other shifts
-    # every heading after it, which is the misalignment this test exists for.
+    # Eight cells in the heading row and eight in the row, so column n heads
+    # column n. It was six until 2026-12-23, when Remind Me and then Recover
+    # went in -- a cell added to one and not the other shifts every heading
+    # after it, which is the misalignment this test exists for.
     head = css[css.find('<div class="pro-license-head">'):]
     head = head[:head.find("</div>")]
-    assert head.count("<span>") == 7, head
+    assert head.count("<span>") == 8, head
     row = _js_body(_src('app/static/js/venue-pro-licensing.js'), "_rowHtml")
-    assert row.count("class=\"pro-fld-lbl\"") == 4, (
+    assert row.count("class=\"pro-fld-lbl\"") == 5, (
         "one caption per labelled cell: License number, Expires, Remind me, "
-        "Annual fee")
+        "Annual fee, Recover")
 
 
 def test_every_calculator_box_has_the_same_edges():
@@ -1457,8 +1468,10 @@ def test_an_added_licenses_fee_counts_toward_the_recovery_total(db, seed_entitie
     own sum has to agree, or it suggests a figure the server will not."""
     from backend.routes import venues as vr
     vr.save_pro_licenses(20, {"licenses": [
-        {"pro_name": "ASCAP", "annual_fee_cents": 80000},
-        {"pro_name": "Jukebox license", "annual_fee_cents": 20000},
+        {"pro_name": "ASCAP", "annual_fee_cents": 80000,
+         "include_in_recovery": 1},
+        {"pro_name": "Jukebox license", "annual_fee_cents": 20000,
+         "include_in_recovery": 1},
     ]}, user=_User(2), db=db)
     assert pl.annual_total_cents(db, 20) == 100000
     # And it is named in `fees_by_pro`, which used to zero-fill the four and
@@ -1481,7 +1494,11 @@ def test_the_four_standard_pros_cannot_be_deleted(db, seed_entities):
             vr.delete_pro_license(20, name, user=_User(2), db=db)
         assert e.value.status_code == 400
         assert "cannot be removed" in str(e.value.detail)
-    assert pl.annual_total_cents(db, 20) == 80000
+    # The row -- and the fee on it -- is still there. Read the COLUMN, not
+    # the recovery total: `_attached` does not tick Recover, and since
+    # 2026-12-23 an unticked fee is deliberately not in that sum.
+    assert db.execute(text("SELECT annual_fee_cents FROM pro_licenses "
+                           " WHERE venue_id = 20")).scalar() == 80000
 
 
 def test_deleting_an_added_license_takes_its_row_its_claims_and_its_file(
@@ -1536,7 +1553,8 @@ def test_a_second_row_cannot_be_minted_by_changing_the_case(db, seed_entities):
     assert len(rows) == 1, rows
     # The STORED spelling wins -- it is the one the venue has been looking at.
     assert rows[0][0] == "Jukebox License"
-    assert pl.annual_total_cents(db, 20) == 10000
+    assert db.execute(text("SELECT annual_fee_cents FROM pro_licenses "
+                           " WHERE venue_id = 20")).scalar() == 10000
 
 
 def test_a_fixed_pro_added_in_lower_case_folds_to_the_canonical_row(db, seed_entities):
@@ -1766,3 +1784,229 @@ def test_the_panel_reads_absent_as_ticked():
     assert '_alerts" checked' in row, (
         "a new row draws unticked, so adding a license opts it out of the "
         "reminder the owner asked to have on by default")
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# 13. which licenses artists help carry
+#
+# 2026-12-23, the owner: *"these user added licenses we can also include in
+# the artist fee? User should be able to choose which licenses they take out
+# of artist pay. some may just be for themselves to track, cost of doing
+# business, etc...add a column with a checkbox, default is off."*
+#
+# The tick decides what the CALCULATOR adds up. It never changes what an act
+# is paid on a night already priced -- `per_show_cents` reads the figure the
+# venue stored, and a new suggestion is applied by pressing "Use calculated
+# figure". That separation is the whole shape of this feature: one stored
+# number, one money path.
+# ══════════════════════════════════════════════════════════════════════════
+
+@pytest.mark.parametrize("v,on", [
+    (None, False), (0, False), ("0", False), ("", False), ("nonsense", False),
+    (1, True), ("1", True),
+])
+def test_absent_means_the_venue_carries_it(v, on):
+    assert pl.recovered({"include_in_recovery": v}) is on
+
+
+def test_the_two_defaults_are_opposite_on_purpose():
+    """A reminder costs nobody anything, so it is opt-OUT. A figure that
+    comes out of a musician's pay is opt-IN. The asymmetry is the decision,
+    not an oversight -- which is why it is asserted rather than left to be
+    read off two schema lines a hundred lines apart."""
+    assert pl.alerts_on({}) is True
+    assert pl.recovered({}) is False
+    ddl = _src('backend/db.py')
+    assert "expiry_alerts INTEGER DEFAULT 1" in ddl
+    assert "include_in_recovery INTEGER DEFAULT 0" in ddl
+
+
+def test_only_the_ticked_licenses_are_in_the_total(db, seed_entities):
+    from backend.routes import venues as vr
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "ASCAP", "annual_fee_cents": 80000,
+         "include_in_recovery": 1},
+        {"pro_name": "BMI", "annual_fee_cents": 60000,
+         "include_in_recovery": 0},
+        {"pro_name": "Jukebox license", "annual_fee_cents": 20000,
+         "include_in_recovery": 1},
+    ]}, user=_User(2), db=db)
+    assert pl.annual_total_cents(db, 20) == 100000
+    # Every fee is still ON the row -- it is a record of what the venue
+    # pays, and unticking Recover is not the same as deleting the figure.
+    fees = pl.fees_by_pro(db, 20)
+    assert fees["BMI"] == 60000
+
+
+def test_an_untouched_license_is_carried_by_the_venue(db, seed_entities):
+    """The default, through the real save path: a venue that types a fee
+    and nothing else has opted into nothing."""
+    from backend.routes import venues as vr
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "ASCAP", "annual_fee_cents": 80000}]},
+        user=_User(2), db=db)
+    assert pl.annual_total_cents(db, 20) == 0
+    assert vr.get_pro_licenses(20, user=_User(2), db=db
+                               )["licenses"][0]["include_in_recovery"] == 0
+    # A NULL, which is what a row written by any path that does not name
+    # the column carries. The GET has to normalize it, or the panel draws
+    # a checkbox from `undefined` and the two sides disagree about a row
+    # nobody has touched. A mutation deleting that line survives a test
+    # that only ever looks at a row the save path wrote.
+    db.execute(text("UPDATE pro_licenses SET include_in_recovery = NULL "
+                    " WHERE venue_id = 20"))
+    db.commit()
+    got = vr.get_pro_licenses(20, user=_User(2), db=db)["licenses"][0]
+    assert got["include_in_recovery"] == 0
+    assert got["expiry_alerts"] == 1, (
+        "the two normalizations must not have been written as one")
+
+
+def test_the_tick_round_trips_and_absent_does_not_untick_it(db, seed_entities):
+    """Absent means "not told", the same rule the fee and the reminder
+    follow -- a save from a panel that could not find the box must not
+    silently stop recovering."""
+    from backend.routes import venues as vr
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "ASCAP", "annual_fee_cents": 80000,
+         "include_in_recovery": 1}]}, user=_User(2), db=db)
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "ASCAP", "license_number": "A-9"}]},
+        user=_User(2), db=db)
+    assert pl.annual_total_cents(db, 20) == 80000
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "ASCAP", "include_in_recovery": 0}]},
+        user=_User(2), db=db)
+    assert pl.annual_total_cents(db, 20) == 0
+
+
+def test_unticking_a_license_does_not_change_what_an_act_is_paid(db, seed_entities):
+    """The important one. `pro_per_show_cents` is the figure the venue
+    stored and the ONLY thing the money reads; the total above it is a
+    calculator. A tick that reached the deduction would be a second money
+    path, which is the shape this whole feature was designed to avoid --
+    and it would silently re-price nights already contracted."""
+    from backend.routes import venues as vr
+    _recovering(db, per_show_cents=1400,
+                fees=(("ASCAP", 80000), ("BMI", 60000)))
+    before = pl.per_show_cents(db, 20)
+    assert before == 1400
+
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "ASCAP", "include_in_recovery": 0},
+        {"pro_name": "BMI", "include_in_recovery": 0},
+    ]}, user=_User(2), db=db)
+
+    assert pl.annual_total_cents(db, 20) == 0, "the calculator must move"
+    assert pl.per_show_cents(db, 20) == 1400, (
+        "unticking a license re-priced every future booking")
+    s = pl.settings(db, 20)
+    assert s["suggested_per_show_cents"] == 0
+    assert s["per_show_cents"] == 1400
+    assert s["active"] is True
+
+
+def test_the_panel_sums_the_same_rows_the_server_does():
+    """Two sums of one number. A row counted on one side and not the other
+    has the panel suggest a figure the server will not."""
+    js = _src('app/static/js/venue-pro-licensing.js')
+    recalc = _js_body(js, "_recalc")
+    assert "_recover'" in recalc or '_recover"' in recalc, (
+        "the panel's total still adds up every row, ticked or not")
+    i = recalc.find("_recover")
+    j = recalc.find("_centsFromBox")
+    assert 0 < i < j, (
+        "the fee is added before the tick is consulted, so an unticked "
+        "license is still in the total")
+    assert "rc.checked" in recalc
+
+
+def test_the_panel_sends_the_tick_it_drew():
+    """A box the venue can tick that never reaches the server is the inert
+    shape this repo has shipped before -- correct code, no effect, and the
+    only symptom is a setting that will not stay set."""
+    js = _src('app/static/js/venue-pro-licensing.js')
+    save = _js_body(js, "_save")
+    assert "include_in_recovery" in save, (
+        "the Recover tick is drawn and never saved")
+    assert "_recover'" in save or '_recover"' in save
+    # Sent only when the box is really on screen, the same rule the fee
+    # and the reminder follow: absent means "not told", so an older panel
+    # cannot silently untick every license.
+    assert "if (rc)" in save
+
+
+def test_the_panel_reads_absent_as_unticked():
+    """The opposite of the reminder box beside it, and for the opposite
+    reason: an older payload must not silently start counting a license
+    toward money that comes out of artist pay."""
+    js = _src('app/static/js/venue-pro-licensing.js')
+    fill = _js_body(js, "_fill")
+    assert "!!lic.include_in_recovery" in fill
+    row = _js_body(js, "_rowHtml")
+    i = row.find("_recover")
+    seg = row[i:i + 400]
+    assert "checked" not in seg, (
+        "a new row draws TICKED, so adding a license opts it into artist "
+        "pay without anybody asking")
+
+
+def test_the_calculator_says_which_licenses_it_counted():
+    """A $0.00 total with the recovery switched on is the one state a venue
+    would read as a fault, so the panel says why rather than leaving a bare
+    zero under a heading that used to promise 'all PROs'."""
+    html = _src('app/venue-create-gigs.html')
+    assert "proRecoverCount" in html
+    # Comments stripped: a CSS comment recording the measurement that put
+    # this label on its own line on a phone quotes the OLD wording, and an
+    # absence assertion run over raw text reads that as the live label.
+    # Third shape of the same trap in this repo.
+    live = re.sub(r"/\*.*?\*/", "", html, flags=re.S)
+    live = re.sub(r"<!--.*?-->", "", live, flags=re.S)
+    assert "all PROs" not in live, (
+        "the heading still claims every PRO is in the total")
+    # The presence half, or the stripper breaking makes this vacuous.
+    assert "Annual fees you are recovering" in live
+    js = _src('app/static/js/venue-pro-licensing.js')
+    recalc = _js_body(js, "_recalc")
+    assert "no licenses ticked above" in recalc
+    assert "proRecoverCount" in recalc
+
+
+def test_the_row_still_fits_at_the_breakpoint_it_claims():
+    """The row gained an eighth cell, so the fixed tracks grew and the
+    narrow layout has to start sooner. Measured in a browser rather than
+    reasoned about -- there is no layout engine in this suite, so what is
+    pinned here is that the two numbers agree with each other."""
+    css = _src('app/venue-create-gigs.html')
+    i = css.find(".pro-license-row {")
+    rule = css[i:css.find("}", i)]
+    cols = rule[rule.find("grid-template-columns:"):]
+    cols = cols[:cols.find(";")].split(":", 1)[1]
+    tracks = cols.split()
+    # 8 tracks, written as 9 tokens because `minmax(0, 1fr)` has a space.
+    assert len(tracks) == 9, tracks
+    fixed = sum(int(t.rstrip("px")) for t in tracks if t.endswith("px"))
+    gaps = 7 * 10
+    assert "@media (max-width: 1100px)" in css, (
+        "the breakpoint moved away from the width the row actually needs")
+    # The narrow layout, pinned as a shape: three full-width cells, two
+    # pairs, then Upload spanning. A cell dropped from that list stops
+    # spanning and silently pairs with whatever follows it -- which on the
+    # last cell means Upload shares a line with nothing.
+    nar = css[css.find("@media (max-width: 1100px)"):]
+    nar = nar[:nar.find("\n}", nar.find(".pro-fld-lbl"))]
+    for n in (1, 2, 3, 8):
+        assert f".pro-license-row > :nth-child({n})" in nar, n
+    for n in (4, 5, 6, 7):
+        assert f".pro-license-row > :nth-child({n})" not in nar, (
+            f"cell {n} spans the width, so the pairs below are broken")
+    # The flexible column has to have real room at the narrowest width the
+    # wide layout still applies to, or the uploaded-license label has
+    # nowhere to go.
+    assert fixed + gaps < 1101 - 150, (fixed, gaps)
+    # And that label may WRAP now, which is what makes the margin enough.
+    cell = _js_body(_src('app/static/js/venue-pro-licensing.js'), "_fileCell")
+    assert "white-space: nowrap;\">&#128196;" not in cell, (
+        "the uploaded-license label cannot wrap, so it spills into the "
+        "column beside it at the narrowest desktop width")

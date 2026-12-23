@@ -145,6 +145,33 @@ def alerts_on(row) -> bool:
         return True
 
 
+def recovered(row) -> bool:
+    """Does this license's fee feed the recovery calculator?
+
+    2026-12-23, the owner: *"User should be able to choose which licenses
+    they take out of artist pay. some may just be for themselves to track,
+    cost of doing business, etc...add a column with a checkbox, default is
+    off."*
+
+    NULL and absent mean NO, which is the exact opposite of `alerts_on`
+    beside it -- and the asymmetry is the point rather than an oversight. A
+    reminder costs nobody anything, so it is opt-OUT; a figure that comes
+    out of a musician's pay is opt-IN, and a migration that defaulted it on
+    would have moved every venue's suggested per-show figure without
+    anybody asking for it.
+    """
+    try:
+        v = row["include_in_recovery"] if row is not None else None
+    except (KeyError, IndexError, TypeError):
+        v = None
+    if v is None:
+        return False
+    try:
+        return int(v) != 0
+    except (TypeError, ValueError):
+        return False
+
+
 def expiry_tier(days_out):
     """Which reminder a license this many days from expiry has earned.
 
@@ -192,20 +219,36 @@ def tier_phrase(tier, days_out=None):
 # ── reading the venue's settings ──────────────────────────────────────────
 
 def annual_total_cents(db, venue_id):
-    """The venue's PRO fees for the year, summed across its licenses.
+    """The venue's PRO fees for the year, summed across the licenses it has
+    chosen to recover.
 
     Four PROs means four fees: a room carrying ASCAP and BMI pays two
     licenses, and recovering against one of them under-recovers by half.
+    But since 2026-12-23 it is the venue that says which ones count --
+    *"some may just be for themselves to track, cost of doing business"* --
+    so this sums only the rows with `include_in_recovery` set, and an
+    unticked license is a cost the venue is carrying itself.
+
+    It feeds the CALCULATOR and nothing else. `per_show_cents` reads
+    `venues.pro_per_show_cents`, the figure the venue actually stored, so
+    ticking or unticking a license changes what this suggests and never
+    what an act is paid -- the venue applies a new suggestion by pressing
+    "Use calculated figure". Worth knowing before changing either: making
+    this reach the money would be a second money path, which is the shape
+    the whole feature was designed to avoid.
     """
     try:
         rows = db.execute(text(
-            "SELECT pro_name, annual_fee_cents FROM pro_licenses "
-            "WHERE venue_id = :vid"), {"vid": venue_id}).mappings().all()
+            "SELECT pro_name, annual_fee_cents, include_in_recovery "
+            "FROM pro_licenses WHERE venue_id = :vid"),
+            {"vid": venue_id}).mappings().all()
     except Exception as err:
         logger.warning("annual_total_cents failed for venue %s: %s", venue_id, err)
         return 0
     total = 0
     for r in rows:
+        if not recovered(r):
+            continue
         try:
             total += max(0, int(r["annual_fee_cents"] or 0))
         except (TypeError, ValueError):

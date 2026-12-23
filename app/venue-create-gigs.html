@@ -2581,9 +2581,12 @@
    Upload at the same place on every row whether or not a PDF has been
    attached -- a flexible number column would have moved them per row.
 
-   At 1024px and under it becomes two columns and the first three cells
+   At 1100px and under it becomes two columns and the first three cells
    span both, so each license reads as its own labelled block. That
-   breakpoint is 1024 and not 700 because a coarse pointer forces every
+   breakpoint moved from 1024 to 1100 on 2026-12-23, when the row gained
+   its eighth cell: the fixed tracks now take ~780px, and below about
+   1100 the one flexible track -- the uploaded-license column -- had less
+   room than its own label. It is not 700 because a coarse pointer forces every
    input to `font-size: 16px` (iOS zooms the page otherwise) and a
    WebKit `input[type="date"]` at 16px has a wide min-content box -- the
    iPad-portrait collision `mobile.css` used to unpick with four
@@ -2593,7 +2596,7 @@
    harness here. */
 .pro-license-row {
   display: grid;
-  grid-template-columns: 96px 176px minmax(0, 1fr) 158px 84px 124px 78px;
+  grid-template-columns: 88px 176px minmax(0, 1fr) 150px 78px 124px 86px 78px;
   gap: 10px;
   align-items: center;
   margin-bottom: 8px;
@@ -2602,7 +2605,7 @@
 }
 .pro-license-head {
   display: grid;
-  grid-template-columns: 96px 176px minmax(0, 1fr) 158px 84px 124px 78px;
+  grid-template-columns: 88px 176px minmax(0, 1fr) 150px 78px 124px 86px 78px;
   gap: 10px;
   align-items: center;
   font-size: 0.66rem;
@@ -2645,18 +2648,19 @@
    Fee / Upload sit in the same place on every row. */
 .pro-file-cell { font-size: 0.75rem; color: var(--text-muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pro-fld-lbl { display: none; }
-@media (max-width: 1024px) {
+@media (max-width: 1100px) {
   .pro-license-row {
     grid-template-columns: 1fr 1fr;
     gap: 8px 10px;
   }
   /* The PRO name, the number box and the uploaded-license link each take
-     the full width; then Expires pairs with Remind Me and Annual Fee
-     pairs with Upload. Seven cells since 2026-12-23 -- the pairs are
-     what keeps the rows from becoming a column of seven. */
+     the full width; then Expires pairs with Remind Me, Annual Fee pairs
+     with Recover, and Upload spans. EIGHT cells since 2026-12-23 -- the
+     pairs are what keeps the row from becoming a column of eight. */
   .pro-license-row > :nth-child(1),
   .pro-license-row > :nth-child(2),
-  .pro-license-row > :nth-child(3) { grid-column: 1 / -1; }
+  .pro-license-row > :nth-child(3),
+  .pro-license-row > :nth-child(8) { grid-column: 1 / -1; }
   /* The column headings describe a layout that no longer exists. */
   .pro-license-head { display: none; }
   .pro-fld-lbl {
@@ -2702,8 +2706,9 @@
   font-variant-numeric: tabular-nums;
 }
 /* The calculator is label + value. Two columns stop being two columns on a
-   phone: "Annual license fees, all PROs" wrapped to three lines against a
-   figure on one. */
+   phone: the first label wrapped to three lines against a figure on one.
+   It now carries a second line of its own ("from N licenses"), so there is
+   even less reason for it to share a row with the number. */
 @media (max-width: 560px) {
   #proRecoveryCalc > div {
     grid-template-columns: 1fr !important;
@@ -4037,8 +4042,10 @@
       <div style="font-size: 0.72rem; font-weight: 700; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.06em; margin: 0 0 4px 0;">Your Licenses</div>
       <p style="font-size: 0.75rem; color: var(--text-gray); line-height: 1.55; margin: 0 0 12px 0;">
         Every field here is optional. The <strong>Annual Fee</strong> is what that one PRO
-        costs you for the year &mdash; it is only used to work out the per-show figure below,
-        and it is never shown to artists. With <strong>Remind Me</strong> ticked and an
+        costs you for the year &mdash; it is never shown to artists. Tick
+        <strong>Recover</strong> on the licenses whose cost you want artists to help carry;
+        leave it off for one you are treating as a cost of doing business, and that fee
+        stays out of the calculator below. With <strong>Remind Me</strong> ticked and an
         expiry date set, we email you and post an Activity Center notice 30 days before that
         date, again a week before, and on the day it lapses. Nothing on GigsFill is held up
         by the date &mdash; renewing is between you and the PRO.
@@ -4046,7 +4053,7 @@
 
       <div id="proLicenseFields">
         <div class="pro-license-head">
-          <span>PRO</span><span>License Number</span><span></span><span>Expires</span><span>Remind Me</span><span>Annual Fee</span><span></span>
+          <span>PRO</span><span>License Number</span><span></span><span>Expires</span><span>Remind Me</span><span>Annual Fee</span><span>Recover</span><span></span>
         </div>
         <!-- Rows are generated into the container below so the four fixed
              PROs cannot drift apart and so the venue's own added licenses
@@ -4098,7 +4105,7 @@
         <div id="proRecoveryCalc" style="opacity: 0.45; pointer-events: none; transition: opacity 0.2s;">
           <div style="display: grid; grid-template-columns: 1fr 124px; gap: 8px 12px; align-items: center; font-size: 0.8rem; color: var(--text-gray); max-width: 520px;">
 
-            <span title="The sum of the Annual Fee boxes above. Four PROs means four fees — a room carrying ASCAP and BMI pays two licenses, not one.">Annual license fees, all PROs <span style="color:var(--text-muted);">&#9432;</span></span>
+            <span title="The sum of the Annual Fee boxes above, counting only the licenses you ticked Recover on. A room carrying ASCAP and BMI pays two licenses, not one — but a license you are carrying as a cost of doing business just stays unticked.">Annual fees you are recovering <span style="color:var(--text-muted);">&#9432;</span><br><span id="proRecoverCount" style="font-size: 0.7rem; color: var(--text-muted);">no licenses ticked above</span></span>
             <span class="pro-calc-val"><span class="pro-sym"></span><span class="pro-fig" id="proAnnualTotal">$0.00</span><span class="pro-sym"></span></span>
 
             <label for="pro_recover_pct" title="How much of your annual fees you want artists to carry. 50% means you absorb half and recover half. This is a share of the FEE, not of anybody's pay.">Recover from artists <span style="color:var(--text-muted);">&#9432;</span></label>
@@ -5691,7 +5698,7 @@
      after api-globals.js and gf-error-text.js, both of which it uses:
      `gfBindMoneyInput` for the money boxes and `gfErrText` so a refused
      save or upload prints the server's own reason. -->
-<script src="/app/static/js/venue-pro-licensing.js?v=5"></script>
+<script src="/app/static/js/venue-pro-licensing.js?v=6"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
 <script src="/app/static/js/gig-hover-card.js?v=31"></script>

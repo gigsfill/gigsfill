@@ -166,7 +166,11 @@
   function _fileCell(pro, path) {
     return '<a href="' + _esc(path) + '" target="_blank" rel="noopener" '
       + 'title="Open the PDF you attached for this PRO. Only your own venue team can see it."'
-      + ' style="color: var(--cyan); white-space: nowrap;">&#128196; View Uploaded License</a>'
+      /* NOT `nowrap`: the row gained an eighth column on 2026-12-23 and
+         this is the flexible one, so at the narrowest desktop width the
+         label has to be allowed to take two lines rather than spill into
+         the column beside it. */
+      + ' style="color: var(--cyan); overflow-wrap: anywhere;">&#128196; View Uploaded License</a>'
       + '<button type="button" data-pro-remove-file="' + _esc(pro) + '" '
       + 'title="Delete this PDF. Your license number and expiry date are left as they are." '
       + 'style="padding: 2px 8px; background: rgba(239,68,68,0.12); '
@@ -226,6 +230,19 @@
       + '<input type="text" inputmode="decimal" id="pro_' + k + '_fee" placeholder="0.00" '
       + 'title="What ' + _esc(pro) + ' costs you per year. Used only to work out the per-show figure below; never shown to artists." '
       + 'style="font-size: 0.85rem; width: 96px; text-align: right;"></span></span>'
+      /* Whether THIS license's fee feeds the recovery calculator below.
+         It sits beside the fee it qualifies rather than beside Remind Me,
+         because the two checkboxes answer different questions -- one is
+         about the date, this one is about the money. Default OFF (2026-12-23,
+         the owner: *"some may just be for themselves to track, cost of doing
+         business, etc...add a column with a checkbox, default is off"*),
+         which is the opposite of Remind Me and deliberately so: a reminder
+         costs nobody anything and a deduction reaches a musician's pay. */
+      + '<span><span class="pro-fld-lbl">Recover</span>'
+      + '<label style="display: inline-flex; align-items: center; gap: 5px; cursor: pointer;" '
+      + 'title="Count this license&#39;s annual fee in the recovery total below. Leave it off for a cost you are carrying yourself. This changes the figure the calculator SUGGESTS — what is actually deducted stays whatever you have typed into &quot;Deducted per show&quot; until you press Use calculated figure.">'
+      + '<input type="checkbox" id="pro_' + k + '_recover" style="width: 15px; height: 15px; accent-color: #f59e0b; cursor: pointer;">'
+      + '<span style="font-size: 0.7rem; color: var(--text-muted);">Recover</span></label></span>'
       + '<button type="button" data-pro-upload="' + _esc(pro) + '" '
       + 'title="Attach a PDF of this license for your own records. GigsFill does not share it with artists." '
       + 'style="padding: 4px 12px; background: rgba(139,92,246,0.12); border: 1px solid rgba(139,92,246,0.4); color: #c4b5fd; border-radius: 5px; font-size: 0.72rem; font-weight: 600; white-space: nowrap; cursor: pointer;">Upload</button>'
@@ -250,6 +267,11 @@
       });
       var cb = document.getElementById('pro_' + row.key + '_alerts');
       if (cb) cb.addEventListener('change', _queueSave);
+      /* The recovery tick changes the TOTAL, so it recalculates as well
+         as saving -- an unticked fee that stayed in the sum would have
+         the panel suggest a figure the server would not. */
+      var rc = document.getElementById('pro_' + row.key + '_recover');
+      if (rc) rc.addEventListener('change', function () { _recalc(); _queueSave(); });
     });
     _syncAddButton();
   }
@@ -287,12 +309,18 @@
   }
 
   function _recalc() {
-    /* EVERY row, the venue's own included -- `annual_total_cents` has
-       always summed every license row, so leaving an added one out of
-       this total would have the panel disagree with the server about
-       what the recovery is a percentage of. */
+    /* Only the rows the venue has TICKED, and every one of those --
+       `annual_total_cents` applies the same filter, so a row counted on
+       one side and not the other would have the panel suggest a figure
+       the server does not. Until 2026-12-23 it was every row; the owner
+       asked for the choice because *"some may just be for themselves to
+       track, cost of doing business"*. */
     var annual = 0;
+    var picked = 0;
     _rows.forEach(function (row) {
+      var rc = document.getElementById('pro_' + row.key + '_recover');
+      if (!rc || !rc.checked) return;
+      picked++;
       annual += _centsFromBox(document.getElementById('pro_' + row.key + '_fee')) || 0;
     });
     var pctEl = document.getElementById('pro_recover_pct');
@@ -301,6 +329,15 @@
 
     var tot = document.getElementById('proAnnualTotal');
     if (tot) tot.textContent = _money(annual);
+    var note = document.getElementById('proRecoverCount');
+    if (note) {
+      /* A $0.00 total with the recovery switched on is the one state a
+         venue would read as a fault, so it says WHY: nothing is ticked,
+         or the ticked ones have no fee typed in. */
+      note.textContent = picked
+        ? (picked === 1 ? 'from 1 license' : 'from ' + picked + ' licenses')
+        : 'no licenses ticked above';
+    }
     var sugEl = document.getElementById('proSuggested');
     if (sugEl) sugEl.textContent = _money(sug);
 
@@ -365,6 +402,8 @@
          reminder off" -- absent means "not told", here as everywhere
          else in this payload. */
       if (cb) one.expiry_alerts = cb.checked ? 1 : 0;
+      var rc = document.getElementById('pro_' + k + '_recover');
+      if (rc) one.include_in_recovery = rc.checked ? 1 : 0;
       return one;
     });
     var pctEl = document.getElementById('pro_recover_pct');
@@ -460,6 +499,11 @@
                         || lic.expiry_alerts === null)
           ? true : !!lic.expiry_alerts;
       }
+      /* Absent reads as OFF here, the opposite of the box above it and
+         for the opposite reason: an older payload must not silently start
+         counting a license toward money that comes out of artist pay. */
+      var rcEl = document.getElementById('pro_' + k + '_recover');
+      if (rcEl) rcEl.checked = !!lic.include_in_recovery;
       if (fileEl && lic.license_file_path) {
         fileEl.innerHTML = _fileCell(row.name, lic.license_file_path);
       }

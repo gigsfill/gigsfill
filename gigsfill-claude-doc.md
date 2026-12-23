@@ -8,6 +8,42 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-23 (the venue says which licenses artists help carry):**
+  *"these user added licenses we can also include in the artist fee? User
+  should be able to choose which licenses they take out of artist pay. some
+  may just be for themselves to track, cost of doing business, etc...add a
+  column with a checkbox, default is off."*
+  `pro_licenses.include_in_recovery`, DEFAULT 0, NULL reads as 0 -- the
+  exact opposite of `expiry_alerts` beside it and deliberately so: a
+  reminder costs nobody anything and is opt-OUT, a figure that comes out of
+  a musician's pay is opt-IN, and a migration defaulting it ON would have
+  moved every venue's suggested per-show figure with nobody asking.
+  `annual_total_cents` sums only the ticked rows and the panel's `_recalc`
+  applies the same filter, or the panel suggests a figure the server will
+  not.
+  **The tick moves the calculator and never the money.** `per_show_cents`
+  reads `venues.pro_per_show_cents`, the figure the venue stored, so
+  unticking a license changes the SUGGESTION and re-prices nothing already
+  contracted; the venue applies a new suggestion by pressing Use calculated
+  figure. Making the tick reach the deduction would be a second money path,
+  which is the shape the whole feature was built to avoid. The fee stays on
+  the row when it is unticked, because the row records what the venue pays.
+  **Copy:** the first calculator row stopped claiming *"all PROs"* and
+  gained `#proRecoverCount` under it, because a $0.00 total with the
+  recovery switched on is the one state a venue reads as a fault.
+  **Layout:** eight cells now, fixed tracks ~780px, so the stacked layout
+  starts at 1100px rather than 1024 and the uploaded-license label may
+  wrap. Measured in headless chromium at seven widths: the heading row and
+  the data row land on identical tracks at every width above the
+  breakpoint, and nothing overflows at 390, 820, 1100 or 1101.
+  **Doc + schema:** `db.py`, `models.py`, `conftest.py`, and CLAUDE.md's
+  licensing section. 126 tests in the feature file (from 109) plus the 28
+  reminder tests; 19 mutants planted for this pass, three of which survived
+  a first draft and found real gaps -- the GET's normalization is invisible
+  unless a test sets the column to NULL, nothing checked that the panel
+  SENDS the tick it draws, and nothing pinned the narrow layout's span
+  list.
+
 - **2026-12-23 (a license of the venue's own, and a reminder on each
   row):** two halves of one ask -- *"how about adding below the 4 PROs we
   currently have, an + ADD License button, clicking this allows the user to

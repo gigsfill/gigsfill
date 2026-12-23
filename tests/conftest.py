@@ -738,6 +738,7 @@ def _create_fixture_tables(session):
         "venue_id INTEGER NOT NULL, pro_name TEXT NOT NULL, license_number TEXT, "
         "expiration_date TEXT, license_file_path TEXT, annual_fee_cents INTEGER, "
         "expiry_alerts INTEGER DEFAULT 1, "
+        "include_in_recovery INTEGER DEFAULT 0, "
         "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
         "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
         "UNIQUE(venue_id, pro_name))",
