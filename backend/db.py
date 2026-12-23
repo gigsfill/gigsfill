@@ -3884,10 +3884,43 @@ def setup_database():
             -- settings on `venues` work off their SUM -- a venue carrying
             -- ASCAP and BMI pays two licenses, not one.
             annual_fee_cents INTEGER,
+            -- Remind this venue before this one expires (2026-12-23).
+            -- DEFAULT 1 and NULL is read as 1 everywhere, because the
+            -- owner asked for it on by default -- *"so the user is
+            -- reminded that this license is expiring"* -- and a row
+            -- written before the column existed must not read as
+            -- "they switched it off".
+            expiry_alerts INTEGER DEFAULT 1,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(venue_id, pro_name),
             FOREIGN KEY (venue_id) REFERENCES venues(id)
+        )
+    """)
+
+    # One row per reminder actually sent, which is the whole rate limit
+    # (2026-12-23). Keyed on the LICENSE, its expiration DATE and the
+    # tier, so pushing a renewal out by a year legitimately re-arms all
+    # three notices while a sweep that runs hourly sends each of them
+    # once. A per-entity claim keyed on something that moves is not a
+    # rate limit -- see the `remind_unfinalized_picks` tombstone in
+    # `payout_scheduler.py`; this key cannot drift.
+    #
+    # NO foreign key to `pro_licenses`, deliberately. Every FK to a
+    # parent in this tree is `ON DELETE NO ACTION`, so a surviving child
+    # row makes the parent's DELETE fail outright -- and `pro_licenses`
+    # rows really are deleted, by a venue removing a custom license and
+    # by `entity_delete`. These rows are cleaned explicitly in both
+    # places instead.
+    c_w9.execute("""
+        CREATE TABLE IF NOT EXISTS pro_license_alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            pro_license_id INTEGER NOT NULL,
+            venue_id INTEGER NOT NULL,
+            expiration_date TEXT NOT NULL,
+            tier TEXT NOT NULL,
+            sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(pro_license_id, expiration_date, tier)
         )
     """)
     
@@ -3991,6 +4024,7 @@ def setup_database():
     c3.execute("CREATE INDEX IF NOT EXISTS idx_aff_1099s_year ON affiliate_tax_1099s(tax_year)")
     c3.execute("CREATE INDEX IF NOT EXISTS idx_aff_1099s_user ON affiliate_tax_1099s(affiliate_user_id, tax_year)")
     c3.execute("CREATE INDEX IF NOT EXISTS idx_pro_licenses_venue ON pro_licenses(venue_id)")
+    c3.execute("CREATE INDEX IF NOT EXISTS idx_pro_license_alerts_venue ON pro_license_alerts(venue_id)")
     
     conn3.commit()
     conn3.close()
@@ -5117,6 +5151,11 @@ def setup_database():
     # as well as ALTERed.
     _add_columns(c4, "pro_licenses", [
         "annual_fee_cents INTEGER",
+        # SQLite's ADD COLUMN applies its DEFAULT to the rows already
+        # there, so every live license is opted IN by this migration --
+        # which is the owner's ask. The readers still COALESCE, for a
+        # row some other path inserts without naming the column.
+        "expiry_alerts INTEGER DEFAULT 1",
     ])
     # The deduction as it was AT BOOKING, on the artist's payout row.
     # `amount_cents` already carries the NET pay, so this column is not

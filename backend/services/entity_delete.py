@@ -883,6 +883,14 @@ def delete_venue(db, venue_id: int, user_id: int) -> None:
         db.execute(text("DELETE FROM w9_forms WHERE entity_type = 'venue' AND entity_id = :vid"), {"vid": venue_id})
     except Exception:
         pass
+    # The reminder claims first. They carry no foreign key (see `db.py`),
+    # so a surviving row blocks nothing -- but it would be an orphan
+    # claim, and if this venue's id were ever reused the next license to
+    # expire would find its reminder already "sent".
+    try:
+        db.execute(text("DELETE FROM pro_license_alerts WHERE venue_id = :vid"), {"vid": venue_id})
+    except Exception:
+        pass
     try:
         db.execute(text("DELETE FROM pro_licenses WHERE venue_id = :vid"), {"vid": venue_id})
     except Exception:

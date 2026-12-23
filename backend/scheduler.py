@@ -2502,6 +2502,20 @@ def run_scheduled_emails():
                 logger.info(f"[SCHED] draft reminders sent to {n} venue(s)")
         _run(_remind_unpublished_drafts, "remind_unpublished_drafts")
 
+        # 2026-12-23: the PRO license expiry reminder the owner asked for
+        # alongside the venue's own added licenses. Safe on an hourly tick
+        # -- every notice is claimed by an atomic INSERT on
+        # `pro_license_alerts`' UNIQUE (license, expiration date, tier)
+        # before anything is sent, so each of the three fires once per
+        # renewal cycle however often this runs. The per-row `Remind Me`
+        # tick box is the venue's own switch and is read in the query.
+        def _remind_expiring_pro_licenses():
+            from backend.payout_scheduler import remind_expiring_pro_licenses
+            n = remind_expiring_pro_licenses(conn)
+            if n:
+                logger.info(f"[SCHED] PRO license reminders sent to {n} venue(s)")
+        _run(_remind_expiring_pro_licenses, "remind_expiring_pro_licenses")
+
         # An unsent PICK used to get its own reminder here. It does not any
         # more (2026-12-06): `venue_digest`'s gap list already renders
         # "Picked, offer never sent" off the identical predicate on the

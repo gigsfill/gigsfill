@@ -737,9 +737,19 @@ def _create_fixture_tables(session):
         "CREATE TABLE pro_licenses (id INTEGER PRIMARY KEY AUTOINCREMENT, "
         "venue_id INTEGER NOT NULL, pro_name TEXT NOT NULL, license_number TEXT, "
         "expiration_date TEXT, license_file_path TEXT, annual_fee_cents INTEGER, "
+        "expiry_alerts INTEGER DEFAULT 1, "
         "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
         "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
         "UNIQUE(venue_id, pro_name))",
+        # One row per expiry reminder sent, which IS the rate limit -- so a
+        # test of the sweep that runs without this table does not merely
+        # skip the claim, it raises `no such table` inside a per-venue
+        # `except` and reports "nothing was due".
+        "CREATE TABLE pro_license_alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "pro_license_id INTEGER NOT NULL, venue_id INTEGER NOT NULL, "
+        "expiration_date TEXT NOT NULL, tier TEXT NOT NULL, "
+        "sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+        "UNIQUE(pro_license_id, expiration_date, tier))",
         # The per-NIGHT notes the log folds in.
         "CREATE TABLE venue_gig_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, "
         "venue_id INTEGER NOT NULL, gig_id INTEGER NOT NULL, artist_id INTEGER NOT NULL, "

@@ -354,12 +354,85 @@ calculator rests on; the column is cleared and COMMITTED before the unlink is
 attempted, so a row whose file was lost is not the one row a venue can never
 tidy up; and the stored path is a string, not a fact, so the bytes are
 touched only where it resolves inside that venue's own licensing folder --
-`_PRO_UPLOAD_NAMES` is one whitelist because `pro_name` now reaches a path in
-both directions. Two test traps: a mutation making the straight-to-delete
-path unconditional leaves every *"is `showConfirm` there?"* assertion green,
-so the test slices to the first `_removeFile(` and requires the `typeof`
-guard above it; and a refusal must put the cell BACK, since an empty cell
-says the file has gone -- captured before the wipe, restored in the `catch`.
+`_unlink_pro_file` is one copy of the containment check because `pro_name`
+now reaches a path in both directions. Two test traps: a mutation making the
+straight-to-delete path unconditional leaves every *"is `showConfirm`
+there?"* assertion green, so the test slices to the first `_removeFile(` and
+requires the `typeof` guard above it; and a refusal must put the cell BACK,
+since an empty cell says the file has gone -- captured before the wipe,
+restored in the `catch`.
+
+**And the licenses are a LIST now, with a reminder on each row.**
+2026-12-23, the owner: *"how about adding below the 4 PROs we currently
+have, an + ADD License button ... In addition, we could add a simple alert
+system, that the user can check for each row ... Default this setting as
+on"*. The four stay fixed and are the panel's STRUCTURE -- deleting one
+would take `annual_fee_cents`, the figure the whole calculator rests on,
+and the panel would draw the row back empty on the next render, so the
+total would move with nothing on screen to explain it. Anything added is
+the venue's own and carries a small x; `is_custom` is DERIVED from
+`PRO_NAMES` rather than stored, so there is no second fact to keep in
+step. Five things worth knowing.
+**`_PRO_UPLOAD_NAMES` is gone.** A frozen set of five codes cannot survive
+a venue naming its own licenses, and a whitelist that admits anything is a
+whitelist in name only -- so the question became *"does this venue have a
+license by this name?"*, which `_resolve_pro_name` answers from the
+venue's own rows and `_pro_file_slug` makes safe by stripping the filename
+to `[a-z0-9]`. The fixed four pass before any row exists, because the
+panel draws them before anything is saved. Deleted rather than left
+beside it: a dead validator with a confident comment is what the next
+reader calls again.
+**`UNIQUE(venue_id, pro_name)` is case-SENSITIVE in SQLite**, so the PUT
+folds a name against the venue's existing rows (the STORED spelling wins,
+being the one they have been looking at) and `canonical_pro_name` folds a
+fixed PRO back to upper case -- without either, "ascap" or "jukebox
+license" is a SECOND row the panel draws twice and `annual_total_cents`
+sums twice. A name that cannot be stored is SKIPPED, not 400'd: this
+endpoint saves the whole panel on a debounce, so refusing over one bad row
+loses the five good ones beside it. `_MAX_PRO_LICENSES` is the backstop,
+because the save CREATES a row for any name it is handed.
+**No license name ever reaches an inline `onclick`.** `_esc` turns an
+apostrophe into `&#39;`, which the HTML parser hands straight back to the
+JS parser as a bare quote, so "Joe's permit" would close the handler's
+string mid-attribute: every row control is reached by DELEGATION off
+`#proLicenseRows`, one listener, which also survives each re-render. Row
+ids come from `_keyFor` -- `[a-z0-9_]` with a numeric suffix on collision,
+since two rows answering one `getElementById` is a row whose boxes write
+into its neighbour -- and the fixed four keep their old plain keys
+(`pro_ascap_number`).
+**The reminder's switch is the ROW's**, `pro_licenses.expiry_alerts`,
+DEFAULT 1, and **NULL reads as ON in every reader** (`alerts_on`, the GET's
+normalization, and `_fill` in the browser) because the owner asked for it
+on by default and a row written before the column existed must not read as
+*"they switched it off"*. It is deliberately NOT an `email_preferences`
+type: the tick box beside the date IS the setting. Absent from a PUT means
+"not told", the same rule the annual fee follows.
+**`payout_scheduler.remind_expiring_pro_licenses` is the sweep, and its
+CLAIM is the whole rate limit** -- an `INSERT OR IGNORE` into
+`pro_license_alerts` on `(pro_license_id, expiration_date, tier)`,
+committed BEFORE anything is sent. That key cannot drift, which is the
+whole lesson of the `remind_unfinalized_picks` tombstone; it re-arms only
+when the venue sets a new expiry date, which is exactly when a new cycle
+should start. The tier is the **tightest threshold CROSSED** (30, 7,
+expired) and never an exact day -- an exact match is one tick wide and a
+restart loses that notice outright -- and `EXPIRED_GRACE_DAYS` bounds it
+below so the first sweep after a deploy does not mail every venue about
+every stale date it ever typed. ONE email per venue per tick, not one per
+license. The clock is the VENUE's: the rows span venues, so the SQL bound
+is widened with `utc_floor`/`utc_ceiling` and each row is measured against
+its own venue's `venue_today` -- a widened bound ALONE adds a stale day
+rather than losing one. `pro_license_alerts` carries **no foreign key** to
+`pro_licenses`, because every FK to a parent here is NO ACTION and these
+parents really are deleted; both delete sites clean it explicitly. Three
+test traps: the fixture had neither the table nor the column, and without
+the table the sweep's `no such table` raises inside the per-venue `except`
+and reports *"nothing was due"* -- so every assertion passes against a
+sender that sends nothing, which is why these tests build the real schema
+in a subprocess; every date is built relative to the real UTC date,
+because a literal date falls outside the widened SQL bound and the sweep
+then reports nothing due at any hour; and `_render_vars` does NOT escape,
+unlike the three other renderers, so a license name is escaped on the way
+in and a test plants `<b>` to prove it.
 
 **A note about a NIGHT and a note about an ACT are two screens, and the
 automatic half of the second must not accuse anybody.** `venue_gig_notes`

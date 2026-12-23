@@ -84,6 +84,64 @@ TEMPLATES = {
 </tbody>
 </table>'''
     },
+    # 2026-12-23. The owner, having asked for licenses the venue can add
+    # itself: *"we could add a simple alert system, that the user can check
+    # for each row, send me an email and notification in the Activity
+    # Center, that this license is expiring, renew now. Default this setting
+    # as on, so the user is reminded that this license is expiring"*.
+    #
+    # ONE email per venue per sweep, listing every license that crossed a
+    # threshold, rather than one per license -- a venue carrying four PROs
+    # that renew together would otherwise get four. The spam shape this
+    # avoids is recorded in `payout_scheduler`'s `remind_unfinalized_picks`
+    # tombstone.
+    #
+    # `licenses_html` ends in `_html`, which is how
+    # `email_html_safe.HTML_SAFE_SUFFIXES` tells all four renderers not to
+    # escape it. `any_expired` / `all_future` are POSITIVE flags carrying
+    # "1" or "", because there is no `{{^var}}` inverted pass and a nested
+    # section mails as literal text (CLAUDE.md).
+    "venue_pro_license_expiring": {
+        "subject": 'Your {{soonest_name}} license {{soonest_phrase}}',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">{{#any_expired}}A performance license has expired{{/any_expired}}{{#all_future}}Time to renew a performance license{{/all_future}}</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{venue_name}}, you asked us to remind you before your public performance licenses run out. Here is where they stand:</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border-radius: 6px; margin: 0 0 24px 0;">
+<tbody>
+<tr><td style="padding: 16px 20px; font-size: 14px; color: #4b5563; line-height: 1.8;">{{licenses_html}}</td></tr>
+</tbody>
+</table>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Renewing is between you and the PRO &mdash; GigsFill does not do it for you and does not check whether you have. Once it is renewed, open <strong>Settings &rarr; PRO Licensing</strong> and change the expiry date; that is what arms the next reminder.</p>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Maintaining the licenses your venue needs is the venue&rsquo;s own responsibility, and nothing on GigsFill is held up by this date. If you would rather not be reminded, untick <strong>Remind Me</strong> on that license.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 8px 0;">
+<tbody><tr><td style="background-color:#10b981;border-radius:6px;">
+<a href="{{settings_url}}" target="_blank" style="display:block;padding:12px 24px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">Open PRO Licensing</a>
+</td></tr></tbody>
+</table>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>'''
+    },
     # 2026-12-01: the venue's Monday-morning update. It is SENT weekly and
     # REPORTS 30 days, which the first draft's "Your week at ..." got wrong
     # in both the subject and the h1 -- the owner: *"venue update says Your

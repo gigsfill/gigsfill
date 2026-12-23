@@ -75,6 +75,119 @@ MAX_SHARE_OF_PAY = 0.25
 # tab, and four spellings of one charge read as four charges.
 LABEL = "Public performance licensing"
 
+# A venue may add licenses of its own beside the four (2026-12-23, the
+# owner: *"an + ADD License button, clicking this allows the user to
+# create other PROs or things they want to keep track of"*). So a row's
+# name is no longer drawn from a fixed list, and these are the bounds on
+# one -- it is stored, rendered on the venue's own screen, and reaches a
+# URL path segment.
+MAX_PRO_NAME_LEN = 40
+
+# How long before an expiry each reminder goes out, soonest LAST: the
+# sweep takes the TIGHTEST threshold a license has crossed, so this is
+# read in order and the first match wins. `expired` is a window rather
+# than a day so a missed tick cannot lose it -- the `== hour` mistake
+# `send_availability_reminders` made in 2026-10-05 -- and it is bounded
+# below by `EXPIRED_GRACE_DAYS` so a venue that typed 2019 is not mailed
+# about ancient history the first time this runs.
+EXPIRY_TIERS = (30, 7)
+EXPIRED_GRACE_DAYS = 60
+
+
+def is_fixed_pro(name) -> bool:
+    """Is this one of the four rows the panel always draws?
+
+    Derived from `PRO_NAMES` rather than stored as a column, so there is
+    nothing to keep in step: the four are fixed because they are in that
+    tuple, and anything else is the venue's own.
+    """
+    return str(name or "").strip().upper() in PRO_NAMES
+
+
+def canonical_pro_name(name):
+    """The name as it will be stored, or None if it cannot be stored.
+
+    Two jobs. It bounds a name the venue typed -- blank, over
+    `MAX_PRO_NAME_LEN`, or carrying a control character is refused rather
+    than truncated, because a silently shortened name is a row the venue
+    did not ask for. And it folds a fixed PRO back to its canonical
+    spelling: `UNIQUE(venue_id, pro_name)` is case-SENSITIVE in SQLite,
+    so a venue adding "ascap" would otherwise get a SECOND ASCAP row that
+    the panel draws twice and `annual_total_cents` counts twice.
+    """
+    n = " ".join(str(name or "").split())
+    if not n or len(n) > MAX_PRO_NAME_LEN:
+        return None
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in n):
+        return None
+    if n.upper() in PRO_NAMES:
+        return n.upper()
+    return n
+
+
+def alerts_on(row) -> bool:
+    """Does this license row want an expiry reminder?
+
+    NULL means YES, deliberately and in every reader: the column arrived
+    on 2026-12-23 with `DEFAULT 1` because the owner asked for it on by
+    default, and a row written by a path that does not name the column
+    must not read as *"they switched it off"*. Only an explicit 0 is off.
+    """
+    try:
+        v = row["expiry_alerts"] if row is not None else None
+    except (KeyError, IndexError, TypeError):
+        v = None
+    if v is None:
+        return True
+    try:
+        return int(v) != 0
+    except (TypeError, ValueError):
+        return True
+
+
+def expiry_tier(days_out):
+    """Which reminder a license this many days from expiry has earned.
+
+    `days_out` is (expiration date - the VENUE's today), so a negative
+    number is a license that has already lapsed. Returns `"expired"`, a
+    member of `EXPIRY_TIERS` as a string, or None.
+
+    The TIGHTEST crossed threshold, not an exact match on the day. An
+    exact match is one tick wide: a scheduler restart loses that notice
+    outright and nothing ever says so, which is the mistake CLAUDE.md
+    records against `send_availability_reminders`. Each tier is claimed
+    once per (license, expiration date), so a wide window costs nothing.
+    """
+    try:
+        d = int(days_out)
+    except (TypeError, ValueError):
+        return None
+    if d <= 0:
+        # Bounded below, or the first sweep after a deploy mails every
+        # venue about every stale date it has ever typed.
+        return "expired" if d >= -EXPIRED_GRACE_DAYS else None
+    for t in sorted(EXPIRY_TIERS):
+        if d <= t:
+            return str(t)
+    return None
+
+
+def tier_phrase(tier, days_out=None):
+    """How a tier reads in a sentence. One speller for the email, the
+    in-app line and the admin log, because three wordings of one state
+    read as three different states."""
+    if tier == "expired":
+        if days_out is not None and int(days_out) == 0:
+            return "expires today"
+        return "has expired"
+    try:
+        n = int(tier)
+    except (TypeError, ValueError):
+        return "is expiring"
+    if n == 7:
+        return "expires within a week"
+    return f"expires within {n} days"
+
 
 # ── reading the venue's settings ──────────────────────────────────────────
 
@@ -101,7 +214,13 @@ def annual_total_cents(db, venue_id):
 
 
 def fees_by_pro(db, venue_id):
-    """`{"ASCAP": cents, ...}` for the panel, zero-filled for every PRO."""
+    """`{"ASCAP": cents, ...}`, zero-filled for the four fixed PROs.
+
+    A venue's own added licenses appear here too, under their own names
+    (2026-12-23) -- leaving them out would make this disagree with
+    `annual_total_cents`, which has always summed every row, and the
+    difference would read as a missing fee rather than a missing key.
+    """
     out = {name: 0 for name in PRO_NAMES}
     try:
         rows = db.execute(text(
@@ -111,12 +230,14 @@ def fees_by_pro(db, venue_id):
         logger.warning("fees_by_pro failed for venue %s: %s", venue_id, err)
         return out
     for r in rows:
-        key = (r["pro_name"] or "").strip().upper()
-        if key in out:
-            try:
-                out[key] = max(0, int(r["annual_fee_cents"] or 0))
-            except (TypeError, ValueError):
-                pass
+        raw = (r["pro_name"] or "").strip()
+        key = raw.upper() if raw.upper() in out else raw
+        if not key:
+            continue
+        try:
+            out[key] = max(0, int(r["annual_fee_cents"] or 0))
+        except (TypeError, ValueError):
+            out.setdefault(key, 0)
     return out
 
 

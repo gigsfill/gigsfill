@@ -1795,8 +1795,24 @@ def get_pro_licenses(venue_id: int, user=Depends(get_current_user), db=Depends(g
     # stored figure, because the venue may type a figure the calculator did
     # not suggest and the panel has to be able to say so.
     from backend.services import pro_license as _pl
-    return {"licenses": [dict(l) for l in licenses],
-            "recovery": _pl.settings(db, venue_id)}
+    out = []
+    for l in licenses:
+        d = dict(l)
+        # NULL means ON. The column arrived on 2026-12-23 with DEFAULT 1
+        # because the owner asked for the reminder on by default, and the
+        # browser must not have to re-derive that -- `alerts_on` is the one
+        # reader of the rule and this is where it reaches the panel.
+        d["expiry_alerts"] = 1 if _pl.alerts_on(l) else 0
+        # Which rows the venue may delete. Derived from `PRO_NAMES`, never
+        # stored, so the four fixed rows are fixed because they are in that
+        # tuple and there is no second fact to keep in step.
+        d["is_custom"] = 0 if _pl.is_fixed_pro(d.get("pro_name")) else 1
+        out.append(d)
+    return {"licenses": out,
+            "recovery": _pl.settings(db, venue_id),
+            "fixed_pros": list(_pl.PRO_NAMES),
+            "max_licenses": _MAX_PRO_LICENSES,
+            "max_name_len": _pl.MAX_PRO_NAME_LEN}
 
 
 # ==========================================
@@ -1815,41 +1831,72 @@ def save_pro_licenses(venue_id: int, data: dict, user=Depends(get_current_user),
     now = utcnow_naive().isoformat()
     licenses = data.get("licenses", [])
 
+    # The names this venue already has, so a save cannot mint a SECOND row
+    # for a license it is already carrying. `UNIQUE(venue_id, pro_name)` is
+    # case-sensitive in SQLite, so without this a venue adding "Jukebox
+    # permit" beside its own "Jukebox Permit" would get two rows the panel
+    # draws twice and `annual_total_cents` sums twice. The stored spelling
+    # wins -- it is the one the venue has been looking at.
+    _existing = {}
+    try:
+        for _r in db.execute(text(
+                "SELECT pro_name FROM pro_licenses WHERE venue_id = :vid"),
+                {"vid": venue_id}).fetchall():
+            _nm = (_r[0] or "").strip()
+            if _nm:
+                _existing[_nm.casefold()] = _nm
+    except Exception as _ex_err:
+        logger.warning(f"[PRO] could not read existing license names for "
+                       f"venue {venue_id}: {_ex_err}")
+
     for lic in licenses:
-        pro_name = lic.get("pro_name", "").strip()
+        # Bounded and folded to its canonical spelling. A name that cannot
+        # be stored is SKIPPED rather than 400'd: this endpoint saves the
+        # whole panel on a debounce, and refusing the request over one bad
+        # row would lose the five good ones beside it.
+        pro_name = _pl.canonical_pro_name(lic.get("pro_name"))
         if not pro_name:
             continue
-        license_number = lic.get("license_number", "").strip() or None
-        expiration_date = lic.get("expiration_date", "").strip() or None
-        # The annual fee is OPTIONAL and absent means "not told", which is
-        # not the same as zero -- a venue that has typed a number in one PRO
-        # row and left the others blank must not have the blanks read as
-        # "this license is free". Only a key that is actually present is
-        # written, so a save from an older client cannot blank the figures.
-        _fee_given = "annual_fee_cents" in lic
-        _fee = _coerce_fee_cents(lic.get("annual_fee_cents"))
+        pro_name = _existing.get(pro_name.casefold(), pro_name)
+        if (pro_name.casefold() not in _existing
+                and len(_existing) >= _MAX_PRO_LICENSES):
+            # A new row beyond the cap. Skipped, not refused, for the same
+            # reason -- and the browser holds the same limit, so this is
+            # the backstop rather than the message the venue reads.
+            logger.info(f"[PRO] venue {venue_id} is at the {_MAX_PRO_LICENSES} "
+                        f"license cap; '{pro_name}' not added")
+            continue
+        _existing.setdefault(pro_name.casefold(), pro_name)
 
-        if _fee_given:
-            db.execute(text("""
-                INSERT INTO pro_licenses (venue_id, pro_name, license_number,
-                                          expiration_date, annual_fee_cents,
-                                          updated_at)
-                VALUES (:vid, :pro, :num, :exp, :fee, :now)
-                ON CONFLICT(venue_id, pro_name) DO UPDATE SET
-                    license_number = :num, expiration_date = :exp,
-                    annual_fee_cents = :fee, updated_at = :now
-            """), {"vid": venue_id, "pro": pro_name, "num": license_number,
-                   "exp": expiration_date, "fee": _fee, "now": now})
-        else:
-            db.execute(text("""
-                INSERT INTO pro_licenses (venue_id, pro_name, license_number,
-                                          expiration_date, updated_at)
-                VALUES (:vid, :pro, :num, :exp, :now)
-                ON CONFLICT(venue_id, pro_name) DO UPDATE SET
-                    license_number = :num, expiration_date = :exp,
-                    updated_at = :now
-            """), {"vid": venue_id, "pro": pro_name, "num": license_number,
-                   "exp": expiration_date, "now": now})
+        # Only a key that is actually PRESENT is written. Absent means "not
+        # told", which is not the same as zero or off -- a venue that typed
+        # a fee in one row and left the others blank must not have the
+        # blanks read as "this license is free", and a save from an older
+        # client must not switch every reminder off.
+        _cols = {
+            "license_number": (lic.get("license_number") or "").strip() or None,
+            "expiration_date": (lic.get("expiration_date") or "").strip() or None,
+        }
+        if "annual_fee_cents" in lic:
+            _cols["annual_fee_cents"] = _coerce_fee_cents(lic.get("annual_fee_cents"))
+        if "expiry_alerts" in lic:
+            _cols["expiry_alerts"] = 1 if lic.get("expiry_alerts") else 0
+
+        # The column NAMES come from the literal dict above, never from the
+        # request, so this is a fixed set of identifiers with every value
+        # still bound.
+        _names = list(_cols.keys())
+        _ins = ", ".join(_names)
+        _vals = ", ".join(f":{n}" for n in _names)
+        _upd = ", ".join(f"{n} = :{n}" for n in _names)
+        _params = dict(_cols)
+        _params.update({"vid": venue_id, "pro": pro_name, "now": now})
+        db.execute(text(f"""
+            INSERT INTO pro_licenses (venue_id, pro_name, {_ins}, updated_at)
+            VALUES (:vid, :pro, {_vals}, :now)
+            ON CONFLICT(venue_id, pro_name) DO UPDATE SET
+                {_upd}, updated_at = :now
+        """), _params)
 
     # ── recovery settings ────────────────────────────────────────────────
     # Same endpoint because it is the same panel. A venue switching the
@@ -1918,11 +1965,102 @@ def _coerce_shows(v):
 from fastapi import UploadFile, File, Form
 import shutil, uuid
 
-# The PRO codes a file may be attached to, ONE list: the upload whitelists
-# `pro_name` because it used to reach the filename (path traversal, May 2026
-# audit part 8), and the delete whitelists it because it reaches a path on
-# disk. A second copy of a whitelist is a copy that drifts.
-_PRO_UPLOAD_NAMES = {'ascap', 'bmi', 'sesac', 'gmr', 'other'}
+# `_PRO_UPLOAD_NAMES`, a frozen set of five codes, lived here until
+# 2026-12-23. It cannot survive a venue adding licenses of its own, and a
+# whitelist that admits anything would be a whitelist in name only -- so
+# the question became *"does this venue have a license by this name?"*,
+# which `_resolve_pro_name` answers from the venue's own rows. Deleted
+# rather than left beside it: a dead validator with a confident comment is
+# what the next reader calls again.
+
+
+def _resolve_pro_name(db, venue_id, pro_name):
+    """The stored `pro_name` for this venue's license, or 400.
+
+    This is the gate on all three file endpoints. `pro_name` arrives in a
+    URL path segment and used to reach the filename on disk, which is why
+    there was a whitelist at all (path traversal, May 2026 audit part 8).
+    The filename no longer carries it -- `_pro_file_slug` does, and strips
+    to `[a-z0-9]` -- so the gate's job now is the plainer one: you may
+    only attach a file to a license you actually have.
+
+    The four fixed PROs pass whether or not a row exists yet, because the
+    panel draws those four before anything is saved and an upload creates
+    the row. Anything else must already be in the table, which is what
+    stops a crafted name from minting one.
+
+    Returns the STORED spelling, so the caller's UPDATE matches the row
+    the venue has been looking at rather than the case it was asked in.
+    """
+    from backend.services import pro_license as _pl
+    name = _pl.canonical_pro_name(pro_name)
+    if not name:
+        raise HTTPException(400, "Invalid PRO name")
+    try:
+        row = db.execute(text(
+            "SELECT pro_name FROM pro_licenses "
+            " WHERE venue_id = :vid AND LOWER(pro_name) = LOWER(:pro)"),
+            {"vid": venue_id, "pro": name}).fetchone()
+    except Exception as err:
+        # Falls CLOSED. Every other lookup in this feature falls closed too
+        # (see `pro_license`'s module docstring) and this one guards a
+        # write to disk, where a guess is the expensive direction.
+        logger.warning(f"[PRO] name lookup failed for venue {venue_id} "
+                       f"{name!r}: {err}")
+        raise HTTPException(400, "Could not read your licenses")
+    if row and (row[0] or "").strip():
+        return (row[0] or "").strip()
+    if _pl.is_fixed_pro(name):
+        return name
+    raise HTTPException(404, "No license by that name")
+
+
+def _pro_file_slug(pro_name):
+    """A filename-safe stand-in for a PRO name.
+
+    Everything but `[a-z0-9]` is dropped, so no separator, dot or slash
+    survives whatever the name is -- which is what makes it safe to put in
+    a path. It is a LABEL and not an identity: the row is found by its
+    name in the database, never by reading this back off the filesystem.
+    """
+    import re as _re
+    slug = _re.sub(r'[^a-z0-9]', '', str(pro_name or '').lower())[:24]
+    return slug or 'license'
+
+
+def _unlink_pro_file(venue_id, stored):
+    """Delete one license PDF, but only from inside this venue's own folder.
+
+    The stored path is a STRING, not a fact. Every unlink in this tree
+    that trusted one has had to be fixed, so the bytes are touched only
+    when the path really resolves inside
+    `uploads/venue/{id}/pro_licenses` -- a legacy value, a hand-edited one
+    or another venue's is left exactly where it is. One copy, because both
+    the file Remove and the whole-row Delete reach it.
+    """
+    if not stored:
+        return
+    import os
+    try:
+        base = os.path.realpath(
+            f"app/static/uploads/venue/{venue_id}/pro_licenses")
+        target = os.path.realpath(str(stored).lstrip("/"))
+        if target.startswith(base + os.sep):
+            os.remove(target)
+    except FileNotFoundError:
+        # Already gone. The pointer is cleared either way, which is the
+        # whole reason that happens first.
+        pass
+    except Exception as _e:
+        logger.warning(f"[PRO] could not unlink license file for venue "
+                       f"{venue_id}: {_e}")
+
+
+# How many licenses one venue may carry. The four fixed rows plus room for
+# the venue's own; a bound rather than none because the save endpoint
+# CREATES a row for any name it is given, and an unbounded list is a table
+# anybody with a session can grow.
+_MAX_PRO_LICENSES = 20
 
 @router.post("/api/venues/{venue_id}/pro-licenses/{pro_name}/upload")
 def upload_pro_license(
@@ -1938,16 +2076,16 @@ def upload_pro_license(
     from backend.utils import check_venue_access as _cva
     _cva(db, venue_id, user.id)
 
-    import os, re as _re_pro
+    import os
     # Audit fix (May 2026 part 8): four security upgrades.
-    # 1. Whitelist `pro_name` to known PRO codes only — prevents path traversal
-    #    via crafted pro_name (was used in the filename construction).
+    # 1. `pro_name` is gated — it used to be interpolated into the filename,
+    #    so a crafted one was path traversal. The gate is now
+    #    `_resolve_pro_name` (a license this venue actually has) and the
+    #    filename carries `_pro_file_slug`, which keeps `[a-z0-9]` only.
     # 2. Extension whitelist (was accepting any extension from the filename).
     # 3. 10 MB size cap (was unlimited → disk exhaustion DoS).
     # 4. Magic-byte check — file must actually be a PDF, not just .pdf extension.
-    _pro_lc = (pro_name or '').strip().lower()
-    if _pro_lc not in _PRO_UPLOAD_NAMES:
-        raise HTTPException(400, "Invalid PRO name")
+    _pro_stored = _resolve_pro_name(db, venue_id, pro_name)
 
     # Read file content + size check
     content = file.file.read()
@@ -1964,7 +2102,7 @@ def upload_pro_license(
     folder = f"app/static/uploads/venue/{venue_id}/pro_licenses"
     os.makedirs(folder, exist_ok=True)
 
-    filename = f"{_pro_lc}_{uuid.uuid4().hex[:8]}.pdf"
+    filename = f"{_pro_file_slug(_pro_stored)}_{uuid.uuid4().hex[:8]}.pdf"
     filepath = f"{folder}/{filename}"
 
     with open(filepath, "wb") as buffer:
@@ -1974,11 +2112,13 @@ def upload_pro_license(
     now = utcnow_naive().isoformat()
     
     # Upsert license record with file path
+    # The STORED spelling, not the one the URL asked in: a row written as
+    # 'ASCAP' and asked for as 'ascap' would otherwise gain a second row.
     db.execute(text("""
         INSERT INTO pro_licenses (venue_id, pro_name, license_file_path, updated_at)
         VALUES (:vid, :pro, :path, :now)
         ON CONFLICT(venue_id, pro_name) DO UPDATE SET license_file_path = :path, updated_at = :now
-    """), {"vid": venue_id, "pro": pro_name, "path": web_path, "now": now})
+    """), {"vid": venue_id, "pro": _pro_stored, "path": web_path, "now": now})
     
     db.commit()
     return {"status": "uploaded", "file_path": web_path}
@@ -2021,20 +2161,17 @@ def delete_pro_license_file(
     from backend.utils import check_venue_access as _cva
     _cva(db, venue_id, user.id)
 
-    import os
-
-    _pro_lc = (pro_name or '').strip().lower()
-    if _pro_lc not in _PRO_UPLOAD_NAMES:
-        raise HTTPException(400, "Invalid PRO name")
-
-    # Matched case-insensitively: the upsert stores whatever case the panel
-    # sent ('ASCAP'), and the browser asks in that same case today -- but a
-    # row written by any other caller must still be reachable by its own
+    # Matched case-insensitively, and resolved to the spelling the row
+    # actually carries: the upsert stores whatever case the panel sent
+    # ('ASCAP'), and the browser asks in that same case today -- but a row
+    # written by any other caller must still be reachable by its own
     # Remove button.
+    _pro_stored = _resolve_pro_name(db, venue_id, pro_name)
+
     row = db.execute(text("""
         SELECT license_file_path FROM pro_licenses
-         WHERE venue_id = :vid AND LOWER(pro_name) = :pro
-    """), {"vid": venue_id, "pro": _pro_lc}).fetchone()
+         WHERE venue_id = :vid AND LOWER(pro_name) = LOWER(:pro)
+    """), {"vid": venue_id, "pro": _pro_stored}).fetchone()
     if not row:
         # Nothing attached and nothing to say about it. Answering 404 here
         # would put a refusal on screen for a button the venue can only have
@@ -2052,27 +2189,87 @@ def delete_pro_license_file(
     db.execute(text("""
         UPDATE pro_licenses
            SET license_file_path = NULL, updated_at = :now
-         WHERE venue_id = :vid AND LOWER(pro_name) = :pro
-    """), {"vid": venue_id, "pro": _pro_lc, "now": now})
+         WHERE venue_id = :vid AND LOWER(pro_name) = LOWER(:pro)
+    """), {"vid": venue_id, "pro": _pro_stored, "now": now})
     db.commit()
 
-    if stored:
-        try:
-            base = os.path.realpath(
-                f"app/static/uploads/venue/{venue_id}/pro_licenses")
-            target = os.path.realpath(str(stored).lstrip("/"))
-            if target.startswith(base + os.sep):
-                os.remove(target)
-        except FileNotFoundError:
-            # Already gone -- the column is cleared either way, which is
-            # the whole point of doing it first.
-            pass
-        except Exception as _e:
-            logger.warning(
-                f"[PRO] could not unlink license file for venue {venue_id} "
-                f"{_pro_lc}: {_e}")
+    _unlink_pro_file(venue_id, stored)
 
     return {"status": "removed", "file_path": None}
+
+
+# ==========================================
+# PRO LICENSE - REMOVE A VENUE'S OWN ROW
+# ==========================================
+@router.delete("/api/venues/{venue_id}/pro-licenses/{pro_name}")
+def delete_pro_license(
+    venue_id: int,
+    pro_name: str,
+    user=Depends(get_current_user),
+    db=Depends(get_db)
+):
+    """Delete a license the venue ADDED, and everything that hangs off it.
+
+    2026-12-23, the owner: *"an + ADD License button, clicking this allows
+    the user to create other PROs or things they want to keep track of"*.
+    Anything that can be added has to be removable, or a typed name is
+    permanent -- and the save endpoint creates a row for any name it is
+    given, so a mis-typed one is a row on screen for ever.
+
+    ONLY the venue's own. The four fixed PROs are the panel's structure:
+    deleting one would drop its annual fee -- the figure the recovery
+    calculator rests on -- and the panel would draw the row back empty on
+    the next render, so the venue would see the number vanish with nothing
+    on screen to explain it. Clearing those boxes is how they are emptied,
+    which is what they already do.
+
+    Unlike the file Remove above, the ROW really goes, so its uploaded PDF
+    and its reminder claims go with it. The claims are rows in
+    `pro_license_alerts`, which carries no foreign key -- a survivor would
+    block nothing, but it would mean a license re-added under the same
+    name found its reminders already "sent".
+    """
+    # The shared gate, never a fourth restatement of it: every inline copy
+    # in this tree has turned out to be missing `deleted_at IS NULL`, so a
+    # tombstoned venue passed (CLAUDE.md, and the 2026-12-21 sweep).
+    from backend.utils import check_venue_access as _cva
+    _cva(db, venue_id, user.id)
+
+    from backend.services import pro_license as _pl
+
+    _name = _pl.canonical_pro_name(pro_name)
+    if not _name:
+        raise HTTPException(400, "Invalid PRO name")
+    if _pl.is_fixed_pro(_name):
+        raise HTTPException(
+            400,
+            f"{_name} is one of the four standard PROs and cannot be removed. "
+            f"Clear its boxes instead.")
+
+    row = db.execute(text("""
+        SELECT id, pro_name, license_file_path FROM pro_licenses
+         WHERE venue_id = :vid AND LOWER(pro_name) = LOWER(:pro)
+    """), {"vid": venue_id, "pro": _name}).fetchone()
+    if not row:
+        # Already gone. A 404 here would put a refusal on screen for a
+        # button the venue can only have pressed because the row WAS
+        # showing, which reads as a fault rather than as "done".
+        return {"status": "removed", "pro_name": _name}
+
+    _lic_id, _stored_name, _stored_path = row[0], row[1], row[2]
+
+    # The row and its claims first, COMMITTED, then the bytes -- the same
+    # order as the file Remove and for the same reason: if the unlink
+    # fails the venue still has what they asked for, rather than a row
+    # they cannot get rid of. An orphaned PDF is a disk-space matter.
+    db.execute(text("DELETE FROM pro_license_alerts WHERE pro_license_id = :id"),
+               {"id": _lic_id})
+    db.execute(text("DELETE FROM pro_licenses WHERE id = :id"), {"id": _lic_id})
+    db.commit()
+
+    _unlink_pro_file(venue_id, _stored_path)
+
+    return {"status": "removed", "pro_name": _stored_name or _name}
 
 
 # ── FLYER SETTINGS (in venues.py so they work even if flyers.py not registered) ──

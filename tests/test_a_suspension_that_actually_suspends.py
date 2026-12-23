@@ -2025,6 +2025,15 @@ def test_the_senders_that_mail_a_user_are_a_known_set():
         # `_warn_artists_on_upcoming_gigs` above is not money either.
         # Template key: `venue_unpublished_drafts`.
         "remind_unpublished_drafts",
+        # 2026-12-23: the PRO license expiry reminder, added beside the
+        # licenses a venue can now add for itself. Same precedent as the
+        # draft reminder above -- not money, but every helper it needs
+        # lives here: `_render_template`, `venue_today`, and
+        # `_get_entity_emails`' session-free recipient read. Its rate limit
+        # is its own claim table rather than `_claim_once`, which needs an
+        # anchor gig and a license has none.
+        # Template key: `venue_pro_license_expiring`.
+        "remind_expiring_pro_licenses",
         # mails the operator, not a user
         "_send_admin_alert",
     }

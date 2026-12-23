@@ -3868,6 +3868,236 @@ def remind_unpublished_drafts(conn, tz=None, today=None, now=None):
     return sent
 
 
+
+# ── PRO license expiry reminders ─────────────────────────────────────────
+
+def remind_expiring_pro_licenses(conn, tz=None, today=None, now=None):
+    """Tell each venue, once, before a public performance license runs out.
+
+    2026-12-23, the owner: *"we could add a simple alert system, that the
+    user can check for each row, send me an email and notification in the
+    Activity Center, that this license is expiring, renew now. Default this
+    setting as on, so the user is reminded that this license is expiring"*.
+
+    **The switch is the row's.** `pro_licenses.expiry_alerts` is per
+    license, defaulting ON, and NULL reads as on -- so this is not an
+    `email_preferences` type and does not consult one. The venue's answer
+    is the tick box beside the date it set.
+
+    **Hourly-safe, and the claim is the whole rate limit.** Every notice is
+    an `INSERT OR IGNORE` into `pro_license_alerts` on
+    `(pro_license_id, expiration_date, tier)` BEFORE anything is sent. That
+    key cannot drift: pushing a renewal out by a year legitimately re-arms
+    all three notices, while a sweep that runs every hour sends each of
+    them exactly once. A per-entity claim keyed on something that MOVES is
+    not a rate limit -- see the `remind_unfinalized_picks` tombstone below,
+    where the anchor advanced and produced roughly one email a day.
+
+    **One email per venue per tick, not one per license.** A room carrying
+    ASCAP, BMI and SESAC on the same renewal date would otherwise get three
+    in the same minute, which is how a true reminder gets filtered along
+    with the next one.
+
+    **The clock.** These rows span venues, so there is no single date to
+    bind (CLAUDE.md, "three clocks"): the SQL bound is widened by a day at
+    each end with `venue_clock.utc_floor` / `utc_ceiling`, deliberately
+    over-inclusive, and each row is then measured against ITS OWN venue's
+    today, resolved once per venue. A widened bound on its own is half a
+    fix -- it adds a stale day rather than losing one.
+
+    **Nothing is enforced on an expiry date.** No booking, charge or payout
+    reads it; the reminder is a courtesy, which is why every failure path
+    here is a warning and a skipped venue rather than a raise.
+    """
+    from backend.services import pro_license as _pl
+    from backend.services import venue_clock as _vc
+
+    # Over-inclusive on purpose, and narrowed per row below. The floor
+    # reaches back over the expired grace window, the ceiling forward over
+    # the widest reminder tier.
+    _floor = _vc.utc_floor(_pl.EXPIRED_GRACE_DAYS + 1)
+    _ceil = _vc.utc_ceiling(max(_pl.EXPIRY_TIERS))
+    try:
+        rows = conn.execute(
+            """SELECT pl.id, pl.venue_id, pl.pro_name, pl.expiration_date,
+                      pl.expiry_alerts, pl.license_number
+                 FROM pro_licenses pl
+                 JOIN venues v ON v.id = pl.venue_id
+                WHERE pl.expiration_date IS NOT NULL
+                  AND TRIM(pl.expiration_date) != ''
+                  AND pl.expiration_date >= ?
+                  AND pl.expiration_date <= ?
+                  AND COALESCE(pl.expiry_alerts, 1) != 0
+                  AND v.deleted_at IS NULL
+                ORDER BY pl.venue_id, pl.expiration_date""",
+            (_floor, _ceil)
+        ).fetchall()
+    except Exception as e:
+        logger.warning(f"[PRO_EXPIRY] could not list licenses: {e}")
+        return 0
+
+    if not rows:
+        return 0
+
+    by_venue = {}
+    for r in rows:
+        by_venue.setdefault(r[1], []).append(r)
+
+    from backend.email_service import site_base_url as _gf_site
+    try:
+        site = _gf_site()
+    except Exception as e:
+        logger.warning(f"[PRO_EXPIRY] site_url lookup failed: {e}")
+        site = "https://gigsfill.com"
+
+    sent = 0
+    for venue_id, lics in by_venue.items():
+        try:
+            # `now` rather than `today` is what a new test should inject:
+            # pinning the clock exercises `venue_today`, pinning the answer
+            # skips the only thing the three-clocks rule is about.
+            v_today = today or venue_today(conn, venue_id, tz=tz, now=now)
+            _t0 = datetime.strptime(v_today, "%Y-%m-%d")
+
+            due = []
+            for r in lics:
+                exp = str(r[3] or "").strip()
+                try:
+                    days_out = (datetime.strptime(exp, "%Y-%m-%d") - _t0).days
+                except ValueError:
+                    # A date this venue typed that is not a date. Skipped
+                    # silently rather than raised: the panel's own input is
+                    # a date picker, so this is a legacy or imported value.
+                    continue
+                tier = _pl.expiry_tier(days_out)
+                if not tier:
+                    continue
+                due.append((r, exp, days_out, tier))
+
+            if not due:
+                continue
+
+            # CLAIM EVERYTHING FIRST, then send. Two reasons, and both have
+            # cost this repo an incident: two scheduler processes must not
+            # both send (the INSERT is atomic, a SELECT would not be), and
+            # an uncommitted write held across a send deadlocks against
+            # `_log_email`, which opens its own session per message
+            # (CLAUDE.md, 2026-12-07).
+            claimed = []
+            for (r, exp, days_out, tier) in due:
+                try:
+                    cur = conn.execute(
+                        """INSERT OR IGNORE INTO pro_license_alerts
+                               (pro_license_id, venue_id, expiration_date, tier)
+                           VALUES (?, ?, ?, ?)""",
+                        (r[0], venue_id, exp, tier)
+                    )
+                    if cur.rowcount:
+                        claimed.append((r, exp, days_out, tier))
+                except Exception as _ce:
+                    logger.warning(f"[PRO_EXPIRY] claim failed for license "
+                                   f"{r[0]} ({tier}): {_ce}")
+            conn.commit()
+            if not claimed:
+                continue
+
+            settings = _get_smtp_settings(conn)
+            emails = _get_entity_emails(conn, "venue", venue_id)
+            vname = (conn.execute("SELECT venue_name FROM venues WHERE id = ?",
+                                  (venue_id,)).fetchone() or ["your venue"])[0]
+
+            # Soonest first, so the subject names the one that matters most.
+            claimed.sort(key=lambda c: c[2])
+            _lead = claimed[0]
+            _any_expired = any(c[3] == "expired" for c in claimed)
+
+            # `_render_vars` does NOT escape (unlike the three other
+            # renderers), so anything composed here is escaped on the way
+            # in -- a venue's own license name reaches a real inbox.
+            import html as _html
+            _items = []
+            for (r, exp, days_out, tier) in claimed:
+                _nm = _html.escape(str(r[2] or "License"))
+                _phrase = _pl.tier_phrase(tier, days_out)
+                _when = ("expired on" if tier == "expired" and days_out < 0
+                         else "expires")
+                _items.append(
+                    f"<strong style=\"color:#111827;\">{_nm}</strong> &mdash; "
+                    f"{_phrase} ({_when} {_html.escape(exp)})")
+            licenses_html = "<br>".join(_items)
+
+            subject, body = _render_template(
+                conn, "venue_pro_license_expiring",
+                {
+                    "venue_name": _html.escape(str(vname or "your venue")),
+                    "license_count": str(len(claimed)),
+                    "soonest_name": _html.escape(str(_lead[0][2] or "License")),
+                    "soonest_date": _html.escape(str(_lead[1])),
+                    "soonest_phrase": _pl.tier_phrase(_lead[3], _lead[2]),
+                    "licenses_html": licenses_html,
+                    "any_expired": "1" if _any_expired else "",
+                    "all_future": "" if _any_expired else "1",
+                    "settings_url": (f"{site}/app/venue-create-gigs.html"
+                                     f"?venue_id={venue_id}&tab=emails"
+                                     f"&sub=licensing"),
+                },
+                f"Your {_lead[0][2] or 'performance'} license "
+                f"{_pl.tier_phrase(_lead[3], _lead[2])}",
+                f"<p>Hi {_html.escape(str(vname or 'there'))}, you asked to be "
+                f"reminded before your public performance licenses run out.</p>"
+                f"<p>{licenses_html}</p>"
+                f"<p>Renewing is between you and the PRO. Once it is done, open "
+                f"Settings &rarr; PRO Licensing and change the expiry date \u2014 "
+                f"that is what arms the next reminder.</p>"
+                f'<p><a href="{site}/app/venue-create-gigs.html?venue_id='
+                f'{venue_id}&tab=emails&sub=licensing">Open PRO Licensing</a></p>',
+            )
+            for addr in emails:
+                _send_html_email(settings, addr, subject, body)
+            if not emails:
+                logger.info(f"[PRO_EXPIRY] venue {venue_id} has no reachable "
+                            f"email; the claim is already taken")
+
+            # The Activity Center row the owner asked for, beside the email.
+            # One per venue per tick for the same reason the email is, and
+            # stamped for the VENUE side -- an unstamped row shows on the
+            # artist page too, which is the 2026-11-28 bug (CLAUDE.md).
+            try:
+                from backend.db import SessionLocal as _SLp
+                _ndb = _SLp()
+                try:
+                    _plural = "s" if len(claimed) > 1 else ""
+                    _nsvc.notify_venue_team(
+                        _ndb, venue_id, "pro_license_expiring",
+                        ("Performance license expired" if _any_expired
+                         else "Performance license expiring"),
+                        (f"Your {_lead[0][2] or 'performance'} license "
+                         f"{_pl.tier_phrase(_lead[3], _lead[2])} "
+                         f"({_lead[1]})."
+                         + (f" {len(claimed) - 1} other license{_plural} "
+                            f"also need attention." if len(claimed) > 1 else "")
+                         + " Renew it with the PRO, then update the expiry date "
+                           "in Settings \u2192 PRO Licensing."))
+                    _ndb.commit()
+                finally:
+                    _ndb.close()
+            except Exception as _ne:
+                logger.warning(f"[PRO_EXPIRY] venue {venue_id} notification "
+                               f"failed: {_ne}")
+
+            sent += 1
+            logger.info(f"[PRO_EXPIRY] venue {venue_id}: "
+                        f"{len(claimed)} license(s) due "
+                        f"({', '.join(c[3] for c in claimed)}) -> "
+                        f"{len(emails)} recipient(s)")
+        except Exception as e:
+            # Per-venue isolation, like `process_payouts_now`'s loop: one
+            # venue's bad row must not stop every venue after it.
+            logger.warning(f"[PRO_EXPIRY] venue {venue_id} failed: {e}",
+                           exc_info=True)
+    return sent
+
+
 # `remind_unfinalized_picks` and its two windows lived here until
 # 2026-12-06. It emailed a venue whose picked acts had never been sent
 # their offer, and `venue_digest`'s gap list -- which already renders

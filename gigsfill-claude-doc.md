@@ -8,6 +8,76 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-23 (a license of the venue's own, and a reminder on each
+  row):** two halves of one ask -- *"how about adding below the 4 PROs we
+  currently have, an + ADD License button, clicking this allows the user to
+  create other PROs or things they want to keep track of. In addition, we
+  could add a simple alert system, that the user can check for each row,
+  send me an email and notification in the Activity Center, that this
+  license is expiring, renew now. Default this setting as on"*. They
+  shipped together because *"things they want to keep track of"* is a thing
+  with an expiry date.
+  **The list.** The panel's four rows became `_rows`, the fixed four plus
+  whatever the venue has added, re-renderable, with `+ Add License` under
+  them (an inline name box: `gf-modals.js` has alert and confirm and no
+  prompt, and one text field does not need a modal that has to own its own
+  close). The fixed four cannot be deleted -- they are the panel's
+  structure, deleting one would take the annual fee the calculator rests on
+  and the row would be drawn back empty on the next render, so the total
+  would move with nothing to explain it. `is_custom` is DERIVED from
+  `pro_license.PRO_NAMES` rather than stored.
+  `DELETE /api/venues/{id}/pro-licenses/{pro}` is the fifth endpoint and
+  takes the row, its reminder claims and its PDF; the row and the claims
+  are committed before the unlink, same order and same reason as the file
+  Remove, and `_unlink_pro_file` is now the single copy of the containment
+  check.
+  **`_PRO_UPLOAD_NAMES` is deleted.** A five-code whitelist cannot survive
+  a venue naming its own licenses, and one that admits anything is a
+  whitelist in name only; `_resolve_pro_name` asks the venue's own rows
+  instead (the fixed four pass before a row exists, because the panel draws
+  them before anything is saved) and `_pro_file_slug` strips the filename
+  to `[a-z0-9]`, which is what the whitelist was protecting in the first
+  place. Removed rather than left beside it.
+  **Two rows can no longer be minted from one license.**
+  `UNIQUE(venue_id, pro_name)` is case-sensitive in SQLite, so the PUT
+  folds a name against the venue's existing rows -- the stored spelling
+  wins, being the one they have been looking at -- and
+  `canonical_pro_name` folds a fixed PRO back to upper case. A name that
+  cannot be stored is SKIPPED rather than 400'd (the endpoint saves the
+  whole panel on a debounce, so a refusal over one bad row loses the five
+  good ones), and `_MAX_PRO_LICENSES` caps a table the save would
+  otherwise grow for anyone with a session.
+  **No name reaches an inline handler.** `_esc` turns an apostrophe into
+  `&#39;`, which the HTML parser hands back to the JS parser as a bare
+  quote, so "Joe's permit" would close the handler's string
+  mid-attribute: every row control is now reached by delegation off
+  `#proLicenseRows`, which also survives each re-render. Row element ids
+  come from `_keyFor` (`[a-z0-9_]`, numeric suffix on collision) and the
+  fixed four keep `pro_ascap_number` and friends.
+  **The reminder.** `pro_licenses.expiry_alerts`, DEFAULT 1, per row, and
+  NULL reads as ON in all three readers -- the owner asked for it on by
+  default and a row written before the column existed must not read as
+  *"they switched it off"*. Deliberately not an `email_preferences` type:
+  the tick box beside the date is the setting.
+  `payout_scheduler.remind_expiring_pro_licenses` runs on the hourly beat,
+  and its CLAIM is the whole rate limit -- `INSERT OR IGNORE` into the new
+  `pro_license_alerts` on `(pro_license_id, expiration_date, tier)`,
+  committed before anything sends. That key cannot drift (the
+  `remind_unfinalized_picks` lesson) and re-arms only when the venue sets
+  a new date. Tiers are 30 / 7 / expired, taken as the tightest threshold
+  CROSSED rather than an exact day -- an exact day is one tick wide and a
+  restart loses it -- with `EXPIRED_GRACE_DAYS = 60` below, so the first
+  sweep after this deploy does not dig up every stale date ever typed. One
+  email per venue per tick, `venue_pro_license_expiring` as the template,
+  one Activity Center row via `notify_venue_team`, and the clock is the
+  venue's (widened `utc_floor`/`utc_ceiling` bound, narrowed per row by
+  `venue_today`). `pro_license_alerts` carries no FK, because every FK to
+  a parent here is NO ACTION and these parents are really deleted.
+  **Doc + schema:** `db.py` (the column, the table, the index), `models.py`
+  (both), `entity_delete`, `conftest.py` (neither existed there), and
+  `CLAUDE.md`'s licensing section. 137 tests across the two files (109 +
+  28, from 68), and 22 mutants planted for this pass.
+
 - **2026-12-23 (an uploaded license comes back off):** the panel could
   attach a PDF to a PRO and never detach it. The owner asked for it two
   ways in one breath -- a Delete beside Upload that also wiped the number

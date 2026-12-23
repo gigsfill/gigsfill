@@ -929,7 +929,7 @@ def test_the_uploaded_license_link_is_in_the_row_and_title_cased():
     # IN the row, which is a POSITION and not a presence: the old shape kept
     # the same id and the same anchor and merely sat after the row's closing
     # tag, so every "is the link there?" assertion passed against it.
-    rows = _js_body(js, "_buildRows")
+    rows = _js_body(js, "_rowHtml")
     close = rows.rfind("+ '</div>'")
     cell = rows.find('_file" class="pro-file-cell"')
     assert 0 < cell < close, (
@@ -946,7 +946,7 @@ def test_the_license_number_box_is_bounded():
     css = _src('app/venue-create-gigs.html')
     i = css.find(".pro-license-row {")
     rule = css[i:css.find("}", i)]
-    assert "186px" in rule, rule
+    assert "176px" in rule, rule
     # The FLEXIBLE track is the file column in the middle, which is what keeps
     # Expires / Annual Fee / Upload at the same place on every row whether or
     # not a PDF is attached.
@@ -984,10 +984,17 @@ def test_the_headings_line_up_with_the_boxes_they_head():
     # The two columns that hold an input, and only those, carry the inset.
     assert ".pro-license-head > :nth-child(2)" in css
     assert ".pro-license-head > :nth-child(4) { padding-left: 13px; }" in css
-    # Six cells in the heading row, six in the row, so column n heads column n.
+    # Seven cells in the heading row and seven in the row, so column n heads
+    # column n. It was six until 2026-12-23, when Remind Me went in between
+    # Expires and Annual Fee -- a cell added to one and not the other shifts
+    # every heading after it, which is the misalignment this test exists for.
     head = css[css.find('<div class="pro-license-head">'):]
     head = head[:head.find("</div>")]
-    assert head.count("<span>") == 6, head
+    assert head.count("<span>") == 7, head
+    row = _js_body(_src('app/static/js/venue-pro-licensing.js'), "_rowHtml")
+    assert row.count("class=\"pro-fld-lbl\"") == 4, (
+        "one caption per labelled cell: License number, Expires, Remind me, "
+        "Annual fee")
 
 
 def test_every_calculator_box_has_the_same_edges():
@@ -1243,8 +1250,22 @@ def test_the_pointer_is_cleared_before_the_unlink_is_tried():
     assert body, "the delete endpoint is gone"
     clear = body.find("license_file_path = NULL")
     commit = body.find("db.commit()")
-    unlink = body.find("os.remove(")
+    # The unlink itself lives in `_unlink_pro_file` since 2026-12-23 (the
+    # whole-row Delete reaches it too), so the ORDER is pinned on the call.
+    unlink = body.find("_unlink_pro_file(")
     assert 0 < clear < commit < unlink, (clear, commit, unlink)
+    assert "os.remove(" not in body, (
+        "a second unlink beside the shared one -- two copies of a "
+        "containment check is a copy that drifts")
+    # And the same order in the whole-row Delete, which really does remove
+    # the row: the bytes go last there too.
+    j = vn.find("def delete_pro_license(")
+    rowbody = vn[j:vn.find("\n@router", j + 10)]
+    assert rowbody, "the row delete endpoint is gone"
+    r_del = rowbody.find("DELETE FROM pro_licenses")
+    r_commit = rowbody.find("db.commit()")
+    r_unlink = rowbody.find("_unlink_pro_file(")
+    assert 0 < r_del < r_commit < r_unlink, (r_del, r_commit, r_unlink)
 
 
 def test_a_row_that_has_nothing_attached_is_not_a_refusal(db, seed_entities):
@@ -1259,27 +1280,56 @@ def test_a_row_that_has_nothing_attached_is_not_a_refusal(db, seed_entities):
 @pytest.mark.parametrize("crafted", ["../../etc", "ascap/../../..", "", "ASCAP;rm"])
 def test_a_crafted_pro_name_is_refused_on_the_way_out_too(db, seed_entities,
                                                           crafted):
-    """`pro_name` reaches a path on disk in BOTH directions. The upload has
-    whitelisted it since the May 2026 audit; the remove has to as well, and
-    off the same list."""
+    """`pro_name` reaches a path on disk in BOTH directions, so both doors
+    gate it.
+
+    The gate stopped being a five-name whitelist on 2026-12-23 -- it cannot
+    survive a venue adding licenses of its own -- and became
+    `_resolve_pro_name`: one of the four fixed PROs, or a license this venue
+    really has. So a crafted name is refused either as unstorable (400) or as
+    nothing this venue holds (404); what matters is that it is REFUSED, and
+    that nothing resolves to a row."""
     from fastapi import HTTPException
     from backend.routes import venues as vr
     with pytest.raises(HTTPException) as e:
         vr.delete_pro_license_file(20, crafted, user=_User(2), db=db)
-    assert e.value.status_code == 400
+    assert e.value.status_code in (400, 404), e.value.status_code
+    # The same name on the way IN, because the filename is built from it.
+    with pytest.raises(HTTPException) as e2:
+        vr._resolve_pro_name(db, 20, crafted)
+    assert e2.value.status_code in (400, 404), e2.value.status_code
 
 
-def test_the_pro_whitelist_is_one_list():
-    """Two copies of a whitelist is a copy that drifts -- and this one
-    decides what may reach a filename and an unlink."""
+def test_the_pro_name_gate_is_one_gate():
+    """One gate, asked by every door that touches a file.
+
+    It was `_PRO_UPLOAD_NAMES`, a frozen set of five codes, until 2026-12-23
+    -- which a venue adding licenses of its own cannot live with, and a
+    whitelist that admits anything is a whitelist in name only. The question
+    is now "does this venue have a license by this name?" and the answer
+    lives in `_resolve_pro_name`. The old set is DELETED rather than left
+    beside it: a dead validator with a confident comment is what the next
+    reader calls again."""
     vn = _strip_py_comments('backend/routes/venues.py')
     assert "_PRO_ALLOWED" not in vn, "the upload's local copy is back"
-    assert vn.count("_PRO_UPLOAD_NAMES = ") == 1
+    assert "_PRO_UPLOAD_NAMES" not in vn, (
+        "the retired whitelist is back; two gates for one question")
+    assert vn.count("def _resolve_pro_name(") == 1
     for fn in ("def upload_pro_license", "def delete_pro_license_file"):
         i = vn.find(fn)
         assert i > 0, fn
         body = vn[i:vn.find("\n@router", i + 10)]
-        assert "_PRO_UPLOAD_NAMES" in body, fn
+        assert "_resolve_pro_name(" in body, fn
+    # And the filename is built from the SLUG, never from the name itself --
+    # which is the reason the whitelist existed at all.
+    up = vn[vn.find("def upload_pro_license"):]
+    up = up[:up.find("\n@router", 10)]
+    fn_line = [l for l in up.splitlines() if "filename =" in l]
+    assert fn_line and "_pro_file_slug(" in fn_line[0], fn_line
+    k = vn.find("def _pro_file_slug(")
+    slug = vn[k:vn.find("\ndef ", k + 10)]
+    assert "[^a-z0-9]" in slug, (
+        "the slug stopped stripping to [a-z0-9], so a name reaches the path")
 
 
 def test_the_remove_sits_beside_the_file_and_nowhere_else():
@@ -1288,13 +1338,19 @@ def test_the_remove_sits_beside_the_file_and_nowhere_else():
     the whole reason this shape needs no "nothing attached" state."""
     js = _src('app/static/js/venue-pro-licensing.js')
     cell = _js_body(js, "_fileCell")
-    assert "gfRemoveProLicenseFile" in cell, "the Remove button left the cell"
+    # Reached by DELEGATION since 2026-12-23, not by an inline onclick: a
+    # license the venue named itself can carry an apostrophe, and `_esc`
+    # turns that into `&#39;`, which the HTML parser hands straight back to
+    # the JS parser as a bare quote.
+    assert "data-pro-remove-file" in cell, "the Remove button left the cell"
     assert ">Remove<" in cell
-    rows = _js_body(js, "_buildRows")
-    assert "gfRemoveProLicenseFile" not in rows, (
-        "a Remove button is drawn with the row, so it shows on a PRO with no "
+    rows = _js_body(js, "_rowHtml")
+    assert "data-pro-remove-file" not in rows, (
+        "a file Remove is drawn with the row, so it shows on a PRO with no "
         "file attached")
     assert ">Upload<" in rows, "the presence half: this slice still finds buttons"
+    assert "onclick=" not in rows and "onclick=" not in cell, (
+        "a license name is being written into an inline handler again")
 
 
 def test_a_refused_remove_puts_the_file_back_on_screen():
@@ -1366,3 +1422,347 @@ def test_the_remove_is_not_a_page_refresh(db, seed_entities):
     pats = _re.findall(r"/(\\\/[^\n]*?)/,?\n", src)
     url = "/api/venues/20/pro-licenses/ASCAP/upload"
     assert any(_re.search(p.replace("\\/", "/"), url) for p in pats), pats
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# 11. a license of the venue's own
+#
+# 2026-12-23, the owner: *"how about adding below the 4 PROs we currently
+# have, an + ADD License button, clicking this allows the user to create
+# other PROs or things they want to keep track of."*
+#
+# The four stay fixed and are the panel's structure. Anything added is the
+# venue's own and can be deleted -- which is the half that has to exist,
+# because the save endpoint CREATES a row for any name it is handed, so
+# without a delete a mis-typed name is on screen for ever.
+# ══════════════════════════════════════════════════════════════════════════
+
+def test_a_venue_can_add_a_license_of_its_own(db, seed_entities):
+    from backend.routes import venues as vr
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "SOCAN", "license_number": "S-9",
+         "annual_fee_cents": 12000},
+    ]}, user=_User(2), db=db)
+    row = db.execute(text(
+        "SELECT pro_name, license_number, annual_fee_cents FROM pro_licenses "
+        " WHERE venue_id = 20"), ).mappings().first()
+    assert row["pro_name"] == "SOCAN"
+    assert row["license_number"] == "S-9"
+    assert row["annual_fee_cents"] == 12000
+
+
+def test_an_added_licenses_fee_counts_toward_the_recovery_total(db, seed_entities):
+    """`annual_total_cents` has always summed every row, so an added license
+    is in the total whether or not anybody meant it to be -- and the panel's
+    own sum has to agree, or it suggests a figure the server will not."""
+    from backend.routes import venues as vr
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "ASCAP", "annual_fee_cents": 80000},
+        {"pro_name": "Jukebox license", "annual_fee_cents": 20000},
+    ]}, user=_User(2), db=db)
+    assert pl.annual_total_cents(db, 20) == 100000
+    # And it is named in `fees_by_pro`, which used to zero-fill the four and
+    # drop everything else -- a missing key reads as a missing fee.
+    fees = pl.fees_by_pro(db, 20)
+    assert fees["Jukebox license"] == 20000
+    assert fees["BMI"] == 0
+
+
+def test_the_four_standard_pros_cannot_be_deleted(db, seed_entities):
+    """They are the panel's structure. A DELETE would take the annual fee --
+    the figure the calculator rests on -- and the panel would draw the row
+    back empty on the next render, so the total would change with nothing on
+    screen to explain it."""
+    from fastapi import HTTPException
+    from backend.routes import venues as vr
+    _attached(db, pro="ASCAP", fee=80000)
+    for name in ("ASCAP", "ascap", "BMI"):
+        with pytest.raises(HTTPException) as e:
+            vr.delete_pro_license(20, name, user=_User(2), db=db)
+        assert e.value.status_code == 400
+        assert "cannot be removed" in str(e.value.detail)
+    assert pl.annual_total_cents(db, 20) == 80000
+
+
+def test_deleting_an_added_license_takes_its_row_its_claims_and_its_file(
+        db, seed_entities, tmp_path, monkeypatch):
+    from backend.routes import venues as vr
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "app/static/uploads/venue/20/pro_licenses"
+    folder.mkdir(parents=True)
+    f = folder / "socan_abc12345.pdf"
+    f.write_bytes(b"%PDF-1.4 x")
+    _attached(db, pro="SOCAN", fee=15000,
+              path="/app/static/uploads/venue/20/pro_licenses/socan_abc12345.pdf")
+    lic_id = db.execute(text(
+        "SELECT id FROM pro_licenses WHERE venue_id = 20")).scalar()
+    db.execute(text("INSERT INTO pro_license_alerts "
+                    "(pro_license_id, venue_id, expiration_date, tier) "
+                    "VALUES (:l, 20, '2027-01-01', '30')"), {"l": lic_id})
+    db.commit()
+
+    out = vr.delete_pro_license(20, "SOCAN", user=_User(2), db=db)
+    assert out["status"] == "removed"
+    assert db.execute(text(
+        "SELECT COUNT(*) FROM pro_licenses WHERE venue_id = 20")).scalar() == 0
+    # The claims go too: a license re-added under the same name must not find
+    # its reminders already "sent".
+    assert db.execute(text(
+        "SELECT COUNT(*) FROM pro_license_alerts")).scalar() == 0
+    assert not f.exists()
+
+
+def test_deleting_a_license_that_is_already_gone_is_not_a_refusal(db, seed_entities):
+    """A 404 would put a refusal on screen for a button the venue can only
+    have pressed because the row WAS showing."""
+    from backend.routes import venues as vr
+    out = vr.delete_pro_license(20, "Nothing here", user=_User(2), db=db)
+    assert out["status"] == "removed"
+
+
+def test_a_second_row_cannot_be_minted_by_changing_the_case(db, seed_entities):
+    """`UNIQUE(venue_id, pro_name)` is case-SENSITIVE in SQLite, so without
+    the fold a venue would get two rows the panel draws twice and
+    `annual_total_cents` sums twice."""
+    from backend.routes import venues as vr
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "Jukebox License", "annual_fee_cents": 10000}]},
+        user=_User(2), db=db)
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "jukebox license", "annual_fee_cents": 10000}]},
+        user=_User(2), db=db)
+    rows = db.execute(text(
+        "SELECT pro_name FROM pro_licenses WHERE venue_id = 20")).fetchall()
+    assert len(rows) == 1, rows
+    # The STORED spelling wins -- it is the one the venue has been looking at.
+    assert rows[0][0] == "Jukebox License"
+    assert pl.annual_total_cents(db, 20) == 10000
+
+
+def test_a_fixed_pro_added_in_lower_case_folds_to_the_canonical_row(db, seed_entities):
+    from backend.routes import venues as vr
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "ascap", "annual_fee_cents": 50000}]},
+        user=_User(2), db=db)
+    rows = db.execute(text(
+        "SELECT pro_name FROM pro_licenses WHERE venue_id = 20")).fetchall()
+    assert [r[0] for r in rows] == ["ASCAP"]
+
+
+@pytest.mark.parametrize("bad", ["", "   ", "x" * 41, "ok\u0000name", "a\x07b"])
+def test_a_name_that_cannot_be_stored_is_skipped_not_refused(db, seed_entities, bad):
+    """Skipped and not 400'd: this endpoint saves the WHOLE panel on a
+    debounce, so refusing the request over one bad row would lose the five
+    good ones beside it.
+
+    A TAB is deliberately not in this list and would fail it: whitespace is
+    collapsed first, so "a\tb" becomes the perfectly storable "a b". The
+    control-character guard is for the ones `str.split()` does not eat.
+    """
+    from backend.routes import venues as vr
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": bad, "annual_fee_cents": 9999},
+        {"pro_name": "ASCAP", "annual_fee_cents": 40000},
+    ]}, user=_User(2), db=db)
+    rows = [r[0] for r in db.execute(text(
+        "SELECT pro_name FROM pro_licenses WHERE venue_id = 20")).fetchall()]
+    assert rows == ["ASCAP"], rows
+
+
+def test_the_license_list_is_capped(db, seed_entities):
+    """The save endpoint creates a row for any name it is given, so an
+    uncapped list is a table anybody with a session can grow."""
+    from backend.routes import venues as vr
+    many = [{"pro_name": f"Permit {i}"} for i in range(60)]
+    vr.save_pro_licenses(20, {"licenses": many}, user=_User(2), db=db)
+    n = db.execute(text(
+        "SELECT COUNT(*) FROM pro_licenses WHERE venue_id = 20")).scalar()
+    assert n == vr._MAX_PRO_LICENSES, n
+
+
+def test_an_added_license_can_hold_a_file_and_the_name_never_reaches_the_path(
+        db, seed_entities, tmp_path, monkeypatch):
+    """The reason `pro_name` was whitelisted at all was that it was
+    interpolated into the filename. It is not any more -- `_pro_file_slug`
+    strips to `[a-z0-9]` -- which is what lets a venue name a license
+    anything it likes."""
+    from backend.routes import venues as vr
+    monkeypatch.chdir(tmp_path)
+    _attached(db, pro="Joe's ../ Permit!", path=None, fee=None, number=None)
+
+    class _F:
+        filename = "scan.pdf"
+
+        class file:
+            @staticmethod
+            def read():
+                return b"%PDF-1.4 hello"
+
+    out = vr.upload_pro_license(20, "Joe's ../ Permit!", file=_F(),
+                                user=_User(2), db=db)
+    path = out["file_path"]
+    assert path.startswith("/app/static/uploads/venue/20/pro_licenses/")
+    base = path.rsplit("/", 1)[1]
+    assert base.startswith("joespermit_"), base
+    assert ".." not in base and "'" not in base and " " not in base
+    # And it landed on the venue's own row rather than a second one.
+    rows = [r[0] for r in db.execute(text(
+        "SELECT pro_name FROM pro_licenses WHERE venue_id = 20 "
+        "  AND license_file_path IS NOT NULL")).fetchall()]
+    assert rows == ["Joe's ../ Permit!"], rows
+
+
+def test_a_license_this_venue_does_not_have_cannot_take_a_file(db, seed_entities):
+    """The gate that replaced the whitelist: the four fixed PROs pass
+    whether or not a row exists yet, because the panel draws those before
+    anything is saved. Anything else has to be in the table, which is what
+    stops a crafted name minting one."""
+    from fastapi import HTTPException
+    from backend.routes import venues as vr
+    assert vr._resolve_pro_name(db, 20, "bmi") == "BMI"
+    with pytest.raises(HTTPException) as e:
+        vr._resolve_pro_name(db, 20, "Some other thing")
+    assert e.value.status_code == 404
+
+
+def test_the_panel_draws_a_delete_only_on_the_venues_own_rows():
+    """A POSITION-ish property the server half cannot see: `is_custom` comes
+    off `PRO_NAMES` on the server, and the row builder has to read it rather
+    than drawing the control on everything."""
+    js = _src('app/static/js/venue-pro-licensing.js')
+    row = _js_body(js, "_rowHtml")
+    assert "row.custom" in row, (
+        "the remove-row control is drawn unconditionally, so a standard PRO "
+        "offers a delete the server refuses")
+    i = row.find("row.custom")
+    j = row.find("data-pro-remove-row")
+    assert 0 < i < j, (i, j)
+    # The server's own half.
+    vn = _strip_py_comments('backend/routes/venues.py')
+    assert 'd["is_custom"]' in vn
+    assert "is_fixed_pro(" in vn
+
+
+def test_the_add_control_exists_and_is_not_a_prompt():
+    """`gf-modals.js` has alert and confirm and no prompt, and the browser's
+    own `prompt()` is not used anywhere in this tree."""
+    html = _src('app/venue-create-gigs.html')
+    for el in ("proAddLicenseBtn", "proAddLicenseForm", "proAddLicenseName",
+               "proAddLicenseSave", "proAddLicenseCancel",
+               "proAddLicenseError", "proLicenseRows"):
+        assert el in html, el
+    assert "+ Add License" in html
+    js = _src('app/static/js/venue-pro-licensing.js')
+    assert "prompt(" not in js
+    # The rows go in their OWN container, because a re-render replaces its
+    # whole innerHTML and the column headings must survive it.
+    assert "getElementById('proLicenseRows')" in js
+    head = html[html.find('<div class="pro-license-head">'):]
+    assert head.find("</div>") < head.find('id="proLicenseRows"'), (
+        "the heading row is inside the container that gets rebuilt")
+
+
+def test_a_license_name_never_reaches_an_inline_handler():
+    """An apostrophe in a venue's own name would close the handler's string
+    mid-attribute: `_esc` turns `'` into `&#39;`, which the HTML parser
+    hands straight back to the JS parser as a bare quote. So every row
+    control is reached by delegation."""
+    js = _src('app/static/js/venue-pro-licensing.js')
+    js_nc = re.sub(r"/\*.*?\*/", "", js, flags=re.S)
+    assert "onclick=" not in js_nc, "an inline handler is back in a row"
+    deleg = _js_body(js, "_delegate")
+    for attr in ("data-pro-upload", "data-pro-remove-file", "data-pro-remove-row"):
+        assert attr in deleg, attr
+    assert "addEventListener('click'" in deleg
+
+
+def test_two_added_licenses_cannot_share_one_element_id():
+    """Two rows answering one `getElementById` is a row whose boxes write
+    into its neighbour's."""
+    js = _src('app/static/js/venue-pro-licensing.js')
+    key = _js_body(js, "_keyFor")
+    assert "taken" in key and "while" in key, (
+        "the collision suffix is gone, so two names that reduce alike "
+        "collide")
+    assert "[^a-z0-9]+" in key
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# 12. the expiry reminder
+#
+# *"we could add a simple alert system, that the user can check for each
+# row, send me an email and notification in the Activity Center, that this
+# license is expiring, renew now. Default this setting as on, so the user is
+# reminded that this license is expiring."*
+#
+# The switch is PER ROW and defaults ON, so an unticked box always means the
+# venue unticked it. The claim is the rate limit and it cannot drift.
+# ══════════════════════════════════════════════════════════════════════════
+
+@pytest.mark.parametrize("days,tier", [
+    (365, None), (31, None), (30, "30"), (29, "30"), (8, "30"),
+    (7, "7"), (1, "7"), (0, "expired"), (-1, "expired"),
+    (-60, "expired"), (-61, None), (-4000, None),
+])
+def test_the_tier_is_the_tightest_threshold_crossed(days, tier):
+    """Not an exact match on the day. An exact match is ONE TICK WIDE: a
+    scheduler restart loses that notice outright and nothing ever says so,
+    which is the mistake recorded against `send_availability_reminders`.
+    Bounded below so the first sweep after a deploy does not mail every
+    venue about every stale date it has ever typed."""
+    assert pl.expiry_tier(days) == tier
+
+
+@pytest.mark.parametrize("v,on", [
+    (None, True), (1, True), ("1", True), (0, False), ("0", False),
+    ("", True), ("nonsense", True),
+])
+def test_null_means_remind_me(v, on):
+    """The column arrived with DEFAULT 1 because the owner asked for it on
+    by default, so a row written by a path that does not name it must not
+    read as *"they switched it off"*."""
+    assert pl.alerts_on({"expiry_alerts": v}) is on
+
+
+def test_the_switch_round_trips_and_absent_does_not_switch_it_off(db, seed_entities):
+    """Absent means "not told", the same rule the annual fee follows -- a
+    save from an older client must not untick every reminder."""
+    from backend.routes import venues as vr
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "ASCAP", "expiry_alerts": 0}]}, user=_User(2), db=db)
+    assert db.execute(text("SELECT expiry_alerts FROM pro_licenses "
+                           " WHERE venue_id = 20")).scalar() == 0
+    # No key at all: left exactly as it was.
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "ASCAP", "license_number": "A-2"}]}, user=_User(2), db=db)
+    assert db.execute(text("SELECT expiry_alerts FROM pro_licenses "
+                           " WHERE venue_id = 20")).scalar() == 0
+    vr.save_pro_licenses(20, {"licenses": [
+        {"pro_name": "ASCAP", "expiry_alerts": 1}]}, user=_User(2), db=db)
+    assert db.execute(text("SELECT expiry_alerts FROM pro_licenses "
+                           " WHERE venue_id = 20")).scalar() == 1
+
+
+def test_the_get_normalizes_the_switch_for_the_panel(db, seed_entities):
+    from backend.routes import venues as vr
+    db.execute(text("INSERT INTO pro_licenses (venue_id, pro_name, expiry_alerts) "
+                    "VALUES (20, 'ASCAP', NULL)"))
+    db.commit()
+    out = vr.get_pro_licenses(20, user=_User(2), db=db)
+    assert out["licenses"][0]["expiry_alerts"] == 1
+    assert out["licenses"][0]["is_custom"] == 0
+    assert out["fixed_pros"] == list(pl.PRO_NAMES)
+
+
+def test_the_panel_reads_absent_as_ticked():
+    """Both halves of one rule. The server normalizes, and the browser still
+    has to, because an older payload has no such key -- and a box that
+    arrives unticked is a reminder the venue never switched off."""
+    js = _src('app/static/js/venue-pro-licensing.js')
+    fill = _js_body(js, "_fill")
+    assert "expiry_alerts === undefined" in fill
+    assert "? true :" in fill or "true :" in fill
+    row = _js_body(js, "_rowHtml")
+    assert '_alerts" checked' in row, (
+        "a new row draws unticked, so adding a license opts it out of the "
+        "reminder the owner asked to have on by default")

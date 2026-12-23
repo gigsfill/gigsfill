@@ -975,12 +975,38 @@ class ProLicense(Base):
     # What this one PRO costs per year (2026-12-23). The recovery settings
     # on `venues` work off the SUM across the venue's PROs.
     annual_fee_cents = Column(Integer)
+    # Remind this venue before it expires (2026-12-23). Default 1, and NULL
+    # is read as 1 by `pro_license.alerts_on` -- only an explicit 0 is off.
+    expiry_alerts = Column(Integer, default=1)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     __table_args__ = (UniqueConstraint("venue_id", "pro_name"),)
 
     venue = relationship("Venue")
+
+
+class ProLicenseAlert(Base):
+    """One row per expiry reminder actually sent -- the rate limit itself.
+
+    No ForeignKey to `pro_licenses`, deliberately: every FK to a parent in
+    this tree is NO ACTION, and a surviving child makes the parent's DELETE
+    fail -- while these parents really are deleted, by a venue removing one
+    of its own licenses and by `entity_delete`. Both places clean these
+    rows explicitly instead.
+    """
+    __tablename__ = "pro_license_alerts"
+
+    id = Column(Integer, primary_key=True)
+    pro_license_id = Column(Integer, nullable=False)
+    venue_id = Column(Integer, nullable=False)
+    expiration_date = Column(Text, nullable=False)
+    tier = Column(Text, nullable=False)
+    sent_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("pro_license_id", "expiration_date", "tier"),
+    )
 
 
 # ── Affiliate Program ──────────────────────────────────────────────────────────

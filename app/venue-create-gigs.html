@@ -2593,7 +2593,7 @@
    harness here. */
 .pro-license-row {
   display: grid;
-  grid-template-columns: 76px 186px minmax(0, 1fr) 164px 130px 78px;
+  grid-template-columns: 96px 176px minmax(0, 1fr) 158px 84px 124px 78px;
   gap: 10px;
   align-items: center;
   margin-bottom: 8px;
@@ -2602,7 +2602,7 @@
 }
 .pro-license-head {
   display: grid;
-  grid-template-columns: 76px 186px minmax(0, 1fr) 164px 130px 78px;
+  grid-template-columns: 96px 176px minmax(0, 1fr) 158px 84px 124px 78px;
   gap: 10px;
   align-items: center;
   font-size: 0.66rem;
@@ -2625,6 +2625,9 @@
    have no heading. */
 .pro-license-head > :nth-child(2),
 .pro-license-head > :nth-child(4) { padding-left: 13px; }
+/* Column 5 is the Remind Me tick box, which is not an input with text
+   inside it -- a checkbox starts at its own left edge, so this heading
+   stays flush like columns 1 and 6. */
 /* The last track is 78px and not `auto` for the same reason the two
    templates are identical strings: an `auto` track sizes to its OWN
    content, and the heading row's last cell is empty while the row's holds
@@ -2648,11 +2651,12 @@
     gap: 8px 10px;
   }
   /* The PRO name, the number box and the uploaded-license link each take
-     the full width; Expires and Annual Fee pair up; Upload spans. */
+     the full width; then Expires pairs with Remind Me and Annual Fee
+     pairs with Upload. Seven cells since 2026-12-23 -- the pairs are
+     what keeps the rows from becoming a column of seven. */
   .pro-license-row > :nth-child(1),
   .pro-license-row > :nth-child(2),
-  .pro-license-row > :nth-child(3),
-  .pro-license-row > :nth-child(6) { grid-column: 1 / -1; }
+  .pro-license-row > :nth-child(3) { grid-column: 1 / -1; }
   /* The column headings describe a layout that no longer exists. */
   .pro-license-head { display: none; }
   .pro-fld-lbl {
@@ -4034,15 +4038,46 @@
       <p style="font-size: 0.75rem; color: var(--text-gray); line-height: 1.55; margin: 0 0 12px 0;">
         Every field here is optional. The <strong>Annual Fee</strong> is what that one PRO
         costs you for the year &mdash; it is only used to work out the per-show figure below,
-        and it is never shown to artists.
+        and it is never shown to artists. With <strong>Remind Me</strong> ticked and an
+        expiry date set, we email you and post an Activity Center notice 30 days before that
+        date, again a week before, and on the day it lapses. Nothing on GigsFill is held up
+        by the date &mdash; renewing is between you and the PRO.
       </p>
 
       <div id="proLicenseFields">
         <div class="pro-license-head">
-          <span>PRO</span><span>License Number</span><span></span><span>Expires</span><span>Annual Fee</span><span></span>
+          <span>PRO</span><span>License Number</span><span></span><span>Expires</span><span>Remind Me</span><span>Annual Fee</span><span></span>
         </div>
-        <!-- Rows are generated below so the four cannot drift apart; the
-             ids are the ones `venue-pro-licensing.js` reads. -->
+        <!-- Rows are generated into the container below so the four fixed
+             PROs cannot drift apart and so the venue's own added licenses
+             can be re-rendered; the ids are the ones
+             `venue-pro-licensing.js` reads. The container is separate from
+             the heading row above because a re-render replaces its whole
+             innerHTML. -->
+        <div id="proLicenseRows"></div>
+      </div>
+
+      <!-- ─── A license of the venue's own ───────────────────────────
+           2026-12-23, the owner: *"an + ADD License button, clicking
+           this allows the user to create other PROs or things they want
+           to keep track of"*. An inline name box rather than a dialog --
+           `gf-modals.js` has alert and confirm and no prompt, and one
+           text field does not need a modal that has to own its own
+           close. The four standard PROs cannot be removed; anything
+           added here carries its own small x beside the name. -->
+      <div style="margin-top: 10px;">
+        <button type="button" id="proAddLicenseBtn"
+                style="padding: 6px 14px; background: rgba(139,92,246,0.12); border: 1px dashed rgba(139,92,246,0.5); color: #c4b5fd; border-radius: 6px; font-size: 0.75rem; font-weight: 600; cursor: pointer;">+ Add License</button>
+        <div id="proAddLicenseForm" style="display: none; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <input type="text" id="proAddLicenseName" maxlength="40" placeholder="e.g. SOCAN, jukebox license, dance permit"
+                 style="font-size: 0.85rem; min-width: 0; flex: 1 1 240px;"
+                 title="What you want to call it. This is your own record — artists never see it.">
+          <button type="button" id="proAddLicenseSave"
+                  style="padding: 6px 14px; background: rgba(139,92,246,0.18); border: 1px solid rgba(139,92,246,0.5); color: #c4b5fd; border-radius: 6px; font-size: 0.75rem; font-weight: 600; cursor: pointer; white-space: nowrap;">Add</button>
+          <button type="button" id="proAddLicenseCancel"
+                  style="padding: 6px 12px; background: none; border: 1px solid var(--border); color: var(--text-gray); border-radius: 6px; font-size: 0.75rem; cursor: pointer; white-space: nowrap;">Cancel</button>
+        </div>
+        <div id="proAddLicenseError" style="display: none; font-size: 0.72rem; color: #ef4444; margin-top: 6px;"></div>
       </div>
 
       <div style="margin-top: 6px; min-height: 20px;">
@@ -5656,7 +5691,7 @@
      after api-globals.js and gf-error-text.js, both of which it uses:
      `gfBindMoneyInput` for the money boxes and `gfErrText` so a refused
      save or upload prints the server's own reason. -->
-<script src="/app/static/js/venue-pro-licensing.js?v=4"></script>
+<script src="/app/static/js/venue-pro-licensing.js?v=5"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
 <script src="/app/static/js/gig-hover-card.js?v=31"></script>
