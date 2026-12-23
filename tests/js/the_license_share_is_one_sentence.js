@@ -36,7 +36,7 @@ function check(name, cond, extra) {
   if (cond) console.log('  ok   ' + name);
   else { failures++; console.log('  FAIL ' + name + (extra ? '  -- ' + extra : '')); }
 }
-const MIN_CHECKS = 28;
+const MIN_CHECKS = 35;
 
 /* The speller is lifted out of `gig-modal.js` by brace-matched slice rather
    than by loading the whole file: that module reaches for a live DOM at
@@ -169,6 +169,54 @@ const tbdVenue = note({ label: py.label, per_act_cents: 300, acts: 1,
   || { line: '', hover: '' };
 check('the venue\'s unpriced copy hedges too',
       /up to|once this night is priced/i.test(tbdVenue.line), tbdVenue.line);
+
+console.log('\n-- nothing promises a contract --');
+/* 2026-12-23, the owner, reading the artist-side hover on a Venue Demo
+   booking: *"it says 'Is is stated in your contract...', if venue doesn't
+   use contracts this doesn't work. just take this out."* A venue may book
+   without a document -- the auto-contract builder is opt-in -- so the
+   sentence was false for exactly the nights that have no contract, and a
+   screen that asserts a document the reader does not have reads as a
+   broken screen. Where there IS one, `pro_license.contract_clause` still
+   puts the figure in it; what may not come back is the PROMISE. Both
+   arms, because the venue's copy carried its own version of the same
+   claim ("the figure is stated in the contract"), and the Payments tab,
+   which carried a third ("Your contract for this gig states it too"). */
+const contractish = /contract|agreement/i;
+check('the artist-side hover promises no contract',
+      !contractish.test(basic.hover), basic.hover);
+check('nor the artist-side line', !contractish.test(basic.line), basic.line);
+const venueArm = note({ label: py.label, per_act_cents: 300, acts: 1,
+                        cap_pct: 25, venue_name: 'Aztec' },
+                      [{ pro_deduction_cents: 300, pay: 100 }], true)
+  || { line: '', hover: '' };
+check('the venue-side hover promises no contract',
+      !contractish.test(venueArm.hover), venueArm.hover);
+/* It still has to SAY something about disclosure, or the fix is a
+   deletion rather than a correction -- the act being told before it
+   books is the part that is true whatever the venue does about
+   paperwork. */
+check('but the venue is still told the act hears first',
+      /told before it books/i.test(venueArm.hover), venueArm.hover);
+/* The third surface. Read out of the Payments tab's own source, because
+   that tooltip is built inline rather than by the shared speller -- a
+   check on `gfProFeeNote` alone cannot see it. */
+const paySrc = fs.readFileSync(
+  path.join(ROOT, 'app/static/js/artist-stripe-payment.js'), 'utf8');
+const tipI = paySrc.indexOf("var _proTip =");
+check('the Payments tab tooltip was found', tipI > -1);
+const tipEnd = paySrc.indexOf("';", paySrc.indexOf("cost.", tipI));
+/* STRIP COMMENTS FIRST. The comment recording why the claim was removed
+   says the word "contract" itself, so an unstripped slice reads the
+   explanation as the live sentence -- this repo's standing trap, and it
+   caught this very assertion on its first run. */
+const tipSrc = (tipI > -1 ? paySrc.slice(tipI, tipEnd > -1 ? tipEnd : tipI + 800) : '')
+  .replace(/\/\*[\s\S]*?\*\//g, ' ')
+  .replace(/^\s*\/\/.*$/gm, ' ');
+check('and it promises no contract either',
+      !contractish.test(tipSrc), tipSrc.slice(0, 160));
+check('while still naming where the act CAN see it',
+      /deduction|after that/i.test(tipSrc), tipSrc.slice(0, 160));
 
 console.log('\n-- the obligation is not transferred --');
 /* `legal.html` and the signup warranty both say maintaining the licenses is

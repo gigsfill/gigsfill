@@ -8,6 +8,71 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-23 (a save is not the same as opening something):**
+  *"i'm on payments tab, click 'band splits' and the page loads but then
+  refreshes immediately and goes away ... check everywhere on the site
+  where auto-reload happens."* Band Splits OPENS with
+  `POST /splits/start`, which creates the member rows -- a successful
+  non-GET, so `gf-reload-after-save.js` read it as a save and took the
+  panel away 1.1s later. `gf-reload-after-save.js` runs on exactly TWO
+  pages, the artist and venue calendars, so the sweep was every non-GET
+  those pages' scripts can make, read one call site at a time. **Four
+  shapes are not a save**, and they are the rule for anything added
+  later: (a) it fires with nobody pressing Save -- on open, or while
+  somebody types; (b) its whole point is to stay where you are; (c) the
+  screen renders the RESPONSE, so a reload destroys the one thing the
+  write produced; (d) it auto-saves inside a panel the person is still
+  working in. Sixteen patterns added: all four of Band Splits' writes,
+  the onboarding checklist's `/visit` (which then navigates), the vanity
+  slug check (every keystroke), the calendar-feed rotate and both Stripe
+  link endpoints (the response IS the result), My Artists' log
+  hide/unhide and its four onblur note/override saves, message sending,
+  and `notifications/mark-all-read`, which the existing `\d+` pattern
+  had never matched. **Over-skipping is the other failure** -- it brings
+  back the complaint the file exists for -- so
+  `tests/js/a_save_refreshes_the_page.js` carries a 37-row table with
+  BOTH halves, the twelve ordinary saves that must still refresh
+  included, checked against the URL each call site really builds rather
+  than against the pattern. Four mutants, including one that skips a real
+  save, all caught. `gf-reload-after-save.js?v=4`.
+
+- **2026-12-23 (a fee box that keeps what you typed):**
+  *"the annual fee text box, make it auto enter a correct number. i just
+  put 100 in and it kept it. have it auto make it 100.00."* The binding
+  was already there: `gfMoneyBlur`'s DEFAULT keeps the precision typed,
+  which is deliberate for a pay box and wrong for an annual fee off an
+  invoice. So the field OPTS IN -- `gfBindMoneyInput(el, {fixed: 2})` /
+  `data-gf-money-fixed="2"` -- rather than the default moving under every
+  pay box on the calendar. The option is applied BEFORE the idempotence
+  guard, so a re-render's second bind can still ask for it. Both the
+  per-licence fees and the "Deducted per show" box take it, and
+  `_boxFromCents` now writes the same grouped string the blur produces,
+  or loading the panel changes its own appearance.
+  `tests/js/an_annual_fee_is_dollars_and_cents.js` runs the real helper
+  in jsdom and pins the DEFAULT first -- a change there is invisible in
+  this panel and visible on every pay box in the tree.
+  `api-globals.js?v=21` on all ten pages.
+
+- **2026-12-23 (nothing promises a contract):**
+  *"hover text on gig details, artist page ... it says 'Is is stated in
+  your contract...', if venue doesn't use contracts this doesn't work.
+  just take this out"*, then *"same thing on the payments tab"* and
+  *"check the venue page too"*. A venue may book without a document, so
+  the sentence was false for exactly the nights that have no contract --
+  a screen asserting paperwork the reader does not have. THREE copies:
+  `gfProFeeNote`'s artist arm and its venue arm (which `gig-modal.js`
+  serves on BOTH calendars, so the venue page is the same fix), and a
+  third written inline in `artist-stripe-payment.js`'s Payments tooltip.
+  What is removed is the PROMISE, not the clause: where a venue does use
+  a contract, `pro_license.contract_clause` still puts the figure in it,
+  and `legal.html` now says *"where the parties execute a written
+  performance agreement"* rather than asserting one.
+  `tests/js/the_license_share_is_one_sentence.js` fails if any of the
+  three says "contract" or "agreement" again -- stripping comments first,
+  because the comment recording the removal says the word itself and
+  caught that assertion on its first run. `gig-modal.js?v=117`,
+  `artist-stripe-payment.js?v=40`.
+
 - **2026-12-23 (ten more characters in the License Number box):**
   *"let's add 10 characters to the License Number text box."* The track
   went **176px -> 286px** and the input's `size` 20 -> 30. The `size`

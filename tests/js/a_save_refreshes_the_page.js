@@ -50,7 +50,7 @@ function check(name, cond, extra) {
   if (cond) console.log('  ok   ' + name);
   else { failures++; console.log('  FAIL ' + name + (extra ? '  -- ' + extra : '')); }
 }
-const MIN_CHECKS = 32;
+const MIN_CHECKS = 37;
 
 /* A fresh module per case: it installs a `window.fetch` wrapper, and
    reusing one across cases would stack wrappers. */
@@ -272,6 +272,85 @@ async function after(opts, url, init) {
     catch (e) { threw = true; }
     await wait(300);
     check('a network failure still reaches the caller', threw);
+  }
+
+  console.log('\n-- what is a save, and what is not --');
+  /* 2026-12-23, the owner: *"i'm on payments tab, click 'band splits' and
+     the page loads but then refreshes immediately and goes away ... check
+     everywhere on the site where auto-reload happens."* Band Splits OPENS
+     with `POST /splits/start`, which the wrapper read as a save.
+
+     The sweep was every non-GET the two pages that load this file can
+     make. FOUR shapes are not a save, and this table is both halves of
+     the rule: the writes that must be skipped, AND the ordinary saves
+     that must still refresh. A skip list is easy to widen until nothing
+     refreshes at all, which brings back the complaint this whole file
+     exists for -- so the second half is the one that keeps it honest.
+
+     Checked against the URL the call site really builds, not against the
+     pattern: a regex that is present and matches nothing reads exactly
+     like a working one in a grep. */
+  {
+    const i = SRC.indexOf('var SKIP = [');
+    check('the skip list was found', i > -1);
+    const SKIP = eval(SRC.slice(SRC.indexOf('[', i), SRC.indexOf('\n  ];', i) + 4));
+    check('and it is a list of patterns', Array.isArray(SKIP) && SKIP.length > 5,
+          String(SKIP && SKIP.length));
+    const TABLE = [
+      // ── not a save ───────────────────────────────────────────────
+      ['/api/artists/7/gigs/812/splits/start', true,  'band splits OPENS'],
+      ['/api/artists/7/gigs/812/splits',       true,  'and auto-saves as you edit'],
+      ['/api/artists/7/band-members/31',       true,  'forget a member, from inside it'],
+      ['/api/artists/7/gigs/812/payment-status', true,'the status dropdown redraws itself'],
+      ['/api/onboarding/venue/21/pro_licensing/visit', true, 'a checklist task then navigates'],
+      ['/api/vanity/check',                    true,  'fires on every keystroke'],
+      ['/api/artists/7/calendar-feed/reset',   true,  'the dialog shows the NEW url'],
+      ['/api/stripe/artist/7/dashboard-link',  true,  'opens a tab from the response'],
+      ['/api/stripe/artist/7/create-connect-account', true, 'same, onboarding'],
+      ['/api/venues/21/artists/7/log/hide',    true,  'a toggle that stays put'],
+      ['/api/venues/21/artists/7/log/unhide',  true,  'and back'],
+      ['/api/venues/21/artist-notes/44',       true,  'a note saved on blur'],
+      ['/api/venues/21/gigs/812/artist-note/44', true,'a per-gig note on blur'],
+      ['/api/artists/7/gigs/812/venue-note/44', true, 'the artist side of it'],
+      ['/api/preferred-artists/44/override',   true,  'an override on blur'],
+      ['/api/notifications/mark-all-read',     true,  'mark the whole list read'],
+      ['/api/notifications/88/read',           true,  'and one row'],
+      ['/api/notifications/88',                true,  'and dismissing one'],
+      ['/api/gigs/812/messages',               true,  'sending a message'],
+      ['/api/venues/21/artists/7/messages',    true,  'the pair thread too'],
+      ['/api/gigs/812/messages/read',          true,  'marking a thread read'],
+      ['/api/venues/21/pro-licenses',          true,  'the licensing panel'],
+      ['/api/analytics/track',                 true,  'analytics'],
+      ['/api/stripe/venue/21/setup-intent',    true,  'the Payments tab on load'],
+      ['/api/venues/21/lineup/finalize',       true,  'a report the screen renders'],
+      // ── a save, and the page MUST refresh ────────────────────────
+      ['/api/gigs/812/cancel',                 false, 'cancelling a gig'],
+      ['/api/gigs/812/with-slots',             false, "the venue's Cancel Gig"],
+      ['/api/gigs/812/slots/3/cancel',         false, 'cancelling a slot'],
+      ['/api/venues/21/lineup/pick',           false, 'picking an act'],
+      ['/api/venues/21/lineup/revoke-offer',   false, 'revoking an offer'],
+      ['/api/gig-contracts/130/countersign',   false, 'countersigning'],
+      ['/api/venues/21/artists/7/make-preferred', false, 'approving an act'],
+      ['/api/venues/21',                       false, 'saving the venue'],
+      ['/api/gigs/812/publish',                false, 'publishing a gig'],
+      ['/api/gigs/812/waitlist/join?artist_id=7', false, 'joining a waitlist'],
+      ['/api/venues/21/artists/7/review',      false, 'leaving a review'],
+      ['/api/gigs/812/unavailable?artist_id=7', false, 'saying you cannot play'],
+    ];
+    let wrong = 0;
+    TABLE.forEach(function (row) {
+      var url = row[0], want = row[1], label = row[2];
+      var got = SKIP.some(function (r) { return r.test(url); });
+      if (got !== want) { wrong++; console.log('       ' + (want ? 'should skip' : 'should RELOAD') + ': ' + label + '  ' + url); }
+    });
+    check('every url is on the right side of the list', wrong === 0,
+          wrong + ' wrong');
+    /* A presence half, because the table above is all absence
+       assertions for one group and a broken `eval` would pass them. */
+    check('the saves half of the table is not vacuous',
+          TABLE.filter(function (r) { return !r[1]; }).length >= 10);
+    check('and the not-a-save half is not either',
+          TABLE.filter(function (r) { return r[1]; }).length >= 20);
   }
 
   console.log('\n-- the page loads it before anything that fetches --');

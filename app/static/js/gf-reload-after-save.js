@@ -49,8 +49,13 @@
     // Opening the Activity Center marks rows read, and dismissing one is
     // a user action whose whole point is to stay where you are. A reload
     // there throws away the list position the person is reading from.
-    /\/api\/notifications\/\d+(\/read)?$/,
+    // `mark-all-read` is the same gesture for the whole list and was
+    // NOT matched by the `\d+` above -- found by the 2026-12-23 sweep.
+    /\/api\/notifications\/(\d+(\/read)?|mark-all-read)$/,
     /\/messages\/read$/,
+    // Sending a message re-loads the thread in place. A reload closes
+    // the conversation the person is in the middle of having.
+    /\/messages$/,
 
     /* ── responses the UI RENDERS A REPORT FROM ───────────────────────
        These return 200 and the screen then shows what happened -- how
@@ -77,7 +82,74 @@
        The warranty checkbox beside them saves through `PUT /api/venues/{id}`,
        which is the shared venue endpoint and cannot be skipped here, so it
        calls `window.gfSuppressReload()` for itself. */
-    /\/pro-licenses(\/|$)/
+    /\/pro-licenses(\/|$)/,
+
+    /* ── the 2026-12-23 sweep ──────────────────────────────────────────
+       The owner, from the artist Payments tab: *"i'm on payments tab,
+       click 'band splits' and the page loads but then refreshes
+       immediately and goes away ... check everywhere on the site where
+       auto-reload happens."*
+
+       `gf-reload-after-save.js` is loaded by TWO pages -- the artist and
+       venue calendars -- so the sweep was every non-GET those two pages'
+       scripts can make, read one at a time. FOUR shapes turned up, and
+       they are the rule to apply to anything added later:
+
+         (a) it fires with nobody pressing SAVE -- on open, or while
+             somebody is typing;
+         (b) its whole point is to stay where you are;
+         (c) the screen renders the RESPONSE, so a reload destroys the
+             one thing the write produced;
+         (d) it auto-saves inside a panel the person is still working in.
+
+       Everything below is one of those four, verified by reading the
+       call site rather than by its URL looking harmless. Writes that
+       really are a save are deliberately NOT here: over-skipping brings
+       back the complaint this file exists for, where the modal closes
+       and nothing on the page changes. */
+
+    // (a) Band Splits OPENS with a POST -- `/splits/start` creates the
+    //     member rows the first time. This is the reported bug: the
+    //     panel drew, the wrapper counted the open as a save, and 1.1s
+    //     later the reload took it away.
+    /\/splits\/start$/,
+    // (d) and then it auto-saves on every edit inside that panel, the
+    //     same shape as PRO Licensing above.
+    /\/gigs\/\d+\/splits$/,
+    // (b) "forget this member" is pressed from inside the panel, which
+    //     redraws itself; (c) the status dropdown re-renders the table
+    //     from its own state, so the screen already agrees.
+    /\/band-members\/\d+$/,
+    /\/payment-status$/,
+
+    // (a)+(c) A checklist task marks itself visited and then NAVIGATES.
+    //     A reload races that navigation -- and this is the same
+    //     checklist whose popup re-opening was already a complaint.
+    /* The slashes inside the character classes are escaped so the
+       sweep that reads this list out of the source -- which splits a
+       regex literal on `/` -- does not truncate the pattern. Legal
+       either way in JS. */
+    /\/onboarding\/[^\/]+\/\d+\/[^\/]+\/visit$/,
+
+    // (a) Fires on every keystroke while somebody types a vanity slug.
+    /\/api\/vanity\/check$/,
+
+    // (c) Both return something the screen then shows and the person
+    //     cannot get back: the NEW calendar-feed URL, and a Stripe link
+    //     opened in another tab.
+    /\/calendar-feed\/reset$/,
+    /\/dashboard-link$/,
+    /\/create-connect-account$/,
+
+    // (b)+(d) The My Artists panels: a hidden log line is a toggle whose
+    //     point is to stay put, and every note and override there saves
+    //     on BLUR -- so the reload lands while the venue is still in the
+    //     form, which is exactly the PRO Licensing complaint.
+    /\/log\/(hide|unhide)$/,
+    /\/artist-notes?\/\d+$/,
+    /\/artist-note\/\d+$/,
+    /\/venue-note\/\d+$/,
+    /\/preferred-artists\/\d+\/override$/
   ];
 
   /* Long enough that a success toast is readable and a handler's own

@@ -490,13 +490,17 @@ function renderArtistEarningsTable() {
     // of its ASCAP/BMI fees from this booking, and `gig_fee` is ALREADY the
     // net -- so without this line the act sees a smaller number than the
     // gig quoted and nothing that says why. The sub-line names the amount
-    // and the `title` carries the whole explanation, which is where the
-    // sentence a contract also states lives.
+    // and the `title` carries the whole explanation.
     if (t.pro_deduction > 0) {
       var _proTip = 'The venue recovered $' + t.pro_deduction.toFixed(2)
         + ' of its public performance license fees (ASCAP, BMI and the like)'
         + ' from this booking. The pay shown here is after that deduction.'
-        + ' Your contract for this gig states it too. Keeping those licenses'
+        /* No claim about a contract: a venue may not use one, and the
+           sentence was false for exactly those nights (2026-12-23). The
+           deduction is disclosed before booking and here; where there is
+           a contract it carries the clause too, but this is not the
+           place that can promise it. */
+        + ' Keeping those licenses'
         + ' is the venue\'s own responsibility; this is a share of what they'
         + ' cost.';
       gigFeeCell += '<div style="font-size:0.7rem;color:#f59e0b;margin-top:2px;cursor:help;'

@@ -93,9 +93,19 @@
     if (isNaN(n) || n < 0) return null;
     return Math.round(n * 100);
   }
+  /* A figure WRITTEN into a box has to read exactly as one the venue
+     typed and tabbed out of, or the panel changes its own appearance on
+     the next load. So this is the same string `gfMoneyBlur` produces for
+     an opted-in field -- grouped, always two decimals -- rather than a
+     bare `toFixed(2)`. `_centsFromBox` strips the commas on the way
+     back, so nothing downstream sees them. */
+  function _money2(cents) {
+    return (Number(cents) / 100).toLocaleString('en-US', {
+      minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
   function _boxFromCents(el, cents) {
     if (!el) return;
-    el.value = (cents == null) ? '' : (Number(cents) / 100).toFixed(2);
+    el.value = (cents == null) ? '' : _money2(cents);
   }
 
   /* An element-id key for a license name.
@@ -261,7 +271,13 @@
       ['number', 'expiration', 'fee'].forEach(function (f) {
         var el = document.getElementById('pro_' + row.key + '_' + f);
         if (!el) return;
-        if (f === 'fee' && window.gfBindMoneyInput) window.gfBindMoneyInput(el);
+        /* `{fixed: 2}`: an annual fee is copied off an invoice, so "100"
+           beside a "0.00" placeholder reads as half-entered. The shared
+           helper's default keeps what was typed, which is right for a
+           pay box and wrong here. */
+        if (f === 'fee' && window.gfBindMoneyInput) {
+          window.gfBindMoneyInput(el, { fixed: 2 });
+        }
         el.addEventListener('input', function () { _recalc(); _queueSave(); });
         el.addEventListener('change', function () { _recalc(); _queueSave(); });
       });
@@ -563,8 +579,11 @@
       var el = document.getElementById(id);
       if (!el || el.dataset.gfBound === '1') return;
       el.dataset.gfBound = '1';
+      /* The figure that is actually applied gets the same treatment as
+         the fees above it: two boxes in one panel formatting a round
+         number differently is the panel looking broken. */
       if (id === 'pro_per_show_dollars' && window.gfBindMoneyInput) {
-        window.gfBindMoneyInput(el);
+        window.gfBindMoneyInput(el, { fixed: 2 });
       }
       el.addEventListener('input', function () { _recalc(); _queueSave(); });
       el.addEventListener('change', function () { _recalc(); _queueSave(); });
@@ -575,7 +594,7 @@
       btn.addEventListener('click', function () {
         var sug = _recalc();
         var box = document.getElementById('pro_per_show_dollars');
-        if (box) box.value = (sug / 100).toFixed(2);
+        if (box) box.value = _money2(sug);
         _recalc();
         _queueSave();
       });

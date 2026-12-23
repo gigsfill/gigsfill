@@ -2229,8 +2229,15 @@ window.gfProFeeNote = function (proFee, slots, isVenueView) {
           + ' per act once this night is priced',
       hover: 'Your public performance license fees are being recovered from '
         + 'artist pay, which you set in Settings \u2192 Licensing.' + splitPart
-        + capPart + ' The act is told before it books, and the figure is '
-        + 'stated in the contract.'
+        /* It does NOT say the contract states it. A venue may not use
+           one -- `preview_auto_contract` is opt-in and plenty of nights
+           are booked without a document -- so the claim was false for
+           exactly the venues that read it (2026-12-23, the owner:
+           *"if venue doesn't use contracts this doesn't work. just take
+           this out"*). Where there IS a contract, `pro_license.
+           contract_clause` still puts the figure in it; what is removed
+           is the promise, not the clause. */
+        + capPart + ' The act is told before it books.'
     };
   }
   return {
@@ -2243,8 +2250,10 @@ window.gfProFeeNote = function (proFee, slots, isVenueView) {
       + '(ASCAP, BMI and the like) from what it pays acts.' + splitPart
       + capPart + (amountText ? '' : ' The exact figure is set once your pay '
         + 'for the night is.')
-      + ' It is stated in your contract and shown on your Payments tab, and '
-      + 'keeping those licenses is still the venue\'s own responsibility.'
+      /* The Payments tab is always there; a contract may not be. See the
+         venue arm above. */
+      + ' It is shown on your Payments tab, and keeping those licenses is '
+      + 'still the venue\'s own responsibility.'
   };
 };
 

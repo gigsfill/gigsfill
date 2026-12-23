@@ -279,7 +279,20 @@
     el.value = v;
   }
   /* The same value with commas, for display when the field loses focus.
-     Returns '' for empty so TBD's placeholder shows through. */
+     Returns '' for empty so TBD's placeholder shows through.
+
+     By DEFAULT it keeps the precision that was typed -- "100" stays
+     "100" -- which is right for a pay field, where forcing cents onto a
+     round number reads as the box rewriting what you entered. A field
+     may opt IN to always showing cents with `data-gf-money-fixed="2"`
+     (`gfBindMoneyInput(el, {fixed: 2})`), which is what the PRO
+     licensing panel's annual-fee and per-show boxes do: those are
+     ANNUAL accounting figures copied off an invoice, where "100" beside
+     a "0.00" placeholder reads as half-entered (2026-12-23, the owner:
+     *"i just put 100 in and it kept it. have it auto make it 100.00"*).
+     Opt-in rather than a second formatter, and opt-in rather than a
+     change of default, because every pay box on the calendar reads the
+     same helper. */
   function gfMoneyBlur(el) {
     if (!el) return;
     var raw = String(el.value == null ? '' : el.value).replace(/,/g, '').trim();
@@ -287,13 +300,19 @@
     var n = Number(raw);
     if (isNaN(n)) { el.value = ''; return; }
     var dec = raw.indexOf('.') !== -1 ? raw.split('.')[1].length : 0;
+    var fixed = el.dataset && el.dataset.gfMoneyFixed === '2';
     el.value = n.toLocaleString('en-US', {
-      minimumFractionDigits: Math.min(dec, 2), maximumFractionDigits: 2 });
+      minimumFractionDigits: fixed ? 2 : Math.min(dec, 2),
+      maximumFractionDigits: 2 });
   }
   /* Attach both to a field, once. Idempotent so a re-render cannot
-     double-bind. */
-  function gfBindMoneyInput(el) {
-    if (!el || el.dataset.gfMoneyBound === '1') return;
+     double-bind -- but the OPTION is applied before that guard, so a
+     field that was bound plainly and is later asked for cents gets
+     them. */
+  function gfBindMoneyInput(el, opts) {
+    if (!el) return;
+    if (opts && opts.fixed === 2) el.dataset.gfMoneyFixed = '2';
+    if (el.dataset.gfMoneyBound === '1') return;
     el.dataset.gfMoneyBound = '1';
     el.addEventListener('input', function () { gfMoneyInput(el); });
     el.addEventListener('blur', function () { gfMoneyBlur(el); });
