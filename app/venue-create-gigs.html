@@ -2581,12 +2581,21 @@
    Upload at the same place on every row whether or not a PDF has been
    attached -- a flexible number column would have moved them per row.
 
-   At 1100px and under it becomes two columns and the first three cells
+   At 1210px and under it becomes two columns and the first three cells
    span both, so each license reads as its own labelled block. That
-   breakpoint moved from 1024 to 1100 on 2026-12-23, when the row gained
-   its eighth cell: the fixed tracks now take ~780px, and below about
-   1100 the one flexible track -- the uploaded-license column -- had less
-   room than its own label. It is not 700 because a coarse pointer forces every
+   breakpoint has moved twice on 2026-12-23, both times because the row
+   got wider and the ONE flexible track -- the uploaded-license column --
+   was the thing that paid for it: 1024 -> 1100 when the row gained its
+   eighth cell, and 1100 -> 1210 when the number box went from 176px to
+   286px (*"let's add 10 characters to the License Number text box"*).
+   The fixed tracks now take 890px and the gaps 70, so the wide layout
+   has about 150px of flexible column left at 1211 and the label fits.
+   286px is 30 digits at `0.85rem` system-ui (259.5px, MEASURED in
+   headless chromium rather than reasoned about) plus the 26px of chrome
+   `gigsfill.css` gives every input (12px padding each side, 1px border).
+   `size="30"` on the input agrees with it and decides nothing -- the
+   input is `width: 100%`, so the TRACK is what sets how much a venue can
+   see. It is not 700 because a coarse pointer forces every
    input to `font-size: 16px` (iOS zooms the page otherwise) and a
    WebKit `input[type="date"]` at 16px has a wide min-content box -- the
    iPad-portrait collision `mobile.css` used to unpick with four
@@ -2596,7 +2605,7 @@
    harness here. */
 .pro-license-row {
   display: grid;
-  grid-template-columns: 88px 176px minmax(0, 1fr) 150px 78px 124px 86px 78px;
+  grid-template-columns: 88px 286px minmax(0, 1fr) 150px 78px 124px 86px 78px;
   gap: 10px;
   align-items: center;
   margin-bottom: 8px;
@@ -2605,7 +2614,7 @@
 }
 .pro-license-head {
   display: grid;
-  grid-template-columns: 88px 176px minmax(0, 1fr) 150px 78px 124px 86px 78px;
+  grid-template-columns: 88px 286px minmax(0, 1fr) 150px 78px 124px 86px 78px;
   gap: 10px;
   align-items: center;
   font-size: 0.66rem;
@@ -2648,7 +2657,7 @@
    Fee / Upload sit in the same place on every row. */
 .pro-file-cell { font-size: 0.75rem; color: var(--text-muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pro-fld-lbl { display: none; }
-@media (max-width: 1100px) {
+@media (max-width: 1210px) {
   .pro-license-row {
     grid-template-columns: 1fr 1fr;
     gap: 8px 10px;
@@ -5698,7 +5707,7 @@
      after api-globals.js and gf-error-text.js, both of which it uses:
      `gfBindMoneyInput` for the money boxes and `gfErrText` so a refused
      save or upload prints the server's own reason. -->
-<script src="/app/static/js/venue-pro-licensing.js?v=6"></script>
+<script src="/app/static/js/venue-pro-licensing.js?v=7"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
 <script src="/app/static/js/gig-hover-card.js?v=31"></script>

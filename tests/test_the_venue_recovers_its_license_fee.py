@@ -953,11 +953,16 @@ def test_the_uploaded_license_link_is_in_the_row_and_title_cased():
 def test_the_license_number_box_is_bounded():
     """*"Shorten the License Number text box, no need for more than 20
     characters to be shown."* It used to be the row's `1fr`, so it took every
-    spare pixel and pushed the rest right."""
+    spare pixel and pushed the rest right. Widened to 30 characters the same
+    day (*"let's add 10 characters to the License Number text box"*): 286px
+    is 30 digits at 0.85rem system-ui (259.5px, measured) plus the 26px of
+    chrome every input in `gigsfill.css` carries. The box is still BOUNDED,
+    which is the property -- the `size` attribute agrees with the track and
+    decides nothing, the input being `width: 100%`."""
     css = _src('app/venue-create-gigs.html')
     i = css.find(".pro-license-row {")
     rule = css[i:css.find("}", i)]
-    assert "176px" in rule, rule
+    assert "286px" in rule, rule
     # The FLEXIBLE track is the file column in the middle, which is what keeps
     # Expires / Annual Fee / Upload at the same place on every row whether or
     # not a PDF is attached.
@@ -972,7 +977,7 @@ def test_the_license_number_box_is_bounded():
     # right of the box it heads. Identical template strings are not enough
     # on their own; this is the half that makes them resolve alike.
     assert tracks[-1] != "auto;" and tracks[-1] != "auto", tracks
-    assert 'size="20"' in _src('app/static/js/venue-pro-licensing.js')
+    assert 'size="30"' in _src('app/static/js/venue-pro-licensing.js')
 
 
 def test_the_headings_line_up_with_the_boxes_they_head():
@@ -1977,7 +1982,11 @@ def test_the_row_still_fits_at_the_breakpoint_it_claims():
     """The row gained an eighth cell, so the fixed tracks grew and the
     narrow layout has to start sooner. Measured in a browser rather than
     reasoned about -- there is no layout engine in this suite, so what is
-    pinned here is that the two numbers agree with each other."""
+    pinned here is that the two numbers agree with each other. It has moved
+    twice: 1024 -> 1100 for the eighth cell, then 1100 -> 1210 when the
+    number box went 176px -> 286px. Widening a track without moving this
+    squeezes the ONE flexible column, which is the uploaded-license label
+    and the only cell with nowhere else to go."""
     css = _src('app/venue-create-gigs.html')
     i = css.find(".pro-license-row {")
     rule = css[i:css.find("}", i)]
@@ -1988,13 +1997,18 @@ def test_the_row_still_fits_at_the_breakpoint_it_claims():
     assert len(tracks) == 9, tracks
     fixed = sum(int(t.rstrip("px")) for t in tracks if t.endswith("px"))
     gaps = 7 * 10
-    assert "@media (max-width: 1100px)" in css, (
-        "the breakpoint moved away from the width the row actually needs")
+    # Read the breakpoint OUT of the sheet rather than restating it, so
+    # widening a track and leaving the breakpoint where it was is what
+    # fails -- which is the coupling, not either number on its own.
+    import re as _re
+    m = _re.search(r"@media \(max-width: (\d+)px\) \{\s*\n\s*\.pro-license-row", css)
+    assert m, "the licensing panel's narrow layout has no breakpoint"
+    bp = int(m.group(1))
     # The narrow layout, pinned as a shape: three full-width cells, two
     # pairs, then Upload spanning. A cell dropped from that list stops
     # spanning and silently pairs with whatever follows it -- which on the
     # last cell means Upload shares a line with nothing.
-    nar = css[css.find("@media (max-width: 1100px)"):]
+    nar = css[m.start():]
     nar = nar[:nar.find("\n}", nar.find(".pro-fld-lbl"))]
     for n in (1, 2, 3, 8):
         assert f".pro-license-row > :nth-child({n})" in nar, n
@@ -2004,7 +2018,7 @@ def test_the_row_still_fits_at_the_breakpoint_it_claims():
     # The flexible column has to have real room at the narrowest width the
     # wide layout still applies to, or the uploaded-license label has
     # nowhere to go.
-    assert fixed + gaps < 1101 - 150, (fixed, gaps)
+    assert fixed + gaps < (bp + 1) - 150, (fixed, gaps, bp)
     # And that label may WRAP now, which is what makes the margin enough.
     cell = _js_body(_src('app/static/js/venue-pro-licensing.js'), "_fileCell")
     assert "white-space: nowrap;\">&#128196;" not in cell, (

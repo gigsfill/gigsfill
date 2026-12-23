@@ -8,6 +8,26 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-23 (ten more characters in the License Number box):**
+  *"let's add 10 characters to the License Number text box."* The track
+  went **176px -> 286px** and the input's `size` 20 -> 30. The `size`
+  attribute decides nothing here -- the input is `width: 100%`, so the
+  TRACK is what sets how much a venue can see, which is why the box was
+  showing about 17 characters while its `size` said 20. 286px is 30 digits
+  at 0.85rem system-ui (259.5px, measured in headless chromium) plus the
+  26px of chrome `gigsfill.css` gives every input (12px padding each side
+  inside a 1px border); a 31st digit overflows by 8px, so the number is
+  the bound rather than a guess. **The breakpoint moved with it**, 1100 ->
+  **1210**: the row has one flexible track, the uploaded-license column,
+  and widening a fixed one takes the room out of that cell alone -- the
+  one cell whose content has nowhere else to go. Re-measured at eight
+  widths: heading row and data row on identical tracks at 1600/1440/1280/
+  1211, stacked at 1210/1100/820/390 with cells 1,2,3,8 spanning and 4+5,
+  6+7 paired, no row overflow and no horizontal page scroll anywhere.
+  `venue-pro-licensing.js?v=7`. **Doc:** CLAUDE.md's licensing paragraph
+  (which now records why the breakpoint moved twice in one day) and the
+  two tests pinning these numbers; 130 tests in the feature file.
+
 - **2026-12-23 (the venue says which licenses artists help carry):**
   *"these user added licenses we can also include in the artist fee? User
   should be able to choose which licenses they take out of artist pay. some
@@ -36,6 +56,8 @@ The list below tracks meaningful changes after the initial sync from the codebas
   wrap. Measured in headless chromium at seven widths: the heading row and
   the data row land on identical tracks at every width above the
   breakpoint, and nothing overflows at 390, 820, 1100 or 1101.
+  (Both numbers moved again later the same day -- see the License Number
+  entry below.)
   **Doc + schema:** `db.py`, `models.py`, `conftest.py`, and CLAUDE.md's
   licensing section. 126 tests in the feature file (from 109) plus the 28
   reminder tests; 19 mutants planted for this pass, three of which survived

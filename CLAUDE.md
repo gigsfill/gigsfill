@@ -425,12 +425,21 @@ own `_recalc` applies the same filter, or it suggests a figure the server
 will not, and the first calculator row stopped saying *"all PROs"* --
 with a `#proRecoverCount` line under it, since a $0.00 total under a
 switched-on recovery is the one state a venue reads as a fault. The row
-is **eight cells** now and its fixed tracks take ~780px, so the stacked
-layout starts at **1100px** rather than 1024 and the uploaded-license
-label may WRAP; both grid templates, the heading row's cell count and
-the narrow layout's `nth-child` list move together, and this was
-MEASURED in headless chromium at seven widths rather than reasoned
-about. Three mutations that survived a first draft and are now pinned:
+is **eight cells** now, so the stacked layout starts at **1210px**
+rather than 1024 and the uploaded-license label may WRAP; both grid
+templates, the heading row's cell count and the narrow layout's
+`nth-child` list move together, and this was MEASURED in headless
+chromium rather than reasoned about. That breakpoint moved TWICE in one
+day and for one reason each time -- the row got wider and the single
+flexible track paid for it: 1024 -> 1100 at the eighth cell (fixed
+tracks ~780px), then 1100 -> 1210 when the number box went 176px ->
+**286px** (*"add 10 characters"*; 30 digits at 0.85rem system-ui is
+259.5px, plus the 26px of chrome `gigsfill.css` gives every input).
+**The track is what sets how much a venue can see** -- the input is
+`width: 100%`, so `size="30"` agrees with it and decides nothing, which
+is why the box showed about 17 characters while its `size` said 20.
+Widen a track without moving the breakpoint and the uploaded-license
+column, the only cell with nowhere else to go, is what gets squeezed. Three mutations that survived a first draft and are now pinned:
 the GET's normalization is invisible unless a test sets the column to
 **NULL** (a row the save path wrote already reads 0), nothing checked
 that the panel SENDS the tick it draws, and nothing pinned the narrow

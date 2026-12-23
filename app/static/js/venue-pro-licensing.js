@@ -207,7 +207,7 @@
          A real PRO account number is well inside that, and the width it
          used to take was a `1fr` that pushed everything else right. */
       + '<span><span class="pro-fld-lbl">License number</span>'
-      + '<input type="text" id="pro_' + k + '_number" placeholder="License Number" size="20" style="font-size: 0.85rem; width: 100%;"></span>'
+      + '<input type="text" id="pro_' + k + '_number" placeholder="License Number" size="30" style="font-size: 0.85rem; width: 100%;"></span>'
       /* The uploaded-license link, IN the row rather than under it --
          its own cell, which stays empty until there is a file, so
          Expires / Annual Fee / Upload sit at the same place on every
