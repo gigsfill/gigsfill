@@ -1918,6 +1918,12 @@ def _coerce_shows(v):
 from fastapi import UploadFile, File, Form
 import shutil, uuid
 
+# The PRO codes a file may be attached to, ONE list: the upload whitelists
+# `pro_name` because it used to reach the filename (path traversal, May 2026
+# audit part 8), and the delete whitelists it because it reaches a path on
+# disk. A second copy of a whitelist is a copy that drifts.
+_PRO_UPLOAD_NAMES = {'ascap', 'bmi', 'sesac', 'gmr', 'other'}
+
 @router.post("/api/venues/{venue_id}/pro-licenses/{pro_name}/upload")
 def upload_pro_license(
     venue_id: int,
@@ -1939,9 +1945,8 @@ def upload_pro_license(
     # 2. Extension whitelist (was accepting any extension from the filename).
     # 3. 10 MB size cap (was unlimited → disk exhaustion DoS).
     # 4. Magic-byte check — file must actually be a PDF, not just .pdf extension.
-    _PRO_ALLOWED = {'ascap', 'bmi', 'sesac', 'gmr', 'other'}
     _pro_lc = (pro_name or '').strip().lower()
-    if _pro_lc not in _PRO_ALLOWED:
+    if _pro_lc not in _PRO_UPLOAD_NAMES:
         raise HTTPException(400, "Invalid PRO name")
 
     # Read file content + size check
@@ -1977,6 +1982,97 @@ def upload_pro_license(
     
     db.commit()
     return {"status": "uploaded", "file_path": web_path}
+
+
+# ==========================================
+# PRO LICENSE FILE - REMOVE
+# ==========================================
+@router.delete("/api/venues/{venue_id}/pro-licenses/{pro_name}/upload")
+def delete_pro_license_file(
+    venue_id: int,
+    pro_name: str,
+    user=Depends(get_current_user),
+    db=Depends(get_db)
+):
+    """Detach the PDF from one PRO row, and delete it from disk.
+
+    2026-12-23, the owner: *"just have a 'Remove' button next to the
+    uploaded file so user can delete it. then, user can just erase the text
+    boxes if they don't want anything entered"* -- so this clears the FILE
+    and nothing else. The number and the expiry are ordinary boxes that
+    already save an empty value as NULL through the panel's own PUT, and a
+    button that wiped all three would be a second way to clear two fields
+    the venue can already clear by looking at them.
+
+    THE ROW SURVIVES. `pro_licenses` is upserted on `(venue_id, pro_name)`
+    and `annual_fee_cents` sits in it -- a DELETE of the row would take the
+    annual fee with it, which is the figure the recovery calculator is built
+    on, and nothing on screen would explain where it went.
+
+    The path on disk is NOT trusted. It is a stored string, and every other
+    unlink in this tree that trusted one has had to be fixed, so the file is
+    removed only when it really resolves inside this venue's own licensing
+    folder. A path that does not -- a legacy row, a hand-edited value -- has
+    its column cleared and its bytes left alone.
+    """
+    # The shared gate, never a fourth restatement of it: every inline copy
+    # in this tree has turned out to be missing `deleted_at IS NULL`, so a
+    # tombstoned venue passed (CLAUDE.md, and the 2026-12-21 sweep).
+    from backend.utils import check_venue_access as _cva
+    _cva(db, venue_id, user.id)
+
+    import os
+
+    _pro_lc = (pro_name or '').strip().lower()
+    if _pro_lc not in _PRO_UPLOAD_NAMES:
+        raise HTTPException(400, "Invalid PRO name")
+
+    # Matched case-insensitively: the upsert stores whatever case the panel
+    # sent ('ASCAP'), and the browser asks in that same case today -- but a
+    # row written by any other caller must still be reachable by its own
+    # Remove button.
+    row = db.execute(text("""
+        SELECT license_file_path FROM pro_licenses
+         WHERE venue_id = :vid AND LOWER(pro_name) = :pro
+    """), {"vid": venue_id, "pro": _pro_lc}).fetchone()
+    if not row:
+        # Nothing attached and nothing to say about it. Answering 404 here
+        # would put a refusal on screen for a button the venue can only have
+        # pressed because a file WAS showing, which reads as a fault.
+        return {"status": "removed", "file_path": None}
+
+    stored = row._mapping.get("license_file_path")
+
+    # Clear the pointer FIRST and commit it. If the unlink then fails the
+    # venue has what they asked for -- the file is detached, unreachable and
+    # unlisted -- rather than a row still pointing at a file nobody can
+    # remove. An orphaned PDF under `uploads/` is a disk-space matter; a
+    # pointer that cannot be cleared is a dead button.
+    now = utcnow_naive().isoformat()
+    db.execute(text("""
+        UPDATE pro_licenses
+           SET license_file_path = NULL, updated_at = :now
+         WHERE venue_id = :vid AND LOWER(pro_name) = :pro
+    """), {"vid": venue_id, "pro": _pro_lc, "now": now})
+    db.commit()
+
+    if stored:
+        try:
+            base = os.path.realpath(
+                f"app/static/uploads/venue/{venue_id}/pro_licenses")
+            target = os.path.realpath(str(stored).lstrip("/"))
+            if target.startswith(base + os.sep):
+                os.remove(target)
+        except FileNotFoundError:
+            # Already gone -- the column is cleared either way, which is
+            # the whole point of doing it first.
+            pass
+        except Exception as _e:
+            logger.warning(
+                f"[PRO] could not unlink license file for venue {venue_id} "
+                f"{_pro_lc}: {_e}")
+
+    return {"status": "removed", "file_path": None}
 
 
 # ── FLYER SETTINGS (in venues.py so they work even if flyers.py not registered) ──

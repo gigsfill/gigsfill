@@ -2640,7 +2640,7 @@
 /* The uploaded-license cell. Empty until a PDF is attached, which is the
    point of it: an empty cell still holds its column, so Expires / Annual
    Fee / Upload sit in the same place on every row. */
-.pro-file-cell { font-size: 0.75rem; color: var(--text-muted); }
+.pro-file-cell { font-size: 0.75rem; color: var(--text-muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pro-fld-lbl { display: none; }
 @media (max-width: 1024px) {
   .pro-license-row {
@@ -5656,7 +5656,7 @@
      after api-globals.js and gf-error-text.js, both of which it uses:
      `gfBindMoneyInput` for the money boxes and `gfErrText` so a refused
      save or upload prints the server's own reason. -->
-<script src="/app/static/js/venue-pro-licensing.js?v=3"></script>
+<script src="/app/static/js/venue-pro-licensing.js?v=4"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
 <script src="/app/static/js/gig-hover-card.js?v=31"></script>

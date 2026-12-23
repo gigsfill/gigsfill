@@ -8,6 +8,45 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-23 (an uploaded license comes back off):** the panel could
+  attach a PDF to a PRO and never detach it. The owner asked for it two
+  ways in one breath -- a Delete beside Upload that also wiped the number
+  and the expiry, *"or if better, just have a 'Remove' button next to the
+  uploaded file so user can delete it. then, user can just erase the text
+  boxes if they don't want anything entered"* -- and the second is what
+  shipped, because beside the link the control means THIS FILE, exists only
+  while there is one, and cannot be pressed by somebody who has not seen
+  what it takes away; the two text boxes already save an empty value as
+  NULL through the panel's own PUT, in front of the venue, which is what
+  makes the smaller control sufficient rather than merely tidier.
+  `DELETE /api/venues/{id}/pro-licenses/{pro}/upload` is the fourth
+  endpoint. Four decisions in it. The **row survives** -- it is upserted on
+  `(venue_id, pro_name)` and carries `annual_fee_cents`, the figure the
+  recovery calculator is built on, so a `DELETE FROM pro_licenses` would
+  move the suggested per-show figure with nothing on screen to explain it.
+  The pointer is cleared and **committed before** the unlink is attempted,
+  so a row whose file was lost is not the one row a venue can never tidy
+  up; the test pins that as a POSITION, since both orderings hold the same
+  lines. The stored path is a **string, not a fact** -- bytes are removed
+  only where it resolves inside that venue's own licensing folder, and a
+  legacy or hand-edited value has its column cleared and its file left
+  alone. And `_PRO_UPLOAD_NAMES` is now ONE whitelist, hoisted out of the
+  upload handler, because `pro_name` reaches a path on disk in both
+  directions. Browser side: `_fileLink` became `_fileCell` (one speller for
+  all three drawers), the Remove is confirmed and the confirmation is the
+  only place the venue is told the number, expiry and annual fee are
+  untouched, and a refusal puts the cell BACK -- an empty cell says the
+  file has gone, so leaving it empty states the opposite of the truth.
+  Three test traps: a mutation making the straight-to-delete fallback
+  unconditional leaves every *"is `showConfirm` present?"* assertion green
+  (the test slices to the first `_removeFile(` and requires the `typeof`
+  guard above it); capturing the cell's contents after the "Removing..."
+  wipe leaves nothing to restore; and the disk cases `monkeypatch.chdir`
+  rather than writing into the real `app/static/uploads` tree, where a
+  root-owned file is the `chown www-data` trap in another costume. 68 tests
+  in `tests/test_the_venue_recovers_its_license_fee.py` (50 before);
+  13 mutants planted for this pass, all 13 caught.
+
 - **2026-12-23 (the licensing panel, read back and corrected):** the owner
   read the shipped panel and sent eight corrections. The three that are
   behavior: the panel **auto-saves as you type**, so a successful write was

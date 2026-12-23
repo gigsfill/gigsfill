@@ -784,6 +784,30 @@ def test_the_approval_email_renders_it_too(db, seed_entities):
 # layout engine, so nothing here measures rendering. What it CAN pin is the
 # declaration that produces it and the document it ships in.
 
+def _js_assigned(src, name):
+    """The body of `name = function (...) { ... }`, brace-matched.
+
+    `_js_body` below anchors on the `function <name>(` form and so cannot
+    see a global published as an assignment, which is how every handler an
+    inline `onclick=` reaches is written in this tree.
+    """
+    i = src.find(name + " = function")
+    if i < 0:
+        return ""
+    j = src.find("{", i)
+    if j < 0:
+        return ""
+    depth = 0
+    for k in range(j, len(src)):
+        if src[k] == "{":
+            depth += 1
+        elif src[k] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[j:k + 1]
+    return ""
+
+
 def _js_body(src, name):
     """The body of `function name(...) { ... }`, brace-matched. A whole-file
     search is what let an earlier check in this repo match an identical line
@@ -896,12 +920,12 @@ def test_the_uploaded_license_link_is_in_the_row_and_title_cased():
     Case label in one of them only reads as a rendering fault."""
     js = _src('app/static/js/venue-pro-licensing.js')
     assert js.count("View Uploaded License") == 1, (
-        "more than one speller, or none: the label lives in `_fileLink`")
+        "more than one speller, or none: the label lives in `_fileCell`")
     assert "View uploaded license" not in js
-    body = _js_body(js, "_fileLink")
+    body = _js_body(js, "_fileCell")
     assert "View Uploaded License" in body and "&#128196;" in body
     # Both drawers go through it.
-    assert js.count("_fileLink(") >= 3, "a call site still builds its own anchor"
+    assert js.count("_fileCell(") >= 3, "a call site still builds its own anchor"
     # IN the row, which is a POSITION and not a presence: the old shape kept
     # the same id and the same anchor and merely sat after the row's closing
     # tag, so every "is the link there?" assertion passed against it.
@@ -1090,3 +1114,255 @@ def test_nothing_spells_it_the_british_way():
     # The presence half: a spelling sweep whose search is broken reports a
     # clean tree.
     assert "license" in _src('backend/services/pro_license.py').lower()
+
+
+# ── 10. taking the uploaded file back off ─────────────────────────────────
+#
+# 2026-12-23, the owner, having first asked for a Delete beside Upload that
+# would clear the number and the expiry as well: *"or if better, just have a
+# 'Remove' button next to the uploaded file so user can delete it. then, user
+# can just erase the text boxes if they don't want anything entered"*.
+#
+# That is the shape built, and the difference is what the control can
+# promise. Beside the link it means THIS FILE, it exists only while there is
+# a file, and nobody can press it without having seen what it takes away.
+# Beside Upload it would have had to reach two boxes the venue can already
+# clear by looking at them -- and those boxes save an empty value as NULL
+# through the panel's own PUT, which is the half that makes the smaller
+# control sufficient rather than merely tidier.
+
+
+def _attached(db, venue_id=20, pro="ASCAP",
+              path="/app/static/uploads/venue/20/pro_licenses/ascap_abc12345.pdf",
+              number="A-1", fee=80000):
+    db.execute(text(
+        "INSERT INTO pro_licenses (venue_id, pro_name, license_number, "
+        "annual_fee_cents, license_file_path) "
+        "VALUES (:v, :p, :n, :f, :path)"),
+        {"v": venue_id, "p": pro, "n": number, "f": fee, "path": path})
+    db.commit()
+
+
+def test_removing_the_file_keeps_the_row_and_everything_else_in_it(db, seed_entities):
+    """The row is NOT deleted.
+
+    `pro_licenses` is upserted on `(venue_id, pro_name)` and carries
+    `annual_fee_cents` -- the figure the whole recovery calculator is built
+    on. A DELETE of the row would take the annual fee with it, the suggested
+    per-show figure would silently change, and nothing on screen would
+    explain where it went.
+    """
+    from backend.routes import venues as vr
+    _attached(db)
+    out = vr.delete_pro_license_file(20, "ASCAP", user=_User(2), db=db)
+    assert out["file_path"] is None
+
+    row = db.execute(text(
+        "SELECT license_number, annual_fee_cents, license_file_path "
+        "  FROM pro_licenses WHERE venue_id = 20 AND pro_name = 'ASCAP'"
+    )).mappings().fetchone()
+    assert row is not None, "the row was deleted, taking the annual fee with it"
+    assert row["license_file_path"] is None
+    assert row["license_number"] == "A-1", (
+        "the number is the venue's to clear, in front of them, in its own box")
+    assert row["annual_fee_cents"] == 80000
+
+
+def test_removing_the_file_deletes_it_from_disk(db, seed_entities, tmp_path,
+                                                monkeypatch):
+    """The bytes go too, not just the pointer. The upload writes relative to
+    the process CWD, so the test moves the CWD rather than writing into the
+    real `app/static/uploads` tree -- a root-owned file left there is the
+    `chown www-data` trap in another costume."""
+    from backend.routes import venues as vr
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "app" / "static" / "uploads" / "venue" / "20" / "pro_licenses"
+    folder.mkdir(parents=True)
+    f = folder / "ascap_abc12345.pdf"
+    f.write_bytes(b"%PDF-1.4 not really")
+    _attached(db)
+
+    vr.delete_pro_license_file(20, "ASCAP", user=_User(2), db=db)
+    assert not f.exists(), "the pointer was cleared and the PDF left on disk"
+
+
+@pytest.mark.parametrize("stored,why", [
+    ("/app/static/uploads/venue/21/pro_licenses/theirs.pdf",
+     "another venue's folder"),
+    ("/app/static/uploads/venue/20/pro_licenses/../../../../secret.pdf",
+     "a traversal out of the venue's own folder"),
+    ("/etc/passwd", "an absolute path that was never ours"),
+])
+def test_a_path_outside_the_venues_own_folder_is_cleared_but_never_unlinked(
+        db, seed_entities, tmp_path, monkeypatch, stored, why):
+    """The stored path is a STRING, not a fact.
+
+    Every unlink in this tree that trusted one has had to be fixed. So the
+    column is cleared either way -- the venue asked for the file to go and a
+    pointer that cannot be cleared is a dead button -- and the bytes are
+    touched only when the path really resolves inside this venue's own
+    licensing folder.
+    """
+    from backend.routes import venues as vr
+    monkeypatch.chdir(tmp_path)
+    victim = tmp_path / stored.lstrip("/")
+    victim.parent.mkdir(parents=True, exist_ok=True)
+    victim.write_bytes(b"not yours")
+    _attached(db, path=stored)
+
+    vr.delete_pro_license_file(20, "ASCAP", user=_User(2), db=db)
+    assert victim.exists(), f"unlinked a file in {why}"
+    row = db.execute(text(
+        "SELECT license_file_path FROM pro_licenses "
+        " WHERE venue_id = 20 AND pro_name = 'ASCAP'")).fetchone()
+    assert row[0] is None, "the pointer survived, so the button reads as dead"
+
+
+def test_a_file_that_is_already_gone_still_clears_the_pointer(db, seed_entities,
+                                                              tmp_path, monkeypatch):
+    """Which is why the column is cleared and committed BEFORE the unlink is
+    attempted: a row whose file was lost must not be the one row the venue
+    can never tidy up."""
+    from backend.routes import venues as vr
+    monkeypatch.chdir(tmp_path)
+    _attached(db)
+    vr.delete_pro_license_file(20, "ASCAP", user=_User(2), db=db)
+    row = db.execute(text(
+        "SELECT license_file_path FROM pro_licenses "
+        " WHERE venue_id = 20 AND pro_name = 'ASCAP'")).fetchone()
+    assert row[0] is None
+
+
+def test_the_pointer_is_cleared_before_the_unlink_is_tried():
+    """A POSITION, not a presence: both orderings contain the same lines, and
+    with the unlink first a permissions failure on the file leaves the row
+    pointing at something the venue has already been told has gone."""
+    vn = _strip_py_comments('backend/routes/venues.py')
+    i = vn.find("def delete_pro_license_file")
+    body = vn[i:vn.find("\n@router", i + 10)]
+    assert body, "the delete endpoint is gone"
+    clear = body.find("license_file_path = NULL")
+    commit = body.find("db.commit()")
+    unlink = body.find("os.remove(")
+    assert 0 < clear < commit < unlink, (clear, commit, unlink)
+
+
+def test_a_row_that_has_nothing_attached_is_not_a_refusal(db, seed_entities):
+    """404 here would put a refusal on screen for a button the venue can only
+    have pressed because a file WAS showing, which reads as a fault rather
+    than as the no-op it is."""
+    from backend.routes import venues as vr
+    out = vr.delete_pro_license_file(20, "BMI", user=_User(2), db=db)
+    assert out["file_path"] is None
+
+
+@pytest.mark.parametrize("crafted", ["../../etc", "ascap/../../..", "", "ASCAP;rm"])
+def test_a_crafted_pro_name_is_refused_on_the_way_out_too(db, seed_entities,
+                                                          crafted):
+    """`pro_name` reaches a path on disk in BOTH directions. The upload has
+    whitelisted it since the May 2026 audit; the remove has to as well, and
+    off the same list."""
+    from fastapi import HTTPException
+    from backend.routes import venues as vr
+    with pytest.raises(HTTPException) as e:
+        vr.delete_pro_license_file(20, crafted, user=_User(2), db=db)
+    assert e.value.status_code == 400
+
+
+def test_the_pro_whitelist_is_one_list():
+    """Two copies of a whitelist is a copy that drifts -- and this one
+    decides what may reach a filename and an unlink."""
+    vn = _strip_py_comments('backend/routes/venues.py')
+    assert "_PRO_ALLOWED" not in vn, "the upload's local copy is back"
+    assert vn.count("_PRO_UPLOAD_NAMES = ") == 1
+    for fn in ("def upload_pro_license", "def delete_pro_license_file"):
+        i = vn.find(fn)
+        assert i > 0, fn
+        body = vn[i:vn.find("\n@router", i + 10)]
+        assert "_PRO_UPLOAD_NAMES" in body, fn
+
+
+def test_the_remove_sits_beside_the_file_and_nowhere_else():
+    """Beside the LINK, not beside Upload. The cell is drawn only when there
+    is a path, so the control cannot exist with nothing to remove -- which is
+    the whole reason this shape needs no "nothing attached" state."""
+    js = _src('app/static/js/venue-pro-licensing.js')
+    cell = _js_body(js, "_fileCell")
+    assert "gfRemoveProLicenseFile" in cell, "the Remove button left the cell"
+    assert ">Remove<" in cell
+    rows = _js_body(js, "_buildRows")
+    assert "gfRemoveProLicenseFile" not in rows, (
+        "a Remove button is drawn with the row, so it shows on a PRO with no "
+        "file attached")
+    assert ">Upload<" in rows, "the presence half: this slice still finds buttons"
+
+
+def test_a_refused_remove_puts_the_file_back_on_screen():
+    """An empty cell says the file has gone. Leaving it empty after a refusal
+    is the screen stating the opposite of the truth, and the venue's next
+    move is to stop looking for a file that is still there."""
+    js = _src('app/static/js/venue-pro-licensing.js')
+    body = _js_body(js, "_removeFile")
+    assert body, "the remover is gone"
+    captured = body.find("var prev =")
+    wiped = body.find("Removing...")
+    restored = body.find("fileEl.innerHTML = prev")
+    assert 0 < captured < wiped, (
+        "the cell is overwritten before its contents are captured, so there "
+        "is nothing to put back")
+    assert restored > wiped, "a refusal leaves the cell empty"
+    # And the reason reaches the screen rather than a hardcoded word.
+    assert "gfErrText" in body
+
+
+def test_removing_asks_first_and_names_what_it_is_not_touching():
+    """Deleting somebody's own uploaded document is not undoable. The
+    confirmation is also the only place the venue is told the number and the
+    expiry are untouched -- "Remove" on a license row could reasonably be
+    read as removing the license."""
+    js = _src('app/static/js/venue-pro-licensing.js')
+    handler = _js_assigned(js, "window.gfRemoveProLicenseFile")
+    assert handler, "the handler is gone or is no longer an assignment"
+    handler = re.sub(r"/\*.*?\*/", "", handler, flags=re.S)
+    # Not merely PRESENT -- reached. Dropping the `typeof` condition leaves
+    # the whole confirmation below an unconditional early return, which is a
+    # one-click irreversible delete with every "is showConfirm there?"
+    # assertion still green; that mutation survived the first draft.
+    before = handler[:handler.find("_removeFile(")]
+    assert "typeof window.showConfirm !== 'function'" in before, (
+        "the straight-to-delete path is no longer the fallback arm")
+    assert "showConfirm(" in handler
+    low = handler.lower()
+    for word in ("license number", "expiry date", "cannot be recovered"):
+        assert word in low, word
+    # `gf-modals` keeps a dialog OPEN when a handler returns a Promise, so an
+    # async handler closes its own dialog before its first await -- otherwise
+    # the failure path writes its status line behind a live confirmation.
+    assert "closeAllModals()" in handler
+    assert handler.find("closeAllModals()") < handler.find("await "), (
+        "the dialog is closed after the first await")
+
+
+def test_the_remove_endpoint_asks_the_shared_gate(db, seed_entities):
+    """Same gate as its three siblings, and never a fifth inline copy of it:
+    every inline copy in this tree has turned out to be missing
+    `deleted_at IS NULL`."""
+    from backend.routes import venues as vr
+    _attached(db)
+    db.execute(text("UPDATE venues SET deleted_at = '2027-01-01' WHERE id = 20"))
+    db.commit()
+    with pytest.raises(Exception):
+        vr.delete_pro_license_file(20, "ASCAP", user=_User(2), db=db)
+
+
+def test_the_remove_is_not_a_page_refresh(db, seed_entities):
+    """The DELETE is a non-GET, so the site-wide refresh wrapper would fire
+    on it -- and this panel is the one place a refresh is wrong, because it
+    auto-saves as you type. The existing skip entry has to cover the file
+    paths and not only the settings PUT."""
+    import re as _re
+    src = _src('app/static/js/gf-reload-after-save.js')
+    src = _re.sub(r"/\*.*?\*/", "", src, flags=_re.S)
+    pats = _re.findall(r"/(\\\/[^\n]*?)/,?\n", src)
+    url = "/api/venues/20/pro-licenses/ASCAP/upload"
+    assert any(_re.search(p.replace("\\/", "/"), url) for p in pats), pats

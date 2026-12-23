@@ -70,13 +70,30 @@
     el.value = (cents == null) ? '' : (Number(cents) / 100).toFixed(2);
   }
 
-  /* The uploaded-license link, in one place: both the load and the
-     upload draw it, and a Title Case label in one of them only reads as a
-     rendering fault. */
-  function _fileLink(path) {
+  /* The uploaded-license cell, in one place: the load, the upload and a
+     failed remove all draw it, and a Title Case label in one of them only
+     reads as a rendering fault.
+
+     Remove sits BESIDE the link rather than beside Upload (2026-12-23, the
+     owner's own second reading of it: *"just have a 'Remove' button next to
+     the uploaded file so user can delete it. then, user can just erase the
+     text boxes if they don't want anything entered"*). The two are the same
+     gesture read two ways, and the difference is what the control can
+     promise: next to the link it means *this file*, it only exists while
+     there is a file, and it cannot be pressed by somebody who has not seen
+     what it will take away. A Delete next to Upload would have had to clear
+     the number and the expiry too -- boxes that already save empty, in
+     front of the venue, with no confirmation needed. */
+  function _fileCell(pro, path) {
     return '<a href="' + _esc(path) + '" target="_blank" rel="noopener" '
       + 'title="Open the PDF you attached for this PRO. Only your own venue team can see it."'
-      + ' style="color: var(--cyan); white-space: nowrap;">&#128196; View Uploaded License</a>';
+      + ' style="color: var(--cyan); white-space: nowrap;">&#128196; View Uploaded License</a>'
+      + '<button type="button" onclick="window.gfRemoveProLicenseFile(\'' + _esc(pro) + '\')" '
+      + 'title="Delete this PDF. Your license number and expiry date are left as they are." '
+      + 'style="padding: 2px 8px; background: rgba(239,68,68,0.12); '
+      + 'border: 1px solid rgba(239,68,68,0.4); color: #fca5a5; border-radius: 5px; '
+      + 'font-size: 0.68rem; font-weight: 600; white-space: nowrap; cursor: pointer;"'
+      + '>Remove</button>';
   }
 
   function _buildRows() {
@@ -309,7 +326,7 @@
         if (expEl && lic.expiration_date) expEl.value = lic.expiration_date;
         if (feeEl) _boxFromCents(feeEl, lic.annual_fee_cents);
         if (fileEl && lic.license_file_path) {
-          fileEl.innerHTML = _fileLink(lic.license_file_path);
+          fileEl.innerHTML = _fileCell(lic.pro_name, lic.license_file_path);
         }
       });
       var rec = d.recovery || {};
@@ -389,7 +406,7 @@
       }
       var d = await res.json();
       if (fileEl) {
-        fileEl.innerHTML = _fileLink(d.file_path);
+        fileEl.innerHTML = _fileCell(_uploadTarget, d.file_path);
       }
     } catch (e) {
       if (fileEl) {
@@ -404,6 +421,66 @@
     _uploadTarget = proName;
     var el = document.getElementById('proLicenseFileInput');
     if (el) el.click();
+  };
+
+  /* Remove the attached PDF for one PRO.
+   *
+   * The cell is put back exactly as it was if the server refuses. An empty
+   * cell says the file has gone, so leaving it empty after a failure is the
+   * screen stating the opposite of the truth -- and the venue's next move
+   * would be to stop looking for a file that is still there. The reason
+   * goes to the panel's own status line, which is the only surface left
+   * once the confirmation has closed.
+   */
+  async function _removeFile(proName) {
+    var vid = _venueId();
+    if (!vid) return;
+    var fileEl = document.getElementById('pro_' + String(proName).toLowerCase() + '_file');
+    var prev = fileEl ? fileEl.innerHTML : '';
+    if (fileEl) fileEl.innerHTML = '<span style="color: var(--text-muted);">Removing...</span>';
+    _status('Removing...', 'var(--text-gray)');
+    try {
+      var res = await fetch('/api/venues/' + vid + '/pro-licenses/'
+                            + encodeURIComponent(proName) + '/upload',
+                            { method: 'DELETE', credentials: 'include' });
+      if (!res.ok) {
+        var msg = await (window.gfErrText
+          ? window.gfErrText(res, 'Could not remove the file')
+          : Promise.resolve('Could not remove the file'));
+        throw new Error(msg || 'Could not remove the file');
+      }
+      if (fileEl) fileEl.innerHTML = '';
+      _status('\u2713 License file removed', '#22c55e');
+    } catch (e) {
+      if (fileEl) fileEl.innerHTML = prev;
+      _status('\u2717 ' + (e && e.message ? e.message : 'Could not remove the file'),
+              '#ef4444');
+    }
+  }
+
+  window.gfRemoveProLicenseFile = function (proName) {
+    /* Deleting somebody's own uploaded document is not undoable, so it is
+       confirmed -- and the confirmation is where the venue is told what is
+       NOT being touched, because "Remove" beside a license row could
+       reasonably be read as removing the license. */
+    if (typeof window.showConfirm !== 'function') { _removeFile(proName); return; }
+    window.showConfirm(
+      'Remove the uploaded ' + proName + ' license?',
+      'The PDF you attached is deleted and cannot be recovered. Your '
+        + proName + ' license number, expiry date and annual fee are left '
+        + 'exactly as they are — clear those boxes yourself if you want them '
+        + 'empty too.',
+      async function () {
+        /* `gf-modals` keeps a dialog open when a handler returns a Promise,
+           so an async handler closes its own dialog before its first await
+           -- otherwise the failure path writes its status line behind a
+           confirmation still on screen. */
+        window.closeAllModals();
+        await _removeFile(proName);
+      },
+      null,
+      { tone: 'warning', confirmLabel: 'Remove File', confirmStyle: 'danger' }
+    );
   };
 
   /* Called by `switchEmailSubTab` when the Licensing sub-tab opens.

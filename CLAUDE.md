@@ -342,7 +342,24 @@ not re-open the setup popup at every venue that had already finished. And a
 `pro-licenses` endpoints, so the non-dismissible wall was the only thing in
 the way, and `venue-payment-guard.js` now carries its own way in -- the wall
 CLOSES rather than weakening, `suspensionActive` stays true and the gig-save
-gate still re-opens it.
+gate still re-opens it. There are **four** endpoints now: the file comes
+back off beside the LINK, not beside Upload (2026-12-23, the owner's own
+second reading of his ask). The difference is what the control can promise
+-- beside the link it means *this file*, it exists only while there is one,
+and nobody presses it without having seen what it takes away, whereas beside
+Upload it would have had to clear the number and the expiry too, boxes that
+already save an empty value as NULL in front of the venue. The ROW survives
+the delete, because `annual_fee_cents` lives in it and is what the whole
+calculator rests on; the column is cleared and COMMITTED before the unlink is
+attempted, so a row whose file was lost is not the one row a venue can never
+tidy up; and the stored path is a string, not a fact, so the bytes are
+touched only where it resolves inside that venue's own licensing folder --
+`_PRO_UPLOAD_NAMES` is one whitelist because `pro_name` now reaches a path in
+both directions. Two test traps: a mutation making the straight-to-delete
+path unconditional leaves every *"is `showConfirm` there?"* assertion green,
+so the test slices to the first `_removeFile(` and requires the `typeof`
+guard above it; and a refusal must put the cell BACK, since an empty cell
+says the file has gone -- captured before the wipe, restored in the `catch`.
 
 **A note about a NIGHT and a note about an ACT are two screens, and the
 automatic half of the second must not accuse anybody.** `venue_gig_notes`
