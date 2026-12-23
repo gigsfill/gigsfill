@@ -1,8 +1,8 @@
-"""A venue recovers its PRO licence fees from artist pay, and says so.
+"""A venue recovers its PRO license fees from artist pay, and says so.
 
 2026-12-23, the owner: *"some venues take these fees out of their artist
 pay! We need to implement this."* And on the follow-up: *"split the acts"*
--- the licence covers the NIGHT, so a three-act bill carries a third each.
+-- the license covers the NIGHT, so a three-act bill carries a third each.
 
 WHAT THIS FILE IS DEFENDING. Three things, in the order they would hurt.
 
@@ -46,7 +46,7 @@ class _User:
 
 def _recovering(db, venue_id=20, per_show_cents=1400, pct=50, shows=100,
                 fees=(("ASCAP", 80000), ("BMI", 60000)), enabled=True):
-    """Put `venue_id` on licence recovery, the way the panel would."""
+    """Put `venue_id` on license recovery, the way the panel would."""
     for name, cents in fees:
         db.execute(text(
             "INSERT INTO pro_licenses (venue_id, pro_name, annual_fee_cents) "
@@ -98,7 +98,7 @@ def test_the_calculator_divides_the_year_and_rounds_down():
 
 def test_the_annual_total_sums_every_pro(db, seed_entities):
     """Four PROs means four fees. A room carrying ASCAP and BMI pays two
-    licences, and recovering against one of them under-recovers by half."""
+    licenses, and recovering against one of them under-recovers by half."""
     _recovering(db, fees=(("ASCAP", 80000), ("BMI", 60000), ("SESAC", 20000)))
     assert pl.annual_total_cents(db, 20) == 160000
     # A PRO with no fee entered is "not told", not zero-cost -- but it
@@ -286,7 +286,7 @@ def test_the_sentence_names_the_figure_the_gross_and_the_net(db, seed_entities):
 
 def test_a_split_night_says_it_is_split(db, seed_entities):
     """A venue's figure divided three ways reads as a mistake unless the
-    sentence says the licence covers the night."""
+    sentence says the license covers the night."""
     _recovering(db, per_show_cents=900)
     gid = _gig(db, slots=3)
     e = pl.explain(db, gid, 20, 20000)
@@ -328,7 +328,7 @@ def test_the_contract_clause_is_third_person_and_names_the_net(db, seed_entities
     assert "$7.00" in c and "$193.00" in c
     assert "Performer" in c and "Bobs Bar" in c
     assert " you " not in c.lower(), "the contract must not address a reader"
-    # And it says whose obligation the licence remains.
+    # And it says whose obligation the license remains.
     assert "responsibility" in c
     # A split night says so in the document too.
     assert "3 acts" in pl.contract_clause(300, 20000, acts=3, venue_name="Bobs Bar")
@@ -564,7 +564,7 @@ def test_the_cache_busters_moved_with_the_files():
 
 
 def test_the_panel_asks_the_shared_gate(db, seed_entities):
-    """The three pro-licence endpoints restated the access gate inline and
+    """The three pro-license endpoints restated the access gate inline and
     every inline copy in this tree has turned out to be missing
     `deleted_at IS NULL` -- so a tombstoned venue passed."""
     from backend.routes import venues as vr
@@ -603,7 +603,7 @@ def test_the_panel_saves_and_reads_back_what_it_saved(db, seed_entities):
 def test_a_save_that_omits_the_fee_does_not_blank_it(db, seed_entities):
     """A client that does not know about the column must not wipe the
     figures -- and a blank box is "not told", which is not the same answer
-    as "this licence is free"."""
+    as "this license is free"."""
     from backend.routes import venues as vr
     vr.save_pro_licenses(20, {"licenses": [
         {"pro_name": "ASCAP", "annual_fee_cents": 80000}]},
@@ -621,7 +621,7 @@ def test_a_save_that_omits_the_fee_does_not_blank_it(db, seed_entities):
 
 def test_a_nonsense_setting_is_clamped_rather_than_refused(db, seed_entities):
     """The browser already holds the range; a refusal here would lose the
-    rest of the save, which includes the licence numbers."""
+    rest of the save, which includes the license numbers."""
     from backend.routes import venues as vr
     vr.save_pro_licenses(20, {"recovery": {
         "enabled": True, "pct": 5000, "expected_shows": 0,
@@ -774,3 +774,319 @@ def test_the_approval_email_renders_it_too(db, seed_entities):
                                                    pay='200.00'))
     assert '$7.00' in body and '$193.00' in body
     assert '{{pro_fee' not in body
+
+
+# ── 9. the panel pass of 2026-12-23 ───────────────────────────────────────
+#
+# The owner read the shipped panel and sent eight corrections at once. Three
+# of them are behavior and five are layout; the layout half is pinned as
+# source facts because there is no browser in this suite and jsdom has no
+# layout engine, so nothing here measures rendering. What it CAN pin is the
+# declaration that produces it and the document it ships in.
+
+def _js_body(src, name):
+    """The body of `function name(...) { ... }`, brace-matched. A whole-file
+    search is what let an earlier check in this repo match an identical line
+    in a sibling function."""
+    i = src.find("function " + name + "(")
+    if i < 0:
+        return ""
+    j = src.find("{", i)
+    if j < 0:
+        return ""
+    depth = 0
+    for k in range(j, len(src)):
+        if src[k] == "{":
+            depth += 1
+        elif src[k] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[j:k + 1]
+    return ""
+
+
+def test_the_checklist_routes_a_new_venue_to_the_panel():
+    """*"make sure a new venue the checklist they have to complete routes to
+    the correct page for PRO licensing since we moved its location."* There
+    was no such step before: the panel sat on the profile page, which this
+    list reaches only as "Edit Venue Profile", and it moved to a sub-tab."""
+    from backend.routes import onboarding as ob
+    task = [t for t in ob.VENUE_TASKS if t["key"] == "pro_licensing"]
+    assert task, "a new venue is never routed to the licensing panel"
+    assert task[0]["mandatory"] is False, (
+        "a mandatory task that is not complete sets all_complete false, which "
+        "is what refuses the Add Gig modal -- so this would stop every venue "
+        "posting a gig until it opened a panel whose fields are all optional")
+
+    # The browser half. The step is useless if its NAV entry names a tab or
+    # a sub-tab that is not there, and `switchTab` / `switchEmailSubTab`
+    # both return SILENTLY on a name they do not know.
+    js = _src('app/static/js/onboarding-checklist.js')
+    nav = js[js.find("const VENUE_NAV"):js.find("const ARTIST_NAV")]
+    assert "pro_licensing" in nav, "the task has no route in the browser"
+    entry = nav[nav.find("pro_licensing"):]
+    entry = entry[:entry.find("},", entry.find("subtab"))]
+    assert "'emailcenter'" in entry, entry
+    assert "switchEmailSubTab" in entry and "'licensing'" in entry, entry
+
+    # And the two things that selector has to find really are in the page.
+    cal = _src('app/venue-create-gigs.html')
+    assert "switchTab('emailcenter'" in cal
+    assert "switchEmailSubTab('licensing'" in cal
+    assert 'id="ec-licensing"' in cal
+
+
+def test_an_existing_venue_is_not_re_nagged_by_the_new_step(db):
+    """Adding a row to VENUE_TASKS makes `all_complete` false again for every
+    venue that had already finished, which re-opens the setup popup at them --
+    the exact nag the 2026-11-16 pass went to lengths to stop. So the
+    migration seeds a visit for every venue that predates the step.
+
+    The statement is read OUT of `db.py` rather than restated here: a copy
+    would keep passing after the real one was edited."""
+    src = _src('backend/db.py')
+    i = src.find("'pro_licensing', CURRENT_TIMESTAMP")
+    assert i > 0, "no backfill, so every finished venue is nagged again"
+    start = src.rfind("INSERT OR IGNORE INTO onboarding_visits", 0, i)
+    end = src.find('"""', i)
+    stmt = src[start:end].strip()
+
+    db.execute(text("CREATE TABLE IF NOT EXISTS onboarding_visits ("
+                    "  id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT, "
+                    "  entity_id INTEGER, task_key TEXT, visited_at DATETIME, "
+                    "  UNIQUE(entity_type, entity_id, task_key))"))
+    db.execute(text("INSERT INTO venues (id, venue_name, created_at) "
+                    "VALUES (901, 'Old Room', '2026-06-01 10:00:00')"))
+    db.execute(text("INSERT INTO venues (id, venue_name, created_at) "
+                    "VALUES (902, 'New Room', '2027-01-04 10:00:00')"))
+    # An old row with no timestamp at all is still an old row.
+    db.execute(text("INSERT INTO venues (id, venue_name) VALUES (903, 'No Date')"))
+    db.commit()
+
+    db.execute(text(stmt))
+    db.execute(text(stmt))            # idempotent: it runs on every startup
+    db.commit()
+    seeded = {r[0] for r in db.execute(text(
+        "SELECT entity_id FROM onboarding_visits "
+        " WHERE task_key = 'pro_licensing'")).fetchall()}
+    assert 901 in seeded and 903 in seeded, seeded
+    assert 902 not in seeded, (
+        "a venue created after the step was added is the venue the step "
+        "exists for, and the seed would hide it")
+
+
+def test_the_tab_says_pro_licensing_and_still_answers_to_licensing():
+    """The label changed and the ADDRESS did not -- the same split as
+    `lineup` the tab versus "Gig Line-Up" the label. Renaming the address
+    would break `&sub=licensing`, the checklist route, the suspension
+    dialog's way in and the profile page's pointer, all silently."""
+    cal = _src('app/venue-create-gigs.html')
+    assert ">PRO Licensing</button>" in cal, "the sub-tab still reads Licensing"
+    assert "switchEmailSubTab('licensing', this)" in cal
+    assert 'id="ec-licensing"' in cal
+    assert "&sub=licensing" in _src('app/static/js/venue-edit-init.js')
+
+
+def test_the_uploaded_license_link_is_in_the_row_and_title_cased():
+    """*"on each PRO line, if a license is uploaded we have below the PRO
+    line, 'View uploaded license', capitalize each word, and, move this icon
+    and words to the same line as everything else for that PRO."*
+
+    Two call sites draw this link -- the load and the upload -- so a Title
+    Case label in one of them only reads as a rendering fault."""
+    js = _src('app/static/js/venue-pro-licensing.js')
+    assert js.count("View Uploaded License") == 1, (
+        "more than one speller, or none: the label lives in `_fileLink`")
+    assert "View uploaded license" not in js
+    body = _js_body(js, "_fileLink")
+    assert "View Uploaded License" in body and "&#128196;" in body
+    # Both drawers go through it.
+    assert js.count("_fileLink(") >= 3, "a call site still builds its own anchor"
+    # IN the row, which is a POSITION and not a presence: the old shape kept
+    # the same id and the same anchor and merely sat after the row's closing
+    # tag, so every "is the link there?" assertion passed against it.
+    rows = _js_body(js, "_buildRows")
+    close = rows.rfind("+ '</div>'")
+    cell = rows.find('_file" class="pro-file-cell"')
+    assert 0 < cell < close, (
+        "the uploaded-license link is outside the row again, so it draws on "
+        "its own line under the PRO")
+    assert "margin: -4px 0 8px 86px" not in js, (
+        "the old under-the-row position is still being written")
+
+
+def test_the_license_number_box_is_bounded():
+    """*"Shorten the License Number text box, no need for more than 20
+    characters to be shown."* It used to be the row's `1fr`, so it took every
+    spare pixel and pushed the rest right."""
+    css = _src('app/venue-create-gigs.html')
+    i = css.find(".pro-license-row {")
+    rule = css[i:css.find("}", i)]
+    assert "186px" in rule, rule
+    # The FLEXIBLE track is the file column in the middle, which is what keeps
+    # Expires / Annual Fee / Upload at the same place on every row whether or
+    # not a PDF is attached.
+    cols = rule[rule.find("grid-template-columns:"):]
+    cols = cols[:cols.find(";")]
+    tracks = [t.strip() for t in cols.split(":", 1)[1].split()]
+    assert tracks.index("minmax(0,") == 2, tracks
+    # And the LAST track is a number, not `auto`. An `auto` track sizes to
+    # its own content, and the heading row's last cell is empty while the
+    # row's holds the Upload button -- so the heading row gave its flexible
+    # track ~75px more and every heading from Expires rightward sat that far
+    # right of the box it heads. Identical template strings are not enough
+    # on their own; this is the half that makes them resolve alike.
+    assert tracks[-1] != "auto;" and tracks[-1] != "auto", tracks
+    assert 'size="20"' in _src('app/static/js/venue-pro-licensing.js')
+
+
+def test_the_headings_line_up_with_the_boxes_they_head():
+    """*"just make sure these headers are left justified for each of their
+    columns, now they don't line up very well."* A heading sits at its
+    track's left edge; the text inside an input starts 13px in (10px padding
+    plus a 1px border, from `gigsfill.css`)."""
+    css = _src('app/venue-create-gigs.html')
+
+    def _tracks(sel):
+        i = css.find(sel + " {")
+        assert i > 0, sel
+        rule = css[i:css.find("}", i)]
+        c = rule[rule.find("grid-template-columns:"):]
+        return " ".join(c[:c.find(";")].split())
+
+    assert _tracks(".pro-license-row") == _tracks(".pro-license-head"), (
+        "the headings and the cells they head are on different tracks, so "
+        "nothing below them can line up")
+    # The two columns that hold an input, and only those, carry the inset.
+    assert ".pro-license-head > :nth-child(2)" in css
+    assert ".pro-license-head > :nth-child(4) { padding-left: 13px; }" in css
+    # Six cells in the heading row, six in the row, so column n heads column n.
+    head = css[css.find('<div class="pro-license-head">'):]
+    head = head[:head.find("</div>")]
+    assert head.count("<span>") == 6, head
+
+
+def test_every_calculator_box_has_the_same_edges():
+    """*"the $ and % signs are making the text boxes shift so it looks bad,
+    align all text boxes, move the symbols just outside of them."*
+
+    The mechanism is that the symbol cell is PRESENT AND EMPTY on the rows
+    that have no symbol. A cell that collapses when empty puts the shift
+    straight back, so this is the assertion that matters."""
+    cal = _src('app/venue-create-gigs.html')
+    calc = cal[cal.find('id="proRecoveryCalc"'):]
+    calc = calc[:calc.find('id="proRecoveryExplain"')]
+    cells = calc.count('class="pro-calc-val"')
+    assert cells == 4, (cells, "the annual total, the two numbers and the "
+                               "per-show figure all share one value column")
+    assert calc.count('class="pro-sym"') == 8, (
+        "eight symbol cells for four rows -- one before and one after each "
+        "box, empty where there is no symbol")
+    # No box carries its own width any more; the track does.
+    assert "width: 92px" not in calc, calc[:200]
+    css = _src('app/venue-create-gigs.html')
+    i = css.find(".pro-calc-val {")
+    rule = css[i:css.find("}", i)]
+    assert "grid-template-columns: 14px 96px 14px" in rule, rule
+
+
+def test_the_panel_does_not_refresh_the_page_after_a_save():
+    """*"Changing an option, we show 'Saved', and the page refreshes and we
+    leave this tab. don't refresh the page after save."*
+
+    Every box here auto-saves 600ms after the last keystroke, so the reload
+    landed 1.1s later and took the focus and the sub-tab with it."""
+    wrapper = _src('app/static/js/gf-reload-after-save.js')
+    skip = wrapper[wrapper.find("var SKIP = ["):]
+    skip = skip[:skip.find("];")]
+    # Comments OUT first: this list is half prose, and the comment beside the
+    # new entry names `/api/venues/{id}` -- which a regex scan reads as a
+    # pattern and which matches almost every write on the site.
+    skip = re.sub(r'/\*.*?\*/', '', skip, flags=re.S)
+    pats = re.findall(r'/((?:[^/\\\n]|\\.)+)/', skip)
+    assert pats, skip
+    for url in ('/api/venues/21/pro-licenses',
+                '/api/venues/21/pro-licenses/ASCAP/upload'):
+        assert any(re.search(p, url) for p in pats), (
+            url, "a save in this panel still reloads the page")
+    # A write that is NOT this panel's must still refresh, or the entry is a
+    # blanket repeal rather than a carve-out.
+    assert not any(re.search(p, '/api/venues/21/lineup/pick') for p in pats)
+
+    # The warranty box goes through the SHARED venue endpoint, which cannot
+    # be on that list -- every other caller of it does want the refresh. So
+    # it opts out for itself, and the opt-out has to be in THAT function:
+    # `_save` is covered by the skip list and would hide a regression here.
+    panel = _src('app/static/js/venue-pro-licensing.js')
+    assert "gfSuppressReload" in _js_body(panel, "_saveCert"), (
+        "ticking the warranty box throws the venue back to the calendar tab")
+
+
+def test_a_suspended_venue_can_still_reach_its_license_records(db, seed_entities):
+    """*"yes let them read while suspended."* The server gates none of the
+    three `pro-licenses` endpoints, so the non-dismissible wall on this page
+    was the only thing in the way."""
+    guard = _src('app/static/js/venue-payment-guard.js')
+    assert "PRO Licensing" in guard, "the wall has no way into the panel"
+    i = guard.find("'📄 PRO Licensing'")
+    assert i > 0, guard[:200]
+    arm = guard[i:guard.find("{ text: '💳 Go to Payments'", i)]
+    assert "'emailcenter'" in arm and "'licensing'" in arm, arm
+    assert "sub=licensing" in arm, (
+        "a page with no Settings tab -- venue-edit in notice mode -- must "
+        "still land on the panel rather than the bare calendar")
+    # The wall is closed, not weakened: the gig-save gate reads this flag and
+    # must still re-open the dialog.
+    assert "suspensionActive = false" not in arm, arm
+
+    # And the server really does let the read through, so the frontend is
+    # not offering something that 403s.
+    from backend.routes import venues as vr
+    db.execute(text("UPDATE venues SET payment_status = 'suspended' WHERE id = 20"))
+    db.commit()
+    out = vr.get_pro_licenses(20, user=_User(2), db=db)
+    assert "licenses" in out and "recovery" in out
+
+
+def test_the_dead_ipad_override_is_gone():
+    """`mobile.css` carried four `!important` grid-area rules aimed at the
+    panel as it stood on `venue-edit.html`. The panel moved; the rules did
+    not, and `venue-create-gigs.html` loads that sheet too -- so a dead fix
+    silently out-shouted the live one on every touch device."""
+    mob = _src('app/static/css/mobile.css')
+    body = re.sub(r'/\*.*?\*/', '', mob, flags=re.S)
+    assert ".pro-license-row" not in body, (
+        "the iPad override is still declared and still beats the page's own "
+        "grid wherever `pointer: coarse` matches")
+    assert "pro-license-row" in mob, (
+        "the tombstone went too -- the next reader re-adds the rule")
+
+
+def test_nothing_spells_it_the_british_way():
+    """The owner, 2026-12-23: change the British spelling to `license`
+    everywhere. The house rule is US spelling in prose and copy and never in
+    identifiers -- there were no identifiers here, every occurrence was a
+    word, which is why a blanket sweep was safe.
+
+    Asserted over RAW text, comments included, because a comment is copy too:
+    this is a spelling rule and not a behavior one, so the usual
+    strip-the-comments-first correction does not apply. The cost is that this
+    file may not quote the misspelling either."""
+    import subprocess
+    files = subprocess.run(["git", "ls-files"], capture_output=True,
+                           text=True, check=True).stdout.split()
+    bad = []
+    for f in files:
+        if not f.endswith((".py", ".js", ".html", ".css", ".md")):
+            continue
+        try:
+            # Spelled in two halves on purpose: written out, the needle
+            # is a match in this very file and the sweep fails on itself.
+            if ("li" + "cence") in open(f, encoding="utf-8").read().lower():
+                bad.append(f)
+        except (OSError, UnicodeDecodeError):
+            continue
+    assert not bad, bad
+    # The presence half: a spelling sweep whose search is broken reports a
+    # clean tree.
+    assert "license" in _src('backend/services/pro_license.py').lower()

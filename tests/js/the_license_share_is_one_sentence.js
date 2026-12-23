@@ -1,4 +1,4 @@
-/* What a venue takes out of artist pay for its PRO licences is ONE figure
+/* What a venue takes out of artist pay for its PRO licenses is ONE figure
  * and ONE sentence, and the browser does not recompute either.
  *
  * `services/pro_license.py` decides the amount -- the per-show figure, the
@@ -10,7 +10,7 @@
  * same guard `the_ask_cooldown_is_one_number.js` and
  * `the_offer_window_is_one_list.js` hold over their own speller pairs.
  *
- *   node tests/js/the_licence_share_is_one_sentence.js
+ *   node tests/js/the_license_share_is_one_sentence.js
  *
  * NO LAYOUT, NO CLOCK. Every assertion is a string, a number or a null, so
  * this needs neither a timezone nor a rendering engine. There is no browser
@@ -171,10 +171,10 @@ check('the venue\'s unpriced copy hedges too',
       /up to|once this night is priced/i.test(tbdVenue.line), tbdVenue.line);
 
 console.log('\n-- the obligation is not transferred --');
-/* `legal.html` and the signup warranty both say maintaining the licences is
+/* `legal.html` and the signup warranty both say maintaining the licenses is
    solely the venue's responsibility. Recovering part of the cost does not
    change that, and the act is the party that needs telling. */
-check('the artist is told the licence is still the venue\'s',
+check('the artist is told the license is still the venue\'s',
       /responsibility/i.test(basic.hover), basic.hover);
 
 console.log('\n-- every surface is reachable --');

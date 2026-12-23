@@ -60,7 +60,24 @@
        when the person closes that confirmation, through
        `window.gfReloadNow()`. */
     /\/lineup\/finalize$/,
-    /\/lineup\/ask-dates$/
+    /\/lineup\/ask-dates$/,
+
+    /* ── a panel that saves as you type ───────────────────────────────
+       2026-12-23, the owner, of Settings -> PRO Licensing: *"Changing an
+       option, we show 'Saved', and the page refreshes and we leave this
+       tab. don't refresh the page after save."*
+
+       Every box in that panel auto-saves 600ms after the last keystroke,
+       so the reload lands 1.1s after the venue stops typing -- taking the
+       focus, and the sub-tab, out from under them mid-form. Nothing on
+       the page renders from this write either: the panel wrote its own
+       "Saved" and already holds the values. Both the settings PUT and the
+       per-PRO upload POST are under this path.
+
+       The warranty checkbox beside them saves through `PUT /api/venues/{id}`,
+       which is the shared venue endpoint and cannot be skipped here, so it
+       calls `window.gfSuppressReload()` for itself. */
+    /\/pro-licenses(\/|$)/
   ];
 
   /* Long enough that a success toast is readable and a handler's own

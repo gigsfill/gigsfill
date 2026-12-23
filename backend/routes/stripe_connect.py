@@ -3137,11 +3137,11 @@ def _enrich_venue_txns_with_slot_details(db, txns):
                    ap.bank_settlement_status,
                    ap.payout_expected_at,
                    -- What this venue recovered from the act for its public
-                   -- performance licences (2026-12-23). On the payout row,
+                   -- performance licenses (2026-12-23). On the payout row,
                    -- because the booking already netted it off
                    -- `amount_cents` -- so without it the venue's own
                    -- breakdown shows a figure lower than the pay it set and
-                   -- nothing saying the difference is its own licence share.
+                   -- nothing saying the difference is its own license share.
                    ap.pro_license_deduction_cents
             FROM gig_slots gs
             LEFT JOIN artists a ON a.id = gs.artist_id
@@ -3411,7 +3411,7 @@ def _enrich_artist_txns_with_deal_info(db, txns):
         door = next((c for c in candidates
                      if (c.get("deal_type") or "").lower() == "door"), None)
         _sd = door or (candidates[0] if candidates else None)
-        # Carry the licence deduction from the TRANSACTION onto the slot
+        # Carry the license deduction from the TRANSACTION onto the slot
         # detail (2026-12-23). The shared `buildPaySlotTooltip` reads it off
         # the slot entry -- it is the one builder both Payments tables use --
         # but the figure lives on the payout row, where it was snapshotted

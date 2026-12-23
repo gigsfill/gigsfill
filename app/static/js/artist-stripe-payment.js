@@ -369,7 +369,7 @@ async function loadArtistEarningsHistory() {
         // the Gig Pay column.
         slot_detail: t.slot_detail || null,
         // What the venue took out of this booking for its public
-        // performance licences (2026-12-23). `gig_fee` above is already
+        // performance licenses (2026-12-23). `gig_fee` above is already
         // NET of it -- `amount_cents` carries the net, which is what the
         // payout really moves -- so this is the only thing on the row that
         // can explain why the figure is lower than the gig said. A snapshot
@@ -468,7 +468,7 @@ function renderArtistEarningsTable() {
         artist_name: null,         // counterparty handled by 2nd arg
         pay: t.gig_fee,            // dollars, helper detects via sd.pay
         deal_type: 'flat',
-        // A legacy row has no gig_slots entry, and the licence deduction
+        // A legacy row has no gig_slots entry, and the license deduction
         // lives on the transaction either way -- so it has to be carried
         // onto the synthesized slot as well, or the hover explains the
         // figure on modern rows and not on old ones.
@@ -494,9 +494,9 @@ function renderArtistEarningsTable() {
     // sentence a contract also states lives.
     if (t.pro_deduction > 0) {
       var _proTip = 'The venue recovered $' + t.pro_deduction.toFixed(2)
-        + ' of its public performance licence fees (ASCAP, BMI and the like)'
+        + ' of its public performance license fees (ASCAP, BMI and the like)'
         + ' from this booking. The pay shown here is after that deduction.'
-        + ' Your contract for this gig states it too. Keeping those licences'
+        + ' Your contract for this gig states it too. Keeping those licenses'
         + ' is the venue\'s own responsibility; this is a share of what they'
         + ' cost.';
       gigFeeCell += '<div style="font-size:0.7rem;color:#f59e0b;margin-top:2px;cursor:help;'

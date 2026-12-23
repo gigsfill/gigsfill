@@ -710,7 +710,7 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
             pay_amount = _get_effective_pay(db, venue_id, artist_id, pay_amount)
 
         # ── Public performance licensing recovery (2026-12-23) ───────────
-        # The venue's PRO licence share comes off the act's pay HERE, after
+        # The venue's PRO license share comes off the act's pay HERE, after
         # the preferred-artist override has raised the floor and before
         # `amount_cents` is computed -- which makes it exactly equivalent to
         # the venue having posted a lower figure, so the platform fee, the

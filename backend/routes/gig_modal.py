@@ -1008,7 +1008,7 @@ def get_gig_modal_data(
             for _lu in _gp_slots.accepted_lineups(dict(gig), dict(_slot))
         ] if _gp_slots.ladder_for(dict(gig), dict(_slot)) else []
 
-    # ── What the venue's licence recovery takes off each slot ────────────
+    # ── What the venue's license recovery takes off each slot ────────────
     # 2026-12-23. Per SLOT and not per gig, because the cap is a share of
     # THIS slot's pay: an opener at $60 and a headliner at $400 on the same
     # night can land on different figures, and quoting one of them for both
@@ -1309,7 +1309,7 @@ def get_gig_modal_data(
         # in force when the gig ENDS governs it, so an upcoming gig says
         # what will happen and a finished one says what did.
         "pays": _pays,
-        # The venue's public performance licence recovery, when it takes
+        # The venue's public performance license recovery, when it takes
         # one out of artist pay (2026-12-23). None when it does not, which
         # every surface must render as nothing rather than as a zero. The
         # per-slot figures ride on `slots[].pro_deduction_cents`, because

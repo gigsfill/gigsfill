@@ -620,56 +620,26 @@
     justify-content: center;
   }
 
-  /* ── the PRO licensing rows, which could not fit four columns ───────
-     2026-12-15, same iPad: *"PUBLIC PERFORMANCE LICENSING section, on
-     ipad, upload button overlaps with date field a little"*.
+  /* ── the PRO licensing rows: REMOVED 2026-12-23 ─────────────────────
+     This held four `!important` grid-area rules that re-laid out
+     `.pro-license-row` as a two-line, three-column block, written on
+     2026-12-15 for the panel as it stood in `venue-edit.html`: *"PUBLIC
+     PERFORMANCE LICENSING section, on ipad, upload button overlaps with
+     date field a little"*. Its reason is gone and its effect was not:
+     the panel moved to Settings -> PRO Licensing on
+     `venue-create-gigs.html`, which loads this sheet too, and the rows
+     there now carry SIX columns with their placement in that page's own
+     stylesheet -- so these rules survived as a dead fix that silently
+     out-shouted the live one on every touch device. An `!important`
+     aimed at an inline `grid-template-columns` that no longer exists
+     beats the stylesheet that replaced it.
 
-     Each `.pro-license-row` in `venue-edit.html` is
-     `grid-template-columns: 90px 1fr 1fr auto` -- name, licence
-     number, expiry date, Upload. A `1fr` track carries an implicit
-     `min-width: auto`, so it will NOT shrink below its item's
-     min-content width, and the coarse-pointer rules above push both
-     inputs to `font-size: 16px` (iOS zooms the page otherwise) with a
-     44px minimum height. A native `input[type="date"]` at 16px has a
-     wide min-content size on WebKit, so the two flexible tracks stop
-     yielding, the row grows past the card, and the `auto` column --
-     Upload -- is the one driven into the date field.
-
-     Fixed by STRUCTURE rather than by tuning widths, so a collision is
-     not possible at any width: the date and the button get their own
-     grid cells on a second line, separated by the row's own 10px
-     column gap. `minmax(0, 1fr)` is the explicit form of the
-     `min-width: 0` that `.logo` needs in `gigsfill.css` for the same
-     reason -- without it a grid item refuses to shrink and the track
-     is flexible in name only.
-
-     Every declaration is `!important` because the four rows carry
-     `grid-template-columns` INLINE, and the Upload buttons are bare
-     <button>s with inline padding -- so they are not reached by the
-     `.btn` rule above and were ~26px tall, the same miss as the admin
-     Demo Requests card below. That is about specificity, not emphasis.
-
-        row 1:  [ ASCAP ] [ licence number .................... ]
-        row 2:  [       ] [ expiry date ......... ] [ Upload ]            */
-  html body .pro-license-row {
-    grid-template-columns: 90px minmax(0, 1fr) auto !important;
-    row-gap: 10px !important;
-  }
-  html body .pro-license-row > span:first-child {
-    grid-area: 1 / 1 / 3 / 2 !important;
-    align-self: center !important;
-  }
-  html body .pro-license-row > input[type="text"] {
-    grid-area: 1 / 2 / 2 / 4 !important;
-  }
-  html body .pro-license-row > input[type="date"] {
-    grid-area: 2 / 2 / 3 / 3 !important;
-  }
-  html body .pro-license-row > button {
-    grid-area: 2 / 3 / 3 / 4 !important;
-    min-height: 44px !important;
-    padding: 4px 16px !important;
-  }
+     The collision it was written for is handled at the source now: the
+     row stacks to two columns at 1024px and under, which is every iPad
+     in portrait and every phone, so the four-column squeeze cannot
+     happen rather than being unpicked afterwards. Deleted rather than
+     left guarded, for the `roster_only_sql` reason -- a dead rule with a
+     confident comment is what the next reader re-aims. */
 
   /* ── the admin Demo Requests card ───────────────────────────────────
      2026-12-09, reported from an iPhone looking at a scheduled demo.

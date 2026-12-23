@@ -124,7 +124,7 @@ def _booking_pay_var(db, gig, slot, artist_id):
 
 
 def _pro_license_vars(db, gig, slot, artist_id, venue_name=None) -> dict:
-    """The venue's public performance licence share, as template variables.
+    """The venue's public performance license share, as template variables.
 
     Worded in `services/pro_license.py` and nowhere else, the same rule
     `_pays_vars` follows: this sentence also appears on the gig modal, in
@@ -152,7 +152,7 @@ def _pro_license_vars(db, gig, slot, artist_id, venue_name=None) -> dict:
                 "pro_fee_amount": f"${each / 100:,.2f}",
                 "pro_fee_line": (
                     f"{who} recovers up to ${each / 100:,.2f} of its public "
-                    f"performance licence fees (ASCAP, BMI and the like) from "
+                    f"performance license fees (ASCAP, BMI and the like) from "
                     f"this booking. Because this is a door deal, it comes off "
                     f"the figure settled after the show rather than the "
                     f"guarantee, and it never takes more than "
@@ -643,7 +643,7 @@ def send_booking_emails(db, gig_id_or_details, slot_id: int = None, skip_artist:
                 # Who pays the artist, worded once in billing_mode.
                 **_pays_vars(db, gig_id, gig["venue_id"],
                              venue_vars.get('venue_name')),
-                # The venue's public performance licence share, if it takes
+                # The venue's public performance license share, if it takes
                 # one out of artist pay. Worded once in pro_license. The
                 # flag is POSITIVE -- there is no inverted section pass --
                 # so an absent key leaves nothing behind.
@@ -1856,7 +1856,7 @@ def send_approval_decision_emails(db, gig_details: dict, artist_id: int,
             'end_time':    format_time_12hr(_slot_end),
             'pay':         pay_display,
             'far_notice_artist': '',
-            # The venue's licence share, on the APPROVAL copy too: when the
+            # The venue's license share, on the APPROVAL copy too: when the
             # venue approves, `approve_booking` skips the artist half of
             # `send_booking_emails` (2026-08-24), so this is the only
             # booking confirmation that act receives -- the one place the

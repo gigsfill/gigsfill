@@ -228,7 +228,7 @@ what the server refused. Not waived: a rotation hold at an
 reached it; and a bare "must not raise" there tests Stripe onboarding,
 since W-9 and payout gates run after the frequency one.
 
-**A licence fee is ANNUAL and a gig is one night, and prorating it as the
+**A license fee is ANNUAL and a gig is one night, and prorating it as the
 year runs is the trap.** Some venues take their PRO fees out of artist pay
 (2026-12-23, the owner: *"some venues take these fees out of their artist
 pay! We need to implement this"*), and the owner's own instinct --
@@ -287,8 +287,12 @@ the only confirmation an approved act gets -- the one place the deduction
 could have gone undisclosed entirely), both contract builders, and the
 Payments tabs via the shared `buildPaySlotTooltip`, which serves the venue's
 table too. The settings panel moved from `venue-edit.html` to **Settings ->
-Licensing** on the calendar (`#ec-licensing`, `switchEmailSubTab('licensing')`,
-deep-linked with `&sub=licensing`), and the old section is a **pointer, not a
+PRO Licensing** on the calendar (`#ec-licensing`,
+`switchEmailSubTab('licensing')`,
+deep-linked with `&sub=licensing` -- the LABEL gained the two letters and the
+ADDRESS did not, the `lineup` split again, because the address is also what
+the onboarding route, the suspension dialog and the profile pointer all
+name), and the old section is a **pointer, not a
 second copy** -- `venue-email-center.html` is a whole page nothing loads
 because the live one became a tab and the old one was kept. The ~130 dead
 lines in `venue-edit-init.js` were DELETED rather than left guarded. Three
@@ -298,6 +302,47 @@ test traps: `pro_licenses` was absent from `tests/conftest.py` entirely, so
 SURVIVES, because the cap already forces zero there -- an equivalent mutant,
 not a gap; and `DROP TABLE venues` cannot stage a read failure (foreign keys
 refuse it), so the unreadable-settings case renames the column instead.
+
+**And the panel pass the day after is five layout facts and three
+behavioral ones.** (1) **A heading sits at its track's left edge and an
+input's text starts 13px in** (`gigsfill.css` gives every input
+`padding: 10px 12px` inside a 1px border), so the two heading cells over an
+input carry that inset and the two over plain text do not. (2) **The last
+track is a NUMBER, not `auto`**: the heading row's last cell is empty while
+the data row's holds the Upload button, so an `auto` track made the heading
+row's one flexible column ~75px wider and every heading from Expires
+rightward sat that far right of its box -- identical `grid-template-columns`
+strings are NOT enough on their own, and this was found by measuring in
+headless chromium, not by reading. The flexible track is the **file** column
+in the middle, which is what keeps Expires / Annual Fee / Upload in the same
+place whether or not a PDF is attached. (3) The calculator's value column is
+one three-cell block, `[prefix][box][suffix]`, with the symbol cells
+**present and EMPTY** where there is no symbol -- a collapsing cell puts the
+shift straight back, which is the whole of *"the $ and % signs are making the
+text boxes shift"*. (4) `mobile.css` carried four `!important` grid-area
+rules aimed at `.pro-license-row` **as it stood on `venue-edit.html`**; the
+panel moved, the rules did not, and `venue-create-gigs.html` loads that sheet
+too -- so a dead fix out-shouted the live one on every touch device. Deleted,
+and the row stacks at **1024px** rather than 700 so the iPad-portrait
+collision it unpicked cannot happen (a coarse pointer forces 16px inputs and
+a WebKit `input[type="date"]` is wide at that size). (5) The uploaded-license
+link is a cell IN the row, which is a **POSITION**: the old shape kept the
+same id and the same anchor and merely sat after the row's closing tag, so
+every presence assertion passed against it.
+Behaviorally: the panel **auto-saves as you type**, so
+`gf-reload-after-save.js` skips `/pro-licenses` -- a reload 1.1s after the
+last keystroke takes the focus and the sub-tab with it -- while the warranty
+checkbox goes through the SHARED `PUT /api/venues/{id}`, which cannot be
+skipped there and calls `window.gfSuppressReload()` for itself. A **new
+venue is routed here by the checklist** (`VENUE_TASKS.pro_licensing`, NOT
+mandatory -- an incomplete mandatory task is what refuses the Add Gig modal),
+with a dated `INSERT OR IGNORE` backfill in `db.py` so adding the row does
+not re-open the setup popup at every venue that had already finished. And a
+**suspended venue can read it**: the server gates none of the three
+`pro-licenses` endpoints, so the non-dismissible wall was the only thing in
+the way, and `venue-payment-guard.js` now carries its own way in -- the wall
+CLOSES rather than weakening, `suspensionActive` stays true and the gig-save
+gate still re-opens it.
 
 **A note about a NIGHT and a note about an ACT are two screens, and the
 automatic half of the second must not accuse anybody.** `venue_gig_notes`

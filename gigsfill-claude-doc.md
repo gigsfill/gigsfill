@@ -8,11 +8,54 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
-- **2026-12-23 (a venue recovers its PRO licence fees from artist pay, and
+- **2026-12-23 (the licensing panel, read back and corrected):** the owner
+  read the shipped panel and sent eight corrections. The three that are
+  behavior: the panel **auto-saves as you type**, so a successful write was
+  reloading the page 1.1s after the last keystroke and taking the sub-tab
+  with it (*"don't refresh the page after save"*) -- `/pro-licenses` is on
+  `gf-reload-after-save.js`'s skip list now, and the warranty checkbox,
+  which goes through the shared `PUT /api/venues/{id}` and cannot be
+  skipped there, calls `window.gfSuppressReload()` for itself; a **new
+  venue is routed here by the setup checklist**
+  (`VENUE_TASKS.pro_licensing` -> `tab=emailcenter`, `sub=licensing`), not
+  mandatory, with a dated `INSERT OR IGNORE` backfill in `db.py` so adding
+  the step does not re-open the popup at every venue that had already
+  finished; and a **suspended venue can read its records** (*"yes let them
+  read while suspended"*) -- the server gates none of the three
+  `pro-licenses` endpoints, so the non-dismissible wall was the only thing
+  in the way, and it now carries its own way into the panel while staying
+  closed over everything else.
+  The five layout corrections: the sub-tab reads **PRO Licensing** while its
+  address stays `licensing`; the License Number box is bounded at ~20
+  characters and the uploaded-license link joined the row as its own cell
+  (Title Case, one speller), which makes the FILE column the flexible one so
+  Expires / Annual Fee / Upload sit in the same place on every row; the
+  headings carry the 13px inset an input's text starts at, and the last
+  track became a **number rather than `auto`** -- the heading row's last cell
+  is empty where the data row holds the Upload button, so an `auto` track
+  gave the heading row ~75px more to spend on its flexible column and every
+  heading from Expires rightward sat that far right of its box (measured in
+  headless chromium; identical `grid-template-columns` strings were not
+  enough); the calculator's value column became one `[prefix][box][suffix]`
+  block with the symbol cells **present and empty** where there is no
+  symbol, so all three boxes share one pair of edges; and `mobile.css`'s
+  four `!important` grid-area rules -- written for this panel as it stood on
+  `venue-edit.html`, and still beating the live stylesheet on every touch
+  device -- were deleted, the row stacking at 1024px instead so the
+  iPad-portrait collision they unpicked cannot happen.
+  Plus a tree-wide British-to-US spelling sweep (prose only; there were no
+  identifiers carrying it), which renamed two test files.
+  Touched: `routes/onboarding.py`, `db.py`, `onboarding-checklist.js`,
+  `gf-reload-after-save.js`, `venue-payment-guard.js`,
+  `venue-pro-licensing.js`, `venue-create-gigs.html`, `venue-edit.html`,
+  `venue-edit-init.js`, `mobile.css`, and the three tests that pinned the
+  old checklist or the old sub-tab count.
+
+- **2026-12-23 (a venue recovers its PRO license fees from artist pay, and
   every surface says so):** the owner, *"some venues take these fees out of
   their artist pay! We need to implement this."* Public Performance
-  Licensing moved from `venue-edit.html` to **Settings -> Licensing** on the
-  venue calendar (`#ec-licensing`), gained an **Annual Fee** box per PRO
+  Licensing moved from `venue-edit.html` to **Settings -> PRO Licensing** on
+  the venue calendar (`#ec-licensing`), gained an **Annual Fee** box per PRO
   (`pro_licenses.annual_fee_cents` -- four PROs, four fees) and a recovery
   block: a checkbox, a percentage of the fee, an expected show count and the
   per-show figure.
@@ -57,9 +100,10 @@ The list below tracks meaningful changes after the initial sync from the codebas
   `venue-edit-init.js` were deleted.
   New: `backend/services/pro_license.py`,
   `app/static/js/venue-pro-licensing.js`,
-  `tests/test_the_venue_recovers_its_licence_fee.py` (39 tests; 14 mutants
-  planted, 13 caught, the 14th provably equivalent -- the cap already forces
-  zero where the explicit TBD guard does). Touched: `db.py`, `models.py`,
+  `tests/test_the_venue_recovers_its_license_fee.py` (50 tests after the
+  12-23 panel pass; 30 mutants planted across the two passes, 29 caught, the
+  other provably equivalent -- the cap already forces zero where the explicit
+  TBD guard does). Touched: `db.py`, `models.py`,
   `conftest.py`, `routes/venues.py` (three inline access-gate copies
   replaced with `check_venue_access`, all three missing
   `deleted_at IS NULL`), `routes/gigs.py`, `routes/door_settle.py`,

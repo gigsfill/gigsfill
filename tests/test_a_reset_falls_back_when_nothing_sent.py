@@ -40,7 +40,7 @@ found exactly ONE exception-gated fallback around this sender, which is
 why this file is narrow.
 
 Falling back on a false return is safe for THIS type and must not be read
-as a general licence. `password_reset` is in `MANDATORY_NOTIFICATIONS`, so
+as a general license. `password_reset` is in `MANDATORY_NOTIFICATIONS`, so
 the preference arm cannot be what returned False; and no `venue_id` is
 passed, so neither can the demo-venue redirect. A false return here
 therefore means nothing was sent -- never that somebody opted out. On a

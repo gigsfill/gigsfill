@@ -1749,7 +1749,7 @@ def _render_digest_email_live(*, salutation: str, rows: list[dict],
 #: The QUIET week's version of this lives in the `artist_weekly_nothing_new`
 #: template, where admin can edit it. This copy cannot, because the populated
 #: digest's body is hand-built HTML that predates the template rule -- a
-#: standing exception, not a licence to add more.
+#: standing exception, not a license to add more.
 RECOMMEND_BLOCK_HTML = (
     '<table role="presentation" cellspacing="0" cellpadding="0" border="0" '
     'width="100%" style="background-color:#f9fafb;border-radius:6px;'

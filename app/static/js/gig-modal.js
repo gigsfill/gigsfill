@@ -395,7 +395,7 @@ async function renderGigModal(data, callbacks = {}) {
   }
 
   /* ── Public performance licensing ──────────────────────────────────────
-   * 2026-12-23. This venue takes part of its ASCAP/BMI licence fees out of
+   * 2026-12-23. This venue takes part of its ASCAP/BMI license fees out of
    * artist pay, so the act has to be told BEFORE it books -- a deduction
    * discovered on the payout is the one shape of this feature that would be
    * indefensible. Beside "who pays the artist" rather than down in the slot
@@ -2171,7 +2171,7 @@ window.gfCantPlayTitle = function () {
 
 /* window.gfProFeeNote(proFee, slots, isVenueView)
  *
- * The venue's public performance licence recovery, as the one sentence
+ * The venue's public performance license recovery, as the one sentence
  * every surface says about it. ONE speller for the same reason
  * `billing_mode.disclosure` is one: this fact also reaches the booking
  * email, the signed contract and both Payments tabs, and a venue deducting
@@ -2214,7 +2214,7 @@ window.gfProFeeNote = function (proFee, slots, isVenueView) {
     : (lo === hi ? money(lo) : money(lo) + '\u2013' + money(hi));
 
   var splitPart = acts > 1
-    ? ' The licence covers the night, so ' + money(proFee.per_act_cents * acts)
+    ? ' The license covers the night, so ' + money(proFee.per_act_cents * acts)
       + ' is split between the ' + acts + ' acts on it.'
     : '';
   var capPart = ' It never takes more than ' + cap + '% of an act\'s pay for '
@@ -2227,7 +2227,7 @@ window.gfProFeeNote = function (proFee, slots, isVenueView) {
         ? 'You recover ' + amountText + ' per act from this night\'s pay'
         : 'You recover up to ' + money(proFee.per_act_cents)
           + ' per act once this night is priced',
-      hover: 'Your public performance licence fees are being recovered from '
+      hover: 'Your public performance license fees are being recovered from '
         + 'artist pay, which you set in Settings \u2192 Licensing.' + splitPart
         + capPart + ' The act is told before it books, and the figure is '
         + 'stated in the contract.'
@@ -2239,12 +2239,12 @@ window.gfProFeeNote = function (proFee, slots, isVenueView) {
       ? who + ' takes ' + amountText + ' out of your pay for this booking'
       : who + ' takes up to ' + money(proFee.per_act_cents)
         + ' out of your pay for this booking',
-    hover: who + ' recovers part of its public performance licence fees '
+    hover: who + ' recovers part of its public performance license fees '
       + '(ASCAP, BMI and the like) from what it pays acts.' + splitPart
       + capPart + (amountText ? '' : ' The exact figure is set once your pay '
         + 'for the night is.')
       + ' It is stated in your contract and shown on your Payments tab, and '
-      + 'keeping those licences is still the venue\'s own responsibility.'
+      + 'keeping those licenses is still the venue\'s own responsibility.'
   };
 };
 

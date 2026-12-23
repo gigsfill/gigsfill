@@ -1378,7 +1378,7 @@ def forgot_password(request: Request, data: dict):
         # usual shape for such a defect, so this one now matches it.
         #
         # Falling back on a false return is safe for THIS type and is not
-        # a general licence: `password_reset` is in
+        # a general license: `password_reset` is in
         # `email_service.MANDATORY_NOTIFICATIONS`, so the preference arm
         # cannot be what returned False, and no `venue_id` is passed, so
         # neither can the demo-venue redirect. A false return here

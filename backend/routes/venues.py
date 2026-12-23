@@ -1824,7 +1824,7 @@ def save_pro_licenses(venue_id: int, data: dict, user=Depends(get_current_user),
         # The annual fee is OPTIONAL and absent means "not told", which is
         # not the same as zero -- a venue that has typed a number in one PRO
         # row and left the others blank must not have the blanks read as
-        # "this licence is free". Only a key that is actually present is
+        # "this license is free". Only a key that is actually present is
         # written, so a save from an older client cannot blank the figures.
         _fee_given = "annual_fee_cents" in lic
         _fee = _coerce_fee_cents(lic.get("annual_fee_cents"))
@@ -1879,7 +1879,7 @@ def _coerce_fee_cents(v):
     """A money field from the panel: cents, never negative, or None.
 
     None and 0 are different answers here -- None is "not told" and 0 is
-    "this licence costs nothing" -- so an empty string stays None rather
+    "this license costs nothing" -- so an empty string stays None rather
     than collapsing to zero.
     """
     if v is None or (isinstance(v, str) and not v.strip()):

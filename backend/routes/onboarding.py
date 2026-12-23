@@ -68,6 +68,28 @@ VENUE_TASKS = [
         "description": "Does Venue require Artists to have an updated W-9 on file?",
         "mandatory": True,
     },
+    # 2026-12-23, the owner: *"make sure a new venue the checklist they have
+    # to complete routes to the correct page for PRO licensing since we moved
+    # its location."* There was no such step before -- the panel sat on the
+    # profile page, which the checklist reaches only as "Edit Venue Profile",
+    # and it has moved to Settings -> PRO Licensing. A venue finishing this
+    # list would never have been shown it.
+    #
+    # NOT mandatory, deliberately. A mandatory task that is not complete
+    # sets `all_complete` false, which is what refuses the Add Gig modal --
+    # so making this one mandatory would stop every venue posting a gig
+    # until it opened a panel whose every field is optional. Visit-based,
+    # like Email Notifications and Contract Settings.
+    #
+    # Existing venues are seeded as having visited it (see `db.py`'s
+    # backfill), because adding a row to this list otherwise re-opens the
+    # checklist popup for every venue that had already finished it.
+    {
+        "key": "pro_licensing",
+        "title": "PRO Licensing",
+        "description": "Record your ASCAP, BMI, SESAC and GMR license numbers, and choose whether to recover part of the annual fee from artist pay.",
+        "mandatory": False,
+    },
     {
         "key": "edit_profile",
         "title": "Edit Venue Profile",

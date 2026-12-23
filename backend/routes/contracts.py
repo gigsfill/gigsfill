@@ -465,7 +465,7 @@ def generate_auto_contract(db, gig_id: int, venue_id: int, artist_id: int, slot_
     # from numeric fields only — safe to interpolate without escaping.
     pay_str, _pay_cents = _effective_pay_parts(db, gig, venue_id, artist_id,
                                                slot_id=slot_id, lineup=lineup)
-    # The venue's public performance licence share, if it recovers one
+    # The venue's public performance license share, if it recovers one
     # (2026-12-23). Section 5 states it as its own clause rather than
     # folding it into the compensation figure above: the agreed fee is the
     # agreed fee, and a deduction a reader cannot see as a deduction is the
@@ -491,11 +491,11 @@ def generate_auto_contract(db, gig_id: int, venue_id: int, artist_id: int, slot_
             _pro_note = (
                 f"{venue_name} shall deduct up to ${_share / 100:,.2f} from "
                 f"Performer's compensation for this engagement as Performer's "
-                f"contribution toward {venue_name}'s public performance licence "
+                f"contribution toward {venue_name}'s public performance license "
                 f"fees payable to performing rights organizations, applied once "
                 f"the amount payable is determined, and never exceeding "
                 f"{int(_prol.MAX_SHARE_OF_PAY * 100)}% of that amount. "
-                f"Maintaining those licences remains solely the responsibility "
+                f"Maintaining those licenses remains solely the responsibility "
                 f"of {venue_name}."
             )
     except Exception as _pro_err:
@@ -2835,7 +2835,7 @@ Compensation: {{gig_pay}}
         # best available answer; the real contract is built per gig.
         _bm.contract_clause_for_venue(db, venue_id),
     ]
-    # The venue's public performance licence recovery (2026-12-23). This is
+    # The venue's public performance license recovery (2026-12-23). This is
     # the PREVIEW, so there is no gig and therefore no night to split the
     # figure across and no fee to subtract it from -- the clause names the
     # per-performance figure and the two rules that bound it, and the real
@@ -2850,11 +2850,11 @@ Compensation: {{gig_pay}}
                 f"Venue shall deduct up to ${_pv_share / 100:,.2f} per "
                 f"performance date from Performer's compensation as "
                 f"Performer's contribution toward Venue's public performance "
-                f"licence fees payable to performing rights organizations. "
+                f"license fees payable to performing rights organizations. "
                 f"Where more than one act is engaged for a date, that amount "
                 f"is divided among them, and in no case shall the deduction "
                 f"exceed {int(_prol.MAX_SHARE_OF_PAY * 100)}% of Performer's "
-                f"compensation. Maintaining those licences remains solely the "
+                f"compensation. Maintaining those licenses remains solely the "
                 f"responsibility of Venue."
             )
     except Exception as _pro_err:

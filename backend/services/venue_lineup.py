@@ -2815,7 +2815,7 @@ def ask_dates(db, venue_id, gig_ids, artist_ids=None):
     filter is applied to `_ask_dates_targets`' result rather than inside
     it, so every gate still comes from `awaiting_reply` and a named
     artist cannot be reached here that the single ask would refuse --
-    naming somebody is a narrowing, never a licence.
+    naming somebody is a narrowing, never a license.
 
     Every night is validated the way `nudge_for_availability` validates
     one: published, open, upcoming, this venue's. A draft is refused

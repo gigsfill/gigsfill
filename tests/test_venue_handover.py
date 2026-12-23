@@ -309,7 +309,8 @@ def test_turning_the_trial_off_leaves_payments_as_the_one_thing_not_done(db):
     finished during the trial; the card is the only thing left."""
     _venue(db, customer="cus_x", pm="")
     _checklist_tables(db)
-    for key in ("email_notifications", "contract_settings", "edit_profile"):
+    for key in ("email_notifications", "contract_settings", "pro_licensing",
+                "edit_profile"):
         db.execute(text("INSERT INTO onboarding_visits (entity_type, entity_id, "
                         "   task_key, visited_at) VALUES ('venue', 19, :k, "
                         "   CURRENT_TIMESTAMP)"), {"k": key})

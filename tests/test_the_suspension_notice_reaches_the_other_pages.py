@@ -138,8 +138,12 @@ def test_the_notice_says_booked_gigs_are_not_cancelled():
     that thinks it cannot cancel is a venue whose artists find out at the
     door."""
     assert "booked gigs are not cancelled" in GUARD
-    assert "Cancelling and messaging" in GUARD
+    assert "Cancelling, messaging" in GUARD
     assert "stay available" in GUARD
+    # 2026-12-23: and the licensing records, which the server never gated --
+    # the wall was the only thing in the way, so the sentence listing what
+    # survives a suspension had to gain them when the way in was added.
+    assert "PRO licensing records" in GUARD
     # And that the money resolves itself once they pay.
     assert "retried automatically" in GUARD
 

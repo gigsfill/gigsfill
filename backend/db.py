@@ -950,7 +950,7 @@ def setup_database():
         "absorbs_artist_fee INTEGER DEFAULT 0",
     ])
     # ── PRO licensing cost recovery (2026-12-23) ─────────────────────────
-    # Some venues take their public performance licence fees out of artist
+    # Some venues take their public performance license fees out of artist
     # pay. The annual fee per PRO lives on `pro_licenses.annual_fee_cents`;
     # these four decide whether and how much of it an act is asked to carry.
     #
@@ -3882,7 +3882,7 @@ def setup_database():
             -- What this one PRO costs the venue per year, in cents
             -- (2026-12-23). Four PROs means four fees, and the recovery
             -- settings on `venues` work off their SUM -- a venue carrying
-            -- ASCAP and BMI pays two licences, not one.
+            -- ASCAP and BMI pays two licenses, not one.
             annual_fee_cents INTEGER,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -4130,6 +4130,27 @@ def setup_database():
         )
     """)
     c4.execute("CREATE INDEX IF NOT EXISTS idx_onboarding_visits_entity ON onboarding_visits(entity_type, entity_id)")
+
+    # 2026-12-23: `pro_licensing` was added to VENUE_TASKS so a new venue is
+    # routed to Settings -> PRO Licensing, which is where the panel moved to.
+    # Adding a row to that list makes `all_complete` false again for every
+    # venue that had already finished the checklist -- which re-opens the
+    # setup popup at them, the exact nag the 2026-11-16 pass went to some
+    # lengths to stop. So every venue that existed BEFORE the step did is
+    # seeded as having visited it.
+    #
+    # The date bound is what keeps this from swallowing the new venues the
+    # step exists for; `INSERT OR IGNORE` against the table's
+    # UNIQUE(entity_type, entity_id, task_key) is what makes re-running it on
+    # every startup a no-op. A venue with no `created_at` is an old row, so
+    # COALESCE sends it to the seeded side.
+    c4.execute("""
+        INSERT OR IGNORE INTO onboarding_visits
+            (entity_type, entity_id, task_key, visited_at)
+        SELECT 'venue', id, 'pro_licensing', CURRENT_TIMESTAMP
+          FROM venues
+         WHERE COALESCE(created_at, '') < '2026-12-24'
+    """)
 
     # Jul 2026: demo request queue — prospects submit up to 3 preferred
     # time slots; admin gets an email with 3 one-click HMAC-signed accept

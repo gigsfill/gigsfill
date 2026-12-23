@@ -131,8 +131,9 @@
         `<p style="margin:0;color:var(--text);line-height:1.7;">` +
           `<strong>Your booked gigs are not cancelled.</strong> Those artists ` +
           `keep their dates and are still expected to play — and you still owe ` +
-          `them for any night already played. <strong>Cancelling and messaging ` +
-          `stay available</strong> to you throughout.` +
+          `them for any night already played. <strong>Cancelling, messaging ` +
+          `and your PRO licensing records stay available</strong> to you ` +
+          `throughout.` +
         `</p>` +
       `</div>` +
       `<p style="margin-top:14px;">Add a valid payment method to reactivate immediately. ` +
@@ -144,6 +145,41 @@
                         : '🚫 Venue Suspended',
       bodyHtml,
       [
+        /* ── the one room this wall does not close ─────────────────────
+           2026-12-23, the owner: *"yes let them read while suspended"*.
+           The server gates none of the three `pro-licenses` endpoints --
+           this wall was the only thing in the way, and it covers the whole
+           page because posting, booking, approving and blasting really are
+           refused. A license record is none of those: it is the venue's own
+           paperwork, and a venue sorting its payment method out is exactly
+           when it may need to read it.
+
+           It closes the wall rather than weakening it. `suspensionActive`
+           stays TRUE, so the gig-save gate in `venue.create-gigs.js` still
+           re-opens this dialog, and a reload brings it straight back. */
+        { text: '📄 PRO Licensing', style: 'ghost',
+          onClick: () => {
+            const settingsBtn =
+              document.querySelector('.tab[onclick*="emailcenter"]');
+            if (settingsBtn && typeof switchTab === 'function') {
+              switchTab('emailcenter', settingsBtn);
+              /* The sub-tab after the tab, and after a tick: the panel is
+                 lazy and `switchEmailSubTab` is what opens it. */
+              setTimeout(() => {
+                if (typeof window.switchEmailSubTab !== 'function') return;
+                window.switchEmailSubTab('licensing',
+                  document.querySelector('.ec-subtab[onclick*="licensing"]'));
+              }, 60);
+              return;
+            }
+            /* A page with no Settings tab -- `venue-edit.html` in notice
+               mode -- goes to the one that has it. `?tab=` + `&sub=` is the
+               deep-link convention on this calendar; a `#hash` is inert. */
+            window.location.href =
+              '/app/venue-create-gigs.html?venue_id=' +
+              encodeURIComponent(venueId) + '&tab=emailcenter&sub=licensing';
+          }
+        },
         { text: '💳 Go to Payments', style: 'danger',
           onClick: () => {
             // Switch to the Payments tab on the underlying page...

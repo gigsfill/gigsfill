@@ -77,8 +77,8 @@ document.addEventListener('DOMContentLoaded', function() {
   }
 })();
 
-/* PRO licence management MOVED 2026-12-23 to
- * `app/static/js/venue-pro-licensing.js`, behind Settings -> Licensing on
+/* PRO license management MOVED 2026-12-23 to
+ * `app/static/js/venue-pro-licensing.js`, behind Settings -> PRO Licensing on
  * the venue calendar page. The ~130 lines that lived here are DELETED
  * rather than left guarded: every element they addressed
  * (`pro_ascap_number`, `proLicenseFileInput`, `proSaveStatus`, ...) is gone

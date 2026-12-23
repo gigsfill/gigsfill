@@ -1,6 +1,6 @@
 """Public performance licensing, and what a venue recovers from artist pay.
 
-Some venues take their PRO licence fees out of what they pay the act
+Some venues take their PRO license fees out of what they pay the act
 (2026-12-23, the owner: *"some venues take these fees out of their artist
 pay! We need to implement this."*). This module is the one place that
 answers how much, for whom, and in what words.
@@ -79,10 +79,10 @@ LABEL = "Public performance licensing"
 # ── reading the venue's settings ──────────────────────────────────────────
 
 def annual_total_cents(db, venue_id):
-    """The venue's PRO fees for the year, summed across its licences.
+    """The venue's PRO fees for the year, summed across its licenses.
 
     Four PROs means four fees: a room carrying ASCAP and BMI pays two
-    licences, and recovering against one of them under-recovers by half.
+    licenses, and recovering against one of them under-recovers by half.
     """
     try:
         rows = db.execute(text(
@@ -199,7 +199,7 @@ def per_show_cents(db, venue_id):
 # ── the split across a night ──────────────────────────────────────────────
 
 def acts_on_night(db, gig_id):
-    """How many acts the licence is being split between on this night.
+    """How many acts the license is being split between on this night.
 
     The SLOT COUNT, not the number booked, and that is the whole reason the
     split is stable. Bookings arrive one at a time: counting booked acts
@@ -280,7 +280,7 @@ def explain(db, gig_id, venue_id, pay_cents, viewer="artist", venue_name=None):
 
         split = ""
         if acts > 1:
-            split = (f" The licence covers the night, so {_money(share)} is "
+            split = (f" The license covers the night, so {_money(share)} is "
                      f"split between the {acts} acts on it.")
         cap = ""
         if capped:
@@ -289,7 +289,7 @@ def explain(db, gig_id, venue_id, pay_cents, viewer="artist", venue_name=None):
 
         if viewer == "venue":
             body = (f"You are recovering {_money(cents)} of your public "
-                    f"performance licence fees from this act's pay"
+                    f"performance license fees from this act's pay"
                     f" — {_money(gross)} becomes {_money(gross - cents)}.")
             if acts > 1:
                 body += (f" Your per-show figure is {_money(share)}, split "
@@ -300,7 +300,7 @@ def explain(db, gig_id, venue_id, pay_cents, viewer="artist", venue_name=None):
                          f"per-show figure.")
         else:
             body = (f"{who} recovers {_money(cents)} of its public "
-                    f"performance licence fees (ASCAP, BMI and the like) from "
+                    f"performance license fees (ASCAP, BMI and the like) from "
                     f"this booking, so your pay for it is "
                     f"{_money(gross - cents)} rather than {_money(gross)}."
                     f"{split}{cap}")
@@ -353,9 +353,9 @@ def contract_clause(cents, gross_cents, acts=1, venue_name=None):
         pass
     return (f"{who} shall deduct {_money(c)} from the compensation stated "
             f"above as Performer's contribution toward {who}'s public "
-            f"performance licence fees payable to performing rights "
+            f"performance license fees payable to performing rights "
             f"organizations, leaving a net payable to Performer of "
-            f"{_money(g - c)}.{night} Maintaining those licences remains "
+            f"{_money(g - c)}.{night} Maintaining those licenses remains "
             f"solely the responsibility of {who}.")
 
 

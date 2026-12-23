@@ -55,7 +55,7 @@
   }
 
   /* Cents from a money box. Empty stays EMPTY rather than becoming zero:
-     "not told" and "this licence is free" are different answers, and the
+     "not told" and "this license is free" are different answers, and the
      server keeps them apart too. */
   function _centsFromBox(el) {
     if (!el) return null;
@@ -70,36 +70,54 @@
     el.value = (cents == null) ? '' : (Number(cents) / 100).toFixed(2);
   }
 
+  /* The uploaded-license link, in one place: both the load and the
+     upload draw it, and a Title Case label in one of them only reads as a
+     rendering fault. */
+  function _fileLink(path) {
+    return '<a href="' + _esc(path) + '" target="_blank" rel="noopener" '
+      + 'title="Open the PDF you attached for this PRO. Only your own venue team can see it."'
+      + ' style="color: var(--cyan); white-space: nowrap;">&#128196; View Uploaded License</a>';
+  }
+
   function _buildRows() {
     var host = document.getElementById('proLicenseFields');
     if (!host || host.dataset.gfBuilt === '1') return;
     var html = '';
     PROS.forEach(function (pro) {
       var k = pro.toLowerCase();
-      /* No inline grid: the placement lives in the page's stylesheet so a
-         media query can reach it. An inline `grid-template-columns` beats
-         every rule that is not `!important`, and these five columns are
-         ~356px of FIXED width -- on a phone the row could neither fit nor
-         break, which scrolls the whole page sideways. */
+      /* No inline grid: the placement of these SIX cells lives in the
+         page's stylesheet so a media query can reach it. An inline
+         `grid-template-columns` beats every rule that is not `!important`,
+         and most of this row is fixed width -- on a phone it could neither
+         fit nor break, which scrolls the whole page sideways. The cells are
+         in document order, so the stylesheet's `nth-child` rules and this
+         list have to move together. */
       html += '<div class="pro-license-row">'
         + '<span style="font-size: 0.8rem; font-weight: 600; color: var(--cyan);">' + _esc(pro) + '</span>'
-        + '<input type="text" id="pro_' + k + '_number" placeholder="License Number (optional)" style="font-size: 0.85rem;">'
+        /* Twenty characters wide and no wider (2026-12-23, the owner).
+           A real PRO account number is well inside that, and the width it
+           used to take was a `1fr` that pushed everything else right. */
+        + '<span><span class="pro-fld-lbl">License number</span>'
+        + '<input type="text" id="pro_' + k + '_number" placeholder="License Number" size="20" style="font-size: 0.85rem; width: 100%;"></span>'
+        /* The uploaded-license link, IN the row rather than under it --
+           its own cell, which stays empty until there is a file, so
+           Expires / Annual Fee / Upload sit at the same place on every
+           row whether or not a PDF has been attached. */
+        + '<div id="pro_' + k + '_file" class="pro-file-cell"></div>'
         + '<span><span class="pro-fld-lbl">Expires</span>'
-        + '<input type="date" id="pro_' + k + '_expiration" style="font-size: 0.85rem; width: 100%;" title="When this licence expires. Nothing is enforced on it — it is your own record."></span>'
-        /* The captions are hidden on desktop, where the column headings say
-           the same thing, and shown on a phone where those headings are
-           gone -- an unlabelled "$ 800.00" beside a date is a figure the
-           venue would have to guess at. */
+        + '<input type="date" id="pro_' + k + '_expiration" style="font-size: 0.85rem; width: 100%;" title="When this license expires. Nothing is enforced on it — it is your own record."></span>'
+        /* The captions are hidden while the column headings are on screen
+           and shown once they are gone -- an unlabelled "$ 800.00" beside
+           a date is a figure the venue would have to guess at. */
         + '<span><span class="pro-fld-lbl">Annual fee</span>'
         + '<span style="white-space:nowrap;"><span style="color: var(--text-muted);">$</span> '
         + '<input type="text" inputmode="decimal" id="pro_' + k + '_fee" placeholder="0.00" '
         + 'title="What ' + _esc(pro) + ' costs you per year. Used only to work out the per-show figure below; never shown to artists." '
         + 'style="font-size: 0.85rem; width: 96px; text-align: right;"></span></span>'
         + '<button type="button" onclick="window.gfUploadProLicense(\'' + _esc(pro) + '\')" '
-        + 'title="Attach a PDF of this licence for your own records. GigsFill does not share it with artists." '
+        + 'title="Attach a PDF of this license for your own records. GigsFill does not share it with artists." '
         + 'style="padding: 4px 12px; background: rgba(139,92,246,0.12); border: 1px solid rgba(139,92,246,0.4); color: #c4b5fd; border-radius: 5px; font-size: 0.72rem; font-weight: 600; white-space: nowrap; cursor: pointer;">Upload</button>'
-        + '</div>'
-        + '<div id="pro_' + k + '_file" style="font-size: 0.75rem; color: var(--text-muted); margin: -4px 0 8px 86px;"></div>';
+        + '</div>';
     });
     host.insertAdjacentHTML('beforeend', html);
     host.dataset.gfBuilt = '1';
@@ -169,7 +187,7 @@
     el.innerHTML =
       '<strong style="color:var(--text);">' + _money(per) + ' comes off each night you book.</strong> '
       + 'On a night with one act, that act is paid ' + _money(per) + ' less. On a night with '
-      + 'three acts the licence still covers one night, so they carry '
+      + 'three acts the license still covers one night, so they carry '
       + _money(Math.floor(per / 3)) + ' each. It never takes more than 25% of an '
       + 'act&rsquo;s pay for a slot, so a small opener&rsquo;s fee is protected. '
       + 'A night you have not priced, and the guarantee on a door deal, have nothing '
@@ -251,6 +269,15 @@
         throw new Error(msg || 'Save failed');
       }
       _status('✓ Saved', '#22c55e');
+      /* The warranty box saves through the SHARED venue endpoint, which
+         `gf-reload-after-save.js` cannot put on its skip list -- every
+         other caller of `PUT /api/venues/{id}` does want the refresh. So
+         this one opts out for itself. Without it, ticking the box throws
+         the venue back to the calendar tab a second later, which is the
+         whole of the owner's report. The wrapper schedules its timer from
+         a `.then` attached BEFORE this `await` resumes, so there is always
+         something here to cancel. */
+      if (typeof window.gfSuppressReload === 'function') window.gfSuppressReload();
     } catch (e) {
       _status('✗ ' + (e && e.message ? e.message : 'Save failed'), '#ef4444');
     }
@@ -282,8 +309,7 @@
         if (expEl && lic.expiration_date) expEl.value = lic.expiration_date;
         if (feeEl) _boxFromCents(feeEl, lic.annual_fee_cents);
         if (fileEl && lic.license_file_path) {
-          fileEl.innerHTML = '<a href="' + _esc(lic.license_file_path)
-            + '" target="_blank" rel="noopener" style="color: var(--cyan);">&#128196; View uploaded license</a>';
+          fileEl.innerHTML = _fileLink(lic.license_file_path);
         }
       });
       var rec = d.recovery || {};
@@ -363,8 +389,7 @@
       }
       var d = await res.json();
       if (fileEl) {
-        fileEl.innerHTML = '<a href="' + _esc(d.file_path)
-          + '" target="_blank" rel="noopener" style="color: var(--cyan);">&#128196; View uploaded license</a>';
+        fileEl.innerHTML = _fileLink(d.file_path);
       }
     } catch (e) {
       if (fileEl) {

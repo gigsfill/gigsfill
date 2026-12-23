@@ -41,6 +41,15 @@
         tab: 'taxes',
         subtab: { fn: 'switchLegalSubtab', name: 'taxSettings' }
       },
+      // The panel moved to Settings -> PRO Licensing on 2026-12-23; the
+      // sub-tab ADDRESS stays `licensing` while its label reads "PRO
+      // Licensing", so the selector below -- which matches the onclick --
+      // keys on the address and not on what the button says.
+      pro_licensing: {
+        action: 'tab',
+        tab: 'emailcenter',
+        subtab: { fn: 'switchEmailSubTab', name: 'licensing' }
+      },
       edit_profile: {
         action: 'url',
         url: `/app/venue-edit.html?venue_id=${entityId}`

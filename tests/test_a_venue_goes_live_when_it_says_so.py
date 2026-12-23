@@ -1013,7 +1013,7 @@ def test_a_declined_offer_exempts_nothing(db, venues):
 
 
 def test_a_token_for_another_gig_exempts_nothing(db, venues):
-    """The offer is per gig. A venue's pick on one night is not a licence
+    """The offer is per gig. A venue's pick on one night is not a license
     to book a different one."""
     from fastapi import HTTPException
     _hold_row(db, venues["live_gig"])

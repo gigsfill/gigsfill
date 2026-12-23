@@ -109,7 +109,7 @@ def settle_door_deal(gig_id: int, slot_id: int, data: dict,
     # ── Public performance licensing recovery (2026-12-23) ───────────────
     # A door slot takes NOTHING at booking -- its guarantee is the booking
     # figure and the act's real pay arrives with the receipts -- so this is
-    # where the venue's licence share comes off, against the settled gross.
+    # where the venue's license share comes off, against the settled gross.
     # The settings are read NOW rather than snapshotted at booking, because
     # on this path there was no booking-time deduction to snapshot; a door
     # deal re-prices at settlement by design.

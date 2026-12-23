@@ -324,7 +324,7 @@ def test_a_bad_role_is_refused(signup):
 
 # ── the checklist the first session pops ─────────────────────────────────
 
-def test_the_new_venues_checklist_is_the_five_tasks_with_payments_outstanding(signup, fresh_db):
+def test_the_new_venues_checklist_is_the_six_tasks_with_payments_outstanding(signup, fresh_db):
     from backend.routes import onboarding as ob
     uid = _venue(signup, "checklist-v@example.test")
     db = fresh_db()
@@ -333,8 +333,17 @@ def test_the_new_venues_checklist_is_the_five_tasks_with_payments_outstanding(si
     out = ob.get_onboarding_checklist("venue", vid, user=user, db=db)
 
     keys = [t["key"] for t in out["tasks"]]
+    # `pro_licensing` joined the list on 2026-12-23, when the panel moved to
+    # Settings -> PRO Licensing: a venue finishing this checklist had never
+    # been shown it. It sits before Edit Venue Profile because that one is
+    # the only item that navigates off the page.
     assert keys == ["email_notifications", "payments", "contract_settings",
-                    "tax_settings", "edit_profile"], keys
+                    "tax_settings", "pro_licensing", "edit_profile"], keys
+    # And it must NOT be mandatory: an incomplete mandatory task is what
+    # refuses the Add Gig modal, so a venue would be unable to post a gig
+    # until it opened a panel whose every field is optional.
+    assert [t for t in out["tasks"]
+            if t["key"] == "pro_licensing"][0]["mandatory"] is False
     by_key = {t["key"]: t for t in out["tasks"]}
     # The two that actually gate booking are mandatory and not done.
     for k in ("payments", "tax_settings"):

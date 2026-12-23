@@ -285,7 +285,7 @@ def roster_member(db, venue_id, artist_id) -> bool:
     which also admitted anyone already engaged with the night. That was
     right for SEEING a date -- an act that answered before losing its
     approval must not watch the date vanish -- and wrong for ADDING one:
-    an existing row is not a licence to put yourself on the venue's
+    an existing row is not a license to put yourself on the venue's
     calendar for a night you were never invited to. That rule is gone
     (2026-12-03, both feeds; the tombstone in `gig_visibility.py` says
     why), so seeing a date is no longer gated at all and this is the only

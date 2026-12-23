@@ -19,7 +19,7 @@
   
   
 
-  <link href="/app/static/css/mobile.css?v=14" rel="stylesheet">
+  <link href="/app/static/css/mobile.css?v=15" rel="stylesheet">
   <link href="/app/static/css/modals.css?v=4" rel="stylesheet">
   <style>
     /* FIX: Dropdown options need explicit hex colors (browsers ignore CSS variables) */
@@ -1135,7 +1135,7 @@
     </div>
 
     <!-- SECTION 12B: PUBLIC PERFORMANCE LICENSING -->
-    <!-- MOVED 2026-12-23 to Settings -> Licensing on the venue calendar
+    <!-- MOVED 2026-12-23 to Settings -> PRO Licensing on the venue calendar
          page, on the owner's ask. Left as a POINTER rather than deleted:
          the section had a heading venues recognise, and a panel that
          simply vanishes reads as a feature that was removed. It also now
@@ -1153,11 +1153,11 @@
       </div>
       <p style="font-size: 0.85rem; color: var(--text-gray); line-height: 1.7; margin: 0;">
         Your ASCAP, BMI, SESAC and GMR records now live under
-        <strong style="color: var(--text);">Settings &rarr; Licensing</strong> on your
+        <strong style="color: var(--text);">Settings &rarr; PRO Licensing</strong> on your
         calendar, alongside the annual fee for each and the option to recover part of it
         from artist pay.
         <a id="proLicensingLink" href="/app/venue-create-gigs.html?tab=emailcenter"
-           style="color: var(--cyan); text-decoration: none; border-bottom: 1px solid rgba(6,182,212,0.4);">Open Licensing settings &rarr;</a>
+           style="color: var(--cyan); text-decoration: none; border-bottom: 1px solid rgba(6,182,212,0.4);">Open PRO Licensing settings &rarr;</a>
       </p>
     </div>
 
@@ -1293,7 +1293,7 @@
      to use window.applyVanityToLinks for the header profile button. -->
 <script src="/app/static/js/vanity-url-editor.js?v=4"></script>
 <script src="/app/static/js/venue-edit-init.js?v=2"></script>
-<script src="/app/static/js/onboarding-checklist.js?v=13" defer></script>
+<script src="/app/static/js/onboarding-checklist.js?v=14" defer></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
 <script src="/app/static/js/sw-register.js?v=1"></script>
 <script>
@@ -1466,6 +1466,6 @@
      is the stale copy the live UI never loads. None of them carry a
      venue_id, so the guard would be inert on all three anyway. -->
 <script>window.VENUE_GUARD_MODE = 'notice';</script>
-<script src="/app/static/js/venue-payment-guard.js?v=6" defer></script>
+<script src="/app/static/js/venue-payment-guard.js?v=7" defer></script>
 </body>
 </html>

@@ -2566,19 +2566,34 @@
 /* ── Licensing panel rows (2026-12-23) ────────────────────────────────
    The grid lives HERE and not in the inline style the JS writes, because
    an inline `grid-template-columns` beats every stylesheet rule that is
-   not `!important`, so a media query could not reach it -- and the five
-   columns are ~356px of FIXED width plus a 1fr plus a button, which on a
-   390px phone cannot fit and cannot break. Same fault as the admin demo
-   card's `display:flex` with no `flex-wrap`: a row that can neither fit
-   nor wrap scrolls the page sideways.
+   not `!important`, so a media query could not reach it -- and the fixed
+   columns plus a button, on a 390px phone, can neither fit nor break.
+   Same fault as the admin demo card's `display:flex` with no
+   `flex-wrap`: a row that can do neither scrolls the page sideways.
 
-   Below 700px it becomes two columns and the PRO name spans both, so each
-   licence reads as its own labelled block instead of a squeeze. Keyed on
-   WIDTH rather than `pointer: coarse` on purpose -- this is about how much
-   room the row has, not about what is pointing at it. */
+   SIX columns since the owner asked for the uploaded-license link to
+   join the row rather than sit under it, and for the number box to stop
+   taking every spare pixel: *"Shorten the License Number text box, no
+   need for more than 20 characters to be shown, add the icon and words
+   if present, then keep in the same current place as is, Expires and
+   annual fee and Upload button."* The flexible track is therefore the
+   FILE one in the middle, which is what keeps Expires / Annual Fee /
+   Upload at the same place on every row whether or not a PDF has been
+   attached -- a flexible number column would have moved them per row.
+
+   At 1024px and under it becomes two columns and the first three cells
+   span both, so each license reads as its own labelled block. That
+   breakpoint is 1024 and not 700 because a coarse pointer forces every
+   input to `font-size: 16px` (iOS zooms the page otherwise) and a
+   WebKit `input[type="date"]` at 16px has a wide min-content box -- the
+   iPad-portrait collision `mobile.css` used to unpick with four
+   `!important` grid-areas, handled here at the source instead. Keyed on
+   WIDTH and not `pointer: coarse`, because this is about how much room
+   the row has, and because `pointer: coarse` cannot be emulated in any
+   harness here. */
 .pro-license-row {
   display: grid;
-  grid-template-columns: 76px 1fr 150px 130px auto;
+  grid-template-columns: 76px 186px minmax(0, 1fr) 164px 130px 78px;
   gap: 10px;
   align-items: center;
   margin-bottom: 8px;
@@ -2587,7 +2602,7 @@
 }
 .pro-license-head {
   display: grid;
-  grid-template-columns: 76px 1fr 150px 130px auto;
+  grid-template-columns: 76px 186px minmax(0, 1fr) 164px 130px 78px;
   gap: 10px;
   align-items: center;
   font-size: 0.66rem;
@@ -2596,23 +2611,48 @@
   color: var(--text-muted);
   padding-bottom: 4px;
 }
-/* Every child may shrink: without this a `<input>`'s default intrinsic
+/* Every child may shrink: without this an `<input>`'s default intrinsic
    width keeps a grid column wider than its track and the row overflows
    anyway. */
 .pro-license-row > *, .pro-license-head > * { min-width: 0; }
-/* The per-field captions carried by the row itself. Hidden on desktop,
-   where the column headings above the rows say the same thing -- and shown
-   on a phone, where those headings are gone and an unlabelled "$ 800.00"
-   beside a date is a figure the venue has to guess at. */
+/* A heading sits at its track's left edge; the text INSIDE an input starts
+   13px in (`gigsfill.css` gives every input `padding: 10px 12px` inside a
+   1px border). So a heading over an input needs that same inset or the two
+   read as misaligned -- which is exactly what the owner saw: *"just make
+   sure these headers are left justified for each of their columns, now
+   they don't line up very well."* Columns 1 and 5 hold plain text (the PRO
+   name, the `$` prefix), so they stay flush; 2 and 4 hold inputs. 3 and 6
+   have no heading. */
+.pro-license-head > :nth-child(2),
+.pro-license-head > :nth-child(4) { padding-left: 13px; }
+/* The last track is 78px and not `auto` for the same reason the two
+   templates are identical strings: an `auto` track sizes to its OWN
+   content, and the heading row's last cell is empty while the row's holds
+   the Upload button. So the heading row had ~75px more to give its one
+   flexible track, and every heading from Expires rightward sat that far to
+   the right of the box it heads -- which is the misalignment the owner
+   reported, measured in a browser rather than reasoned about. 78px is the
+   button at its own padding and font size. */
+/* The per-field captions carried by the row itself. Hidden while the
+   column headings are on screen, shown once they are gone -- an
+   unlabelled "$ 800.00" beside a date is a figure the venue has to guess
+   at. */
+/* The uploaded-license cell. Empty until a PDF is attached, which is the
+   point of it: an empty cell still holds its column, so Expires / Annual
+   Fee / Upload sit in the same place on every row. */
+.pro-file-cell { font-size: 0.75rem; color: var(--text-muted); }
 .pro-fld-lbl { display: none; }
-@media (max-width: 700px) {
+@media (max-width: 1024px) {
   .pro-license-row {
     grid-template-columns: 1fr 1fr;
     gap: 8px 10px;
   }
-  .pro-license-row > :first-child { grid-column: 1 / -1; }
-  /* The licence number is the long one, so it takes the full width too. */
-  .pro-license-row > :nth-child(2) { grid-column: 1 / -1; }
+  /* The PRO name, the number box and the uploaded-license link each take
+     the full width; Expires and Annual Fee pair up; Upload spans. */
+  .pro-license-row > :nth-child(1),
+  .pro-license-row > :nth-child(2),
+  .pro-license-row > :nth-child(3),
+  .pro-license-row > :nth-child(6) { grid-column: 1 / -1; }
   /* The column headings describe a layout that no longer exists. */
   .pro-license-head { display: none; }
   .pro-fld-lbl {
@@ -2624,17 +2664,49 @@
     margin-bottom: 3px;
   }
 }
+/* ── the calculator's value column ───────────────────────────────────
+   One three-cell track per row -- [prefix][box][suffix] -- so that every
+   box has the SAME left and right edge whatever symbol sits beside it.
+   2026-12-23, the owner: *"the $ and % signs are making the text boxes
+   shift so it looks bad, align all text boxes, move the symbols just
+   outside of them"*. They were right-aligned spans, so the `%` after the
+   percentage box pushed it left by its own width while the two boxes
+   without a suffix sat flush -- three boxes, three different left edges.
+   The symbol cells are present and EMPTY on the rows that have no symbol,
+   which is the whole mechanism: a cell that collapses when empty would
+   put the shift straight back. */
+.pro-calc-val {
+  display: grid;
+  grid-template-columns: 14px 96px 14px;
+  align-items: center;
+  justify-self: end;
+}
+.pro-calc-val > .pro-sym {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  text-align: center;
+}
+.pro-calc-val > input {
+  width: 100%;
+  text-align: right;
+  font-size: 0.85rem;
+}
+.pro-calc-val > .pro-fig {
+  text-align: right;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
 /* The calculator is label + value. Two columns stop being two columns on a
-   phone: "Annual licence fees, all PROs" wrapped to three lines against a
+   phone: "Annual license fees, all PROs" wrapped to three lines against a
    figure on one. */
 @media (max-width: 560px) {
   #proRecoveryCalc > div {
     grid-template-columns: 1fr !important;
     gap: 2px 0 !important;
   }
-  #proRecoveryCalc > div > span[style*="text-align: right"],
-  #proRecoveryCalc > div > span[style*="text-align:right"] {
-    text-align: left !important;
+  .pro-calc-val {
+    justify-self: start;
     margin-bottom: 8px;
   }
 }
@@ -3048,7 +3120,7 @@
 }
   </style>
 <script src="/app/static/js/security.js?v=2"></script>
-<script src="/app/static/js/gf-reload-after-save.js?v=2"></script>
+<script src="/app/static/js/gf-reload-after-save.js?v=3"></script>
 <!-- api-globals.js exports window.apiGetSafe/PostSafe/PutSafe/DeleteSafe
      AND the door-aware window.formatPaySummary helper. Without this,
      gig-modal.js and venue.create-gigs.js fall back to a flat "$X.XX"
@@ -3067,7 +3139,7 @@
 <link href="/app/static/css/venue-banners.css?v=10" rel="stylesheet"/>
 
 <link href="/app/static/css/gig-hover-card.css?v=13" rel="stylesheet"/>
-  <link href="/app/static/css/mobile.css?v=14" rel="stylesheet"/>
+  <link href="/app/static/css/mobile.css?v=15" rel="stylesheet"/>
   <link href="/app/static/css/gig-modal.css?v=5" rel="stylesheet"/>
   <link href="/app/static/css/modals.css?v=4" rel="stylesheet"/>
   <link href="/app/static/css/modals-legacy.css?v=4" rel="stylesheet"/>
@@ -3798,7 +3870,7 @@
          every other tab bar on this page opens on its first tab, and a
          leftmost tab that is not the active one reads as a mistake. -->
     <button class="ec-subtab active" onclick="switchEmailSubTab('preferences', this)">Preferences</button>
-    <button class="ec-subtab" onclick="switchEmailSubTab('licensing', this)">Licensing</button>
+    <button class="ec-subtab" onclick="switchEmailSubTab('licensing', this)">PRO Licensing</button>
     <button class="ec-subtab" onclick="switchEmailSubTab('notifications', this)">Email Notifications</button>
     <button class="ec-subtab" onclick="switchEmailSubTab('sendemail', this)">Send Email</button>
   </div>
@@ -3932,20 +4004,22 @@
        their artist pay!"*
 
        Its own sub-tab rather than a block inside Preferences: it now
-       carries four licence records, four fee figures and a deduction that
+       carries four license records, four fee figures and a deduction that
        changes what every act on this calendar is paid, which is a section
        and not a setting.
 
-       Same payment guard as the rest of this tab (block mode), so a
-       suspended venue cannot reach it -- no worse off than Venue Visibility
-       or Booking Policies beside it, and a deliberate consequence rather
-       than an oversight.
+       READABLE WHILE SUSPENDED (2026-12-23, the owner: *"yes let them
+       read while suspended"*). This page runs the payment guard in
+       `block` mode -- a non-dismissible wall over everything -- and the
+       server gates none of the three `pro-licenses` endpoints, so the
+       wall was the only thing in the way. It now carries its own way in
+       to this panel; see `venue-payment-guard.js`.
   ═══════════════════════════════════════════════════════════════════ -->
   <div class="ec-subtab-content" id="ec-licensing">
     <div class="content-card" style="background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px;">
       <div style="margin-bottom: 16px;">
         <span class="section-header gradient-title" style="font-size: 1rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;">Public Performance Licensing</span>
-        <span style="font-size: 0.8rem; color: var(--text-gray); font-style: italic; margin-left: 10px;">Your PRO licences, and what you recover from artist pay.</span>
+        <span style="font-size: 0.8rem; color: var(--text-gray); font-style: italic; margin-left: 10px;">Your PRO licenses, and what you recover from artist pay.</span>
       </div>
 
       <div style="margin-bottom: 18px;">
@@ -3955,8 +4029,8 @@
         </label>
       </div>
 
-      <!-- ─── The four licences ─────────────────────────────────────── -->
-      <div style="font-size: 0.72rem; font-weight: 700; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.06em; margin: 0 0 4px 0;">Your Licences</div>
+      <!-- ─── The four licenses ─────────────────────────────────────── -->
+      <div style="font-size: 0.72rem; font-weight: 700; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.06em; margin: 0 0 4px 0;">Your Licenses</div>
       <p style="font-size: 0.75rem; color: var(--text-gray); line-height: 1.55; margin: 0 0 12px 0;">
         Every field here is optional. The <strong>Annual Fee</strong> is what that one PRO
         costs you for the year &mdash; it is only used to work out the per-show figure below,
@@ -3965,7 +4039,7 @@
 
       <div id="proLicenseFields">
         <div class="pro-license-head">
-          <span>PRO</span><span>License Number</span><span>Expires</span><span>Annual Fee</span><span></span>
+          <span>PRO</span><span>License Number</span><span></span><span>Expires</span><span>Annual Fee</span><span></span>
         </div>
         <!-- Rows are generated below so the four cannot drift apart; the
              ids are the ones `venue-pro-licensing.js` reads. -->
@@ -3981,27 +4055,27 @@
 
         <div style="display: flex; align-items: flex-start; gap: 10px; margin-bottom: 14px;">
           <label class="toggle-switch" style="flex-shrink: 0; margin-top: 2px;"><input type="checkbox" id="pro_recover_from_artist"><span class="toggle-slider"></span></label>
-          <span style="flex: 1; min-width: 0; color: var(--text-gray); font-size: 0.8rem; line-height: 1.5;"><strong style="color: var(--text);">Take part of my licence fees out of artist pay</strong><br><em style="color: var(--cyan);">When ON, a fixed amount comes off each act's pay for every gig you book. The act is told before it books, the amount is written into the performance agreement, and it shows on their Payments tab. When OFF, nothing is deducted and nobody is told anything.</em></span>
+          <span style="flex: 1; min-width: 0; color: var(--text-gray); font-size: 0.8rem; line-height: 1.5;"><strong style="color: var(--text);">Take part of my license fees out of artist pay</strong><br><em style="color: var(--cyan);">When ON, a fixed amount comes off each act's pay for every gig you book. The act is told before it books, the amount is written into the performance agreement, and it shows on their Payments tab. When OFF, nothing is deducted and nobody is told anything.</em></span>
         </div>
 
         <!-- The calculator. Everything in here is working-out; the only
              figure that is stored and applied is "Deducted per show". -->
         <div id="proRecoveryCalc" style="opacity: 0.45; pointer-events: none; transition: opacity 0.2s;">
-          <div style="display: grid; grid-template-columns: 1fr 160px; gap: 8px 12px; align-items: center; font-size: 0.8rem; color: var(--text-gray); max-width: 520px;">
+          <div style="display: grid; grid-template-columns: 1fr 124px; gap: 8px 12px; align-items: center; font-size: 0.8rem; color: var(--text-gray); max-width: 520px;">
 
-            <span title="The sum of the Annual Fee boxes above. Four PROs means four fees — a room carrying ASCAP and BMI pays two licences, not one.">Annual licence fees, all PROs <span style="color:var(--text-muted);">&#9432;</span></span>
-            <span id="proAnnualTotal" style="text-align: right; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums;">$0.00</span>
+            <span title="The sum of the Annual Fee boxes above. Four PROs means four fees — a room carrying ASCAP and BMI pays two licenses, not one.">Annual license fees, all PROs <span style="color:var(--text-muted);">&#9432;</span></span>
+            <span class="pro-calc-val"><span class="pro-sym"></span><span class="pro-fig" id="proAnnualTotal">$0.00</span><span class="pro-sym"></span></span>
 
             <label for="pro_recover_pct" title="How much of your annual fees you want artists to carry. 50% means you absorb half and recover half. This is a share of the FEE, not of anybody's pay.">Recover from artists <span style="color:var(--text-muted);">&#9432;</span></label>
-            <span style="text-align: right;"><input type="number" id="pro_recover_pct" min="0" max="100" step="1" placeholder="0" style="width: 92px; text-align: right; font-size: 0.85rem;"> <span style="color: var(--text-muted);">%</span></span>
+            <span class="pro-calc-val"><span class="pro-sym"></span><input type="number" id="pro_recover_pct" min="0" max="100" step="1" placeholder="0"><span class="pro-sym">%</span></span>
 
             <label for="pro_expected_shows" title="Roughly how many nights of live music you book in a year. Only used to divide the figure — a guess is fine, and if you book more than you expected you simply recover a little over.">Shows you expect this year <span style="color:var(--text-muted);">&#9432;</span></label>
-            <span style="text-align: right;"><input type="number" id="pro_expected_shows" min="1" step="1" placeholder="e.g. 100" style="width: 92px; text-align: right; font-size: 0.85rem;"></span>
+            <span class="pro-calc-val"><span class="pro-sym"></span><input type="number" id="pro_expected_shows" min="1" step="1" placeholder="100"><span class="pro-sym"></span></span>
 
             <span style="grid-column: 1 / -1; border-top: 1px solid rgba(255,255,255,0.08); margin: 4px 0 2px 0;"></span>
 
             <label for="pro_per_show_dollars" title="THIS is the figure that is actually applied. The three rows above are a calculator — you can ignore them and type a number straight in. It stays fixed until you change it, so a contract signed in January means the same thing in December.">Deducted per show <strong style="color:#f59e0b;">&mdash; this is what applies</strong> <span style="color:var(--text-muted);">&#9432;</span></label>
-            <span style="text-align: right;"><span style="color: var(--text-muted);">$</span> <input type="text" inputmode="decimal" id="pro_per_show_dollars" placeholder="0.00" style="width: 92px; text-align: right; font-size: 0.85rem; font-weight: 700;"></span>
+            <span class="pro-calc-val"><span class="pro-sym">$</span><input type="text" inputmode="decimal" id="pro_per_show_dollars" placeholder="0.00" style="font-weight: 700;"><span class="pro-sym"></span></span>
 
             <span style="grid-column: 1 / -1;">
               <button type="button" id="proUseSuggested" class="pro-use-suggested" title="Fill the box above with the calculator's answer: annual fees &times; your percentage &divide; your expected shows.">Use calculated figure (<span id="proSuggested">$0.00</span>)</button>
@@ -5535,8 +5609,8 @@
 <script src="/app/static/js/gf-error-text.js?v=1"></script>
 <script src="/app/static/js/venue-stripe-payment.js?v=34" defer></script>
 <script src="/app/static/js/venue-billing-mode.js?v=5" defer></script>
-<script src="/app/static/js/venue-payment-guard.js?v=6" defer></script>
-<script src="/app/static/js/onboarding-checklist.js?v=13" defer></script>
+<script src="/app/static/js/venue-payment-guard.js?v=7" defer></script>
+<script src="/app/static/js/onboarding-checklist.js?v=14" defer></script>
 <script src="/app/static/js/messages.js?v=17"></script>
 <script src="/app/static/js/review-modal.js?v=4"></script>
 <script src="/app/static/js/artist-reviews.js?v=4"></script>
@@ -5582,7 +5656,7 @@
      after api-globals.js and gf-error-text.js, both of which it uses:
      `gfBindMoneyInput` for the money boxes and `gfErrText` so a refused
      save or upload prints the server's own reason. -->
-<script src="/app/static/js/venue-pro-licensing.js?v=2"></script>
+<script src="/app/static/js/venue-pro-licensing.js?v=3"></script>
 <script src="/app/static/js/calendar-subscribe.js?v=6"></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
 <script src="/app/static/js/gig-hover-card.js?v=31"></script>
