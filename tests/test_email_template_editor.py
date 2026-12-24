@@ -367,6 +367,16 @@ UNRANKED = {
     # Charged" and "Total Charged" both say the money moved, and on
     # `venue_charge_failed_retry` it did not.
     "Amount due",
+    # 2026-12-24, `tax_1099_issued`. These are the fields of Form
+    # 1099-NEC, printed in the FORM's order, which is why they are here
+    # rather than in the gig-detail ORDER -- a tax document has no
+    # lineup, no styles and no set times, and reordering these to match
+    # a gig email would make the form harder to check against the paper
+    # one. "Box 1 Nonemployee Compensation" is deliberately absent: its
+    # label cell is the emphasized total rather than a grey detail
+    # label, so `_detail_sequences` does not read it as one of these.
+    "Payer", "Payer TIN", "Recipient", "Recipient TIN", "Tax Year",
+    "Gigs Performed",
 }
 
 

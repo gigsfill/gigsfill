@@ -784,6 +784,23 @@ def _create_fixture_tables(session):
         "audience TEXT, source TEXT DEFAULT 'manual', "
         "recipient_count INTEGER DEFAULT 0, "
         "sent_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+        # 2026-12-24. Absent until a test first reached `send_1099`, which
+        # then raised `no such table` -- the same shape as the missing
+        # `venue_tax_settings` and `pro_licenses`. Columns and their
+        # nullability are copied from `db.py:3849` so
+        # `test_a_fresh_database_is_not_laxer.py` stays green; the
+        # UNIQUE and the two foreign keys are deliberately NOT here,
+        # since `_real_schema` would not have carried them either and a
+        # test that needs the constraint builds it itself.
+        "CREATE TABLE tax_1099s (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "venue_id INTEGER NOT NULL, artist_id INTEGER NOT NULL, "
+        "tax_year INTEGER NOT NULL, "
+        "total_earnings_cents INTEGER NOT NULL DEFAULT 0, "
+        "gig_count INTEGER DEFAULT 0, artist_name TEXT, "
+        "artist_tin_last4 TEXT, artist_address TEXT, venue_name TEXT, "
+        "venue_address TEXT, venue_tin_last4 TEXT, "
+        "status TEXT DEFAULT 'generated', sent_at TIMESTAMP, "
+        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
     ):
         session.execute(text(_ddl))
 

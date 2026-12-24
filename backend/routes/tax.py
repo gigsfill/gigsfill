@@ -9,6 +9,7 @@ from backend.db import get_db
 from backend.routes.auth import get_current_user
 import base64
 import hashlib
+import logging
 import os
 from datetime import datetime
 from backend.utils import utcnow_naive, get_platform_timezone
@@ -633,53 +634,85 @@ def send_1099(venue_id: int, record_id: int, user=Depends(get_current_user), db=
     
     earnings_dollars = record["total_earnings_cents"] / 100
     now = utcnow_naive().isoformat()
-    
-    # Send email
+
+    # THE EMAIL, and the two things that were wrong with it until
+    # 2026-12-24. It was an f-string built right here -- the only
+    # user-facing message in `routes/` that was never a template, against
+    # the owner's standing rule that every communication be one he can
+    # read in the admin UI -- and the whole send sat inside
+    # `except Exception: pass`, so the `status = 'sent'` write below ran
+    # whether or not anything left the building. The audit comment
+    # directly beneath this block has described that exact failure since
+    # May 2026; it fixed the NOTIFICATION half and left the mail half
+    # doing it. Nothing had ever been sent through here (`tax_1099s` is
+    # empty), which is the usual reason such a defect is still present
+    # rather than evidence it was not one.
+    #
+    # `venue_id=` IS THE DEMO GUARD and this is an artist-facing send:
+    # the recipient is the artist, so a demo venue must not mail a real
+    # musician a tax document. See
+    # `tests/test_demo_venue_never_mails_real_artists.py`.
+    #
+    # There is deliberately NO fallback on a False return, unlike
+    # `/api/forgot-password`. That carve-out is safe only for a type that
+    # is BOTH mandatory and passes no `venue_id`; this one passes one, so
+    # False can mean "demo venue, held" and a direct send would be the
+    # leak the guard exists to stop. False here means the artist was not
+    # mailed, for any reason, and the caller is told so.
+    _mail_ok = False
+    _mail_err = None
     try:
         from backend.email_service import EmailService
         email_service = EmailService(db)
-        if email_service.enabled and artist_user.get("email"):
-            import smtplib
-            from email.mime.multipart import MIMEMultipart
-            from email.mime.text import MIMEText
-            
-            subject = f"Your 1099-NEC from {record['venue_name']} for Tax Year {record['tax_year']}"
-            body = f"""<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-<h2 style="color: #333;">1099-NEC Tax Document</h2>
-<p>Hi {artist_user['artist_name']},</p>
-<p>{record['venue_name']} has issued you a 1099-NEC for tax year {record['tax_year']}.</p>
-<div style="background: #f5f5f5; border: 1px solid #ddd; border-radius: 8px; padding: 20px; margin: 20px 0;">
-<h3 style="margin-top: 0; color: #333;">Form 1099-NEC &mdash; Nonemployee Compensation</h3>
-<table style="width: 100%; border-collapse: collapse;">
-<tr><td style="padding: 8px 0; color: #666;">Payer (Venue):</td><td style="padding: 8px 0; font-weight: bold;">{record['venue_name']}</td></tr>
-<tr><td style="padding: 8px 0; color: #666;">Payer TIN:</td><td style="padding: 8px 0;">***-**-{record['venue_tin_last4'] or 'N/A'}</td></tr>
-<tr><td style="padding: 8px 0; color: #666;">Recipient:</td><td style="padding: 8px 0; font-weight: bold;">{record['artist_name']}</td></tr>
-<tr><td style="padding: 8px 0; color: #666;">Recipient TIN:</td><td style="padding: 8px 0;">***-**-{record['artist_tin_last4'] or 'N/A'}</td></tr>
-<tr><td style="padding: 8px 0; color: #666;">Tax Year:</td><td style="padding: 8px 0; font-weight: bold;">{record['tax_year']}</td></tr>
-<tr><td style="padding: 8px 0; color: #666;">Gigs Performed:</td><td style="padding: 8px 0;">{record['gig_count']}</td></tr>
-<tr style="border-top: 2px solid #333;"><td style="padding: 12px 0; font-weight: bold; font-size: 1.1em;">Box 1 &mdash; Nonemployee Compensation:</td>
-<td style="padding: 12px 0; font-weight: bold; font-size: 1.2em; color: #333;">${earnings_dollars:,.2f}</td></tr>
-</table></div>
-<p style="color: #666; font-size: 0.9em;">This is an important tax document. Please retain for your records.</p>
-<p style="color: #666; font-size: 0.9em;">View this 1099 in your GigsFill account under the Taxes tab.</p>
-<p style="margin-top: 24px;">&mdash; GigsFill</p></div>"""
-            
-            msg = MIMEMultipart('alternative')
-            if email_service.from_name:
-                from email.utils import formataddr
-                msg['From'] = formataddr((email_service.from_name, email_service.from_email))
-            else:
-                msg['From'] = email_service.from_email
-            msg['To'] = artist_user["email"]
-            msg['Subject'] = subject
-            msg.attach(MIMEText(body, 'html'))
-            
-            # Shared transport (Zoho HTTPS API in prod; DO blocks outbound SMTP).
-            from backend.email_service import _smtp_send
-            _smtp_send(email_service.smtp_server, email_service.smtp_port, email_service.smtp_username, email_service.smtp_password, msg)
-    except Exception:
-        pass
-    
+        _mail_ok = bool(email_service.send_notification_email(
+            artist_user["email"],
+            artist_user["user_id"],
+            "tax_1099_issued",
+            {
+                "artist_name": artist_user["artist_name"],
+                # The form's own Recipient field is the name ON the
+                # record, which is the legal/tax name and need not match
+                # the act's display name in `artist_name` above.
+                "recipient_name": record["artist_name"] or artist_user["artist_name"],
+                "venue_name": record["venue_name"] or "",
+                "tax_year": str(record["tax_year"]),
+                "gig_count": str(record["gig_count"] or 0),
+                "earnings": f"${earnings_dollars:,.2f}",
+                "venue_tin_masked": f"***-**-{record['venue_tin_last4'] or 'N/A'}",
+                "artist_tin_masked": f"***-**-{record['artist_tin_last4'] or 'N/A'}",
+                # Carries artist_id: a calendar link that does not name
+                # the act alerts "No artist selected" and aborts the page
+                # before anything paints.
+                "taxes_url": (
+                    "https://gigsfill.com/app/artist-book-gigs.html"
+                    f"?artist_id={record['artist_id']}&tab=taxes"
+                ),
+            },
+            venue_id=venue_id,
+        ))
+    except Exception as _me:
+        _mail_err = str(_me)
+        logging.getLogger("gigsfill.tax").warning(
+            f"1099 email failed for record {record_id}: {_me}")
+
+    if not _mail_ok:
+        # Raise BEFORE the notification fan-out and BEFORE the status
+        # write. An unsent 1099 that is stamped `sent` is invisible to
+        # the venue AND wrongly visible to the artist -- `get_artist_1099s`
+        # filters `status = 'sent'`, so the in-app notification would
+        # point at a document the artist can see while the copy they are
+        # owed never arrived. `send_all_1099s` counts what this raises,
+        # so its `sent_count` stops over-reporting too.
+        logging.getLogger("gigsfill.tax").error(
+            f"1099 record {record_id} NOT sent to artist "
+            f"{record['artist_id']}; status left {record['status']!r}")
+        raise HTTPException(
+            502,
+            "The 1099 could not be emailed, so it has not been marked as "
+            "sent. Nothing was lost — press Send again, and if it keeps "
+            "failing contact support."
+        )
+
     # Notification for artist (and all secondary entity_users on the artist).
     # Audit fix (May 2026): two bugs fixed in one pass.
     #   1. Column was `type` — actual schema is `notification_type`. Wrapped in
@@ -698,7 +731,6 @@ def send_1099(venue_id: int, record_id: int, user=Depends(get_current_user), db=
                 entity_type="artist", entity_id=record["artist_id"]
             )
     except Exception as _ne:
-        import logging
         logging.getLogger("gigsfill.tax").warning(f"1099 notification fanout error: {_ne}")
     
     db.execute(text("UPDATE tax_1099s SET status = 'sent', sent_at = :now WHERE id = :rid"), {"now": now, "rid": record_id})
@@ -720,15 +752,28 @@ def send_all_1099s(venue_id: int, data: dict, user=Depends(get_current_user), db
         {"vid": venue_id, "year": tax_year}
     ).fetchall()
     
+    # Per-row handler, because one artist with no deliverable address
+    # must not stop the rest of the year's forms going out. `send_1099`
+    # raises on a mail failure since 2026-12-24 and leaves that row
+    # unsent, so `sent_count` is now the number really mailed rather than
+    # the number attempted -- and the failures are COUNTED and NAMED
+    # instead of vanishing into a bare `pass`. A venue told "3 of 5" with
+    # no indication which two is in the same position as the venue that
+    # used to be told all five had gone.
     sent_count = 0
+    failed = []
     for rec in records:
         try:
             send_1099(venue_id, rec[0], user, db)
             sent_count += 1
-        except Exception:
-            pass
-    
-    return {"status": "complete", "sent_count": sent_count, "total": len(records)}
+        except Exception as _se:
+            failed.append(int(rec[0]))
+            logging.getLogger("gigsfill.tax").warning(
+                f"send-all: 1099 record {rec[0]} not sent: {_se}")
+
+    return {"status": "complete", "sent_count": sent_count,
+            "total": len(records), "failed_count": len(failed),
+            "failed_ids": failed}
 
 
 # ==========================================

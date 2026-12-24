@@ -2,11 +2,45 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** December 23, 2026.
+**Last updated:** December 24, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-12-24 (a 1099-NEC was an f-string in a `pass`):**
+  `routes/tax.py:send_1099` built the recipient's copy of Form 1099-NEC
+  as an f-string in the route body -- the only user-facing message in
+  `routes/` that was never a template, against the owner's standing rule
+  -- and wrapped the whole send in `except Exception: pass`, so the
+  `UPDATE tax_1099s SET status = 'sent'` below it ran whether or not
+  anything was mailed. The audit comment ten lines beneath that block has
+  described exactly that failure since May 2026; it fixed the
+  NOTIFICATION half and left the mail half doing it. Severity measured
+  rather than assumed and LOWER than it reads: the 1099-NEC UI was
+  removed Jul 2026 (Stripe, a TPSO, issues 1099-Ks directly), the
+  endpoints are deliberately kept auth-gated with no UI entry point for
+  legacy recovery, and `tax_1099s` holds zero rows -- nothing has ever
+  been sent through it. Now: a `tax_1099_issued` template (so the owner
+  can read it in the admin UI -- `_syncSelectorWithApi` folds in any new
+  key, so no dropdown edit is needed); `MANDATORY_NOTIFICATIONS`, because
+  a payer is required to furnish the recipient's copy and a preference
+  row must not suppress a tax document; `venue_id=` passed, since the
+  recipient is an ARTIST and a demo venue must not mail a real musician a
+  tax form; and a 502 raised ABOVE both the status write and the
+  notification fan-out, because an unsent 1099 stamped `sent` is
+  invisible to the venue and wrongly visible to the artist
+  (`get_artist_1099s` filters `status = 'sent'`). No fallback on a False
+  return -- unlike `/api/forgot-password`, which may do that only
+  because `password_reset` is mandatory AND passes no `venue_id`.
+  `send_all_1099s` now counts and NAMES its failures instead of
+  swallowing them. The existing demo-guard sweep is scoped to
+  `routes/waitlist.py` and so could not see this site; added a discovery
+  tripwire on the tree-wide count (39 sites, 4 guarded) rather than a
+  hand-written audience registry for 38 unaudited call sites.
+  `tax_1099s` was absent from `tests/conftest.py` (the `pro_licenses`
+  shape). New: `tests/test_the_1099_is_a_template.py` (25 tests, 10
+  mutations). Sections updated: Email System, Tax/W-9.
 
 - **2026-12-24 (a confirmation is not something to refresh away):**
   The owner, booking a test gig: *"after booking, a popup shows but

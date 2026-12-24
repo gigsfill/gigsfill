@@ -1753,6 +1753,51 @@ built.
 
 **Every email to a user is a template, and must be reachable in the admin UI.** The owner's rule (2026-11-19): *"all communications to users should be in email templates so I can always see what is going out to all the users of gigsfill."* THREE different ways an email breaks it, and this repo has had all three. (1) **Not a template at all** — the five payment-trouble emails were f-strings in `payout_scheduler.py`. Every user-facing sender there now goes through `_render_template(conn, key, variables, fallback_subject, fallback_body)`, which keeps its inline body only as the fresh-database / blanked-row fallback; `_send_admin_alert` is the one exception, because it mails the operator. `tests/test_a_suspension_that_actually_suspends.py` section 12 fails if a sender in that module never consults a template, and pins the sender list. (2) **A template nothing can select** — the `<option>` list in `app/admin.html` is hand-written and had drifted to 45 of 74. `admin-templates.js:_syncSelectorWithApi` now folds everything `GET /api/email-templates` returns into the dropdown, so adding a key to `email_templates.py` is enough. (3) **A hint that advertises a variable the template does not have** — the `TEMPLATE_VARS` map in `admin-templates.js` was hand-written, and on 2026-12-16 **25 of its 61 entries named at least one variable the body lacks** while 29 of the 90 templates had no entry at all. An admin following the hint inserts a tag that mails as literal braces to a real person (`welcome` offered `{{login_url}}`, supplied nowhere in the tree; `artist_gig_booked` offered `gig_date`/`gig_time`/`gig_pay`/`city`/`state` for a body written on `date`/`start_time`/`end_time`/`pay`). **The map is gone**: `_varsFromTemplate(tpl)` derives the list from the body being edited, which is the authority and was already in hand — every `{{var}}` in a shipped body is one its sender fills, or the template would already be mailing braces. So adding a template needs **no** hint; the guide is right for all 90 with nobody maintaining it. Sections are listed apart from plain variables because they behave oppositely. The render had to move BELOW `fetchAllTemplates()` — it ran before `tpl` existed, which is why a static map was the only thing it could read — so `tests/test_the_admin_hint_is_the_body.py` pins a POSITION, and a grep for `_varsFromTemplate(tpl)` matches the function's own definition (anchor on `const vars = ...`).
 
+**And the last f-string body was a 1099-NEC inside `except Exception:
+pass`.** `routes/tax.py:send_1099` built the recipient's copy of a TAX
+FORM in the route body -- the only user-facing message in `routes/` that
+was never a template -- and swallowed the whole send, so the
+`UPDATE tax_1099s SET status = 'sent'` beneath it ran whether or not
+anything left the building. The audit comment **ten lines below that
+block** has described exactly this failure since May 2026 (*"Wrapped in
+try/except so it failed silently -- venue saw 'Send 1099' succeed"*): it
+fixed the NOTIFICATION half and left the mail half doing it, one of two
+call sites again. **Severity was measured and is lower than it reads**:
+the 1099-NEC UI was removed in Jul 2026 (Stripe is a TPSO and issues
+1099-Ks directly), these endpoints are deliberately kept auth-gated with
+no UI entry point *"for legacy record recovery if ever needed"*, and
+`tax_1099s` holds zero rows -- so nothing has ever been mailed through
+it, which is the usual reason such a defect is still present rather than
+evidence it was not one. Four things worth keeping. `tax_1099_issued` is
+in **`MANDATORY_NOTIFICATIONS`** because a payer is REQUIRED to furnish
+the recipient's copy, so a stored `email_preferences` row must not
+suppress it -- the `password_reset` argument, applied to a document
+somebody is owed rather than opted into. There is deliberately **NO
+fallback on a False return**, and the asymmetry with
+`/api/forgot-password` is the whole reason: that carve-out is safe only
+for a type that is BOTH mandatory and passes no `venue_id`, and this one
+PASSES one, so False can legitimately mean *"demo venue, held"* and a
+direct send would be the leak the guard exists to stop. The refusal is a
+**POSITION** -- the 502 is raised above both the status write and the
+notification fan-out, because an unsent 1099 stamped `sent` is invisible
+to the venue (no reason to retry) AND wrongly visible to the artist,
+since `get_artist_1099s` filters `status = 'sent'` and the in-app row
+would point at a document whose paper copy never came; a test asking
+only *"is there a raise?"* passes against a version that raises after
+stamping, and that mutation is pinned. And the **existing demo-guard
+sweep could not see the new site**: the `send_notification_email` half of
+`tests/test_demo_venue_never_mails_real_artists.py` is scoped to
+`routes/waitlist.py`, so an artist-facing site anywhere else is
+invisible to it -- the aliased-import blindness again. There are **39
+sites tree-wide and only 4 carry `venue_id`**, and most of the rest are
+legitimately unguarded (a venue's own team, and the whole transactional
+side), so what was added is a **discovery tripwire on the count** rather
+than a hand-written audience registry for 38 call sites nobody has
+audited -- which is how `TEMPLATE_VARS` came to advertise 25 variables
+that did not exist. `tax_1099s` was absent from `tests/conftest.py`, the
+`pro_licenses` shape, so the first test to reach the route raised
+`no such table`.
+
 **Four renderers substitute `{{var}}`, and the allowlist of composed-HTML
 keys lives in `backend/email_html_safe.py` — once.** `email_service`,
 `backend/scheduler.py` and `gig_hold._render` escape by default (a value

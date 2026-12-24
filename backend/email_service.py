@@ -71,6 +71,15 @@ MANDATORY_NOTIFICATIONS = frozenset({
     # `tests/test_a_reset_email_cannot_be_switched_off.py`, so the count
     # here is not read as protecting three things.
     'verify_email',
+    # 2026-12-24. Not account recovery, but the same shape of claim: a
+    # payer is REQUIRED to furnish the recipient's copy of a 1099-NEC, so
+    # the recipient is owed it rather than having opted into it, and a
+    # stored `email_preferences` row must not be able to suppress a tax
+    # document. Note the asymmetry with `password_reset` above, which is
+    # mandatory AND passes no `venue_id`: this one DOES pass one, so a
+    # False return can legitimately mean "demo venue, held" and the route
+    # must not fall back to a direct send on it.
+    'tax_1099_issued',
 })
 
 # "No price set yet", as every surface renders it. Defined in

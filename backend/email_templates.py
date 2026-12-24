@@ -5754,6 +5754,99 @@ You're receiving this because you're a preferred artist at {{venue_name}} or wit
 </tbody>
 </table>'''
     },
+    # A 1099-NEC is a LEGAL DOCUMENT and until 2026-12-24 it was the one
+    # user-facing email in this tree built as an f-string in a route
+    # (`routes/tax.py:send_1099`), wrapped in `except Exception: pass`,
+    # so the venue saw "Send 1099" succeed whether or not the artist was
+    # ever mailed. The audit comment ten lines below that block already
+    # described exactly this failure -- it fixed the NOTIFICATION half in
+    # May 2026 and left the email half doing it. The owner's rule is the
+    # reason it is a template at all: *"all communications to users
+    # should be in email templates so I can always see what is going out
+    # to all the users of gigsfill."*
+    #
+    # `tax_1099_issued` is in `email_service.MANDATORY_NOTIFICATIONS`,
+    # which is NOT a formality here: a payer is required to furnish the
+    # recipient's copy, so a stored `email_preferences` row must not be
+    # able to suppress it. Same reasoning as `password_reset` -- a thing
+    # the recipient is owed, not a thing they opted into.
+    #
+    # The detail rows are the form's own fields in the form's own order,
+    # which is why they are in `UNRANKED` in
+    # `tests/test_email_template_editor.py` rather than in the gig-detail
+    # ORDER. Deliberately mentions neither {{date}} nor {{pay}}: those
+    # carry the artist_type / band_formats row requirement, and a tax
+    # document has no lineup.
+    "tax_1099_issued": {
+        "subject": "Your 1099-NEC from {{venue_name}} for tax year {{tax_year}}",
+        "body": '''<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+<body style="margin: 0; padding: 0; background-color: #f8f9fa; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;">
+<a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height:40px;width:160px;max-width:160px;display:block;border:0;outline:none;"></a>
+</td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Your 1099-NEC is ready</h1>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, <strong>{{venue_name}}</strong> has issued you a Form 1099-NEC for tax year {{tax_year}}. The figures below are what they reported.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; margin-bottom: 24px;">
+<tr><td style="padding: 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280; width: 150px;">Payer</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{venue_name}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Payer TIN</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{venue_tin_masked}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Recipient</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{recipient_name}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Recipient TIN</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{artist_tin_masked}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Tax Year</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827; font-weight: 500;">{{tax_year}}</td>
+</tr>
+<tr>
+<td style="padding: 6px 0; font-size: 14px; color: #6b7280;">Gigs Performed</td>
+<td style="padding: 6px 0; font-size: 14px; color: #111827;">{{gig_count}}</td>
+</tr>
+<tr>
+<td style="padding: 14px 0 6px 0; font-size: 14px; color: #111827; font-weight: 600; border-top: 2px solid #d1d5db;">Box 1 Nonemployee Compensation</td>
+<td style="padding: 14px 0 6px 0; font-size: 18px; color: #059669; font-weight: 700; border-top: 2px solid #d1d5db;">{{earnings}}</td>
+</tr>
+</table>
+</td></tr>
+</table>
+<p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #4b5563;">This is an important tax document &mdash; please keep it for your records. You can see it any time under the Taxes tab on your calendar.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 8px 0;"><tbody><tr><td style="background-color:#8b5cf6;border-radius:6px;" align="center"><a href="{{taxes_url}}" target="_blank" style="display:block;padding:13px 28px;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;white-space:nowrap;">View my 1099s</a></td></tr></tbody></table>
+<p style="margin: 20px 0 0 0; font-size: 13px; line-height: 1.6; color: #9ca3af;">GigsFill does not prepare or file tax forms. If anything here looks wrong, take it up with {{venue_name}} &mdash; they are the payer of record.</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
+</body>
+</html>'''
+    },
 }
 
 def run_migration():
