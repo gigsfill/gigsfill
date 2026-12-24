@@ -117,11 +117,59 @@ def test_a_template_dollar_sign_is_eaten_by_TBD():
     assert "$0.00" in out3 and "TBD" not in out3, out3
 
 
+def _templates_without_comments():
+    """`email_templates.py` with its Python COMMENTS blanked.
+
+    2026-12-24. A comment is prose, and a comment that quotes the shape a
+    sweep is looking for reads to that sweep as the shape itself -- the
+    standing trap in this repo, hit a fifth time here when
+    `tax_1099_issued` arrived with a note saying it *"mentions neither
+    {{date}} nor {{pay}}"*, which this file then reported as a bare
+    placeholder in a template body.
+
+    It must be `tokenize` and NOT a regex. Every template body is a
+    triple-quoted HTML string stuffed with hex colors -- `#f8f9fa`,
+    `#111827` -- so a `#.*$` strip mangles the very bodies being
+    checked, and would do it silently.
+
+    Comment positions are blanked rather than deleted so byte offsets
+    still line up with the real file, which is what the failure message
+    quotes.
+    """
+    import io
+    import tokenize as _tok
+    raw = (ROOT / "backend/email_templates.py").read_text()
+    lines = raw.splitlines(keepends=True)
+    starts, off = [], 0
+    for ln in lines:
+        starts.append(off)
+        off += len(ln)
+    out = list(raw)
+    for t in _tok.generate_tokens(io.StringIO(raw).readline):
+        if t.type != _tok.COMMENT:
+            continue
+        (r1, c1), (r2, c2) = t.start, t.end
+        a = starts[r1 - 1] + c1
+        b = starts[r2 - 1] + c2
+        for k in range(a, min(b, len(out))):
+            if out[k] != "\n":
+                out[k] = " "
+    return "".join(out)
+
+
 def test_every_template_that_prints_pay_puts_the_sign_outside_it():
     """The strip above matches "${{pay}}" literally, so a template that
     writes the sign any other way ("$ {{pay}}", "{{pay}} USD") escapes it.
     Pinned so a new template cannot reintroduce "$TBD"."""
-    tpl = (ROOT / "backend/email_templates.py").read_text()
+    tpl = _templates_without_comments()
+    # PRESENCE half first: four absence assertions are vacuous if the
+    # comment-stripper ever returns an empty string or mangles the file.
+    assert tpl.count("{{pay}}") >= 5, (
+        f"only {tpl.count('{{pay}}')} occurrences of the placeholder "
+        "survived the comment strip; the sweep is reading nothing")
+    assert "#f8f9fa" in tpl, (
+        "a hex color was eaten by the comment strip, so the bodies this "
+        "checks are not the bodies that ship")
     loose = re.findall(r"\$\s+\{\{pay\}\}", tpl)
     assert not loose, f"a space between $ and the placeholder: {loose}"
     # Every {{pay}} is immediately preceded by a "$" -- the convention
