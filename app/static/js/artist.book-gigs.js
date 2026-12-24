@@ -4986,13 +4986,38 @@ async function askLineupIfNeeded(gigId, slotId, artistId) {
   }
 
   const money = (c) => '$' + (Number(c || 0) / 100).toFixed(2).replace(/\.00$/, '');
+
+  /* The amber row is the SELECTED one, not the recommended one.
+     2026-12-24, the owner: *"it defaults to FullBand and that line is
+     highlighted. but, when user switches to Duo, solo, Trio, the
+     checkbox changes, but the line doesn't change the highlight ...
+     highlight should follow choice."*
+
+     It was baked in at render time off `rec`, so it marked the
+     highest-paying lineup and never moved -- and because the
+     recommended row is also the one that starts checked, the two
+     coincided on the first paint and parted company the moment anybody
+     chose anything else. The artist then read the amber as "this is
+     what I am agreeing to" while the radio said otherwise, which is the
+     one thing this dialog exists to get right: it is the rung the fee
+     is locked to.
+
+     Nothing is lost by repurposing the colour. `recommended` is
+     `gig_pay.best_for` -- simply the lineup that pays most -- and that
+     is already on the row in figures, which is the cue a colour-blind
+     reader has anyway. The radio stays the primary cue for selection;
+     the fill is the second one. */
+  const SEL_EDGE = 'rgba(245,158,11,0.5)';
+  const OFF_EDGE = 'rgba(255,255,255,0.14)';
+  const SEL_FILL = 'rgba(245,158,11,0.10)';
+
   const rows = info.choices.map((c) => {
     const rec = c.lineup === info.recommended;
     return (
-      '<label style="display:flex;align-items:center;justify-content:space-between;gap:14px;' +
-      'padding:11px 13px;border:1px solid ' + (rec ? 'rgba(245,158,11,0.5)' : 'rgba(255,255,255,0.14)') +
+      '<label class="gf-lineup-opt" style="display:flex;align-items:center;justify-content:space-between;gap:14px;' +
+      'padding:11px 13px;border:1px solid ' + (rec ? SEL_EDGE : OFF_EDGE) +
       ';border-radius:9px;margin-bottom:7px;cursor:pointer;' +
-      (rec ? 'background:rgba(245,158,11,0.10);' : '') + '">' +
+      'background:' + (rec ? SEL_FILL : 'transparent') + ';">' +
         '<span style="display:flex;align-items:center;gap:9px;">' +
           '<input type="radio" name="gfLineupPick" value="' +
             String(c.lineup).replace(/"/g, '&quot;') + '"' + (rec ? ' checked' : '') + ' />' +
@@ -5003,6 +5028,20 @@ async function askLineupIfNeeded(gigId, slotId, artistId) {
     );
   }).join('');
 
+  /* Repaint every row from its own radio, so exactly one is ever lit --
+     driven off `input.checked` rather than off the event's target,
+     because the browser clears the previously-checked radio without
+     firing anything on it. */
+  function _paintLineupRows(root) {
+    if (!root) return;
+    const labels = root.querySelectorAll('label.gf-lineup-opt');
+    for (let i = 0; i < labels.length; i++) {
+      const on = !!labels[i].querySelector('input[name="gfLineupPick"]:checked');
+      labels[i].style.borderColor = on ? SEL_EDGE : OFF_EDGE;
+      labels[i].style.background = on ? SEL_FILL : 'transparent';
+    }
+  }
+
   return new Promise((resolve) => {
     // Resolve exactly once. `onClose` fires on EVERY close path — the X, Esc
     // and a backdrop click included — so without it an artist who dismisses
@@ -5010,7 +5049,7 @@ async function askLineupIfNeeded(gigId, slotId, artistId) {
     // and the Book button stuck mid-flow forever.
     let done = false;
     const settle = (v) => { if (!done) { done = true; resolve(v); } };
-    showStyledModal(
+    const overlay = showStyledModal(
       'Which lineup are you bringing?',
       '<p style="margin:0 0 12px;opacity:0.85;">This venue pays by lineup. ' +
       'Pick the lineup you will bring — this is what you are agreeing to.</p>' +
@@ -5026,6 +5065,17 @@ async function askLineupIfNeeded(gigId, slotId, artistId) {
       ],
       { onClose: () => settle(false) }
     );
+    /* `showStyledModal` appends synchronously and hands back the
+       overlay, so the picker is reachable here -- and scoping to that
+       overlay rather than to the document keeps a second dialog's rows
+       out of it. */
+    try {
+      const picker = overlay && overlay.querySelector('#gfLineupPicker');
+      if (picker) {
+        picker.addEventListener('change', () => _paintLineupRows(picker));
+        _paintLineupRows(picker);
+      }
+    } catch (_) { /* the radio still works; only the fill would be stale */ }
   });
 }
 window.askLineupIfNeeded = askLineupIfNeeded;

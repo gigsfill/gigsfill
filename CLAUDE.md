@@ -301,6 +301,24 @@ all** -- so the act would be booked with nothing to pay it. Every lookup in
 `services/pro_license.py` falls **CLOSED**, unlike the blocking gates here
 which fall open: a missed deduction costs the venue a few dollars it can see,
 a wrongly-applied one underpays a musician and nobody finds out.
+**The venue's own Total Paid hover had to be told too** (2026-12-24:
+*"the Total Paid hover text shows gig fee of $199. + $20 platform fee. but
+it should also show the licensing fee held back if venue user is doing
+that"*). Every sentence there names the gig fee and that figure is
+already NET, so the breakdown added up and still did not explain itself —
+a night posted at $200 read back as $199 with nothing naming the dollar.
+The FEED is the half that could not work: the deduction is on the
+artist_payout CHILD rows and this tab renders the `venue_charge` PARENTS,
+whose own column is NULL, so `_enrich_venue_txns_with_pro_deduction`
+sums the children scoped exactly as `_recompute_gig_fees` scopes them
+(and falls back to the row's own column for a `free_trial` audit row,
+which IS the record and has no children). Deliberately NOT read off
+`slot_details`, which carries the per-slot figure already: that list is
+built from `gig_slots`, and a legacy single-slot gig keeps its act on
+`gigs.artist_id` with no slot rows at all, so it is empty while the
+deduction is real. The clause names the GROSS, because that is the figure
+the venue set and remembers, and stays off a `payment_cancelled` row,
+where the gig fee is not owed at all.
 **`pro_license.explain` is the one speller** and `gfProFeeNote` in
 `gig-modal.js` is its browser twin; `None` means render NOTHING, because a
 "$0.00 licensing" line invents a charge. Disclosure is at FIVE surfaces and
@@ -2466,6 +2484,33 @@ unseen (*"nothing happened, the modal closed and the gig bubbles changed
 color"*). Not auto-closing after three seconds, which the owner also
 offered — that races the reader, and the skipped list is the half that
 cannot be missed.
+**And a dialog on screen DEFERS it rather than cancelling it** (2026-12-24,
+the owner: *"after booking, a popup shows but instantly goes away because
+page refreshes ... so these alerts don't get buried and refresh instantly
+so user can't read them or interact with them"*). The booking POST is a
+real save and the page genuinely has to catch up, so the SKIP list is the
+wrong instrument: a confirmation is a property of the HANDLER, not of the
+URL — the same POST sometimes opens one and sometimes does not. So the
+question is asked of the SCREEN when the reload would land, and if a
+dialog is up the refresh WAITS for it (polled, because there is no one
+close path: `gf-modals` keeps its own stack, `#gigModal`/`#modalOverlay`
+toggle a class, ~15 inline modals do neither). **Which way it fails is the
+whole of it**: a dialog wrongly read as OPEN kills the refresh site-wide
+and silently, which is the original complaint restored, so an unreadable
+DOM, a probe that throws and anything with no box all resolve toward
+reloading. The test is nonzero width AND height, never `offsetParent`,
+which is null for a `position: fixed` element however visible — and every
+overlay here is fixed. `gfReloadNow` deliberately does NOT wait: it is
+called FROM a dialog's own Close button, which `gf-modals` removes 160ms
+later. Measured in headless chromium on both real pages rather than
+reasoned about, because `.hidden` alone is declared in
+`gigsfill-modern.css`, which NEITHER calendar page loads — each carries
+its own `.modal-overlay.hidden { display: none }` in a page `<style>`,
+and at rest all 15 overlays are 0x0 while either dialog shape measures
+769px wide. jsdom cannot see any of that: it has no layout engine, so
+every real `getBoundingClientRect()` is 0x0 and every case would pass for
+the wrong reason — `a_save_refreshes_the_page.js` gives the rects and
+tests the decision made ON them, and pins the CSS declaration separately.
 
 **A re-booked night asks the venue to countersign again, and the guard's
 own comment claimed that before it was true.**
@@ -3212,6 +3257,28 @@ reading order does not tell you where in the body to look.
 Repertoire is **not** a style, and the reason is load-bearing: `styles` drives a real overlap filter in the blast (`routes/gigs.py:_cb_slot_matches`), so a repertoire value inside a genre list breaks the overlap both ways — a cover band tagged only `Covers` stops matching a `Rock` gig, and a gig tagged `Covers,Rock` matches any act with either. Its overlap rule is deliberately **more lenient** than styles': `gig_pay.repertoire_overlaps` passes an artist who has not answered, because excluding existing artists from blasts over a new field is the worse failure. `Tribute` carries a companion free text, `artists.tribute_to`, cleared automatically when Tribute is unticked.
 
 **The option lists live in `app/static/js/gf-taxonomy.js` and `backend/services/gig_pay.py` — nowhere else.** Changing "Indie" to "Rap" took six edits, because the Styles list had been pasted into four JS files (`artist.edit.js`, `artist.book-gigs.js`, `venue.create-gigs.js` twice, `artist-external-gigs.js`), the signup page's hand-written checkboxes and `artist_external_gigs._STYLES`. `tests/js/taxonomy_one_list.js` fails if a copy returns or the JS and Python drift. Note `_STYLES` is a **validation superset** that still accepts retired values (`Indie`) that rows carry — rejecting one there drops it on the next save.
+
+**The lit row in a radio list is the one that was CHOSEN, and a
+highlight baked in at render time never moves.** `askLineupIfNeeded`'s
+amber was written into each `<label>` off `rec`
+(`c.lineup === info.recommended`), so it marked the highest-paying
+lineup for ever; because the recommended row is also the one that starts
+`checked`, the two coincided on the first paint and parted company the
+instant anybody chose anything else (2026-12-24). That is the shape to
+watch for: the bug survives being looked at and only appears when
+somebody clicks. It matters more here than it looks — this dialog's own
+words are *"this is what you are agreeing to"*, the rung decides the fee
+($200 as a solo, $400 as a full band) and the booking is written with
+it, so the loudest cue on screen was disagreeing with the radio at the
+moment of consent. `_paintLineupRows` repaints EVERY row from its own
+`input.checked`, never from the event's target, because the browser
+clears the previously-checked radio **without firing anything on it** —
+a handler that touched only `e.target` lights the new row and leaves the
+old one lit. Nothing is lost by repurposing the colour: `recommended` is
+`gig_pay.best_for`, simply the lineup that pays most, and every row
+already prints its figure, which is the cue a colour-blind reader has
+anyway. The listener is scoped to the overlay `showStyledModal` hands
+back (it appends synchronously), not to the document.
 
 **Adding one of these fields means ~15 write sites in `routes/gigs.py`.** Four slot INSERTs, three gig UPDATEs, the gig INSERT and the recurring-series inherit (`_series_defaults` SELECT + `_fld`). Miss a binding and gig creation raises; miss a **SELECT** and you get the worse failure — `tests/test_repertoire.py` exists mainly for that one: a filter reading a column its query never selected looks perfectly correct and filters nothing, because `.get()` returns None and None means "not answered". That was the real state of the repertoire matcher until the tests caught it, and the same trap hit `email_lineup_vars`.
 

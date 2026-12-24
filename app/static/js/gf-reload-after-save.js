@@ -32,6 +32,9 @@
  *     worse than not refreshing.
  *   * reload on Cancel, Never Mind, or any dialog that writes nothing.
  *   * reload on a background write (see SKIP).
+ *   * reload while a DIALOG is on screen -- it waits for that dialog to
+ *     close and then refreshes. A confirmation the person has to read
+ *     is not something to pull out from under them.
  *   * consume the response -- it reads `res.ok` and nothing else, and
  *     hands the caller the ORIGINAL promise.
  */
@@ -228,11 +231,83 @@
     window.location.reload();
   }
 
+  /* -- a refresh must not take a dialog away mid-read ----------------
+     2026-12-24, the owner: *"after booking, a popup shows but instantly
+     goes away because page refreshes ... so these alerts don't get
+     buried and refresh instantly so user can't read them or interact
+     with them."*
+
+     The booking success dialog is the reported case, and it is the
+     shape the SKIP list's `finalize` entry already carves out by hand:
+     a write whose answer the person has to READ. But that list is a
+     list of URLs, and the dialog is a property of the HANDLER -- the
+     same POST sometimes opens a confirmation and sometimes does not
+     (a contract step, an error, a plain book). So the question is
+     asked of the SCREEN at the moment the reload would land: is there
+     a dialog on it?
+
+     If there is, the reload WAITS rather than being cancelled -- the
+     page still has to agree with the database, which is the whole
+     reason this file exists; it just happens when the person is done
+     with what they are reading. Polling rather than a close hook,
+     because there is no one close path: `gf-modals` has its own
+     stack, `#gigModal` and `#modalOverlay` toggle a class, and ~15
+     one-off inline modals do neither (see the header).
+
+     Which way this must fail is the half worth keeping. A dialog
+     wrongly read as OPEN is the original complaint restored, site
+     wide and silently -- the modal closes and the page never catches
+     up -- so every uncertainty here resolves toward reloading: an
+     unreadable DOM, a measurement that throws, anything with no box.
+     Nonzero width AND height is the test, never `offsetParent`, which
+     is null for a `position: fixed` element however visible it is --
+     and every overlay here is fixed.
+
+     OPACITY IS DELIBERATELY NOT IN THE TEST, and the reason is the
+     inverse of what it looks like. `.modal-overlay` declares
+     `opacity: 0` with `animation: fadeIn 0.2s forwards`, so a dialog
+     that has JUST OPENED computes 0 -- an opacity check would read
+     every new dialog as closed, which is exactly the bug. The cost of
+     leaving it out is the other end: `gfm-modal-closing` fades out by
+     opacity over 150ms, so a dialog being dismissed is still "open" for
+     one more poll and the refresh lands up to 400ms later. That is the
+     right way round. */
+  var DIALOG_SEL = '.gfm-modal-overlay, .modal-overlay';
+  var WATCH_MS = 400;
+  var _watch = null;
+
+  function _dialogOpen() {
+    try {
+      var els = document.querySelectorAll(DIALOG_SEL);
+      for (var i = 0; i < els.length; i++) {
+        var r = els[i].getBoundingClientRect();
+        if (!r || !(r.width > 0) || !(r.height > 0)) continue;
+        var cs = window.getComputedStyle(els[i]);
+        if (cs && (cs.visibility === 'hidden' || cs.display === 'none')) continue;
+        return true;
+      }
+    } catch (e) {
+      /* Cannot tell -> do not hold the refresh hostage to a probe. */
+      return false;
+    }
+    return false;
+  }
+
+  function _reloadWhenNothingIsOpen() {
+    if (!_dialogOpen()) { _reloadKeepingTab(); return; }
+    if (_watch) return;
+    _watch = setInterval(function () {
+      if (_dialogOpen()) return;
+      clearInterval(_watch); _watch = null;
+      try { _reloadKeepingTab(); } catch (e) { /* nothing else to try */ }
+    }, WATCH_MS);
+  }
+
   function _schedule() {
     if (_timer) clearTimeout(_timer);
     _timer = setTimeout(function () {
       _timer = null;
-      try { _reloadKeepingTab(); } catch (e) { /* nothing else to try */ }
+      try { _reloadWhenNothingIsOpen(); } catch (e) { /* nothing else to try */ }
     }, DELAY_MS);
   }
 
@@ -241,6 +316,11 @@
      reads the report and the page refreshes when they are done with it. */
   window.gfReloadNow = function () {
     if (_timer) { clearTimeout(_timer); _timer = null; }
+    if (_watch) { clearInterval(_watch); _watch = null; }
+    /* Deliberately NOT `_reloadWhenNothingIsOpen`: this is called FROM a
+       dialog's own Close button, which `gf-modals` removes 160ms later,
+       so the dialog is still on screen and waiting for it would wait for
+       the thing that just asked to reload. */
     try { _reloadKeepingTab(); } catch (e) {}
   };
 
@@ -248,6 +328,7 @@
      needs the page to stay exactly as it is. */
   window.gfSuppressReload = function () {
     if (_timer) { clearTimeout(_timer); _timer = null; }
+    if (_watch) { clearInterval(_watch); _watch = null; }
   };
 
   window.fetch = function (input, init) {

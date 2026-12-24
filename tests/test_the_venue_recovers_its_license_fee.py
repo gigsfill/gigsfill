@@ -2177,3 +2177,277 @@ def test_the_self_pay_accrual_is_on_the_posted_pay_too():
     assert i > 0, "the self-pay accrual has moved"
     seg = src[i:src.find(")", i) + 1]
     assert "_pro_deduction_cents" in seg, seg
+
+
+# ── 15. the venue's own Total Paid hover says where the dollar went ──────
+#
+# 2026-12-24, the owner, from the venue Payments tab on an upcoming booked
+# gig: *"the Total Paid hover text shows gig fee of $199. + $20 platform
+# fee. but it should also show the licensing fee held back if venue user
+# is doing that. it doesn't now."*
+#
+# Every sentence in that tooltip names the gig fee, and that figure is
+# ALREADY net of the recovery -- `_create_booking_transaction` reduces
+# `pay_amount` itself, which is the one-money-path design. So the
+# breakdown added up and still did not explain itself: a night the venue
+# had posted at $200 read back as $199 with nothing naming the dollar.
+#
+# THE FEED IS THE HALF THAT COULD NOT WORK. The deduction is stored on the
+# artist_payout CHILD rows, and the rows this tab renders are the
+# `venue_charge` PARENTS, whose own column is NULL. `slot_details` carries
+# the per-slot figure already and is deliberately not the source: it is
+# built from `gig_slots`, and a legacy single-slot gig keeps its act on
+# `gigs.artist_id` with no slot rows at all, so that list is empty while
+# the deduction is real.
+
+
+def _parent_and_child(db, gig_id=620, parent_amount=19900, child_ded=100,
+                      venue_id=20, artist_id=1):
+    """One `venue_charge` parent with an `artist_payout` child carrying the
+    deduction -- the shape `_create_booking_transaction` really writes.
+
+    The gig row is real: `transactions.gig_id` is a FOREIGN KEY to `gigs`
+    and `PRAGMA foreign_keys` is on, so a bare id is refused."""
+    _gig(db, gig_id=gig_id, venue_id=venue_id, pay=parent_amount / 100.0)
+    pid = db.execute(text(
+        # `artist_payout_cents` is 0 on a parent and NOT NULL in the
+        # fixture, exactly as `_create_booking_transaction` writes it.
+        "INSERT INTO transactions (gig_id, from_user_id, to_user_id, "
+        "  amount_cents, venue_charge_cents, artist_payout_cents, "
+        "  commission_cents, status, transaction_type, created_at) "
+        "VALUES (:g, 1, 1, :a, :vc, 0, 2000, 'scheduled', 'venue_charge', "
+        "        '2027-01-01 00:00:00') RETURNING id"),
+        {"g": gig_id, "a": parent_amount, "vc": parent_amount + 2000}
+    ).scalar()
+    db.execute(text(
+        "INSERT INTO transactions (gig_id, from_user_id, to_user_id, artist_id, "
+        "  amount_cents, artist_payout_cents, venue_charge_cents, "
+        "  commission_cents, status, "
+        "  transaction_type, parent_transaction_id, "
+        "  pro_license_deduction_cents, created_at) "
+        "VALUES (:g, 1, 1, :ar, :a, :a, 0, 0, 'scheduled', 'artist_payout', :p, "
+        "        :d, '2027-01-01 00:00:00')"),
+        {"g": gig_id, "ar": artist_id, "a": parent_amount, "p": pid,
+         "d": child_ded})
+    db.commit()
+    return pid
+
+
+def test_the_parent_row_is_stamped_with_what_the_night_recovered(db, seed_entities):
+    """The figure has to travel from the children to the row the tab draws."""
+    from backend.routes.stripe_connect import _enrich_venue_txns_with_pro_deduction
+    pid = _parent_and_child(db)
+    rows = [{"id": pid, "transaction_type": "venue_charge",
+             "pro_license_deduction_cents": None}]
+    _enrich_venue_txns_with_pro_deduction(db, rows)
+    assert rows[0]["pro_deduction_cents"] == 100
+
+
+def test_a_multi_slot_night_sums_every_act(db, seed_entities):
+    """The parent charge covers the whole night, so the clause under it has
+    to name the whole night's recovery."""
+    from backend.routes.stripe_connect import _enrich_venue_txns_with_pro_deduction
+    pid = _parent_and_child(db, gig_id=621, child_ded=100)
+    db.execute(text(
+        "INSERT INTO transactions (gig_id, from_user_id, to_user_id, artist_id, "
+        "  amount_cents, artist_payout_cents, venue_charge_cents, "
+        "  commission_cents, status, "
+        "  transaction_type, parent_transaction_id, "
+        "  pro_license_deduction_cents, created_at) "
+        "VALUES (621, 1, 1, 2, 9900, 9900, 0, 0, 'scheduled', 'artist_payout', "
+        "        :p, 75, '2027-01-01 00:00:00')"), {"p": pid})
+    db.commit()
+    rows = [{"id": pid, "transaction_type": "venue_charge",
+             "pro_license_deduction_cents": None}]
+    _enrich_venue_txns_with_pro_deduction(db, rows)
+    assert rows[0]["pro_deduction_cents"] == 175
+
+
+def test_a_cancelled_child_is_not_counted(db, seed_entities):
+    """Scoped exactly as `_recompute_gig_fees` scopes its children, so the
+    tooltip and the fee cannot disagree about what the night recovered."""
+    from backend.routes.stripe_connect import _enrich_venue_txns_with_pro_deduction
+    pid = _parent_and_child(db, gig_id=622, child_ded=100)
+    db.execute(text(
+        "INSERT INTO transactions (gig_id, from_user_id, to_user_id, artist_id, "
+        "  amount_cents, artist_payout_cents, venue_charge_cents, "
+        "  commission_cents, status, "
+        "  transaction_type, parent_transaction_id, "
+        "  pro_license_deduction_cents, created_at) "
+        "VALUES (622, 1, 1, 2, 9900, 9900, 0, 0, 'payment_cancelled', "
+        "        'artist_payout', :p, 500, '2027-01-01 00:00:00')"), {"p": pid})
+    db.commit()
+    rows = [{"id": pid, "transaction_type": "venue_charge",
+             "pro_license_deduction_cents": None}]
+    _enrich_venue_txns_with_pro_deduction(db, rows)
+    assert rows[0]["pro_deduction_cents"] == 100, (
+        "a cancelled slot's recovery is counted, so the hover names more "
+        "than the night really held back")
+
+
+def test_a_free_trial_row_answers_from_its_own_column(db, seed_entities):
+    """That row IS the record and has no children -- the 2026-08-21 audit
+    policy. Reading only the children would leave every comped night's
+    hover silent about a deduction it really carried."""
+    from backend.routes.stripe_connect import _enrich_venue_txns_with_pro_deduction
+    rows = [{"id": 9901, "transaction_type": "free_trial",
+             "pro_license_deduction_cents": 250}]
+    _enrich_venue_txns_with_pro_deduction(db, rows)
+    assert rows[0]["pro_deduction_cents"] == 250
+
+
+def test_a_night_with_no_recovery_is_a_plain_zero(db, seed_entities):
+    """Not None, not absent: the browser multiplies this by nothing and
+    tests it with `> 0`, and a missing key reads as NaN."""
+    from backend.routes.stripe_connect import _enrich_venue_txns_with_pro_deduction
+    pid = _parent_and_child(db, gig_id=623, child_ded=0)
+    rows = [{"id": pid, "transaction_type": "venue_charge",
+             "pro_license_deduction_cents": None}]
+    _enrich_venue_txns_with_pro_deduction(db, rows)
+    assert rows[0]["pro_deduction_cents"] == 0
+
+
+def _enrich_try_blocks():
+    """The `Try` statements directly in `get_venue_transactions`' body, each
+    paired with the enrichment call it guards.
+
+    Read out of the AST rather than by searching the text, because the
+    property is STRUCTURAL and a text search cannot see it: a mutation
+    that deleted the second `try` and left the bare call behind indented
+    it into the FIRST one's `except` arm -- so the enrichment ran only
+    when `slot_details` had already failed, and every "is the call there?"
+    assertion stayed green. That mutant survived the first draft."""
+    tree = ast.parse(_src('backend/routes/stripe_connect.py'))
+    fn = next((n for n in ast.walk(tree)
+               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and n.name == "get_venue_transactions"), None)
+    assert fn is not None, "get_venue_transactions has moved"
+    out = {}
+    for stmt in fn.body:                      # TOP LEVEL of the function only
+        if not isinstance(stmt, ast.Try):
+            continue
+        for sub in ast.walk(stmt):
+            if (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name)
+                    and sub.func.id.startswith("_enrich_venue_txns_")):
+                out[sub.func.id] = stmt
+    return out
+
+
+def test_the_enrichment_is_wired_into_the_feed(db, seed_entities):
+    """Every assertion above calls the helper directly, so deleting its one
+    call from `get_venue_transactions` leaves them all green -- the
+    `_resolve_booking_contact` trap."""
+    blocks = _enrich_try_blocks()
+    assert "_enrich_venue_txns_with_pro_deduction" in blocks, (
+        "the feed never calls the enrichment unconditionally, so every row "
+        "ships without the figure and the hover stays silent")
+
+
+def test_the_two_enrichments_do_not_share_one_try(db, seed_entities):
+    """Folded together, a failure in the new one would take `slot_details`
+    with it -- and the per-slot breakdown is the more important of the
+    two. They have to be SIBLING statements, not one nested in the
+    other's handler."""
+    blocks = _enrich_try_blocks()
+    a = blocks.get("_enrich_venue_txns_with_slot_details")
+    b = blocks.get("_enrich_venue_txns_with_pro_deduction")
+    assert a is not None and b is not None, sorted(blocks)
+    assert a is not b, (
+        "the two enrichments share one try, so a failure in the new one "
+        "costs the per-slot breakdown as well")
+
+
+def _render_pro_clause(gig_fee, pro_deduction, raw_status="scheduled"):
+    """Run the REAL clause out of `venue-stripe-payment.js` and hand back
+    the sentence it appends.
+
+    A source assertion cannot do this job and the first draft proved it:
+    `"t.gig_fee + t.pro_deduction" in seg` passed against a mutant that
+    deleted the clause's opening -- the expression still occurred further
+    down the same sentence, so a PRESENCE check was satisfied by a second
+    occurrence. What matters is the sentence that reaches the venue."""
+    import subprocess
+    src = _src('app/static/js/venue-stripe-payment.js')
+    i = src.find("    if (t.pro_deduction > 0")
+    assert i > 0, "the Total Paid tooltip says nothing about licensing"
+    depth, end = 0, None
+    for k in range(src.find("{", i), len(src)):
+        if src[k] == "{":
+            depth += 1
+        elif src[k] == "}":
+            depth -= 1
+            if depth == 0:
+                end = k + 1
+                break
+    assert end, "the clause is unbalanced"
+    clause = src[i:end]
+    prog = (
+        "var _amtTip = 'BASE.';\n"
+        "var t = { gig_fee: %r, pro_deduction: %r, rawStatus: %r };\n"
+        "%s\n"
+        "console.log(_amtTip);\n" % (gig_fee, pro_deduction, raw_status, clause)
+    )
+    out = subprocess.run(["node", "-e", prog], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    return out.stdout.strip()
+
+
+def test_the_hover_names_the_gross_the_share_and_the_net():
+    """The venue remembers the figure it SET. A clause naming only the
+    deduction leaves them doing the arithmetic that confused them -- and
+    the reported reading is exactly that: *"shows gig fee of $199."*"""
+    said = _render_pro_clause(199.00, 1.00)
+    assert "$200.00" in said, ("the clause never names the gross the venue "
+                               "posted: " + said)
+    assert "$1.00" in said, "it never names the share: " + said
+    assert "$199.00" in said, "it never names what the act gets: " + said
+    # And in that order, because the sentence has to read as arithmetic.
+    assert said.index("$200.00") < said.index("$1.00") < said.index("$199.00"), said
+
+
+def test_the_clause_says_the_platform_fee_is_on_the_gross():
+    """The 2026-12-23 carve-out, stated rather than left to be inferred:
+    the deduction is not a discount on the booking, so a $200 night stays
+    a $200 night to the fee. Without this line the venue reads a $20 fee
+    beside a $199 gig fee and has no way to tell it is not a mistake."""
+    said = _render_pro_clause(199.00, 1.00)
+    assert "full $200.00" in said, said
+
+
+def test_a_night_with_no_recovery_says_nothing_about_licensing():
+    """A `$0.00 licensing` line invents a charge -- the same rule
+    `pro_license.explain` follows by returning None."""
+    assert _render_pro_clause(200.00, 0) == "BASE."
+
+
+def test_the_clause_is_absent_from_a_cancelled_row():
+    """There the gig fee is not owed at all, only the platform fee is, so
+    the clause would describe a deduction from money that is not moving."""
+    assert _render_pro_clause(199.00, 1.00, "payment_cancelled") == "BASE."
+
+
+def test_the_clause_stays_off_a_cancelled_row():
+    """There the gig fee is not owed at all -- only the platform fee is --
+    so a licensing clause would describe a deduction from money that is
+    not moving."""
+    src = _src('app/static/js/venue-stripe-payment.js')
+    i = src.find("t.pro_deduction > 0")
+    assert i > 0
+    cond = src[i:src.find("{", i)]
+    assert "payment_cancelled" in cond, cond
+
+
+def test_the_row_carries_the_figure_the_tooltip_reads():
+    """A perfect sentence reading an absent field renders `$NaN`. The
+    mapper has to put `pro_deduction` on the row."""
+    src = _src('app/static/js/venue-stripe-payment.js')
+    assert re.search(r"pro_deduction:\s*\(parseInt\(t\.pro_deduction_cents",
+                     src), "the feed's figure never reaches the row object"
+
+
+def test_the_payments_tab_cache_buster_moved():
+    """A correct tooltip in a file no browser re-fetches is an inert fix."""
+    html = _src('app/venue-create-gigs.html')
+    m = re.search(r"venue-stripe-payment\.js\?v=(\d+)", html)
+    assert m, "the Payments script is unversioned"
+    assert int(m.group(1)) >= 35, m.group(1)

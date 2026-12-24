@@ -43,6 +43,10 @@ const ROOT = path.resolve(__dirname, '..', '..');
 const SRC = fs.readFileSync(
   path.join(ROOT, 'app/static/js/gf-reload-after-save.js'), 'utf8');
 
+/* Comments blanked, newlines kept. */
+const CODE = SRC.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
+                .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+
 let failures = 0;
 let ran = 0;
 function check(name, cond, extra) {
@@ -50,7 +54,7 @@ function check(name, cond, extra) {
   if (cond) console.log('  ok   ' + name);
   else { failures++; console.log('  FAIL ' + name + (extra ? '  -- ' + extra : '')); }
 }
-const MIN_CHECKS = 37;
+const MIN_CHECKS = 52;
 
 /* A fresh module per case: it installs a `window.fetch` wrapper, and
    reusing one across cases would stack wrappers. */
@@ -74,11 +78,43 @@ function harness(opts) {
   const doc = {
     querySelector: (sel) => (sel === '.tab-content.active' && opts.activePanel
       ? { id: opts.activePanel } : null),
+    /* The dialog probe. `opts.dialogs` is a live array the case mutates
+       to CLOSE something mid-flight, which is the whole behaviour under
+       test -- the module has to notice and refresh then. */
+    querySelectorAll: (sel) => {
+      if (opts.throwOnProbe) throw new Error('unreadable DOM');
+      if (/modal-overlay/.test(sel)) return (opts.dialogs || []);
+      return [];
+    },
   };
-  new Function('window', 'document', 'setTimeout', 'clearTimeout', SRC)(
-    win, doc, setTimeout, clearTimeout);
+  win.getComputedStyle = (el) => (el && el._cs) || { visibility: 'visible', display: 'flex' };
+  new Function('window', 'document', 'setTimeout', 'clearTimeout',
+               'setInterval', 'clearInterval', SRC)(
+    win, doc, setTimeout, clearTimeout, setInterval, clearInterval);
   state.win = win;
+  state.opts = opts;
   return state;
+}
+
+/* A stand-in for an overlay element. jsdom is not used here and would
+   not help if it were: it has NO LAYOUT ENGINE, so every real
+   `getBoundingClientRect()` is 0x0 and the probe would read every
+   dialog as closed -- every case below would pass for the wrong
+   reason. The rect is therefore given, the way
+   `the_user_menu_escapes_the_header_scroller.js` gives its own, and
+   what is tested is the decision made ON it. A real browser's part of
+   this -- that `.modal-overlay.hidden { display: none }` really does
+   produce a 0x0 box on both pages -- is asserted as a CSS fact at the
+   bottom of this file and was measured in headless chromium. */
+function fakeDialog(o) {
+  o = o || {};
+  return {
+    _cs: { visibility: o.visibility || 'visible', display: o.display || 'flex',
+           opacity: o.opacity === undefined ? '1' : o.opacity },
+    getBoundingClientRect: () => (o.rect === undefined
+      ? { width: 420, height: 300 }
+      : o.rect),
+  };
 }
 
 const SETTLE = 1400;   // comfortably past the module's own delay
@@ -353,6 +389,148 @@ async function after(opts, url, init) {
           TABLE.filter(function (r) { return r[1]; }).length >= 20);
   }
 
+  console.log('\n-- a dialog is not refreshed away --');
+  /* 2026-12-24, the owner: *"after booking, a popup shows but instantly
+     goes away because page refreshes ... so these alerts don't get
+     buried and refresh instantly so user can't read them or interact
+     with them."*
+
+     The booking POST is a real save and the page genuinely has to
+     catch up, so the answer is not the SKIP list -- it is to WAIT. A
+     confirmation is a property of the handler, not of the URL: the
+     same POST sometimes opens one and sometimes does not.
+
+     Which way this has to fail is the half worth pinning. A dialog
+     wrongly read as OPEN kills the refresh site-wide and silently,
+     which is the original complaint restored -- so every uncertain
+     case below must still refresh. */
+  {
+    const open1 = [fakeDialog()];
+    const h = harness({ dialogs: open1 });
+    await h.win.fetch('/api/gigs/636/book', { method: 'POST' });
+    await wait(SETTLE);
+    check('a save behind an open dialog does not refresh yet',
+          h.reloads === 0 && h.replaced.length === 0,
+          'reloads=' + h.reloads + ' replaced=' + h.replaced.length);
+    /* ...and the refresh is DEFERRED, not cancelled: the page still has
+       to agree with the database once the person is done reading. */
+    open1.length = 0;
+    await wait(900);
+    check('and lands once that dialog closes',
+          h.reloads > 0 || h.replaced.length > 0,
+          'the page would never catch up');
+  }
+
+  check('with nothing on screen it refreshes as before',
+        await (async () => {
+          const h = harness({ dialogs: [] });
+          await h.win.fetch('/api/gigs/636/book', { method: 'POST' });
+          await wait(SETTLE);
+          return h.reloads > 0 || h.replaced.length > 0;
+        })());
+
+  /* Both calendar pages ship their overlays in the DOM permanently and
+     hide them with `.hidden`, so a probe that merely counted the
+     elements would find a dialog on every page at all times. */
+  for (const [label, dlg] of [
+    ['a `.hidden` overlay (no box at all)', fakeDialog({ rect: { width: 0, height: 0 } })],
+    ['a zero-height overlay', fakeDialog({ rect: { width: 420, height: 0 } })],
+    ['an overlay with visibility:hidden', fakeDialog({ visibility: 'hidden' })],
+    ['an overlay computing display:none', fakeDialog({ display: 'none' })],
+  ]) {
+    check(label + ' is not an open dialog',
+          await (async () => {
+            const h = harness({ dialogs: [dlg] });
+            await h.win.fetch('/api/gigs/636/book', { method: 'POST' });
+            await wait(SETTLE);
+            return h.reloads > 0 || h.replaced.length > 0;
+          })(),
+          'the refresh would be dead on every page, always');
+  }
+
+  /* The inverse of what it looks like: `.modal-overlay` declares
+     `opacity: 0` with `animation: fadeIn 0.2s forwards`, so a dialog that
+     has JUST OPENED computes 0. An opacity check would read every new
+     dialog as closed -- which is the bug, not a refinement of the fix. */
+  check('a dialog still fading IN is open',
+        !(await (async () => {
+          const h = harness({ dialogs: [fakeDialog({ opacity: '0' })] });
+          await h.win.fetch('/api/gigs/636/book', { method: 'POST' });
+          await wait(SETTLE);
+          return h.reloads > 0 || h.replaced.length > 0;
+        })()),
+        'an opacity test would wipe every dialog in its first 200ms');
+  /* Comments blanked first. The source explains this exclusion in a
+     dozen lines of prose that use the word four times, which an
+     unstripped search reads as the code -- the mistake this repo
+     records as having bitten three times. */
+  check('and the probe does not consult opacity at all',
+        !/\bopacity\b/.test(CODE),
+        'see `.modal-overlay { opacity: 0; animation: fadeIn }`');
+
+  check('an unreadable DOM still refreshes',
+        await (async () => {
+          const h = harness({ dialogs: [fakeDialog()], throwOnProbe: 1 });
+          await h.win.fetch('/api/gigs/636/book', { method: 'POST' });
+          await wait(SETTLE);
+          return h.reloads > 0 || h.replaced.length > 0;
+        })(),
+        'a probe that throws must not hold the refresh hostage');
+
+  {
+    /* A failure must still not refresh, dialog or no dialog -- and must
+       not leave a watch armed that fires the moment the person closes
+       the error it just wrote. */
+    const dlgs = [fakeDialog()];
+    const h = harness({ dialogs: dlgs });
+    await h.win.fetch('/api/gigs/636/book', { method: 'POST', fail: 1 });
+    await wait(SETTLE);
+    dlgs.length = 0;
+    await wait(900);
+    check('a refused write behind a dialog never refreshes',
+          h.reloads === 0 && h.replaced.length === 0,
+          'closing the error would reload and wipe it');
+  }
+
+  {
+    /* `gfReloadNow` is called FROM a dialog's own Close button, which
+       `gf-modals` removes 160ms LATER -- so it must not wait for the
+       thing that just asked it to reload. */
+    const h = harness({ dialogs: [fakeDialog()] });
+    h.win.gfReloadNow();
+    check('gfReloadNow refreshes immediately, dialog and all',
+          h.reloads > 0 || h.replaced.length > 0);
+  }
+
+  {
+    const dlgs = [fakeDialog()];
+    const h = harness({ dialogs: dlgs });
+    await h.win.fetch('/api/gigs/636/book', { method: 'POST' });
+    await wait(SETTLE);
+    h.win.gfSuppressReload();
+    dlgs.length = 0;
+    await wait(900);
+    check('gfSuppressReload cancels a deferred refresh too',
+          h.reloads === 0 && h.replaced.length === 0,
+          'the watch outlived the opt-out');
+  }
+
+  console.log('\n-- the CSS half, which nothing above can see --');
+  /* The probe's whole safety rests on a hidden overlay having no box.
+     That is a layout fact and there is no browser here, so what is
+     asserted is the declaration both pages ship (measured separately in
+     headless chromium). `.hidden` alone is declared in
+     `gigsfill-modern.css`, which NEITHER calendar page loads -- each
+     carries its own `.modal-overlay.hidden` rule in a page `<style>`,
+     and losing it would leave every overlay permanently "open" to the
+     probe. */
+  for (const page of ['app/venue-create-gigs.html', 'app/artist-book-gigs.html']) {
+    const html = fs.readFileSync(path.join(ROOT, page), 'utf8');
+    check(page + ' hides a closed overlay outright',
+          /\.modal-overlay\.hidden\s*\{[^}]*display:\s*none/.test(html),
+          'without this the refresh never fires on this page');
+  }
+
   console.log('\n-- the page loads it before anything that fetches --');
   for (const page of ['app/venue-create-gigs.html', 'app/artist-book-gigs.html']) {
     const html = fs.readFileSync(path.join(ROOT, page), 'utf8');
@@ -377,4 +555,9 @@ async function after(opts, url, init) {
   } else {
     console.log('\nALL PASS');
   }
+  /* An explicit exit. A case that leaves a dialog "open" leaves the
+     module's own watch interval armed, and node will not exit while a
+     timer is pending -- so without this a FAILING run hangs instead of
+     reporting, which is the worst way for a test to fail. */
+  process.exit(process.exitCode || 0);
 })();

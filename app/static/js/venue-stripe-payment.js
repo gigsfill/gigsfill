@@ -663,7 +663,13 @@ async function loadVenueBillingHistory() {
         // deal so the venue Payments row can render
         // "Slot 2 (Fridays Past): $10 guarantee + 50% door · $15 receipts"
         // sub-lines under Gig Fee. Flat-pay slots render nothing.
-        slot_details: Array.isArray(t.slot_details) ? t.slot_details : []
+        slot_details: Array.isArray(t.slot_details) ? t.slot_details : [],
+        // What this night recovered toward the venue's own public
+        // performance licenses. Summed server-side off the artist_payout
+        // children (see `_enrich_venue_txns_with_pro_deduction`) rather
+        // than off `slot_details`, which is empty on a legacy gig with no
+        // slot rows.
+        pro_deduction: (parseInt(t.pro_deduction_cents, 10) || 0) / 100
       };
     });
     window._venueBillSort = { col: 'gig_date_sort', dir: -1 };  // all = descending (most recent first)
@@ -830,6 +836,33 @@ function renderVenueBillingTable() {
       _amtTip = 'Your card was charged $' + t.total_paid.toFixed(2) + ' — $' + t.gig_fee.toFixed(2) + ' gig fee (paid to artist) + $' + t.platform_fee.toFixed(2) + ' platform fee (GigsFill).';
     } else {
       _amtTip = 'Your card will be charged $' + t.total_paid.toFixed(2) + ' the day after the gig — $' + t.gig_fee.toFixed(2) + ' gig fee (paid to artist) + $' + t.platform_fee.toFixed(2) + ' platform fee (GigsFill).';
+    }
+    /* Public performance licensing (2026-12-24, the owner: *"the Total
+       Paid hover text shows gig fee of $199. + $20 platform fee. but it
+       should also show the licensing fee held back if venue user is
+       doing that"*).
+
+       The gig fee in every sentence above is ALREADY net of the
+       recovery, so the breakdown added up and still did not explain
+       itself: a $200 night read as $199 with nothing naming the
+       dollar. This states the gross, the share held back and what the
+       act therefore receives -- the figure the venue set is the one
+       they remember.
+
+       Not on the cancelled row: the gig fee is not owed there at all
+       (only the platform fee is), so a licensing clause would describe
+       a deduction from money that is not moving.
+
+       And the platform fee is NOT affected -- a $200 night stays a $200
+       night to the fee (`basis_cents`), which is why this sentence can
+       name the gross without the arithmetic ceasing to add up. */
+    if (t.pro_deduction > 0 && t.rawStatus !== 'payment_cancelled') {
+      _amtTip += ' The gig pays $' + (t.gig_fee + t.pro_deduction).toFixed(2)
+        + '; $' + t.pro_deduction.toFixed(2)
+        + ' of that is held back toward your public performance licenses'
+        + ' (ASCAP, BMI and the like), so the artist receives $'
+        + t.gig_fee.toFixed(2) + '. Your platform fee is charged on the'
+        + ' full $' + (t.gig_fee + t.pro_deduction).toFixed(2) + '.';
     }
     var _amtTipEsc = _vsp_esc(_amtTip);
     var totalPaidCell = isCancelled

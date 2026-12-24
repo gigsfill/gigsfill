@@ -8,6 +8,80 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-24 (a confirmation is not something to refresh away):**
+  The owner, booking a test gig: *"after booking, a popup shows but
+  instantly goes away because page refreshes ... i told you to check all
+  of these and make sure we are not auto refreshing some times so these
+  alerts don't get buried and refresh instantly so user can't read them
+  or interact with them."* The booking POST is a real save and the page
+  genuinely has to catch up, so the SKIP list is the wrong instrument --
+  a confirmation is a property of the HANDLER, not of the URL, and the
+  same POST sometimes opens one and sometimes does not.
+  `gf-reload-after-save.js` now asks the SCREEN at the moment the reload
+  would land: if a dialog is up the refresh **waits** for it rather than
+  being cancelled, polled because there is no one close path
+  (`gf-modals` keeps its own stack, `#gigModal`/`#modalOverlay` toggle a
+  class, ~15 inline modals do neither). Which way it fails is the whole
+  of it: a dialog wrongly read as OPEN kills the refresh site-wide and
+  silently, so an unreadable DOM, a probe that throws and anything with
+  no box all resolve toward reloading. The test is nonzero width AND
+  height, never `offsetParent`, which is null for a `position: fixed`
+  element however visible -- and every overlay here is fixed.
+  `gfReloadNow` deliberately does not wait, being called FROM a dialog's
+  own Close button. **Measured in headless chromium on both real pages**:
+  at rest all 15 overlays are 0x0 / `display: none` and the probe says
+  closed, while either dialog shape measures 769px wide and it says open.
+  jsdom can see none of that (no layout engine, every rect 0x0), so
+  `tests/js/a_save_refreshes_the_page.js` gives the rects and tests the
+  decision made on them, and pins the
+  `.modal-overlay.hidden { display: none }` declaration separately --
+  `.hidden` alone lives in `gigsfill-modern.css`, which NEITHER calendar
+  page loads. Doc: *Frontend / auto-refresh*. 50 checks.
+
+- **2026-12-24 (the lit lineup row was the one that paid most, not the
+  one chosen):** *"artist popup: Which lineup are you bringing? ... it
+  defaults to FullBand and that line is highlighted. but, when user
+  switches to Duo, solo, Trio, the checkbox changes, but the line doesn't
+  change the highlight ... highlight should follow choice."*
+  `askLineupIfNeeded` baked the amber into each `<label>` at render time
+  off `c.lineup === info.recommended`, so it marked the highest-paying
+  rung for ever; because that row also starts `checked`, the two
+  coincided on the first paint and parted company the instant anybody
+  clicked -- a bug that survives being looked at. It matters more than it
+  looks: the dialog's own words are *"this is what you are agreeing
+  to"*, the rung decides the fee and the booking is written with it, so
+  the loudest cue on screen was contradicting the radio at the moment of
+  consent. `_paintLineupRows` repaints EVERY row from its own
+  `input.checked`, never from `e.target` -- the browser clears the
+  previously-checked radio without firing anything on it. Nothing is
+  lost: `recommended` is `gig_pay.best_for`, simply the lineup that pays
+  most, and every row already prints its figure.
+  `tests/js/the_lit_lineup_is_the_chosen_one.js`, 19 checks, three
+  mutations including the original bug. Doc: *Booking pipeline*.
+
+- **2026-12-24 (the venue's Total Paid hover did not name the licensing
+  share):** *"the Total Paid hover text shows gig fee of $199. + $20
+  platform fee. but it should also show the licensing fee held back if
+  venue user is doing that. it doesn't now."* Every sentence in that
+  tooltip names the gig fee and that figure is already NET of the
+  recovery, so the breakdown added up and still did not explain itself --
+  a night posted at $200 read back as $199 with nothing naming the
+  dollar. The FEED was the half that could not work: the deduction lives
+  on the `artist_payout` CHILD rows while this tab renders the
+  `venue_charge` PARENTS, whose own column is NULL.
+  `_enrich_venue_txns_with_pro_deduction` sums the children scoped
+  exactly as `_recompute_gig_fees` scopes them, and falls back to the
+  row's own column for a `free_trial` audit row, which IS the record and
+  has no children. Deliberately NOT read off `slot_details`, which
+  carries the per-slot figure already: that list is built from
+  `gig_slots`, and a legacy single-slot gig keeps its act on
+  `gigs.artist_id` with no slot rows, so it is empty while the deduction
+  is real. The clause names the GROSS, which is the figure the venue set
+  and remembers, and stays off a `payment_cancelled` row where the gig
+  fee is not owed at all. Section 15 of
+  `tests/test_the_venue_recovers_its_license_fee.py` (149 tests). Doc:
+  *Payment flow*.
+
 - **2026-12-23 (the reminder's own link was dead):**
   The PRO expiry reminder shipped that morning linked to
   `?tab=emails&sub=licensing`. The tab's ADDRESS is **`emailcenter`**

@@ -3102,7 +3102,69 @@ def get_venue_transactions(venue_id: int, user=Depends(get_current_user), db=Dep
         _enrich_venue_txns_with_slot_details(db, out)
     except Exception as _ee:
         logger.warning(f"[venue_txns] slot-detail enrich failed: {_ee}")
+    # Its own `try`, not folded into the one above: a failure here would
+    # otherwise take `slot_details` with it, and the whole per-slot
+    # breakdown is the more important of the two.
+    try:
+        _enrich_venue_txns_with_pro_deduction(db, out)
+    except Exception as _ee:
+        logger.warning(f"[venue_txns] pro-deduction enrich failed: {_ee}")
     return out
+
+
+def _enrich_venue_txns_with_pro_deduction(db, txns):
+    """Stamp `pro_deduction_cents` on each row: this gig's total public
+    performance license recovery (2026-12-24).
+
+    The venue's Total Paid hover breaks the charge into gig fee plus
+    platform fee, and the gig fee it names is already NET of the
+    recovery -- `_create_booking_transaction` reduces `pay_amount`
+    itself, which is the whole design (one money path, no second
+    ledger). So the venue read "$199.00 gig fee" on a night it had
+    posted at $200.00 with nothing on screen saying where the dollar
+    went.
+
+    Two sources, because the deduction is on the CHILD rows and the
+    feed's rows are the PARENTS:
+
+      * a `venue_charge` / `single` parent -> the sum of its
+        `artist_payout` children, scoped exactly as
+        `_recompute_gig_fees` scopes them (same parent id, same type,
+        cancelled rows excluded) so the two cannot disagree about what
+        the night recovered;
+      * a `free_trial` audit row -> its own column, since that row IS
+        the record and has no children.
+
+    `slot_details` is deliberately not the source even though it
+    carries the per-slot figure already: it is built from `gig_slots`,
+    and a legacy single-slot gig keeps its act on `gigs.artist_id`
+    with no slot rows at all -- there the list is empty while the
+    deduction is real.
+    """
+    if not txns:
+        return
+    parent_ids = [
+        int(t["id"]) for t in txns
+        if t.get("id") is not None
+        and (t.get("transaction_type") or "single") in ("venue_charge", "single")
+    ]
+    sums = {}
+    if parent_ids:
+        rows = db.execute(
+            text("""SELECT parent_transaction_id AS pid,
+                           SUM(COALESCE(pro_license_deduction_cents, 0)) AS ded
+                      FROM transactions
+                     WHERE parent_transaction_id IN :pids
+                       AND transaction_type = 'artist_payout'
+                       AND status NOT IN ('payment_cancelled')
+                     GROUP BY parent_transaction_id""")
+            .bindparams(bindparam("pids", expanding=True)),
+            {"pids": parent_ids}
+        ).mappings().all()
+        sums = {int(r["pid"]): int(r["ded"] or 0) for r in rows}
+    for t in txns:
+        own = int(t.get("pro_license_deduction_cents") or 0)
+        t["pro_deduction_cents"] = own or sums.get(int(t.get("id") or 0), 0)
 
 
 def _enrich_venue_txns_with_slot_details(db, txns):
