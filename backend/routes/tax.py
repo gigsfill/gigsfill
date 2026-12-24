@@ -705,7 +705,10 @@ def send_1099(venue_id: int, record_id: int, user=Depends(get_current_user), db=
         # so its `sent_count` stops over-reporting too.
         logging.getLogger("gigsfill.tax").error(
             f"1099 record {record_id} NOT sent to artist "
-            f"{record['artist_id']}; status left {record['status']!r}")
+            f"{record['artist_id']}; status left {record['status']!r}"
+            + (f"; {_mail_err}" if _mail_err else
+               " (the sender returned False: service disabled, no "
+               "template, or a demo venue with no admin address)"))
         raise HTTPException(
             502,
             "The 1099 could not be emailed, so it has not been marked as "
