@@ -641,7 +641,7 @@ class MyArtists {
                 window.showErrorModal('Ban Failed', 'Could not ban artist. Please try again.');
               }
             } catch (e) {
-              window.showErrorModal('Ban Failed', 'Network error — please try again.');
+              window.showErrorModal('Ban Failed', 'Network error — please try again.' + (e && e.message ? ' (' + e.message + ')' : ''));
             }
             return false;
           }
@@ -673,7 +673,7 @@ class MyArtists {
                 window.showErrorModal('Unban Failed', 'Could not remove ban. Please try again.');
               }
             } catch (e) {
-              window.showErrorModal('Unban Failed', 'Network error — please try again.');
+              window.showErrorModal('Unban Failed', 'Network error — please try again.' + (e && e.message ? ' (' + e.message + ')' : ''));
             }
             return false;
           }
@@ -1593,7 +1593,9 @@ class MyArtists {
       this._log.failed = d.failed || [];
     } catch (e) {
       const body = document.getElementById('artistLogBody');
-      if (body) body.innerHTML = '<div style="color:#fca5a5;font-size:0.85rem;padding:20px;text-align:center;">Network error — could not load these notes.</div>';
+      if (body) body.innerHTML = '<div style="color:#fca5a5;font-size:0.85rem;padding:20px;text-align:center;">'
+        + _ma_esc('Network error — could not load these notes.'
+          + (e && e.message ? ' (' + e.message + ')' : '')) + '</div>';
       return;
     }
     this._renderArtistLog();
@@ -1845,7 +1847,7 @@ class MyArtists {
         return;
       }
     } catch (e) {
-      if (msg) { msg.style.color = '#fca5a5'; msg.textContent = 'Network error — that note was not saved.'; }
+      if (msg) { msg.style.color = '#fca5a5'; msg.textContent = 'Network error — that note was not saved.' + (e && e.message ? ' (' + e.message + ')' : ''); }
       return;
     }
     // The note is in. Reload the record, and the roster behind it so the
@@ -1900,7 +1902,7 @@ class MyArtists {
         return;
       }
     } catch (e) {
-      if (msg) { msg.style.color = '#fca5a5'; msg.textContent = 'Network error — that note was not saved.'; }
+      if (msg) { msg.style.color = '#fca5a5'; msg.textContent = 'Network error — that note was not saved.' + (e && e.message ? ' (' + e.message + ')' : ''); }
       return;
     }
     this._log.editingKey = null;
@@ -1936,7 +1938,7 @@ class MyArtists {
         return;
       }
     } catch (e) {
-      if (msg) { msg.style.color = '#fca5a5'; msg.textContent = 'Network error — that note was not saved.'; }
+      if (msg) { msg.style.color = '#fca5a5'; msg.textContent = 'Network error — that note was not saved.' + (e && e.message ? ' (' + e.message + ')' : ''); }
       return;
     }
     this._log.editingKey = null;
@@ -1969,7 +1971,7 @@ class MyArtists {
                 return false;
               }
             } catch (e) {
-              window.showErrorModal('Delete Failed', 'Network error — that note was not deleted.');
+              window.showErrorModal('Delete Failed', 'Network error — that note was not deleted.' + (e && e.message ? ' (' + e.message + ')' : ''));
               return false;
             }
             await self._reloadArtistLog();
@@ -2022,7 +2024,7 @@ class MyArtists {
                 return false;
               }
             } catch (e) {
-              window.showErrorModal('Remove Failed', 'Network error — that line is still on the record.');
+              window.showErrorModal('Remove Failed', 'Network error — that line is still on the record.' + (e && e.message ? ' (' + e.message + ')' : ''));
               return false;
             }
             await self._reloadArtistLog();
@@ -2051,7 +2053,7 @@ class MyArtists {
         return;
       }
     } catch (e) {
-      window.showErrorModal('Restore Failed', 'Network error — that line was not restored.');
+      window.showErrorModal('Restore Failed', 'Network error — that line was not restored.' + (e && e.message ? ' (' + e.message + ')' : ''));
       return;
     }
     await this._reloadArtistLog();
@@ -2079,7 +2081,7 @@ class MyArtists {
         return;
       }
     } catch (e) {
-      if (msg) { msg.style.color = '#fca5a5'; msg.textContent = 'Network error — that change was not saved.'; }
+      if (msg) { msg.style.color = '#fca5a5'; msg.textContent = 'Network error — that change was not saved.' + (e && e.message ? ' (' + e.message + ')' : ''); }
       return;
     }
     this._log.editingKey = null;
@@ -2113,7 +2115,7 @@ class MyArtists {
                 return false;
               }
             } catch (e) {
-              window.showErrorModal('Delete Failed', 'Network error — that note was not deleted.');
+              window.showErrorModal('Delete Failed', 'Network error — that note was not deleted.' + (e && e.message ? ' (' + e.message + ')' : ''));
               return false;
             }
             await self._reloadArtistLog();

@@ -453,7 +453,8 @@ def _recompute_gig_fees(db, gig_id):
         return
 
     children = db.execute(
-        text("""SELECT id, artist_id, amount_cents
+        text("""SELECT id, artist_id, amount_cents,
+                       COALESCE(pro_license_deduction_cents, 0) AS pro_ded
                 FROM transactions
                 WHERE parent_transaction_id = :pid
                   AND transaction_type = 'artist_payout'
@@ -467,6 +468,14 @@ def _recompute_gig_fees(db, gig_id):
     total_amount = sum(c["amount_cents"] or 0 for c in children)
     if total_amount <= 0:
         return
+    # The fee rate applies to the night's posted pay. Each child's
+    # `amount_cents` is already NET of the venue's PRO license recovery, so
+    # the snapshot beside it is added back here -- which is the whole
+    # reason that column is on the row and not merely in a tooltip. This
+    # path also serves the DOOR settle, where the deduction is taken
+    # against the settled gross, so both routes agree without a second
+    # copy of the rule.
+    total_pro_deduction = sum(int(c["pro_ded"] or 0) for c in children)
 
     settings = {}
     for r in db.execute(
@@ -498,8 +507,9 @@ def _recompute_gig_fees(db, gig_id):
     # Single entry point: tier schedule (or flat percent) -> min/max
     # bounds -> the cost backstop that stops a booking losing money.
     # See the module docstring in services/platform_fees.py.
-    total_fee = platform_fees.gross_fee_cents(total_amount, settings,
-                                              fee_pct=fee_pct)
+    total_fee = platform_fees.gross_fee_cents(
+        total_amount, settings, fee_pct=fee_pct,
+        basis_cents=total_amount + total_pro_deduction)
     # Read the venue's fee-absorption election from the PARENT ROW's
     # snapshot, not from venues.absorbs_artist_fee. Adding a slot to an
     # existing gig recomputes the whole gig's fees — if we re-read the live
@@ -779,7 +789,12 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
                         "WHERE setting_key IN ('self_pay_fee_type','self_pay_flat_fee',"
                         "'self_pay_fee_percent','platform_min_fee')")).fetchall():
                         _sp_settings[_r[0]] = _r[1]
-                    _sp_fee = _spf.self_pay_fee_cents(_ft_amt, _sp_settings)
+                    # On the posted pay, not the net -- same rule as the
+                    # full-service fee above. A percentage self-pay fee
+                    # would otherwise shrink because the venue recovered
+                    # its own license cost from the act.
+                    _sp_fee = _spf.self_pay_fee_cents(
+                        _ft_amt + (_pro_deduction_cents or 0), _sp_settings)
                 _venue_user = db.execute(text("SELECT user_id FROM venues WHERE id = :vid"), {"vid": venue_id}).mappings().first()
                 _artist_user = db.execute(text("SELECT user_id FROM artists WHERE id = :aid"), {"aid": artist_id}).mappings().first()
                 if _venue_user and _artist_user:
@@ -926,8 +941,17 @@ def _create_booking_transaction(db, gig_id, venue_id, artist_id, pay_amount, gig
         # could advertise it, win the booking, then toggle it off before
         # the payout fires.
         _venue_absorbs = _venue_absorbs_artist_fee(db, venue_id)
-        total_fee_cents = platform_fees.gross_fee_cents(amount_cents, settings,
-                                                        fee_pct=fee_pct)
+        # The RATE applies to the night's posted pay, not to what is left
+        # after the venue recovers its PRO license share (2026-12-23, the
+        # owner: *"fix the platform fee, this should be taken from entire
+        # gig pay, not less their license fees"*). That deduction is an
+        # arrangement between the venue and the act about who carries a
+        # cost the venue already owed -- it is not a discount on the
+        # booking. `amount_cents` is still the money that moves, which is
+        # what the payout, the charge and the cost backstop all read.
+        total_fee_cents = platform_fees.gross_fee_cents(
+            amount_cents, settings, fee_pct=fee_pct,
+            basis_cents=amount_cents + (_pro_deduction_cents or 0))
         venue_fee, artist_fee = _apply_fee_split(total_fee_cents, fee_split,
                                                  _venue_absorbs, settings)
 

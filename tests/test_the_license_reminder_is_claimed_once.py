@@ -559,16 +559,53 @@ def test_both_flags_are_supplied_as_a_pair():
 
 
 def test_the_link_lands_on_the_panel_the_sentence_names():
-    """The label gained two letters and the ADDRESS did not: the sub-tab is
-    `licensing` and the tab is `emails`. A link that lands anywhere else is
-    the dead end this email exists to avoid."""
+    """A link that lands anywhere else is the dead end this email exists to
+    avoid, and `switchTab` returns SILENTLY on a name it does not know --
+    so a wrong one shows the calendar with nothing to say it failed.
+
+    The first version of this test asserted the literal `tab=emails`,
+    which is the BUG: the tab's address is `emailcenter` (its panel is
+    `#emailcenter-tab`) while its LABEL reads "Email Center", the same
+    label-versus-address split as `lineup` and as `?tab=tax` for
+    `#taxes-tab`. Pinning the literal pinned the dead link and went red
+    when it was fixed -- `test_review_gate.py`'s mistake with
+    `date('now')`, again. So the tab name is READ OUT of the URL the
+    sender builds and checked against the page, which cannot drift
+    whatever either of them is called."""
     import inspect
+    import re as _re
 
     from backend import payout_scheduler as ps
     src = inspect.getsource(ps.remind_expiring_pro_licenses)
-    assert "tab=emails" in src and "sub=licensing" in src
-    assert "venue_id=" in src, "the panel cannot resolve a venue for itself"
     html = open('app/venue-create-gigs.html').read()
+
+    # JOIN IMPLICIT CONCATENATIONS FIRST. Both links are built as adjacent
+    # f-string literals with the query on the NEXT source line, so a scan of
+    # the raw source sees `venue-create-gigs.html` with nothing after it and
+    # reads a complete link as a bare base -- the trap
+    # `test_the_calendar_link_names_the_act.py` records, where five of seven
+    # mutations survived a first version for exactly this reason.
+    joined = _re.sub(r"[\"']\s*\n\s*f?[\"']", "", src)
+    links = _re.findall(r"venue-create-gigs\.html[^\"'<>]*", joined)
+    assert links, "the reminder no longer links anywhere"
+    seen = 0
+    for link in links:
+        m = _re.search(r"tab=([a-z_]+)", link)
+        assert m, f"a reminder link names no tab: {link}"
+        tab = m.group(1)
+        assert f'id="{tab}-tab"' in html, (
+            f"?tab={tab} is not a panel on venue-create-gigs.html")
+        sub = _re.search(r"sub=([a-z_]+)", link)
+        assert sub, f"a reminder link names no sub-tab: {link}"
+        assert f"switchEmailSubTab('{sub.group(1)}'" in html, (
+            f"&sub={sub.group(1)} is not a sub-tab button on that page")
+        assert "venue_id=" in link, (
+            f"the panel cannot resolve a venue for itself: {link}")
+        seen += 1
+    # BOTH links -- the template variable and the fallback body. The
+    # fallback is what a fresh database sends, and it had its own copy of
+    # the dead tab name.
+    assert seen >= 2, f"expected the settings_url and the fallback, saw {seen}"
     assert 'id="ec-licensing"' in html
 
 

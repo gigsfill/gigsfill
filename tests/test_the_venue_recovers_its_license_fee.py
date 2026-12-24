@@ -2024,3 +2024,156 @@ def test_the_row_still_fits_at_the_breakpoint_it_claims():
     assert "white-space: nowrap;\">&#128196;" not in cell, (
         "the uploaded-license label cannot wrap, so it spills into the "
         "column beside it at the narrowest desktop width")
+
+
+# ── 14. the platform fee is on the night's pay, not on what is left ──────
+#
+# 2026-12-23, the owner, reading the first real booking that carried a
+# deduction: *"fix the platform fee, this should be taken from entire gig
+# pay, not less their license fees."*
+#
+# The deduction reduces `pay_amount` in `_create_booking_transaction`,
+# which is what makes the payout, the charge, the 1099 and the door settle
+# all follow from ONE number -- and it had carried the platform fee down
+# with it. A $200 night with a $1 recovery billed $19.90 instead of $20.
+# That is the wrong reading of what the deduction IS: an arrangement
+# between the venue and the act about who carries a cost the venue already
+# owed, not a discount on the booking.
+#
+# `gross_fee_cents(amount_cents, ..., basis_cents=)` is the split. The
+# RATE (and the TIER) read `basis_cents`, the posted pay; `amount_cents`
+# stays the money that moves, which is what `assert_profitable` reads,
+# because the processor's cut comes out of what is really charged.
+#
+# THE SAFETY PROPERTY IS THE FIRST TEST: with no deduction the two are the
+# same figure, so every booking in production except the ones carrying a
+# recovery must be bit-for-bit unchanged.
+
+_FEE_SETTINGS = {
+    "platform_fee_tiers": "1000:10,2500:7.5,0:5",
+    "platform_min_fee": "10",
+    "platform_fee_split": "split",
+    "platform_fee_venue_percent": "10",
+    "platform_fee_artist_percent": "0",
+}
+
+
+@pytest.mark.parametrize("amount", [0, 100, 2500, 5000, 20000, 100000, 500000])
+def test_a_booking_with_no_deduction_is_bit_for_bit_unchanged(amount):
+    """Omitting `basis_cents` must leave the old answer exactly."""
+    from backend.services import platform_fees as pf
+    assert pf.gross_fee_cents(amount, _FEE_SETTINGS) == \
+        pf.gross_fee_cents(amount, _FEE_SETTINGS, basis_cents=amount)
+
+
+def test_the_rate_reads_the_posted_pay_and_not_the_net():
+    """$200 night, $1 recovered: the fee is $20.00, not $19.90."""
+    from backend.services import platform_fees as pf
+    posted, deduction = 20000, 100
+    net = posted - deduction
+    assert pf.gross_fee_cents(net, _FEE_SETTINGS, basis_cents=posted) == 2000
+    # and the old behavior is what it is NOT, or the test passes against
+    # a basis_cents that is accepted and ignored
+    assert pf.gross_fee_cents(net, _FEE_SETTINGS) == 1990
+
+
+def test_the_tier_is_picked_from_the_posted_pay_too():
+    """A recovery must not drop a night into a cheaper tier.
+
+    The ladder steps at $1000 and $25. A $1000.00 night with anything
+    recovered falls under $1000 on the net, and the rate would drop from
+    10% to 7.5% -- a $25 difference from a $1 deduction. It is the same
+    night; the tier is a fact about the booking."""
+    from backend.services import platform_fees as pf
+    posted, deduction = 100000, 100
+    net = posted - deduction
+    assert pf.gross_fee_cents(net, _FEE_SETTINGS, basis_cents=posted) == 10000
+    assert pf.gross_fee_cents(net, _FEE_SETTINGS) < 10000
+
+
+def test_the_cost_backstop_still_reads_the_money_that_moves():
+    """`assert_profitable` must NOT be handed the gross.
+
+    It solves for a fee that covers what the processor takes, and the
+    processor takes its cut from what is really charged. Passing the
+    posted pay to both would have it over-estimate its own costs. Proven
+    by a configuration where the backstop is what sets the fee: a large
+    deduction, so gross and net are far apart, and a zero rate so nothing
+    but the backstop can move the number."""
+    from backend.services import platform_fees as pf
+    s = dict(_FEE_SETTINGS)
+    s["platform_fee_tiers"] = ""
+    # A rate low enough that the BACKSTOP is what sets the number in both
+    # calls -- otherwise the two differ for an ordinary reason and the
+    # comparison below is not about the backstop at all.
+    s["platform_fee_venue_percent"] = "0.1"
+    s["platform_fee_artist_percent"] = "0"
+    s["platform_min_fee"] = "0"
+    posted, net = 500000, 100000
+    on_net = pf.gross_fee_cents(net, s, basis_cents=posted)
+    on_gross_for_both = pf.gross_fee_cents(posted, s, basis_cents=posted)
+    # STRICTLY less. The rate base is identical in both calls, so the only
+    # thing that can differ is what `assert_profitable` was told is
+    # moving. `<=` is satisfied by a version that hands it the gross, and
+    # that mutation survived the first draft of this test.
+    assert on_net < on_gross_for_both, (on_net, on_gross_for_both)
+    # And the backstop really is what is setting the number here, or the
+    # comparison above is about something else entirely.
+    assert on_net > int(posted * 0.001), (on_net, int(posted * 0.001))
+
+
+def test_the_booking_path_passes_the_posted_pay(db, seed_entities):
+    """A source assertion on the CALL SITE, because the helper is tested
+    directly above and deleting `basis_cents=` from the booking leaves
+    every one of those green."""
+    src = _src('backend/routes/gigs.py')
+    tree = ast.parse(src)
+    calls = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        if isinstance(f, ast.Attribute) and f.attr == "gross_fee_cents":
+            calls.append(node)
+    assert len(calls) >= 2, f"expected the booking and the recompute, got {len(calls)}"
+    for c in calls:
+        kw = {k.arg: k.value for k in c.keywords}
+        assert "basis_cents" in kw, (
+            "a gross_fee_cents call in routes/gigs.py prices the night on "
+            "what is left after the license recovery; pass basis_cents")
+        # PRESENT IS NOT ENOUGH. `basis_cents=amount_cents` is the bug
+        # wearing the fix's keyword, and both mutations of exactly that
+        # survived this test's first draft. The expression has to ADD
+        # something -- the deduction being added back is the whole change.
+        expr = kw["basis_cents"]
+        assert isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add), (
+            "basis_cents is passed but adds nothing back, so the fee is "
+            "still priced on the net: " + ast.dump(expr)[:120])
+        src_of = ast.unparse(expr)
+        assert "pro" in src_of.lower() and "deduction" in src_of.lower(), src_of
+
+
+def test_the_recompute_reads_the_snapshot_on_the_row():
+    """The door settle reaches the fee THROUGH `_recompute_gig_fees`, and
+    the only record of the deduction there is the child row's own
+    `pro_license_deduction_cents` -- which is why that column is on the
+    row and not merely in a tooltip. A recompute that selects the amount
+    and not the snapshot cannot add it back."""
+    src = _src('backend/routes/gigs.py')
+    i = src.find("def _recompute_gig_fees")
+    assert i > 0
+    body = src[i:src.find("\ndef ", i + 10)]
+    assert "pro_license_deduction_cents" in body, (
+        "_recompute_gig_fees does not read the deduction snapshot, so a "
+        "settled door deal is priced on the net")
+    assert "basis_cents" in body
+
+
+def test_the_self_pay_accrual_is_on_the_posted_pay_too():
+    """A self-pay venue owes a fee for the booking tools. A percentage one
+    would otherwise shrink because the venue recovered its own cost."""
+    src = _src('backend/routes/gigs.py')
+    i = src.find("self_pay_fee_cents(")
+    assert i > 0, "the self-pay accrual has moved"
+    seg = src[i:src.find(")", i) + 1]
+    assert "_pro_deduction_cents" in seg, seg

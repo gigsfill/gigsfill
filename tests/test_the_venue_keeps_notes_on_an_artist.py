@@ -882,7 +882,18 @@ def test_edit_on_a_derived_line_posts_a_note_rather_than_rewriting_the_line():
 
 def test_the_cache_buster_moved_with_the_file():
     """A fix in this file is not live until the page's ?v= moves; a stale
-    copy has none of these handlers and every Edit is a dead button."""
+    copy has none of these handlers and every Edit is a dead button.
+
+    A FLOOR, not an equality. The first version pinned `?v=26` exactly,
+    so it went red on a correct bump -- which is the assertion pointing
+    the wrong way: it fails when somebody does the right thing and passes
+    for ever once they stop. 26 is the version in force when this feature
+    shipped, and the page must be asking for that or newer."""
+    import re as _re
+    SHIPPED_AT = 26
     html = io.open("app/venue-create-gigs.html", encoding="utf-8").read()
-    assert "my-artists.js?v=26" in html, (
-        "my-artists.js changed and the page still asks for the old version")
+    m = _re.search(r"my-artists\.js\?v=(\d+)", html)
+    assert m, "venue-create-gigs.html no longer loads my-artists.js with a ?v="
+    assert int(m.group(1)) >= SHIPPED_AT, (
+        f"my-artists.js is at ?v={m.group(1)}, older than the {SHIPPED_AT} "
+        "this feature shipped with -- a stale copy has none of these handlers")

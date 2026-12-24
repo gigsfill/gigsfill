@@ -4037,8 +4037,15 @@ def remind_expiring_pro_licenses(conn, tz=None, today=None, now=None):
                     "licenses_html": licenses_html,
                     "any_expired": "1" if _any_expired else "",
                     "all_future": "" if _any_expired else "1",
+                    # `emailcenter`, not `emails`. The TAB's address and
+                    # its label have never matched -- the panel reads
+                    # "Email Center" and the id is `emailcenter-tab` --
+                    # and `switchTab` returns SILENTLY on a name it does
+                    # not know, so the wrong one lands on the calendar
+                    # with nothing to say it failed. Same trap as
+                    # `?tab=tax` for `#taxes-tab`.
                     "settings_url": (f"{site}/app/venue-create-gigs.html"
-                                     f"?venue_id={venue_id}&tab=emails"
+                                     f"?venue_id={venue_id}&tab=emailcenter"
                                      f"&sub=licensing"),
                 },
                 f"Your {_lead[0][2] or 'performance'} license "
@@ -4050,7 +4057,8 @@ def remind_expiring_pro_licenses(conn, tz=None, today=None, now=None):
                 f"Settings &rarr; PRO Licensing and change the expiry date \u2014 "
                 f"that is what arms the next reminder.</p>"
                 f'<p><a href="{site}/app/venue-create-gigs.html?venue_id='
-                f'{venue_id}&tab=emails&sub=licensing">Open PRO Licensing</a></p>',
+                f'{venue_id}&tab=emailcenter&sub=licensing">Open PRO '
+                f'Licensing</a></p>',
             )
             for addr in emails:
                 _send_html_email(settings, addr, subject, body)

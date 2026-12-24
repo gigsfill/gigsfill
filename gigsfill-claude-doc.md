@@ -8,6 +8,69 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-23 (the reminder's own link was dead):**
+  The PRO expiry reminder shipped that morning linked to
+  `?tab=emails&sub=licensing`. The tab's ADDRESS is **`emailcenter`**
+  (`#emailcenter-tab`) while its label reads "Email Center" -- the same
+  label-versus-address split as `lineup`, and as `?tab=tax` for
+  `#taxes-tab` -- and `switchTab` returns SILENTLY on a name it does not
+  know, so every one of those buttons landed on the calendar with nothing
+  to say it had failed. Caught by
+  `tests/test_the_calendar_link_names_the_act.py`, which sweeps for
+  exactly this; the reminder's own test had **pinned the bug**
+  (`assert "tab=emails" in src`) and went red when it was fixed, which is
+  `test_review_gate.py`'s mistake with `date('now')` repeated. That test
+  now READS the tab out of the URL the sender builds and checks it
+  against the page, joining the implicit string concatenations first --
+  both links are adjacent f-string literals with the query on the next
+  source line, so a raw scan reads a complete link as a bare base. Four
+  mutants, all caught.
+
+- **2026-12-23 (the platform fee is on the night's pay):**
+  *"fix the platform fee, this should be taken from entire gig pay, not
+  less their license fees."* The PRO licensing deduction reduces
+  `pay_amount` in `_create_booking_transaction`, which is what makes the
+  payout, the charge, the 1099 and the door settle all follow from ONE
+  number -- and it had carried the platform fee down with it. The first
+  real booking to carry a recovery (gig 636, $200 night, $1 recovered)
+  billed $19.90 instead of $20. Wrong reading of what the deduction is:
+  an arrangement between the venue and the act about who carries a cost
+  the venue already owed, not a discount on the booking.
+  `platform_fees.gross_fee_cents` grew **`basis_cents`** -- the figure
+  the RATE and the TIER apply to -- while `amount_cents` stays the money
+  that moves and remains what `assert_profitable` reads, because the
+  processor's cut comes out of what is really charged. The tier half is
+  not cosmetic: the ladder steps at $1000, so a $1 recovery dropped a
+  $1000 night from 10% to 7.5%, a $25 swing. Three call sites:
+  `_create_booking_transaction`, `_recompute_gig_fees` (which adds back
+  the SUM of the children's `pro_license_deduction_cents`, and is how the
+  DOOR settle reaches the fee at all), and the self-pay accrual. With no
+  deduction `basis_cents` is the same figure, so every booking without a
+  recovery is **bit-for-bit unchanged** -- the first assertion in the new
+  section 14. Eight mutants; three survived a first draft and all three
+  were real: `basis_cents=amount_cents` is the bug wearing the fix's
+  keyword and a presence check passes against it (the test now reads the
+  expression out of the AST and requires an `Add` naming the deduction),
+  and a `<=` in the backstop test was satisfied by handing it the gross.
+  **Gig 636's own row still reads $19.90** and is corrected by a
+  recompute, not by this change.
+
+- **2026-12-23 (a catch that gives one reason for every failure):**
+  `my-artists.js`'s nine `gfErrText` call sites printed a flat *"Network
+  error — ..."* from their catch blocks. The `!r.ok` branch above each
+  one already reads the server's own `detail` and returns, so a catch
+  there only ever sees a request that did not complete -- offline, a
+  dropped connection, **or a bug in the handler itself**, where a flat
+  sentence is both useless to whoever reports it and a lie about what
+  happened. Each now appends the real message in parentheses, in the
+  house idiom (`e && e.message ? ... : ...`) rather than through a
+  helper, because `tests/js/a_refusal_says_why.js` requires the catch
+  BODY to read `.message` and a helper call satisfies the intent while
+  failing the letter. That sweep also now **strips comments in its catch
+  half**, which it never did: a file that merely discusses `gfErrText`
+  in prose registered as a call site and then demanded a catch after a
+  sentence -- which is exactly what a comment added during this fix did.
+
 - **2026-12-23 (a save is not the same as opening something):**
   *"i'm on payments tab, click 'band splits' and the page loads but then
   refreshes immediately and goes away ... check everywhere on the site
@@ -45,7 +108,7 @@ The list below tracks meaningful changes after the initial sync from the codebas
   `data-gf-money-fixed="2"` -- rather than the default moving under every
   pay box on the calendar. The option is applied BEFORE the idempotence
   guard, so a re-render's second bind can still ask for it. Both the
-  per-licence fees and the "Deducted per show" box take it, and
+  per-license fees and the "Deducted per show" box take it, and
   `_boxFromCents` now writes the same grouped string the blur produces,
   or loading the panel changes its own appearance.
   `tests/js/an_annual_fee_is_dollars_and_cents.js` runs the real helper

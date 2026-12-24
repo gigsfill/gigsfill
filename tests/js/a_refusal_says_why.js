@@ -95,10 +95,18 @@ console.log('\n— the catch surfaces the message (the inert half) —');
 {
   // For each gfErrText call, find the next `} catch (x) {` and require the
   // body to read x.message. Without this, a correct throw is invisible.
+  //
+  // COMMENTS STRIPPED FIRST, the same rule section 4 below already
+  // follows and for the same reason: a file that DISCUSSES `gfErrText`
+  // in prose -- which the ones that use it tend to -- registers as a
+  // call site, and then demands a catch after a sentence. One such
+  // comment was counted as a tenth call site in `my-artists.js` on
+  // 2026-12-23. Stripping also keeps a commented-OUT call from being
+  // read as live, which is the direction that would matter.
   const reCatch = /\}\s*catch\s*\(\s*(\w+)\s*\)\s*\{/g;
   for (const f of jsFiles) {
     if (f === 'gf-error-text.js') continue;
-    const src = read(path.join(JS, f));
+    const src = stripComments(read(path.join(JS, f)));
     if (!src.includes('gfErrText')) continue;
 
     let idx = -1, n = 0, bad = [];

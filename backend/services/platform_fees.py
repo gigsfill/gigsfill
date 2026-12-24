@@ -323,7 +323,7 @@ def assert_profitable(fee_cents, amount_cents, settings):
     return max(fee_cents, floor)
 
 
-def gross_fee_cents(amount_cents, settings, fee_pct=None):
+def gross_fee_cents(amount_cents, settings, fee_pct=None, basis_cents=None):
     """The total platform fee for a booking, in cents. One entry point.
 
     `fee_pct` is a FRACTION (0.05, not 5) for a per-venue override, which
@@ -333,22 +333,39 @@ def gross_fee_cents(amount_cents, settings, fee_pct=None):
     Order matters: tiers (or the flat percent) → min/max bounds → cost
     backstop. The backstop runs last so it can override the cap, which is
     the entire point of having it.
+
+    `basis_cents` is the figure the RATE applies to, for the one case where
+    it differs from the money moving: a venue recovering its PRO license
+    fee out of artist pay (2026-12-23, the owner: *"fix the platform fee,
+    this should be taken from entire gig pay, not less their license
+    fees"*). The deduction is an arrangement between the venue and the act
+    about who carries a cost the venue already owed; it is not a discount
+    on the booking, so a $200 night is a $200 night here whatever the two
+    of them settle between themselves. It also decides which TIER the
+    booking lands in, for the same reason.
+
+    `amount_cents` stays what it has always been -- the money that actually
+    moves -- and that is deliberately what `assert_profitable` still reads,
+    because the processor's cut is taken from what is really charged. Pass
+    the gross to both and the cost backstop quietly over-estimates its own
+    costs. Omitted, the two are the same figure and nothing changes.
     """
     amount_cents = int(amount_cents or 0)
+    rate_base = amount_cents if basis_cents is None else int(basis_cents or 0)
     min_cents, max_cents = bounds_cents(settings)
 
     if fee_pct is not None:
-        raw = int(amount_cents * fee_pct)
+        raw = int(rate_base * fee_pct)
     else:
         tiers = parse_tiers(settings.get("platform_fee_tiers"))
         if tiers:
-            raw = tiered_fee_cents(amount_cents, tiers)
+            raw = tiered_fee_cents(rate_base, tiers)
         else:
             venue_pct, artist_pct = resolve_percents(settings)
             denom = (venue_pct or 0.0) + (artist_pct or 0.0)
             if denom <= 0:
                 return 0
-            raw = int(amount_cents * denom / 100.0)
+            raw = int(rate_base * denom / 100.0)
 
     bounded = apply_bounds(raw, min_cents, max_cents)
     return assert_profitable(bounded, amount_cents, settings)

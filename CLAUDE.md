@@ -247,9 +247,34 @@ the thing stored and applied is one figure, `venues.pro_per_show_cents` -- a
 venue that does not want to think about it types it straight in.
 **It reaches the money by reducing `pay_amount` in
 `_create_booking_transaction`**, which makes it exactly equivalent to the
-venue having posted a lower figure: the platform fee, the venue's charge,
+venue having posted a lower figure: the venue's charge,
 `artist_payout_cents`, `_recompute_gig_fees`, the door settle and the 1099
-all follow from that one number, with no second money path. Keeping the fee
+all follow from that one number, with no second money path. **The
+PLATFORM FEE is the one carve-out** (2026-12-23, the owner, on the first
+real booking to carry a deduction: *"fix the platform fee, this should be
+taken from entire gig pay, not less their license fees"*) -- the
+deduction is an arrangement between the venue and the act about who
+carries a cost the venue already owed, not a discount on the booking, so
+a $200 night stays a $200 night to the fee. `gross_fee_cents` grew a
+`basis_cents` for it: the RATE and the TIER read that, while
+`amount_cents` stays the money that moves and is deliberately still what
+`assert_profitable` reads, because the processor's cut comes out of what
+is really charged -- pass the gross to both and the cost backstop
+over-estimates its own costs. The tier half is not cosmetic: the ladder
+steps at $1000, so a $1 recovery on a $1000 night dropped it from 10% to
+7.5%, a $25 swing. THREE call sites, and the two that matter are easy to
+half-fix: `_create_booking_transaction` adds back
+`_pro_deduction_cents`, `_recompute_gig_fees` adds back the SUM of the
+children's `pro_license_deduction_cents` (which is why that column is on
+the row and not merely in a tooltip -- the DOOR settle reaches the fee
+only through this path), and the self-pay accrual adds it to `_ft_amt`.
+With no deduction `basis_cents` is the same figure, so every booking
+without a recovery is bit-for-bit unchanged, and that is the first
+assertion in section 14 of the test. **`basis_cents=amount_cents` is the
+bug wearing the fix's keyword**: a source assertion that only asks
+whether the keyword is PRESENT passes against it, and both mutations of
+exactly that survived the first draft -- it reads the expression out of
+the AST and requires an `Add` that names the deduction. Keeping the fee
 on the gross and crediting the venue back needs the deduction threaded
 through the parent charge AND every child, which is the shape that produces
 ghost transactions. `transactions.pro_license_deduction_cents` is a
