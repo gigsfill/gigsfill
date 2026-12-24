@@ -8,6 +8,29 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-24 (the artist's Total Paid says what it is made of):**
+  The venue's Total Paid cell has had a hover since Jul 2026 and gained a
+  licensing clause on 12-24; the ARTIST's had none at all -- a bare green
+  number with Gig Pay and Platform Fee beside it and nothing saying how
+  the three relate. It now answers the money question only, since the
+  Status column already carries a per-state tooltip and two explanations
+  in one row is worse than one. The platform-fee sentence is BRANCHED
+  rather than asserted: *"GigsFill takes nothing out of artist pay"* is
+  the policy and is false on 15 real `artist_payout` rows whose
+  `amount_cents` exceeds their `artist_payout_cents` (gigs 496-591,
+  before the fee moved wholly onto the venue), and those rows are still
+  in somebody's Earnings History. Three arms, not two -- a `self_paid`
+  night is charged no platform fee by anyone, so naming the venue as its
+  payer would describe a charge nobody made. The licensing clause names
+  the gross like the venue's and stays one sentence (the Gig Pay
+  sub-line already explains the deduction itself); *"the platform fee is
+  charged on the full"* stays on the venue's copy alone, since on the
+  artist's it would claim a fee on money the act never saw. New:
+  `tests/js/the_total_paid_hover_names_the_money.js` (38 checks, 12
+  mutations), which renders the block out of the real file rather than
+  grepping it. `artist-stripe-payment.js?v=41`. Sections updated:
+  Payments/Payouts, PRO Licensing.
+
 - **2026-12-24 (a 1099-NEC was an f-string in a `pass`):**
   `routes/tax.py:send_1099` built the recipient's copy of Form 1099-NEC
   as an f-string in the route body -- the only user-facing message in

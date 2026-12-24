@@ -508,10 +508,81 @@ function renderArtistEarningsTable() {
         + _asp_esc(_proTip) + '">&minus;$' + t.pro_deduction.toFixed(2)
         + ' licensing \u24D8</div>';
     }
-    // Total paid: just $0.00 for cancelled — artist gets nothing, no parenthetical needed
+    /* Total Paid hover (2026-12-24). The venue's side of this table has
+       carried one since Jul 2026 and the artist's cell had none at all,
+       so the act could see three numbers in a row and nothing saying how
+       they relate -- which on a night with a licensing recovery is the
+       one place the arithmetic needs explaining.
+
+       It answers the MONEY question only. The Status column already
+       carries a per-state tooltip from `statusTip` (where the money is,
+       when the bank will see it, what to do if it failed), and two
+       tooltips in one row explaining the same thing is worse than one.
+
+       The platform-fee sentence is BRANCHED, not asserted. "GigsFill
+       takes nothing out of artist pay" is the policy and is true of
+       every current row -- and it is FALSE on 15 real `artist_payout`
+       rows whose `amount_cents` exceeds their `artist_payout_cents`
+       (gigs 496 through 591, before the fee moved wholly onto the
+       venue). Those rows are still in somebody's Earnings History, so
+       the copy reads the row's own figure rather than restating the
+       policy at it. */
+    var _apFeeNote;
+    if (t.platform_fee > 0) {
+      _apFeeNote = ' $' + t.platform_fee.toFixed(2)
+        + ' was taken out as a platform fee.';
+    } else if (t.self_paid) {
+      /* A free trial or a Venue Pays night is charged NO platform fee at
+         all, so naming the venue as the one who pays it would describe a
+         charge nobody made. The half that is true, and the half the act
+         is actually asking about, is that nothing came out of the pay. */
+      _apFeeNote = ' Nothing was taken out of your pay.';
+    } else {
+      _apFeeNote = ' GigsFill takes nothing out of artist pay \u2014 the'
+        + ' venue pays the platform fee.';
+    }
+    var _apTip;
+    if (isCancelled) {
+      /* No fee note and no licensing clause: nothing moved, so there is
+         nothing for either to describe. */
+      _apTip = 'The venue cancelled the payment for this gig, so no payout'
+        + ' was made. If you played it, contact the venue directly.';
+    } else if (t.self_paid) {
+      /* Free trial or Venue Pays -- GigsFill is not the payer, so a
+         sentence about transfers and bank accounts would be wrong. The
+         platform fee note is still right: it is about artist pay, not
+         about who hands it over. */
+      _apTip = 'The venue pays you this $' + t.total_paid.toFixed(2)
+        + ' directly \u2014 GigsFill is not processing a payment for this'
+        + ' gig, so mark it as paid once you have the money.'
+        + _apFeeNote;
+    } else if (t.rawStatus === 'paid') {
+      _apTip = '$' + t.total_paid.toFixed(2) + ' was paid out to you for'
+        + ' this gig.' + _apFeeNote;
+    } else if (t.rawStatus === 'payment_failed'
+               || t.rawStatus === 'transfer_failed') {
+      _apTip = '$' + t.total_paid.toFixed(2) + ' is what you are owed for'
+        + ' this gig. The payment has not gone through \u2014 see the'
+        + ' Status column.' + _apFeeNote;
+    } else {
+      _apTip = '$' + t.total_paid.toFixed(2) + ' is what GigsFill will pay'
+        + ' you for this gig.' + _apFeeNote;
+    }
+    /* The licensing clause, and it names the GROSS for the same reason
+       the venue's does: the act agreed to a figure and this cell shows a
+       smaller one. The Gig Pay column's own sub-line explains WHAT the
+       deduction is; this closes the arithmetic, so it stays one
+       sentence rather than repeating that paragraph. Off a cancelled
+       row, where no pay is owed at all. */
+    if (t.pro_deduction > 0 && !isCancelled) {
+      _apTip += ' The gig pays $' + (t.gig_fee + t.pro_deduction).toFixed(2)
+        + ', less $' + t.pro_deduction.toFixed(2)
+        + ' toward the venue\'s public performance licenses.';
+    }
+    var _apTipEsc = _asp_esc(_apTip);
     var totalPaidCell = isCancelled
-      ? '<span style="color:#ef4444;font-weight:700;">$0.00</span>'
-      : '<span style="color:#10b981;font-weight:700;">$' + t.total_paid.toFixed(2) + '</span>';
+      ? '<span title="' + _apTipEsc + '" style="color:#ef4444;font-weight:700;cursor:help;border-bottom:1px dashed rgba(239,68,68,0.4);">$0.00</span>'
+      : '<span title="' + _apTipEsc + '" style="color:#10b981;font-weight:700;cursor:help;border-bottom:1px dashed rgba(16,185,129,0.4);">$' + t.total_paid.toFixed(2) + '</span>';
     html += '<tr style="border-bottom:1px solid rgba(255,255,255,0.04);">';
     html += '<td style="padding:10px;font-size:0.85rem;color:var(--text-gray);">' + t.gig_date + '</td>';
     html += '<td style="padding:10px;font-size:0.85rem;color:var(--text-gray);">' + (t.gig_time || '') + '</td>';

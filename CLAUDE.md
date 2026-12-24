@@ -319,6 +319,39 @@ built from `gig_slots`, and a legacy single-slot gig keeps its act on
 deduction is real. The clause names the GROSS, because that is the figure
 the venue set and remembers, and stays off a `payment_cancelled` row,
 where the gig fee is not owed at all.
+**And the ARTIST's Total Paid cell had no hover at all** (2026-12-24).
+The venue's has carried one since Jul 2026; the act's was a bare green
+number, so three figures sat in a row with nothing saying how they
+relate -- which on a night carrying a recovery is precisely where the
+arithmetic needs explaining. It answers the MONEY question only, because
+the Status column already carries a per-state `statusTip` (where the
+money is, when the bank sees it, what to do if it failed) and two
+tooltips in one row explaining the same thing is worse than one; a test
+pins that the payout timeline stays out of it. **The platform-fee
+sentence is BRANCHED, not asserted, and that is the whole lesson**:
+*"GigsFill takes nothing out of artist pay"* is the policy and is true
+of every current row, and it is FALSE on **15 real `artist_payout`
+rows** whose `amount_cents` exceeds their `artist_payout_cents` (gigs
+496-591, from before the fee moved wholly onto the venue) -- rows still
+sitting in somebody's Earnings History, so the copy reads the row's own
+figure instead of restating the policy at it. There are **THREE** arms,
+not two: a `self_paid` night (free trial or Venue Pays) is charged no
+platform fee by anyone, so naming the venue as its payer describes a
+charge nobody made -- it says only that nothing came out of the pay. The
+first draft had two arms and that third one is pinned by its own
+mutation. The licensing clause names the GROSS, like the venue's, and
+stays ONE sentence rather than repeating the Gig Pay column's sub-line,
+which already explains what the deduction is; both sides compute the
+gross as `gig_fee + pro_deduction` (net on both feeds) and the test
+compares them, while *"your platform fee is charged on the full"* stays
+on the VENUE's copy alone -- on the artist's it would tell an act it had
+been charged a fee on money it never saw. Cancelled rows carry neither
+clause: nothing moved, so there is nothing for either to describe.
+`tests/js/the_total_paid_hover_names_the_money.js` RENDERS the block out
+of the real file rather than grepping it, because every interesting case
+is a different arm of one `if` and a grep matches whichever arm is
+first.
+
 **`pro_license.explain` is the one speller** and `gfProFeeNote` in
 `gig-modal.js` is its browser twin; `None` means render NOTHING, because a
 "$0.00 licensing" line invents a charge. Disclosure is at FIVE surfaces and
