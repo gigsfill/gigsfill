@@ -584,6 +584,49 @@ screen. Two traps found while testing: `users` has `first_name`/`last_name`
 and **no `name` column**, so a `u.name` join parses, reads correctly and
 500s in production; and `gigs.date` is NOT NULL in production as well as in
 the fixture, so the undated-row case is reachable only as an empty STRING.
+**And the BLASTS read that same table the same wrong way** (2026-12-24).
+`cancelled_by` was added on 12-22 for the notes screen, where reading
+`gig_cancelled_artists` as *"they cancelled"* printed a false mark on a
+real act. THREE senders read it too and none asked the direction -- the
+preferred blast and the radius blast in `routes/gigs.py`, and
+`gig_reminders._SHARED_EXCLUSIONS` -- so a venue that took an act OFF a
+night could never tell that act about the night again, permanently and
+with no way to undo it. There the cost is not a false sentence but
+silently withheld work. **Two things make the direction safe to drop and
+both are load-bearing.** The immediate case is covered by a DIFFERENT
+mechanism: the blasts bind `:excl_aid` from
+`gigs.last_cancelled_artist_id`, which IS that artist on the cancelling
+request (`[BLAST] auto-excluding last_cancelled_artist_id=3`), so only a
+LATER blast reaches them. And the venue already has a deliberate tool for
+*"not this act"* -- `venue_artist_bans`, two clauses up in the same query
+-- so a cancellation row was serving as a second, implicit, permanent
+ban, the third implicit *"nobody should see this"* after
+`venues.is_live = 0` and `gigs.is_draft = 1` and the one `roster_only_sql`
+was deleted for being. A blast is a BROADCAST to the whole roster, not a
+personal invitation, so re-including an act costs one email about a real
+open night while excluding one costs the venue its night. **But NULL
+falls CLOSED** -- four pre-column rows exist -- and `COALESCE` is the
+whole of that: `cancelled_by != 'venue'` is NULL for a NULL row, which
+SQL does not treat as true, so the row drops out of the subquery and the
+artist is NOT excluded, the exact inversion of the intent and invisible
+to any test that does not stage a NULL. `expired` stays excluded: a
+lapsed hold is its own kind of not-answering. The two blast queries are
+plain `text()` strings and NOT f-strings, so the predicate is three
+copies rather than a spliced constant -- converting a 60-line
+money-and-mail query to an f-string is how a brace in a SQL `--` comment
+500s an endpoint -- and `tests/test_a_venue_can_ask_again.py` forces the
+three to AGREE, pins the sender count so a fourth cannot appear unseen,
+and reads each clause out of the source **paren-matched**, since
+`COALESCE(cancelled_by, '')` made a naive stop-at-the-first-`)` hand
+SQLite *"incomplete input"*. Live effect when it shipped: exactly one row
+(Fifty Proof on gig 636). Noted next door:
+`gig_reminders.DECLINE_EXCLUSION_SQL` is imported by NOTHING while its
+comment calls it *"the SQL fragment every recipient query needs"* and its
+test said it *"is pasted into the recipient queries in routes/gigs.py"* --
+all three senders carry their own copy; the claim was corrected rather
+than the constant deleted, since it is what a reader comparing the three
+wants.
+
 Severity note for the count beside the link: it is stamped onto all THREE
 roster row shapes the way `has_completed_gig` is, since a column on the
 first query would leave the banned and non-preferred rows without it --

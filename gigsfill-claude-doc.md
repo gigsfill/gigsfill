@@ -8,6 +8,28 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-24 (a venue can ask an act again):** Traced from the owner's
+  report that a cancelled gig at Venue Demo blasted Test Artist and not
+  Fridays Past. Fridays Past was CORRECT -- it had cancelled on that same
+  gig the night before, and an act that walks away from a night is
+  deliberately not re-offered it. The row beside it was the bug: Fifty
+  Proof carried `cancelled_by='venue'`, and the three senders reading
+  `gig_cancelled_artists` (the preferred blast, the radius blast,
+  `gig_reminders._SHARED_EXCLUSIONS`) never asked the direction -- so a
+  venue that dropped an act off a night could never tell that act about
+  the night again, permanently. Same reading error `cancelled_by` was
+  added on 12-22 to fix on the notes screen, where it printed a false
+  mark; here it silently withheld work. Safe because the immediate
+  re-blast is covered by `:excl_aid` (= `last_cancelled_artist_id`, the
+  artist on the cancelling request) and because `venue_artist_bans` is
+  the venue's real tool for "not this act". NULL falls CLOSED via
+  `COALESCE` -- four pre-column rows -- and `expired` stays excluded.
+  Three copies rather than a shared constant, because both blast queries
+  are plain `text()` strings and converting them to f-strings is the
+  brace-in-a-SQL-comment trap; `tests/test_a_venue_can_ask_again.py`
+  forces them to agree and pins the sender count. 10 tests, 8 mutations.
+  Live effect: one row. Sections updated: Booking Pipeline, Email System.
+
 - **2026-12-24 (the artist's Total Paid says what it is made of):**
   The venue's Total Paid cell has had a hover since Jul 2026 and gained a
   licensing clause on 12-24; the ARTIST's had none at all -- a bare green

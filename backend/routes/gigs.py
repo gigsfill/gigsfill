@@ -9578,7 +9578,22 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
               -- tracks). NOTE do not write bind-style tokens (colon + name)
               -- inside comments; SQLAlchemy text() treats them as real
               -- bindparams and injects an extra binding, causing runtime error.
-              SELECT artist_id FROM gig_cancelled_artists WHERE gig_id = :gid
+              --
+              -- 2026-12-24: but NOT the ones the VENUE took off the night.
+              -- This table records both directions on purpose, so reading it
+              -- as "they cancelled" excluded an act the venue itself dropped,
+              -- permanently and with no way to undo it -- while the venue
+              -- already has a deliberate tool for "not this act", the
+              -- venue_artist_bans clause above. The immediate re-blast is
+              -- still covered: the excl_aid bind is last_cancelled_artist_id,
+              -- which IS that artist on the cancelling request. COALESCE
+              -- because a pre-column row is NULL and cannot be proven either
+              -- way, so it stays excluded -- falling closed, since this is a
+              -- broadcast and re-offering a night somebody walked away from
+              -- is the louder mistake.
+              SELECT artist_id FROM gig_cancelled_artists
+               WHERE gig_id = :gid
+                 AND COALESCE(cancelled_by, '') != 'venue'
           )
           -- 2026-10-05: artist-level blackouts are gone. Skip the band only when
           -- NO member is free: a four-piece missing its drummer is still a
@@ -10002,7 +10017,13 @@ def fire_cancelled_gig_blast(db, gig_id: int, venue_id: int, skip_waitlist_check
           AND a.id NOT IN (
               -- Audit fix (May 2026 part 9): exclude every artist who has cancelled a slot
               -- on this gig, not just the most recent — see gig_cancelled_artists in db.py.
-              SELECT artist_id FROM gig_cancelled_artists WHERE gig_id = :gid
+              -- 2026-12-24: the venue-cancelled direction is NOT excluded; the
+              -- sibling clause in the preferred blast above carries the whole
+              -- reason, and tests/test_a_venue_can_ask_again.py requires the
+              -- two to agree.
+              SELECT artist_id FROM gig_cancelled_artists
+               WHERE gig_id = :gid
+                 AND COALESCE(cancelled_by, '') != 'venue'
           )
           -- 2026-10-05: artist-level blackouts are gone. Skip the band only when
           -- NO member is free: a four-piece missing its drummer is still a

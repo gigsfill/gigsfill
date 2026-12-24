@@ -257,7 +257,9 @@ _SHARED_EXCLUSIONS = """
           AND a.deleted_at IS NULL
           AND a.id NOT IN (SELECT artist_id FROM venue_artist_bans WHERE venue_id = :vid)
           AND a.id NOT IN (SELECT artist_id FROM gig_artist_declines WHERE gig_id = :gid)
-          AND a.id NOT IN (SELECT artist_id FROM gig_cancelled_artists WHERE gig_id = :gid)
+          AND a.id NOT IN (SELECT artist_id FROM gig_cancelled_artists
+                            WHERE gig_id = :gid
+                              AND COALESCE(cancelled_by, '') != 'venue')
           AND a.id NOT IN (
               SELECT artist_id FROM gig_waitlist
               WHERE gig_id = :gid AND offer_declined = 1

@@ -76,9 +76,19 @@ def test_decline_count_is_per_gig(rdb):
 # ── the exclusion fragment the blasts splice in ────────────────────────
 
 def test_exclusion_sql_filters_declined_artists(rdb):
-    """`DECLINE_EXCLUSION_SQL` is pasted into the recipient queries in
-    routes/gigs.py. If its shape ever drifts from the table, every blast
-    silently stops excluding anyone."""
+    """`DECLINE_EXCLUSION_SQL` MIRRORS the clause the recipient queries
+    carry; it is not spliced into them.
+
+    Corrected 2026-12-24. The docstring said it "is pasted into the
+    recipient queries in routes/gigs.py" and nothing imports it -- all
+    three senders (both blasts and `_SHARED_EXCLUSIONS`) write their own
+    copy, because those queries are plain `text()` strings rather than
+    f-strings. So this exercises the shape, and
+    `tests/test_a_venue_can_ask_again.py` is what checks the live copies
+    still match it. A constant nothing uses, tested, is the `gfToday`
+    shape: correct, green, protecting nothing -- worth knowing which of
+    the two this is.
+    """
     rdb.execute(text("CREATE TABLE IF NOT EXISTS _a (id INTEGER PRIMARY KEY)"))
     for i in (1, 2, 3):
         rdb.execute(text("INSERT INTO _a (id) VALUES (:i)"), {"i": i})
