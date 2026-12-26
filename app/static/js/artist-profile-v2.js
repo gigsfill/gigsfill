@@ -1244,15 +1244,41 @@
 
     // "Book <artist>" restated what the page is for. The useful content is
     // the contact itself, so lead with it.
+    //
+    // 2026-12-26: the email and phone are behind a session now. The SERVER
+    // decides that (`services/booking_contact.for_viewer`) and sends the
+    // name plus `booking_contact_private`; this only renders what it was
+    // given. Do not re-derive it here -- a value the renderer withholds is
+    // still sitting in the JSON a scraper reads, which is the whole reason
+    // the gate is server-side.
     var booking = (a.booking_contact || "").trim();
+    var gated = !!a.booking_contact_private;
+    var value;
+    if (booking && gated) {
+      value = linkifyContact(booking) + _signInToContact("email and phone");
+    } else if (booking) {
+      value = linkifyContact(booking);
+    } else if (gated) {
+      value = _signInToContact("contact details", true);
+    } else {
+      value = "Not listed";
+    }
     $("v2Contact").innerHTML =
       '<div class="v2-contact-line">' +
         '<span class="v2-contact-label">Contact:</span>' +
-        '<span class="v2-contact-value">' +
-          (booking ? linkifyContact(booking) : "Not listed") +
-        "</span>" +
+        '<span class="v2-contact-value">' + value + "</span>" +
       "</div>" +
       '<span id="v2ContactAction"></span>';
+  }
+
+  // The way back in, carrying this page so the visitor lands where they
+  // were. Same `?redirect=` shape `auth.guard.js` bounces through.
+  function _signInToContact(what, soleContent) {
+    var back = encodeURIComponent(
+      location.pathname + location.search + location.hash);
+    return (soleContent ? "" : "<br>") +
+      '<a class="v2-contact-signin" href="/app/index.html?redirect=' + back +
+      '">Sign in to see ' + esc(what) + "</a>";
   }
 
   // Make the email and phone inside a freeform contact string tappable.

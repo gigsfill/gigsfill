@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Response
 from backend.db import get_db
 from backend.routes.auth import get_current_user, get_optional_user
+from backend.services import booking_contact
 from backend.utils import to_admin_bool
 from backend.models import Artist
 from backend.us_cities import find_city
@@ -426,8 +427,19 @@ def artist_access_check(artist_id: int, user=Depends(get_current_user), db=Depen
 # GET SINGLE - PUBLIC (for viewing profiles)
 # -----------------------------
 @router.get("/api/artists/{artist_id}")
-def get_artist_public(artist_id: int, db=Depends(get_db)):
+def get_artist_public(artist_id: int, user=Depends(get_optional_user),
+                      db=Depends(get_db)):
     """Public endpoint to view any artist profile.
+
+    2026-12-26: `booking_contact` is now resolved through
+    `services/booking_contact.for_viewer` rather than returned as stored.
+    An anonymous caller gets the NAME and a `booking_contact_private` flag;
+    a signed-in one gets the column. See that module for the harvesting this
+    answers and for why the gate is "any session" rather than "a venue".
+
+    `get_optional_user` is wrapped in `except Exception: return None` and
+    cannot raise, which is what makes it safe on a route every public
+    profile page depends on.
 
     Audit fix (Jun 2026): `user_id` was exposed in the response,
     letting an attacker enumerate artist→user mappings from
@@ -498,6 +510,13 @@ def get_artist_public(artist_id: int, db=Depends(get_db)):
         for provider in ("venmo", "paypal")
         if out.get(provider + "_handle")
     }
+
+    # The booking contact is a name in public and the whole string to a
+    # session. This is the ONLY place it is decided -- the browser must not
+    # branch on it, because a value withheld by the renderer is still in the
+    # JSON the scraper reads.
+    out["booking_contact"], out["booking_contact_private"] = \
+        booking_contact.for_viewer(out.get("booking_contact"), user is not None)
     return out
 
 # -----------------------------

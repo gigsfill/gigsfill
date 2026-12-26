@@ -485,6 +485,19 @@ try {
   .v2-contact-value { font-size: 1rem; color: var(--text); }
   .v2-contact-value a { color: var(--cyan); text-decoration: none; border-bottom: 1px solid rgba(6,182,212,0.4); }
   .v2-contact-value a:hover { border-bottom-color: var(--cyan); }
+  /* The email and phone sit behind a session (2026-12-26 -- see
+     services/booking_contact.py). This is the way in, and it is deliberately
+     quieter than a real contact detail: it is an instruction, not the thing
+     the venue came for. */
+  .v2-contact-signin {
+    display: inline-block;
+    margin-top: 4px;
+    font-size: 0.85rem;
+    color: var(--cyan);
+    text-decoration: none;
+    border-bottom: 1px solid rgba(6,182,212,0.4);
+  }
+  .v2-contact-signin:hover { border-bottom-color: var(--cyan); }
 
   .v2-empty { color: var(--v2-dimmer); font-size: 0.87rem; padding: 14px 0; }
 
@@ -1125,7 +1138,7 @@ try {
      app/showcase.html and bounded by MAX_PARTY. Before the profile
      module, which renders the form. -->
 <script src="/app/static/js/gf-party-size.js?v=1"></script>
-<script src="/app/static/js/artist-profile-v2.js?v=58"></script>
+<script src="/app/static/js/artist-profile-v2.js?v=59"></script>
 <script src="/app/static/js/gf-tooltip.js?v=4"></script>
 <script src="/app/static/js/gf-logo-link.js?v=1"></script>
 <script src="/app/static/js/maintenance-banner.js?v=1"></script>
