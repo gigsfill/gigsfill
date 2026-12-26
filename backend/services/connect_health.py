@@ -24,6 +24,7 @@ artists that's 10 seconds total at Stripe's 100/sec read limit —
 fine for daily. If we ever cross 10K, we'll batch by oldest
 last_polled_at and audit ~1K/hour.
 """
+import html
 import json
 import logging
 import sqlite3
@@ -443,18 +444,45 @@ def _maybe_email_artist(conn, artist_id: int, snapshot: dict, force: bool = Fals
                 _due = []
         _needs = (_requirements_sentence(_due)
                   or "Stripe is asking for some additional information.")
-        subj = "Action needed: your GigsFill payout account"
-        body = f"""<p>Hi {artist_name},</p>
+
+        # The owner's rule (2026-11-19): every communication to a user is a
+        # template, so he can read what GigsFill says to people. This body
+        # was an f-string until 2026-12-26 -- the 2026-11-19 sweep that put
+        # every sender in `payout_scheduler.py` behind `_render_template`
+        # was scoped to that FILE, and this module mails the same artists
+        # about the same money off the same unit, so it was invisible to it.
+        #
+        # `_render_vars` does not escape, so the two free-text values are
+        # escaped here. `action_url` is a safe key by its `_url` suffix and
+        # must NOT be escaped -- it is a URL going into an href.
+        from backend.payout_scheduler import _render_template
+        _tpl_key = "artist_connect_account_action_needed"
+        subj, body = _render_template(
+            conn, _tpl_key,
+            {
+                "artist_name": html.escape(artist_name or ""),
+                "requirements_sentence": html.escape(_needs),
+                "action_url": action_url,
+            },
+            "Action needed: your GigsFill payout account",
+            """<p>Hi {{artist_name}},</p>
 <p>Your Stripe payout account linked to GigsFill needs a quick update before
-we can send you future payouts. {_needs}</p>
-<p><a href="{action_url}" style="display:inline-block;padding:10px 16px;
+we can send you future payouts. {{requirements_sentence}}</p>
+<p><a href="{{action_url}}" style="display:inline-block;padding:10px 16px;
 background:#06b6d4;color:#fff;text-decoration:none;border-radius:6px;font-weight:600;">
 Complete account setup</a></p>
 <p>This link opens Stripe's secure form. We don't see or store any of the
 information you submit there — it goes directly to Stripe.</p>
-<p>— The GigsFill team</p>"""
+<p>— The GigsFill team</p>""")
+
         _recips = _artist_recipients(conn, artist_id) or ([artist_email] if artist_email else [])
-        if any(send_email(smtp, _to, subj, body) for _to in _recips):
+        # A LIST, not a generator. `any(gen)` short-circuits on the first
+        # truthy value, so a band of four had exactly one member emailed --
+        # the act is a team on every door, and a short-circuit is a quiet
+        # way to break that. The list forces every send to happen before
+        # `any` looks at the results.
+        if any([send_email(smtp, _to, subj, body, template_key=_tpl_key)
+                for _to in _recips]):
             conn.execute(
                 "UPDATE connect_account_health SET artist_emailed_at = CURRENT_TIMESTAMP "
                 "WHERE artist_id = ?",
@@ -577,20 +605,32 @@ def _maybe_auto_suspend(conn, artist_id: int, snapshot: dict):
                 action_url = _get_or_create_onboarding_url_for_artist(conn, artist_id)
                 from backend.scheduler import get_smtp_settings, send_email
                 smtp = get_smtp_settings(conn.cursor())
-                subj = "⚠ Final notice: your GigsFill payout account"
-                body = f"""<p>Hi {artist_name},</p>
+                # The owner's rule again -- this was the module's second
+                # f-string body, and the more serious of the two: it tells
+                # an artist their payouts are PAUSED. Same escaping split
+                # as its sibling above.
+                from backend.payout_scheduler import _render_template
+                _tpl_key = "artist_connect_account_final_notice"
+                subj, body = _render_template(
+                    conn, _tpl_key,
+                    {
+                        "artist_name": html.escape(artist_name or ""),
+                        "action_url": action_url or "",
+                    },
+                    "\u26a0 Final notice: your GigsFill payout account",
+                    """<p>Hi {{artist_name}},</p>
 <p>Your GigsFill payout account has been incomplete for over 30 days.
 We've paused new payouts to this account until it's resolved — venues
 booking you after today will see a warning.</p>
-<p><a href="{action_url}" style="display:inline-block;padding:10px 16px;
+<p><a href="{{action_url}}" style="display:inline-block;padding:10px 16px;
 background:#ef4444;color:#fff;text-decoration:none;border-radius:6px;font-weight:600;">
 Complete account setup now</a></p>
 <p>Once Stripe verifies your information, your account is automatically
 reinstated. No action needed from us. If you're stuck, reply to this
 email and we'll help.</p>
-<p>— The GigsFill team</p>"""
+<p>— The GigsFill team</p>""")
                 for _to in (_artist_recipients(conn, artist_id) or [artist_email]):
-                    send_email(smtp, _to, subj, body)
+                    send_email(smtp, _to, subj, body, template_key=_tpl_key)
             except Exception as ee:
                 logger.warning(f"[AUTO_SUSPEND] final-warning email failed for artist={artist_id}: {ee}")
 

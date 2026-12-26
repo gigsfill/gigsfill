@@ -776,6 +776,23 @@ def _create_fixture_tables(session):
         # backend/email_templates.py into this on startup.
         "CREATE TABLE email_templates (id INTEGER PRIMARY KEY AUTOINCREMENT, "
         "template_key VARCHAR, subject TEXT, body TEXT)",
+        # 2026-12-26. Absent until a test first reached
+        # `connect_health._maybe_email_artist`, which then raised `no such
+        # table` -- the FOURTH time this shape has appeared, after
+        # `venue_tax_settings`, `pro_licenses` and `tax_1099s`. Columns and
+        # nullability match `db.py:1470` plus its `_add_columns` block;
+        # the index is left out, as `_real_schema` would not carry one
+        # either.
+        "CREATE TABLE connect_account_health ("
+        "artist_id INTEGER PRIMARY KEY, "
+        "stripe_connect_account_id TEXT NOT NULL, "
+        "charges_enabled INTEGER, payouts_enabled INTEGER, "
+        "details_submitted INTEGER, disabled_reason TEXT, "
+        "currently_due_json TEXT, past_due_json TEXT, errors_json TEXT, "
+        "requirements_count INTEGER DEFAULT 0, "
+        "last_polled_at DATETIME, last_changed_at DATETIME, "
+        "artist_emailed_at DATETIME, unhealthy_since DATETIME, "
+        "admin_alerted_at DATETIME, auto_suspended_at DATETIME)",
         "CREATE TABLE email_preferences (id INTEGER PRIMARY KEY AUTOINCREMENT, "
         "user_id INTEGER NOT NULL, notification_type VARCHAR NOT NULL, "
         "enabled BOOLEAN DEFAULT 1)",

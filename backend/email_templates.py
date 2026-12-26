@@ -748,6 +748,130 @@ TEMPLATES = {
 </tbody>
 </table>''',
     },
+    "artist_connect_account_action_needed": {
+        # 2026-12-26. This was an f-string in
+        # `services/connect_health._maybe_email_artist`, the last
+        # user-facing body in that module, and it is the one-of-two-call-
+        # sites shape again: the 2026-11-19 sweep that put every sender in
+        # `payout_scheduler.py` behind `_render_template` was scoped to
+        # THAT file, and this sibling -- which mails the same artists about
+        # the same money, off the same scheduler unit -- was invisible to
+        # it. The sweep in `test_a_suspension_that_actually_suspends.py`
+        # section 12 is likewise scoped to `payout_scheduler`.
+        #
+        # Distinct from `artist_payout_onboarding_required`, which is the
+        # artist who never FINISHED Stripe onboarding while a payout is
+        # waiting. This one is an account that WAS working and has gone
+        # unhealthy -- Stripe is asking for something new -- so it names
+        # what is being asked for (`requirements_sentence`) and carries a
+        # fresh AccountLink. The link is minted per send and is single-use
+        # with a ~10-minute life, which is why the body must not promise it
+        # keeps working; it says "opens Stripe's secure form", not "click
+        # whenever".
+        #
+        # `payout_scheduler._render_vars` does NOT escape, unlike the three
+        # other renderers, so `artist_name` and `requirements_sentence` are
+        # escaped by the CALLER. `action_url` ends in `_url` and is a safe
+        # key by suffix.
+        "subject": 'Action needed: your GigsFill payout account',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Your payout account needs an update</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, your Stripe payout account linked to GigsFill needs a quick update before we can send you future payouts. {{requirements_sentence}}</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; margin: 0 0 24px 0;">
+<tbody>
+<tr>
+<td style="padding: 18px 20px;">
+<p style="margin: 0 0 6px 0; font-size: 15px; line-height: 1.55; color: #92400e; font-weight: 600;">Nothing you have earned is lost.</p>
+<p style="margin: 0 0 0px 0; font-size: 14px; line-height: 1.55; color: #92400e; font-weight: 400;">Any payout already scheduled stays scheduled. It is sent as soon as Stripe has what it is asking for.</p>
+</td>
+</tr>
+</tbody>
+</table>
+<p style="margin: 0 0 24px 0;"><a href="{{action_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Complete account setup</a></p>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">This link opens Stripe&rsquo;s secure form. We don&rsquo;t see or store any of the information you submit there &mdash; it goes directly to Stripe.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— The GigsFill Team</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
+    "artist_connect_account_final_notice": {
+        # 2026-12-26, found while converting the sibling above: the SECOND
+        # f-string body in `services/connect_health.py`, and the more
+        # serious of the two -- it tells an artist their payouts have been
+        # PAUSED after 30 days of an incomplete Stripe account, and that
+        # venues booking them will see a warning.
+        #
+        # The red panel is deliberate and so is what it says. The escalation
+        # is automatic in both directions: `_auto_suspend` clears
+        # `stripe_connect_onboarding_complete`, and the next healthy audit
+        # puts it back with nobody at GigsFill involved. An artist reading a
+        # final notice needs that in the email, or the only visible way out
+        # looks like asking us.
+        #
+        # Same escaping rule as its sibling: `_render_vars` does not escape,
+        # the caller escapes `artist_name`, and `action_url` is safe by its
+        # `_url` suffix and must not be.
+        "subject": '\u26a0 Final notice: your GigsFill payout account',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Final notice: payouts are paused</h1>
+<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{artist_name}}, your GigsFill payout account has been incomplete for over 30 days. We have paused new payouts to this account until it is resolved, and venues booking you after today will see a warning.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #fef2f2; border: 1px solid #fca5a5; border-radius: 6px; margin: 0 0 24px 0;">
+<tbody>
+<tr>
+<td style="padding: 18px 20px;">
+<p style="margin: 0 0 6px 0; font-size: 15px; line-height: 1.55; color: #991b1b; font-weight: 600;">This reverses itself the moment Stripe is satisfied.</p>
+<p style="margin: 0 0 0px 0; font-size: 14px; line-height: 1.55; color: #991b1b; font-weight: 400;">Once Stripe verifies your information your account is reinstated automatically. Nothing is needed from us.</p>
+</td>
+</tr>
+</tbody>
+</table>
+<p style="margin: 0 0 24px 0;"><a href="{{action_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Complete account setup now</a></p>
+<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">If you are stuck, reply to this email and we will help.</p>
+<p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— The GigsFill Team</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
     "artist_payout_onboarding_required": {
         "subject": 'Action required: finish your payment setup to get paid',
         "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
