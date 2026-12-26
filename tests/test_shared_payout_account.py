@@ -818,8 +818,21 @@ def test_the_account_id_is_not_in_the_status_either(seeded):
 # that needs to pay them, can't remove until after gig is finished and payment
 # is finalized."*
 
+# `_BOOKED_AHEAD` filters `g.date >= date('now', '-1 day')`, so a LITERAL
+# date here is a test with an expiry. It was "2026-12-24" and went stale on
+# 2026-12-26: the two "a booking holds the account in place" cases started
+# failing, and -- worse -- the self-pay, free-trial and cancelled cases
+# began passing for the wrong reason, because removal then succeeded
+# whatever the billing mode said. Built from the real UTC date because
+# `date('now')` is UTC and no Python patch can reach it.
+def _future_date(days=7):
+    return (_dt.datetime.now(_dt.timezone.utc).date()
+            + _dt.timedelta(days=days)).isoformat()
+
+
 def _booked_gig(db, artist_id, venue_id=9000, gig_id=9300,
-                date="2026-12-24", slot=True):
+                date=None, slot=True):
+    date = date or _future_date()
     db.execute(text("INSERT OR IGNORE INTO venues (id, user_id, venue_name) "
                     "VALUES (:v, 850, 'Somewhere')"), {"v": venue_id})
     db.execute(text("""INSERT OR IGNORE INTO gigs (id, venue_id, date, status,
