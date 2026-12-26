@@ -1573,9 +1573,11 @@ stale-`?v=` shape wearing a schema. Build your own, in a subprocess
 never hold an id.** The Booking Contact dropdown's `<option value>` is a USER
 ID — that is how a band delegates to a bandmate or agent — and
 `artist.edit.js` PUTs that id straight to `/artists/{id}`. But the column is
-read as-is on both sides: `artist-profile-init.js` renders
-`Booking: <value>` on the PUBLIC profile, and the venue-side UI prints the
-field unchanged. Nothing downstream resolved it, so the first act to name a
+read as-is on both sides: the PUBLIC profile renders it (through
+`artist-profile-v2.js`, which is what `artist-profile.html` loads —
+`artist-profile-init.js` renders a `Booking:` line too and is loaded by NO
+page, and this paragraph named the dead one until 2026-12-26), and the
+venue-side UI prints the field unchanged. Nothing downstream resolved it, so the first act to name a
 bandmate would have published **"Booking: 7"** and lost its contact line
 entirely. **Production holds zero numeric values, and that is not evidence
 the code was fine** — the dropdown could not write one until the Oct 2026 fix
@@ -1603,6 +1605,64 @@ knowing for severity: the profile page is in the sitemap and `robots.txt`
 allows it, but the page is JS-rendered and `/api/` is `Disallow`ed, so the
 address is **not** in search indexes; the exposure is to anyone who opens the
 profile or calls the public endpoint.
+
+**And it was being harvested, so the email and phone moved behind a
+session.** 2026-12-26, prompted by the owner reading the visitor log:
+*"i see china cehcking out some artist pages"*. **No intrusion** — across
+271,492 nginx lines not one sensitive path ever returned 2xx (`.env` 1,175
+probes, `/boaform` 2,336, `credentials` 344, `.git/` 221, `id_rsa` 14, all
+404/444), `login_attempts` tops out at 4 with nothing locked, the admin API
+401s, and `backend.db` / `.env` / `.git/config` are unreachable over HTTP.
+What was happening instead was a **distributed scrape**: between 12-23 and
+12-26 a pool walked the vanity URLs out of `sitemap.xml` — Tencent, Huawei,
+Chinanet, China Unicom, plus Singapore, Hong Kong and Germany exits — at
+**one request per exit IP**, 3–9 per burst, seconds apart, reading 14 of the
+22 acts. Three things to take from the shape. **Per-IP rate limiting cannot
+see it**: `gf_api` is `rate=20r/s` on `$binary_remote_addr`, and twenty-five
+IPs making one request each never approach that. **`robots.txt` is
+irrelevant**: `Disallow: /api/` does not govern a subresource the page's own
+JS fetches, and the scraper executes that JS — it fired our `page_view` and
+`app_page_view` events, which is how we know. And **check `is_bot` first**,
+as always: 20 of the 34 CN rows carry it, and the `tz` fingerprints
+contradict the geo (`America/Los_Angeles` from Haidian), so the browser
+identity is spoofed and the flag is the only honest column.
+**`services/booking_contact.for_viewer` is the gate and the ONLY place the
+decision is made.** The name stays public — the owner's *a booking contact a
+venue cannot reach is not a booking contact* is untouched and is why the
+field is not simply suppressed — while the email and phone need a session,
+and `booking_contact_private` tells the page whether to offer the way in.
+**Server-side, which is the whole fix**: a renderer that withheld the
+details would leave them in the JSON, and the JSON is all the scraper reads
+— it never looks at the DOM. `signed_in` is deliberately **any session**,
+not a venue one: the line that matters is scraper versus identifiable,
+rate-limitable, bannable account, and a venue-only rule would hide the
+details from the act's own bandmates reading their public page. The whole
+module falls **CLOSED**, the opposite direction from the blocking gates
+here, because a missed publication costs a venue one click and a wrong one
+costs a musician their mobile number. It does not try to SPLIT the column —
+`venue_pitch._booker_contact` already records that it *"cannot be split
+reliably"* — it publishes the leading `" - "` segment only when that segment
+is unambiguously a name. `" - "` with spaces and never a bare `-`, because
+one of the 22 is a hyphenated surname; `"` is a name character, because
+another is a quoted nickname. Measured, not assumed: all 22 carried an email
+AND a phone, **20 of 22 publishing the email that is also their login**.
+Four test lessons. The **CALL SITE** needs pinning out of the AST, the same
+as `_resolve_booking_contact` above — every behavioral assertion calls the
+service directly, so deleting its one use in `get_artist_public` leaves them
+green. The **signed-in arm needs its own case**, because a redactor that
+hides the contact from everybody satisfies every *"is it hidden?"*
+assertion and silently breaks the product; so does the authed edit
+endpoint, which is where an act reads its own. **Three branches were deleted
+rather than pinned**: an explicit digit check and an explicit `@` check both
+survived mutation as equivalents (neither character is a letter and neither
+is on the punctuation list, so the one allowlist already refused them), as
+did an email/phone test in `has_private_half` (an address is never empty, so
+a remainder holding one is always substantive) — an unexercised guard reads
+as the thing keeping an address off a public page. And the validator tests
+letters with **`str.isalpha()`, not `[A-Za-zÀ-ÖØ-öø-ÿ]`**, which was the
+first version: that range takes "Renée" and refuses **"Łukasz"** and
+**"李"**, so an ordinary name would have failed closed and sent a venue to a
+login screen for nothing.
 
 **A fixture column the application has never heard of does not merely
 fail to test something — it makes broken production SQL green.**
@@ -1873,6 +1933,61 @@ audited -- which is how `TEMPLATE_VARS` came to advertise 25 variables
 that did not exist. `tax_1099s` was absent from `tests/conftest.py`, the
 `pro_licenses` shape, so the first test to reach the route raised
 `no such table`.
+
+**And `connect_health` was the module the payout sweep could not see.**
+2026-12-26. The 2026-11-19 pass put every user-facing sender in
+`payout_scheduler.py` behind `_render_template`, and section 12 of
+`test_a_suspension_that_actually_suspends.py` fails if one does not --
+**both the fix and its sweep are scoped to that FILE**.
+`services/connect_health.py` mails the same artists about the same money
+off the same scheduler unit and held **two** f-string bodies the whole
+time: the Stripe-requirements nudge and, worse, the **final notice** that
+tells an act its payouts have been PAUSED after 30 days. Both are templates
+now (`artist_connect_account_action_needed`,
+`artist_connect_account_final_notice`), and the one remaining f-string is
+`_maybe_admin_alert_first_fire`, which is the documented operator-mail
+exemption. Distinct from `artist_payout_onboarding_required`, which is the
+act that never FINISHED onboarding while a payout waits; these two are an
+account that WAS working and has gone unhealthy, so the first names what
+Stripe is asking for and the second says the suspension **reverses itself**
+-- the escalation is automatic in both directions, and without that
+sentence the only visible way out of a final notice looks like asking us.
+**The second bug there has nothing to do with templates and is worse.**
+The send was `if any(send_email(...) for _to in _recips):` and `any()` over
+a **GENERATOR stops at the first truthy value** -- `send_email` returns
+True on success, so the first recipient ended the loop and **every other
+member of the band was never emailed**, silently undoing the 2026-10-09
+fan-out whose reasoning sits in `_artist_recipients`' own docstring four
+lines above it. A list comprehension forces every send before `any` looks.
+No source assertion can see this: the loop IS there, it just stops early,
+so the test needs a three-person band and a count of what the TRANSPORT
+was handed. Escaping is the caller's job on both --
+`payout_scheduler._render_vars` does not escape, unlike the three other
+renderers -- while `action_url` is safe by its `_url` suffix and must NOT
+be escaped, or the `&` in a real Stripe link becomes `&amp;` and the one
+thing the email exists to deliver breaks. Four traps in testing it.
+`connect_account_health` was absent from `tests/conftest.py`, the FOURTH
+appearance of that shape after `venue_tax_settings`, `pro_licenses` and
+`tax_1099s`. A `hasattr(CH, "_auto_suspend_artist")` guard made one test
+**vacuous** -- no such function exists (it is `_maybe_auto_suspend`), so it
+passed asserting nothing. `TEMPLATES[KEY]["subject"] in source` survived a
+mutation because the mutated subject occurs **inside the other template's
+fallback body**, so the subjects are compared out of the AST now. And the
+fixture's `email_templates` table is EMPTY, so every send in that suite
+renders the inline FALLBACK -- the right arm to exercise, since it is what
+a fresh database hits, but it means nothing about the shipped template is
+visible through the rendered body, which is why a key naming no template
+at all must be pinned separately: it falls back SILENTLY and mails
+correctly while the admin loses the ability to read what GigsFill says.
+**How the scope was found is the transferable half**: not by reading the
+20 files that mention `smtplib`, but by matching `email_log` subjects
+against the template table. That split 258 untemplated-LOOKING rows into
+**153 that are a logging gap** (a real template whose sender never passes
+`template_key`, which `send_email` accepts) and 105 that match no
+template, most of them operator mail. The first matcher was wrong in the
+instructive way: a template whose subject is bare `{{subject_line}}`
+becomes `^.*$` and swallowed 142 rows it had nothing to do with, so the
+match is on the LITERAL fragments around the placeholders.
 
 **Four renderers substitute `{{var}}`, and the allowlist of composed-HTML
 keys lives in `backend/email_html_safe.py` — once.** `email_service`,

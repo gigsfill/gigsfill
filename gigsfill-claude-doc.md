@@ -2,11 +2,215 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** December 24, 2026.
+**Last updated:** December 26, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-12-26c (a test with an expiry date, and three that then passed for
+  the wrong reason):** Found by the full suite, not by looking for it.
+  `tests/test_shared_payout_account.py`'s `_booked_gig` helper defaulted to
+  a **literal** `date="2026-12-24"`, and the gate it exercises
+  (`money_in_flight._BOOKED_AHEAD`) filters `g.date >= date('now', '-1
+  day')`. On 2026-12-26 that floor passed the fixture's date, so the gig
+  became a PAST gig.
+
+  Two tests failed outright -- *a booked full-service gig holds the account
+  in place* and *a single-slot booking counts too*, both expecting a 409
+  that no longer fired. The quieter damage is the other three in that
+  block: **self-pay, free-trial and cancelled all assert that removal
+  SUCCEEDS**, and with a past gig removal succeeds whatever the billing
+  mode says, so each began passing for the wrong reason. Proven rather
+  than assumed -- neutering `_self_pay` to a no-op reddens
+  `test_a_self_pay_venues_booking_does_not` now and would not have before.
+
+  `_future_date()` builds from the real UTC date, because `date('now')` is
+  UTC and no Python patch reaches it -- the rule
+  `tests/test_the_banner_asks_the_venues_clock.py` already follows. The two
+  November literals in the same file stay: those gigs are deliberately
+  past.
+
+  Unrelated to the day's other work; the clock simply caught up with it.
+  Worth knowing as a class -- a forward-looking literal date in a fixture
+  is a test that passes until it silently inverts.
+
+- **2026-12-26b (two f-string bodies in the module the payout sweep could
+  not see, and `any()` mailing one member of a band):** The owner asked to
+  go through and fix everything on the non-template email sweep.
+
+  **The scope was measured, not read.** Twenty files in `backend/` mention
+  `smtplib`; matching `email_log` subjects against the `email_templates`
+  table split the 258 rows with a NULL `template_key` into **153 that are
+  a LOGGING gap** -- a real template whose sender simply never passes
+  `template_key`, which `scheduler.send_email` already accepts -- and 105
+  matching no template, most of those operator mail (the daily visits
+  digest, `[GigsFill ERROR]`, `[Demo Request]`, admin alerts) which is the
+  documented exemption. The first matcher was wrong instructively: a
+  template whose subject is bare `{{subject_line}}` normalises to `^.*$`
+  and swallowed 142 rows it had nothing to do with, so the match is on the
+  literal fragments either side of the placeholders.
+
+  **Two real finds, both in `services/connect_health.py`.** The 2026-11-19
+  rule pass and its sweep in
+  `test_a_suspension_that_actually_suspends.py` section 12 are both scoped
+  to `payout_scheduler.py`; this module mails the same artists about the
+  same money off the same scheduler unit and was invisible to it. Now
+  `artist_connect_account_action_needed` (the Stripe-requirements nudge)
+  and `artist_connect_account_final_notice` (payouts PAUSED after 30 days
+  -- the more serious of the two). The one surviving f-string is
+  `_maybe_admin_alert_first_fire`, the operator exemption, and the test
+  pins that it is the only one.
+
+  **The second bug had nothing to do with templates.** The send was
+
+  ```python
+  if any(send_email(smtp, _to, subj, body) for _to in _recips):
+  ```
+
+  and `any()` over a generator **stops at the first truthy value**.
+  `send_email` returns True on success, so the first recipient's success
+  ended the loop and every other member of the band was never emailed --
+  silently undoing the 2026-10-09 fan-out whose reasoning sits in
+  `_artist_recipients`' own docstring four lines above it. A list
+  comprehension forces every send before `any` looks at the results. No
+  source assertion can catch this, because the loop IS there and merely
+  stops early; the test uses a three-person band and counts what the
+  transport was handed.
+
+  **Four testing traps.** `connect_account_health` was absent from
+  `tests/conftest.py` -- the fourth appearance of that shape after
+  `venue_tax_settings`, `pro_licenses` and `tax_1099s`. One test was
+  **vacuous**: `hasattr(CH, "_auto_suspend_artist")` guarded its only
+  assertion and no such function exists (it is `_maybe_auto_suspend`).
+  `TEMPLATES[KEY]["subject"] in source` survived a mutation because the
+  mutated subject occurs inside the OTHER template's fallback body, so the
+  subjects are compared out of the AST. And the fixture's `email_templates`
+  table is empty, so every send renders the inline fallback -- correct, it
+  is the fresh-database arm, but it means a key naming no template falls
+  back silently and mails correctly, which is pinned on its own.
+
+  Two assertions in the first draft were wrong rather than the code:
+  `artist_name` really is the ACT's name, and
+  `individual.verification.document` renders as *"a photo of your ID"*
+  rather than leaking the raw Stripe key -- which is the 2026-11-17 point
+  of `_requirements_sentence`.
+
+  `tests/test_the_payout_account_email_is_a_template.py` (27 tests, 10/10
+  mutations caught). 92 → 94 templates. Still open in this sweep: the
+  153-row `template_key` logging gap, `routes/demo_requests.py` (21 call
+  sites through one `_send_email_via_smtp`, about half user-facing, no
+  templates at all), `messages.py`'s two notifiers and the two
+  `resend_invitation`s.
+
+- **2026-12-26 (the artist profile published a mobile number, and somebody
+  was collecting them):** Prompted by the owner reading the visitor log --
+  *"check the unique visitors log, make sure we are secure...i see china
+  cehcking out some artist pages, etc..."*
+
+  **Nothing is breached, and that was checked before anything else.** Across
+  271,492 retained nginx lines, **zero 2xx responses to any sensitive
+  path**: `.env` (1,175 probes), `/boaform` (2,336), `credentials` (344),
+  `/config.` (234), `.git/` (221), `/cgi-bin` (64), `.aws` (31), `.sql`
+  (18), `id_rsa` (14), path traversal (145) -- every one 404 or 444, with
+  the 301s being nothing but the http→https redirect. `backend.db`, `.env`,
+  `.git/config`, `backend/db.py` and `.secret_key` all 404 over HTTPS right
+  now. `login_attempts` tops out at **4** with nothing locked and its only
+  repeat IP is the droplet itself. `/api/admin/*` and `/api/email-templates`
+  401. Live nginx config and `scripts/nginx-gigsfill.conf` are identical
+  once comments are stripped.
+
+  **What is actually happening is a distributed scrape of artist contact
+  details.** 34 CN events over 2.5 months across **25 distinct IPs**, plus
+  Hong Kong, Singapore and Germany exits doing the same thing. Three bursts
+  tell the shape:
+
+  ```
+  2026-12-23 13:42:57–13:43:12   9 requests / 5 IPs / 4 cities
+  2026-12-26 09:49:26–09:49:35   6 requests / 3 IPs / 3 cities
+  2026-12-26 14:56:12–14:56:30   6 requests / 4 IPs / 4 cities
+  ```
+
+  One request per exit IP, through Tencent Cloud / Huawei Cloud / Chinanet /
+  China Unicom, Beijing→Haidian→Shenyang→Hong Kong, Chrome 158/159/160
+  rotating, referrers naming the vanity URLs out of `sitemap.xml` (which
+  publishes all 32). 14 of the 22 acts were read.
+
+  **Three things about the shape that generalise.** Per-IP rate limiting
+  cannot see it -- `gf_api` is `rate=20r/s` keyed on `$binary_remote_addr`,
+  and twenty-five IPs making one request each never approach it; this is
+  architectural, not a misconfiguration. `robots.txt`'s `Disallow: /api/` is
+  irrelevant, because the scraper runs the page's own JavaScript and the API
+  call is a subresource no robots directive governs -- it fired our
+  `page_view` and `app_page_view` analytics events, which is the proof it
+  executed the JS, and is also why the standing *"the page is JS-rendered so
+  it is not in search indexes"* mitigation does nothing here. And the
+  browser identity is spoofed: one row claims `America/Los_Angeles` from
+  Haidian, so **`is_bot` is the only honest column** (20 of the 34 carry
+  it) -- the same correction the artist-calendar pass needed for `is_test`
+  and the auth-bounce pass needed for `is_internal`.
+
+  **The exposure, measured rather than assumed.** `GET /api/artists/{id}` is
+  unauthenticated and returned `artists.booking_contact` verbatim. All 22
+  real acts published an email **and** a phone; **20 of 22 published the
+  email that is also their login**; all 14 the sweep read had both. The
+  field is auto-filled at signup from the account holder's own name, email
+  and phone, and `artist-profile-v2.js:linkifyContact` turned both into
+  `mailto:` and `tel:` links. Note the irony in the same response:
+  `website_public = 0` was actively suppressing a **website URL** while the
+  name, email and mobile went out ungated.
+
+  **The fix is `backend/services/booking_contact.py`** and the owner's call
+  was to show the name publicly and move the email and phone behind a
+  session -- his 2026-12-18 reasoning that *a booking contact a venue cannot
+  reach is not a booking contact* is untouched, and is why the field is not
+  simply suppressed. `for_viewer(raw, signed_in)` is the one decision;
+  `get_artist_public` gained `user=Depends(get_optional_user)` (wrapped in
+  `except Exception: return None`, so it cannot raise on a route every
+  public profile depends on) and now returns the name plus
+  `booking_contact_private`. **The gate is server-side and that is the whole
+  fix** -- a renderer that withheld the details would leave them in the JSON,
+  which is all the scraper reads. `signed_in` is deliberately *any session*
+  rather than *a venue session*: the line that matters is scraper versus
+  identifiable, rate-limitable, bannable account, and a venue-only rule
+  would hide the details from the act's own bandmates. The module falls
+  **CLOSED** throughout, the opposite direction from the blocking gates, and
+  does not try to SPLIT the column -- `venue_pitch._booker_contact` already
+  records that it *"cannot be split reliably"*.
+
+  **Measured shapes drove the parser**, all 22 live rows: 18x
+  `NAME - <email> - (<phone>`, 2x with a double space, 1x a hyphenated
+  surname, 1x a quoted nickname. The hyphenated surname is why the split is
+  on `" - "` and never a bare `-`; the nickname is why `"` is a name
+  character.
+
+  **Four test lessons.** The CALL SITE is pinned out of the AST, because
+  every behavioral assertion calls the service directly and deleting its one
+  use in `get_artist_public` leaves them all green. The signed-in arm has
+  its own case, because a redactor that hides the contact from everybody
+  satisfies every *"is it hidden?"* assertion and silently breaks the
+  product -- as does a case for the authed edit endpoint, where an act reads
+  its own. **Three branches were deleted rather than pinned**: an explicit
+  digit check and an explicit `@` check both survived mutation as
+  equivalents, the single character allowlist already refusing both, and so
+  did an email/phone test in `has_private_half` (an address is never empty,
+  so a remainder holding one is always substantive) -- an unexercised guard
+  reads as the thing keeping an address off a public page. And the validator
+  tests letters with `str.isalpha()` rather than `[A-Za-zÀ-ÖØ-öø-ÿ]`, which
+  was the first version: that range takes "Renée" and refuses **"Łukasz"**
+  and **"李"**, so an ordinary name would have failed closed and sent a
+  venue to a login screen for nothing.
+
+  **Also corrected:** CLAUDE.md said `artist-profile-init.js` renders the
+  public profile. It does not -- `artist-profile.html` loads
+  `artist-profile-v2.js` and **nothing loads init**, so fixing the file the
+  doc named would have been an inert change to dead code.
+
+  `tests/test_a_booking_contact_is_not_harvestable.py` (48 tests, 15/15
+  mutations caught). `artist-profile-v2.js?v=58 → 59`. Verified live:
+  all 22 artists return a name with the details gated and **zero** payloads
+  carrying an email or phone, and a malformed session cookie degrades to
+  anonymous with a 200 rather than a 500.
 
 - **2026-12-24 (a venue can ask an act again):** Traced from the owner's
   report that a cancelled gig at Venue Demo blasted Test Artist and not
