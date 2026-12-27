@@ -749,7 +749,7 @@ def _get_meeting_url(row: dict, db) -> str:
 
 
 def _fmt_meeting_line(meeting_url: str, req_id: int | None = None,
-                       site_url: str = "") -> str:
+                       site_url: str = "", light: bool = True) -> str:
     """Small HTML fragment used inside every confirmation/reminder body
     so all emails treat the join link consistently — either a bold
     "Join demo" panel with the URL, or fallback copy that keeps the
@@ -771,8 +771,29 @@ def _fmt_meeting_line(meeting_url: str, req_id: int | None = None,
 
     `req_id` + `site_url` retained in the signature so callers don't
     break, but no longer used to route through a landing page.
+
+    `light` picks the surface, and it exists because this fragment is
+    SHARED: the prospect emails moved to the house light shell on
+    2026-12-27 and the admin ones are operator mail and stayed dark, so a
+    blanket change would have put a dark panel in a light email or the
+    reverse. It defaults to light because that is the shell every
+    template now uses; the two admin callers pass `light=False`. Found by
+    screenshotting the rendered confirmation rather than by reading it --
+    the panel came out as a black slab in the middle of a white card.
     """
     import html as _h, re as _re
+    if light:
+        _panel_bg, _panel_br = "#f5f3ff", "#ddd6fe"
+        _label, _muted, _link = "#6d28d9", "#6b7280", "#6d28d9"
+        _box_bg, _box_br, _box_fg, _mono = "#ffffff", "#e5e7eb", "#4b5563", "#111827"
+        _amber_bg, _amber_br, _amber_fg = "#fffbeb", "#fcd34d", "#92400e"
+    else:
+        _panel_bg, _panel_br = "#0f172a", "rgba(139,92,246,0.35)"
+        _label, _muted, _link = "#94a3b8", "#94a3b8", "#7dd3fc"
+        _box_bg, _box_br = "rgba(255,255,255,0.03)", "rgba(255,255,255,0.08)"
+        _box_fg, _mono = "#cbd5e1", "#e5e7eb"
+        _amber_bg, _amber_br, _amber_fg = ("rgba(245,158,11,0.08)",
+                                           "rgba(245,158,11,0.3)", "#fbbf24")
     if not meeting_url:
         return ""
     esc = _h.escape(meeting_url)
@@ -784,9 +805,9 @@ def _fmt_meeting_line(meeting_url: str, req_id: int | None = None,
     # platform, and gating it meant a Google Meet confirmation carried a
     # button and no way to say it had not worked (2026-12-09).
     trouble_line = (
-        '<div style="margin-top:8px;font-size:12px;color:#94a3b8;">'
+        f'<div style="margin-top:8px;font-size:12px;color:{_muted};">'
         'Having trouble joining? Reply to this email or reach us at '
-        '<a href="mailto:support@gigsfill.com" style="color:#7dd3fc;text-decoration:underline;">support@gigsfill.com</a>.'
+        f'<a href="mailto:support@gigsfill.com" style="color:{_link};text-decoration:underline;">support@gigsfill.com</a>.'
         '</div>'
     )
     if is_teams:
@@ -798,18 +819,18 @@ def _fmt_meeting_line(meeting_url: str, req_id: int | None = None,
         if m:
             mid, pw = m.group(1), m.group(2)
             manual_join = (
-                '<div style="margin-top:14px;padding:11px 13px;background:rgba(255,255,255,0.03);'
-                'border:1px solid rgba(255,255,255,0.08);border-radius:6px;font-size:12px;color:#cbd5e1;line-height:1.6;">'
-                '<div style="color:#94a3b8;font-weight:600;margin-bottom:4px;text-transform:uppercase;letter-spacing:0.06em;font-size:11px;">Or join manually in the Teams app</div>'
-                f'<div>Meeting ID: <span style="font-family:monospace;color:#e5e7eb;font-weight:600;">{_h.escape(mid)}</span></div>'
-                f'<div>Passcode: <span style="font-family:monospace;color:#e5e7eb;font-weight:600;">{_h.escape(pw)}</span></div>'
+                f'<div style="margin-top:14px;padding:11px 13px;background:{_box_bg};'
+                f'border:1px solid {_box_br};border-radius:6px;font-size:12px;color:{_box_fg};line-height:1.6;">'
+                f'<div style="color:{_muted};font-weight:600;margin-bottom:4px;text-transform:uppercase;letter-spacing:0.06em;font-size:11px;">Or join manually in the Teams app</div>'
+                f'<div>Meeting ID: <span style="font-family:monospace;color:{_mono};font-weight:600;">{_h.escape(mid)}</span></div>'
+                f'<div>Passcode: <span style="font-family:monospace;color:{_mono};font-weight:600;">{_h.escape(pw)}</span></div>'
                 '</div>'
             )
         # Apple-device recommendation — install the Teams App first.
         # "Teams App" text is a clickable link to the iOS App Store.
         apple_note = (
-            '<div style="margin-top:10px;padding:10px 12px;background:rgba(245,158,11,0.08);'
-            'border:1px solid rgba(245,158,11,0.3);border-radius:6px;font-size:12px;color:#fbbf24;line-height:1.5;">'
+            f'<div style="margin-top:10px;padding:10px 12px;background:{_amber_bg};'
+            f'border:1px solid {_amber_br};border-radius:6px;font-size:12px;color:{_amber_fg};line-height:1.5;">'
             '🍎 <strong>iPhone / iPad users:</strong> Safari browser does not always work with '
             'Teams, so we recommend downloading the '
             '<a href="https://apps.apple.com/us/app/microsoft-teams/id1113153706" '
@@ -824,15 +845,15 @@ def _fmt_meeting_line(meeting_url: str, req_id: int | None = None,
         # just noisy — the button carries the emphasis instead. `bgcolor`
         # alongside the CSS background for clients that drop one.
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        'style="margin:0 0 22px;"><tr><td bgcolor="#0f172a" '
-        'style="padding:18px 20px;background:#0f172a;'
-        'border:1px solid rgba(139,92,246,0.35);border-radius:8px;">'
-        '<div style="font-size:12px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.08em;font-weight:600;margin-bottom:12px;">Join the demo</div>'
+        f'style="margin:0 0 22px;"><tr><td bgcolor="{_panel_bg}" '
+        f'style="padding:18px 20px;background:{_panel_bg};'
+        f'border:1px solid {_panel_br};border-radius:8px;">'
+        f'<div style="font-size:12px;color:{_label};text-transform:uppercase;letter-spacing:0.08em;font-weight:600;margin-bottom:12px;">Join the demo</div>'
         # A button, not a naked URL. The link was previously its own label,
         # which is the least readable thing in the email and the one thing
         # the reader most needs to hit.
         '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 4px;">'
-        '<tr><td align="center" bgcolor="#7c3aed" style="border-radius:6px;">'
+        f'<tr><td align="center" bgcolor="{"#8b5cf6" if light else "#7c3aed"}" style="border-radius:6px;">'
         f'<a href="{esc}" style="display:inline-block;padding:14px 30px;color:#ffffff;'
         'text-decoration:none;font-size:15px;font-weight:700;line-height:1;'
         "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;\">"
@@ -857,7 +878,8 @@ def _get_smtp(db):
 
 
 def _send_email_via_smtp(smtp, to_email: str, subject: str, html_body: str,
-                          attachments: list[tuple[str, str, str]] = None) -> bool:
+                          attachments: list[tuple[str, str, str]] = None,
+                          template_key: str = None) -> bool:
     """attachments: list of (filename, mime_type, content_str).
 
     Uses the same key shape as `backend.scheduler.get_smtp_settings`
@@ -920,11 +942,142 @@ def _send_email_via_smtp(smtp, to_email: str, subject: str, html_body: str,
         # Shared transport — see email_service._smtp_send. Production goes
         # over the Zoho Mail HTTPS API because DO blocks outbound SMTP.
         from backend.email_service import _smtp_send
-        _smtp_send(server_host, port, user, pw, msg)
+        # `template_key` is what puts the row in `email_log` under the
+        # template it came from. Every send in this module logged with a
+        # NULL key until 2026-12-27, which is part of the 153 unattributed
+        # rows found while scoping the sweep.
+        _smtp_send(server_host, port, user, pw, msg,
+                   template_key=template_key)
         return True
     except Exception as e:
         logger.error(f"demo-request email send failed to {to_email}: {e}", exc_info=True)
         return False
+
+
+def _demo_panel(label: str, value: str, tone: str = "violet") -> str:
+    """The boxed time in a demo email, as composed HTML.
+
+    One speller for all seven templates, because a live time and a
+    cancelled one differing in more than their colour reads as two
+    different products. `value` is ESCAPED here: the key this returns
+    through is `*_html`, which `is_safe_key()` passes through untouched,
+    so escaping is the builder's job and not the renderer's.
+    """
+    import html as _h
+    bg, br, lab = {
+        "violet": ("#f5f3ff", "#ddd6fe", "#6d28d9"),
+        "red": ("#fef2f2", "#fca5a5", "#991b1b"),
+    }.get(tone, ("#f5f3ff", "#ddd6fe", "#6d28d9"))
+    return (
+        '<table role="presentation" cellspacing="0" cellpadding="0" '
+        'border="0" width="100%%" style="background-color: %s; border: 1px '
+        'solid %s; border-radius: 6px; margin: 0 0 20px 0;"><tbody><tr>'
+        '<td style="padding: 16px 20px; text-align: center;">'
+        '<p style="margin: 0 0 4px 0; font-size: 12px; font-weight: 600; '
+        'color: %s; text-transform: uppercase; letter-spacing: 0.08em;">%s'
+        '</p><p style="margin: 0; font-size: 20px; font-weight: 700; '
+        'color: #111827;">%s</p></td></tr></tbody></table>'
+        % (bg, br, lab, _h.escape(label), _h.escape(value or ""))
+    )
+
+
+def _demo_slot_card(slot_human: str, accept_url: str) -> str:
+    """One admin-suggested time, as a card whose whole point is one click.
+
+    Green because accepting is the action; the time is ESCAPED here for
+    the same reason `_demo_panel` escapes its own -- this comes back
+    through a `*_html` key, which the renderer does not touch.
+    """
+    import html as _h
+    return (
+        '<table role="presentation" cellspacing="0" cellpadding="0" '
+        'border="0" width="100%" style="margin: 0 0 10px 0;"><tbody><tr>'
+        '<td style="padding: 14px 18px; background-color: #f0fdf4; '
+        'border: 1px solid #86efac; border-radius: 6px;">'
+        '<p style="margin: 0 0 10px 0; font-size: 16px; font-weight: 600; '
+        'color: #111827;">' + _h.escape(slot_human or "") + '</p>'
+        '<a href="' + accept_url + '" style="display:inline-block;'
+        'background-color:#8b5cf6;background-image:linear-gradient(135deg,'
+        '#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;'
+        'padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;'
+        'text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'
+        "'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;\">"
+        'Book this time</a>'
+        '</td></tr></tbody></table>'
+    )
+
+
+def _demo_quote(message: str) -> str:
+    """The admin's own words to the prospect, or nothing at all.
+
+    Empty in, empty out -- an empty quote block draws a bordered box round
+    nothing, which reads as a rendering fault rather than as silence.
+    """
+    import html as _h
+    if not (message or "").strip():
+        return ""
+    return (
+        '<table role="presentation" cellspacing="0" cellpadding="0" '
+        'border="0" width="100%" style="margin: 0 0 20px 0;"><tbody><tr>'
+        '<td style="padding: 12px 18px; border-left: 3px solid #8b5cf6; '
+        'background-color: #faf5ff; font-size: 15px; line-height: 1.6; '
+        'color: #4b5563; white-space: pre-wrap;">'
+        + _h.escape(message.strip()) + '</td></tr>'
+        '</tbody></table>'
+    )
+
+
+def _render_demo_email(template_key: str, variables: dict,
+                       fallback_subject: str, fallback_body: str):
+    """Render an admin-editable demo template. Returns `(subject, html)`.
+
+    The owner's rule (2026-11-19) is that every communication to a user is
+    a template so he can read what GigsFill says to people, and these are
+    the only emails a prospective venue ever sees -- they have no account,
+    so nothing else of ours has reached them.
+
+    Three decisions worth keeping.
+
+    **The renderer is `gig_hold._render`**, not a fourth copy of the
+    substitution loop. It escapes by default and consults the SHARED
+    `email_html_safe.is_safe_key()`, which is the half two other renderers
+    were missing until 2026-12: a private frozenset of key names in a
+    renderer is what let `venue_address_link` mail literal markup for six
+    months. So a composed block must be named `*_html` and a link `*_url`
+    to pass through unescaped, and everything else -- the prospect's own
+    name, the admin's free-text message -- is escaped without the caller
+    thinking about it.
+
+    **The fallback is not dead code.** `email_templates` is empty until
+    `_populate_email_templates` has run on a fresh database, and an admin
+    can CLEAR a row; both land here. It renders through the same
+    substitution, so one variables dict serves the template and its
+    fallback.
+
+    **It opens its own connection**, like `_get_smtp` beside it, so the
+    five body builders keep their signatures and the nine call sites do
+    not each have to find a `db` to pass.
+    """
+    from backend.services.gig_hold import _render
+    subject, body = fallback_subject, fallback_body
+    try:
+        from backend.db import get_db_connection
+        conn = get_db_connection()
+        try:
+            row = conn.execute(
+                "SELECT subject, body FROM email_templates "
+                " WHERE template_key = ? LIMIT 1", (template_key,)).fetchone()
+            if row and (row[0] or "").strip() and (row[1] or "").strip():
+                subject, body = row[0], row[1]
+            else:
+                logger.info("demo template %r missing or blank — using "
+                            "fallback", template_key)
+        finally:
+            conn.close()
+    except Exception as err:
+        logger.warning("demo template %r unreadable (%s) — using fallback",
+                       template_key, err)
+    return _render(subject, variables), _render(body, variables)
 
 
 def _ics_endpoint_serializer():
@@ -1325,125 +1478,83 @@ def _detect_confirm_mode(req_row: dict) -> tuple[str, dict | None]:
     return ("admin_changed", prior_slot)
 
 
+#: `mode` -> template. THREE templates rather than one with a branch,
+#: because the flavors differ in subject AND headline AND the sentence
+#: under it, and the owner has to be able to read each on its own in
+#: Admin -> Email Templates. A mode this does not know falls to the
+#: plain confirmation, which is the right way round: a first booking is
+#: the common case and says nothing untrue about the others.
+_CONFIRM_TEMPLATES = {
+    "admin_changed": "demo_time_changed_by_us",
+    "prospect_changed": "demo_rebooked",
+}
+_CONFIRM_DEFAULT = "demo_confirmed"
+
+
+def confirmation_template_key(mode: str) -> str:
+    """One speller, so the builder and its five call sites cannot disagree
+    about which template a given mode sends -- the call site needs it too,
+    for `template_key` on the log row."""
+    return _CONFIRM_TEMPLATES.get(mode, _CONFIRM_DEFAULT)
+
+
 def _build_prospect_confirmation_html(req_row: dict, slot: dict, site_url: str = "",
                                          mode: str = "new", prior_slot: dict | None = None,
-                                         meeting_url: str = "") -> str:
-    """Confirmation email sent to the prospect after admin picks a slot.
+                                         meeting_url: str = ""):
+    """Confirmation sent to the prospect once a slot is settled.
 
-    Three flavors selected by `mode`:
+    Returns `(subject, html)` since 2026-12-27. The three flavors are
+    three TEMPLATES (see `_CONFIRM_TEMPLATES`), not a `mode` branch inside
+    one body: each carries its own headline and its own opening sentence,
+    which is what makes them separately readable and editable.
 
-    - `'new'`               → "Your demo is scheduled ✓" (first booking)
-    - `'admin_changed'`     → "Sorry — we had to change your demo time"
-      (admin reverted a scheduled slot and re-accepted a new one; the
-      prospect didn't ask for this, so lead with an apology and show
-      the old time struck through above the new time)
-    - `'prospect_changed'`  → "Your new demo time is confirmed" (prospect
-      hit the Change-time button in their previous confirmation email
-      and admin just re-accepted; friendly, no apology needed)
+    - `new`               -- first booking
+    - `admin_changed`     -- we moved it. The prospect did not ask for
+      this, so that template leads with the apology and shows the old
+      time struck through above the new one.
+    - `prospect_changed`  -- they moved it, we re-accepted. No apology.
 
-    All 3 variants include the same calendar buttons + change/cancel
-    footer so the loop can keep going.
+    All three carry the same calendar buttons, Message-us link and
+    change/cancel pair, so the loop can keep going from any of them.
     """
-    import html as _h
     slot_human = _fmt_slot_human(slot, _row_tz(req_row))
     if not site_url:
         site_url = "https://gigsfill.com"
     reschedule_tok = _sign_reschedule_token(int(req_row["id"]))
     cancel_tok = _sign_cancel_token(int(req_row["id"]))
-    reschedule_url = f"{site_url}/?reschedule={reschedule_tok}#request-demo"
-    cancel_url = f"{site_url}/demo/cancel/{cancel_tok}"
-    message_url = f"{site_url}/demo/message/{_sign_message_token(req_row.get('id') or 0)}"
-    cal_links = _build_calendar_links(req_row, slot, site_url, meeting_url=meeting_url)
-    cal_buttons = _build_calendar_buttons_html(cal_links)
-
-    if mode == "admin_changed":
-        header_title = "We had to change your demo time"
-        intro_line = "Sorry for the shuffle — something came up on our end and we had to move your GigsFill demo to a different one of your preferred times."
-        new_time_label = "New confirmed time"
-    elif mode == "prospect_changed":
-        header_title = "Your new demo time is confirmed ✓"
-        intro_line = "Thanks for the update — we've confirmed one of your new preferred times."
-        new_time_label = "Updated time"
-    else:
-        header_title = "Your demo is scheduled ✓"
-        intro_line = "Your GigsFill demo is scheduled for:"
-        new_time_label = "Confirmed time"
-
-    # Prior slot strike-through — only render when we actually have one
-    # and the mode reflects a change. Uses the same red-tinted dark
-    # panel as the admin confirmation email for visual consistency.
+    cal_links = _build_calendar_links(req_row, slot, site_url,
+                                      meeting_url=meeting_url)
+    # The struck-through old time, only where there really is one AND the
+    # mode says something moved -- on a first booking there is nothing to
+    # strike through and the block renders empty.
     prior_html = ""
     if prior_slot and mode in ("admin_changed", "prospect_changed"):
-        prior_human = _fmt_slot_human(prior_slot, _row_tz(req_row))
-        prior_html = f"""
-  <div style="background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.3);border-radius:8px;padding:14px 20px;margin:0 0 12px;">
-    <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:#fca5a5;margin-bottom:4px;">Was scheduled for</div>
-    <div style="font-size:16px;font-weight:600;color:#e5e7eb;opacity:0.75;"><del style="text-decoration:line-through;text-decoration-thickness:2px;">{_h.escape(prior_human)}</del></div>
-  </div>"""
-
-    # Jul 2026 dark-theme rebrand — matches _build_admin_email_html /
-    # _build_admin_confirmation_html so every email in the demo-request
-    # thread has the same #151b28 card + purple→cyan gradient header.
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"></head>
-<body style="margin:0;padding:0;background:#0f1419;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0f1419;"><tr><td style="padding:32px 16px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#151b28;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,0.4);overflow:hidden;">
-
-<tr><td style="padding:28px 32px 20px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;">
-  <h1 style="margin:0;font-size:22px;font-weight:700;">{_h.escape(header_title)}</h1>
-</td></tr>
-
-<tr><td style="padding:28px 32px;color:#e5e7eb;font-size:15px;line-height:1.6;">
-  <p style="margin:0 0 16px;">Hi {_h.escape(req_row.get('name') or 'there')},</p>
-  <p style="margin:0 0 20px;">{_h.escape(intro_line)}</p>
-  {prior_html}
-  <div style="background:#0f172a;border:1px solid rgba(139,92,246,0.35);border-radius:8px;padding:18px 20px;margin:0 0 22px;">
-    <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:#94a3b8;margin-bottom:4px;">{_h.escape(new_time_label)}</div>
-    <div style="font-size:20px;font-weight:700;color:#e5e7eb;">{_h.escape(slot_human)}</div>
-  </div>
-  {_fmt_meeting_line(meeting_url, req_id=req_row.get("id"), site_url=site_url)}
-
-  <div style="margin:24px 0 0;padding-top:22px;border-top:1px solid rgba(255,255,255,0.1);">
-    <p style="margin:0 0 4px;font-size:13px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;font-weight:600;">Add to your calendar</p>
-    {cal_buttons}
-  </div>
-
-  <div style="margin:24px 0 0;padding-top:22px;border-top:1px solid rgba(255,255,255,0.1);">
-    <p style="margin:0 0 4px;font-size:13px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;font-weight:600;">Questions before the demo?</p>
-    <p style="margin:0 0 12px;font-size:13px;color:#cbd5e1;">Send us a note and we'll reply by email — handy if you can't get into the call.</p>
-    <a href="{message_url}"
-       style="display:inline-block;padding:11px 22px;background:transparent;border:1px solid #8b5cf6;color:#c4b5fd;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">
-      💬 Message us
-    </a>
-  </div>
-
-  <div style="margin:24px 0 4px;padding-top:22px;border-top:1px solid rgba(255,255,255,0.1);">
-    {"" if meeting_url else '<p style="margin:0 0 12px;font-size:13px;color:#94a3b8;">We\'ll follow up with the video call link before the demo.</p>'}
-    <p style="margin:0 0 12px;font-size:13px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;font-weight:600;">Need to change something?</p>
-    <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0;">
-      <tr>
-        <td style="padding:0 10px 0 0;">
-          <a href="{reschedule_url}"
-             style="display:inline-block;padding:11px 22px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">
-            📅 Change time
-          </a>
-        </td>
-        <td style="padding:0;">
-          <a href="{cancel_url}"
-             style="display:inline-block;padding:10px 22px;background:transparent;border:1px solid #ef4444;color:#fca5a5;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">
-            ✗ Cancel demo
-          </a>
-        </td>
-      </tr>
-    </table>
-  </div>
-</td></tr>
-
-<tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#6b7280;">
-  GigsFill — Live music, booked right.
-</td></tr>
-
-</table></td></tr></table></body></html>"""
+        prior_html = _demo_panel(
+            "Was scheduled for",
+            _fmt_slot_human(prior_slot, _row_tz(req_row)), tone="red")
+    return _render_demo_email(
+        confirmation_template_key(mode),
+        {
+            "name": req_row.get("name") or "there",
+            "slot_human": slot_human,
+            "prior_slot_html": prior_html,
+            "calendar_buttons_html": _build_calendar_buttons_html(cal_links),
+            "meeting_line_html": _fmt_meeting_line(
+                meeting_url, req_id=req_row.get("id"), site_url=site_url),
+            "reschedule_url": f"{site_url}/?reschedule={reschedule_tok}#request-demo",
+            "cancel_url": f"{site_url}/demo/cancel/{cancel_tok}",
+            "message_url": (f"{site_url}/demo/message/"
+                            f"{_sign_message_token(req_row.get('id') or 0)}"),
+        },
+        f"Your GigsFill demo is confirmed — {slot_human}",
+        "<p>Hi {{name}},</p>"
+        "<p>Your GigsFill demo is scheduled for {{slot_human}}.</p>"
+        "{{prior_slot_html}}{{meeting_line_html}}{{calendar_buttons_html}}"
+        "<p>Need to change something? <a href=\"{{reschedule_url}}\">Change "
+        "the time</a> or <a href=\"{{cancel_url}}\">cancel the demo</a>.</p>"
+        "<p>Questions before the demo? <a href=\"{{message_url}}\">Send us a "
+        "note</a> and we will reply by email.</p>"
+        "<p>— The GigsFill Team</p>")
 
 
 def _build_admin_confirmation_html(req_row: dict, slot: dict, site_url: str,
@@ -1530,7 +1641,7 @@ def _build_admin_confirmation_html(req_row: dict, slot: dict, site_url: str,
     <div style="font-size:18px;font-weight:700;color:#e5e7eb;">{_h.escape(slot_human)}</div>
   </div>
 
-  {_fmt_meeting_line(meeting_url, req_id=req_row.get("id"), site_url=site_url)}
+  {_fmt_meeting_line(meeting_url, req_id=req_row.get("id"), site_url=site_url, light=False)}
 
   <div style="margin:0 0 12px;font-size:13px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;font-weight:600;">Add to your calendar</div>
   {cal_buttons}
@@ -1553,91 +1664,58 @@ def _build_admin_confirmation_html(req_row: dict, slot: dict, site_url: str,
 
 
 def _build_decline_email_html(req_row: dict, message: str, site_url: str = "",
-                                 admin_suggested_slots: list[dict] | None = None) -> str:
-    """Prospect-facing email when admin declines their requested times.
+                                 admin_suggested_slots: list[dict] | None = None):
+    """Prospect-facing email when we decline their requested times.
 
-    Two variants — determined by whether admin filled in the optional
-    "here are some times that WOULD work for us" slots in the decline
-    modal:
+    Returns `(subject, html)` since 2026-12-27, rendered from
+    `demo_declined`. Two variants, decided by whether the admin filled in
+    the optional "here are times that WOULD work" slots:
 
-    - **With admin-suggested slots**: renders each as a one-click green
-      accept button (per-slot HMAC-signed link → `/demo/prospect-accept`
-      endpoint which moves the row to `scheduled` and fires the normal
-      confirmation-to-both-sides flow). The "Pick new times" button is
-      still included below as a fallback for when none of admin's
-      suggestions work either.
-    - **Without**: just the "Pick new times" button — the loop-back
-      into the same 3-slot picker (reschedule endpoint accepts
-      `declined` rows as revival).
+    - **With slots**: each renders as a one-click accept button, per-slot
+      HMAC-signed to `/demo/prospect-accept`, which moves the row to
+      `scheduled` and fires the normal confirm-both-sides flow. The "pick
+      a new time" link stays below as the fallback for when none of ours
+      works either.
+    - **Without**: just the loop back into the three-slot picker, which
+      the reschedule endpoint accepts for a `declined` row as a revival.
+
+    `suggested_html` is composed HTML and named for `is_safe_key()`; the
+    time inside each card is escaped by `_demo_slot_card`.
     """
-    import html as _h
     site_url = site_url or "https://gigsfill.com"
     revive_tok = _sign_reschedule_token(int(req_row["id"]))
-    revive_url = f"{site_url}/?reschedule={revive_tok}#request-demo"
-
-    msg_block = ""
-    if message:
-        msg_block = (
-            '<div style="background:#0f172a;border-left:3px solid #06b6d4;'
-            'padding:12px 16px;margin:16px 0;color:#e5e7eb;">'
-            f'{_h.escape(message)}'
-            '</div>'
-        )
-
-    # Admin's counter-proposal block (only when they filled in 1-3 slots)
-    suggested_block = ""
-    if admin_suggested_slots:
-        cards = ""
-        for i, slot in enumerate(admin_suggested_slots):
-            accept_tok = _sign_prospect_accept_token(int(req_row["id"]), i)
-            accept_url = f"{site_url}/demo/prospect-accept/{accept_tok}"
-            cards += f"""
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 10px;">
-          <tr>
-            <td style="background:#0f172a;border:1px solid rgba(16,185,129,0.35);border-radius:8px;padding:14px 18px;">
-              <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:4px;">Option {i+1}</div>
-              <div style="font-size:16px;color:#e5e7eb;font-weight:600;margin-bottom:10px;">{_h.escape(_fmt_slot_human(slot, _row_tz(req_row)))}</div>
-              <a href="{accept_url}"
-                 style="display:inline-block;background:linear-gradient(135deg,#10b981,#06b6d4);color:#fff;padding:9px 20px;border-radius:5px;text-decoration:none;font-size:14px;font-weight:600;">
-                ✓ Book this time
-              </a>
-            </td>
-          </tr>
-        </table>"""
-        suggested_block = f"""
-  <p style="margin:16px 0 8px;font-size:13px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;font-weight:600;">Would any of these work instead?</p>
-  {cards}
-  <p style="margin:16px 0 8px;font-size:13px;color:#94a3b8;">If none of those fit — no problem, pick a few new times below:</p>"""
-
-    # Jul 2026 dark-theme rebrand — consistent with the rest of the demo thread.
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"></head>
-<body style="margin:0;padding:0;background:#0f1419;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0f1419;"><tr><td style="padding:32px 16px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#151b28;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,0.4);overflow:hidden;">
-<tr><td style="padding:28px 32px 20px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;">
-  <h1 style="margin:0;font-size:22px;font-weight:700;">A quick note on your demo request</h1>
-</td></tr>
-<tr><td style="padding:28px 32px;color:#e5e7eb;font-size:15px;line-height:1.6;">
-  <p style="margin:0 0 16px;">Hi {_h.escape(req_row.get('name') or 'there')},</p>
-  <p style="margin:0 0 16px;">Thanks for your interest in a GigsFill demo. Unfortunately none of the times you picked worked on our end.</p>
-  {msg_block}
-  {suggested_block}
-  {"" if suggested_block else '<p style="margin:16px 0 12px;">Pick a few new times below and we\'ll find a fit.</p>'}
-  <div style="margin:16px 0 8px;text-align:center;">
-    <a href="{revive_url}"
-       style="display:inline-block;padding:12px 28px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;">
-      📅 Pick new times
-    </a>
-  </div>
-  <p style="margin:14px 0 0;font-size:12px;color:#94a3b8;text-align:center;">
-    Opens the same 3-slot picker on gigsfill.com. Your details are pre-filled.
-  </p>
-  <p style="margin:20px 0 0;color:#94a3b8;font-size:13px;">— The GigsFill Team</p>
-</td></tr>
-<tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#6b7280;">
-  GigsFill — Live music, booked right.
-</td></tr>
-</table></td></tr></table></body></html>"""
+    suggested = ""
+    for i, slot in enumerate(admin_suggested_slots or []):
+        accept_tok = _sign_prospect_accept_token(int(req_row["id"]), i)
+        suggested += _demo_slot_card(
+            _fmt_slot_human(slot, _row_tz(req_row)),
+            f"{site_url}/demo/prospect-accept/{accept_tok}")
+    if suggested:
+        suggested = (
+            '<p style="margin: 0 0 4px 0; padding-top: 20px; border-top: 1px '
+            'solid #eee; font-size: 12px; font-weight: 600; color: #6b7280; '
+            'text-transform: uppercase; letter-spacing: 0.06em;">These times '
+            'would work for us</p>'
+            '<p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; '
+            'color: #4b5563;">Pick one and it is booked &mdash; no reply '
+            'needed.</p>' + suggested)
+    return _render_demo_email(
+        "demo_declined",
+        {
+            "name": req_row.get("name") or "there",
+            "revive_url": f"{site_url}/?reschedule={revive_tok}#request-demo",
+            "message_html": _demo_quote(message),
+            "suggested_html": suggested,
+        },
+        "About your GigsFill demo request",
+        "<p>Hi {{name}},</p>"
+        "<p>Thanks for asking for a GigsFill demo. We were not able to make "
+        "any of the times you picked work.</p>{{message_html}}"
+        "{{suggested_html}}"
+        "<p>If you would still like to see GigsFill, "
+        "<a href=\"{{revive_url}}\">pick a new time</a> and we will take it "
+        "from there.</p>"
+        "<p>— The GigsFill Team</p>")
 
 
 # ─────────────────────────── endpoints ───────────────────────────
@@ -1952,7 +2030,10 @@ def accept_via_link(token: str, request: Request, db=Depends(get_db)):
         smtp = _get_smtp(db)
         site_url = _get_site_url(db)
         admin_email = _get_admin_email(db)
-        prospect_html = _build_prospect_confirmation_html(
+        # The prospect's subject comes from the template now -- all three
+        # flavors already carry the time -- while the ADMIN prefix stays
+        # inline, that one being operator mail and exempt from the rule.
+        prospect_subj, prospect_html = _build_prospect_confirmation_html(
             accepted_row, slot, site_url, mode=confirm_mode,
             prior_slot=prior_slot, meeting_url=meeting_url
         )
@@ -1961,19 +2042,14 @@ def accept_via_link(token: str, request: Request, db=Depends(get_db)):
             prior_slot=prior_slot, meeting_url=meeting_url
         )
         ics = _build_ics(accepted_row, slot, meeting_url=meeting_url)
-        subj_prefix = {
-            "admin_changed": "Your GigsFill demo — time changed",
-            "prospect_changed": "Your new GigsFill demo time is confirmed",
-        }.get(confirm_mode, "Your GigsFill demo is confirmed")
         admin_subj_prefix = {
             "admin_changed": "[Demo Time Changed]",
             "prospect_changed": "[Demo Rebooked]",
         }.get(confirm_mode, "[Demo Confirmed]")
         _send_email_via_smtp(
-            smtp, row["email"],
-            f"{subj_prefix} — {_fmt_slot_human(slot, _row_tz(row))}",
-            prospect_html,
-            attachments=[("gigsfill-demo.ics", "text/calendar", ics)]
+            smtp, row["email"], prospect_subj, prospect_html,
+            attachments=[("gigsfill-demo.ics", "text/calendar", ics)],
+            template_key=confirmation_template_key(confirm_mode)
         )
         _send_email_via_smtp(
             smtp, admin_email,
@@ -2134,7 +2210,10 @@ def admin_accept_from_panel(req_id: int, data: dict, request: Request,
         smtp = _get_smtp(db)
         site_url = _get_site_url(db)
         admin_email = _get_admin_email(db)
-        prospect_html = _build_prospect_confirmation_html(
+        # The prospect's subject comes from the template now -- all three
+        # flavors already carry the time -- while the ADMIN prefix stays
+        # inline, that one being operator mail and exempt from the rule.
+        prospect_subj, prospect_html = _build_prospect_confirmation_html(
             accepted_row, slot, site_url, mode=confirm_mode,
             prior_slot=prior_slot, meeting_url=meeting_url
         )
@@ -2143,19 +2222,14 @@ def admin_accept_from_panel(req_id: int, data: dict, request: Request,
             prior_slot=prior_slot, meeting_url=meeting_url
         )
         ics = _build_ics(accepted_row, slot, meeting_url=meeting_url)
-        subj_prefix = {
-            "admin_changed": "Your GigsFill demo — time changed",
-            "prospect_changed": "Your new GigsFill demo time is confirmed",
-        }.get(confirm_mode, "Your GigsFill demo is confirmed")
         admin_subj_prefix = {
             "admin_changed": "[Demo Time Changed]",
             "prospect_changed": "[Demo Rebooked]",
         }.get(confirm_mode, "[Demo Confirmed]")
         _send_email_via_smtp(
-            smtp, row["email"],
-            f"{subj_prefix} — {_fmt_slot_human(slot, _row_tz(row))}",
-            prospect_html,
-            attachments=[("gigsfill-demo.ics", "text/calendar", ics)]
+            smtp, row["email"], prospect_subj, prospect_html,
+            attachments=[("gigsfill-demo.ics", "text/calendar", ics)],
+            template_key=confirmation_template_key(confirm_mode)
         )
         _send_email_via_smtp(
             smtp, admin_email,
@@ -2245,10 +2319,11 @@ def admin_decline_from_panel(req_id: int, data: dict, admin=Depends(check_admin)
     try:
         smtp = _get_smtp(db)
         site_url = _get_site_url(db)
-        html = _build_decline_email_html(row, message, site_url,
-                                            admin_suggested_slots=suggested_slots or None)
-        _send_email_via_smtp(smtp, row["email"],
-            "About your GigsFill demo request", html)
+        subj, html = _build_decline_email_html(
+            row, message, site_url,
+            admin_suggested_slots=suggested_slots or None)
+        _send_email_via_smtp(smtp, row["email"], subj, html,
+                             template_key="demo_declined")
     except Exception as e:
         logger.error(f"decline email failed for {req_id}: {e}", exc_info=True)
 
@@ -2264,66 +2339,46 @@ def admin_decline_from_panel(req_id: int, data: dict, admin=Depends(check_admin)
 
 
 def _build_admin_side_cancel_email_html(req_row: dict, prior_slot: dict | None,
-                                          message: str, site_url: str) -> str:
-    """Prospect-facing email when *admin* cancels a scheduled demo. Similar
-    tone to the decline email but leads with the cancellation of a
-    booked time, not the "we couldn't fit you in" of decline. Instead
-    of "reply with new times" we surface the same reschedule modal via
-    a signed link — cancelled rows are accepted by the reschedule
-    endpoint (treated as a `revived_by_prospect` flow), so the whole
-    loop stays inside one row / one thread.
+                                          message: str, site_url: str):
+    """Prospect-facing email when *we* cancel a scheduled demo.
+
+    The name is misleading and predates this change: "admin side" means
+    cancelled BY the admin, and it goes to `row["email"]` -- the prospect.
+    Kept rather than renamed, because the name is the address four call
+    sites and the test suite already use; the docstring is the fix.
+
+    Returns `(subject, html)` since 2026-12-27, rendered from
+    `demo_cancelled_by_us`. Leads with the cancellation of a BOOKED time,
+    unlike the decline email's "we could not fit you in", and offers the
+    reschedule link rather than asking for new times by reply -- a
+    cancelled row is accepted by the reschedule endpoint as a
+    `revived_by_prospect` flow, so the whole loop stays in one row.
     """
-    import html as _h
     site_url = site_url or "https://gigsfill.com"
     revive_tok = _sign_reschedule_token(int(req_row["id"]))
-    revive_url = f"{site_url}/?reschedule={revive_tok}#request-demo"
-
-    prior_line = ""
+    # Both blocks are composed HTML and so are named `*_html`, which is what
+    # `email_html_safe.is_safe_key()` reads -- the free text INSIDE them is
+    # escaped here, because the renderer will not escape a safe key.
+    prior_html = ""
     if prior_slot:
-        prior_line = (
-            '<div style="background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.3);border-radius:8px;'
-            'padding:16px 20px;margin:0 0 20px;text-align:center;">'
-            '<div style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:#fca5a5;margin-bottom:4px;">Was scheduled for</div>'
-            f'<div style="font-size:18px;font-weight:600;color:#e5e7eb;text-decoration:line-through;opacity:0.75;">{_h.escape(_fmt_slot_human(prior_slot, _row_tz(req_row)))}</div>'
-            '</div>'
-        )
-    msg_block = ""
-    if message:
-        msg_block = (
-            '<div style="background:#0f172a;border-left:3px solid #06b6d4;'
-            'padding:12px 16px;margin:16px 0;color:#e5e7eb;">'
-            f'{_h.escape(message)}'
-            '</div>'
-        )
-    # Jul 2026 dark-theme rebrand.
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"></head>
-<body style="margin:0;padding:0;background:#0f1419;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0f1419;"><tr><td style="padding:32px 16px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#151b28;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,0.4);overflow:hidden;">
-<tr><td style="padding:28px 32px 20px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;">
-  <h1 style="margin:0;font-size:22px;font-weight:700;">Your GigsFill demo has been cancelled</h1>
-</td></tr>
-<tr><td style="padding:28px 32px;color:#e5e7eb;font-size:15px;line-height:1.6;">
-  <p style="margin:0 0 16px;">Hi {_h.escape(req_row.get('name') or 'there')},</p>
-  <p style="margin:0 0 16px;">Something came up on our end and we had to cancel your GigsFill demo. Sorry for the short notice.</p>
-  {prior_line}
-  {msg_block}
-  <p style="margin:16px 0 12px;">Want to reschedule? Click below to pick a few new times — we'll confirm one shortly.</p>
-  <div style="margin:16px 0 8px;text-align:center;">
-    <a href="{revive_url}"
-       style="display:inline-block;padding:12px 28px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;">
-      📅 Pick new times
-    </a>
-  </div>
-  <p style="margin:14px 0 0;font-size:12px;color:#94a3b8;text-align:center;">
-    Opens the same 3-slot picker on gigsfill.com. Your details are pre-filled.
-  </p>
-  <p style="margin:20px 0 0;color:#94a3b8;font-size:13px;">— The GigsFill Team</p>
-</td></tr>
-<tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#6b7280;">
-  GigsFill — Live music, booked right.
-</td></tr>
-</table></td></tr></table></body></html>"""
+        prior_html = _demo_panel(
+            "Was scheduled for",
+            _fmt_slot_human(prior_slot, _row_tz(req_row)), tone="red")
+    return _render_demo_email(
+        "demo_cancelled_by_us",
+        {
+            "name": req_row.get("name") or "there",
+            "revive_url": f"{site_url}/?reschedule={revive_tok}#request-demo",
+            "prior_slot_html": prior_html,
+            "message_html": _demo_quote(message),
+        },
+        "Your GigsFill demo has been cancelled",
+        "<p>Hi {{name}},</p>"
+        "<p>We have had to cancel your GigsFill demo. Sorry for the "
+        "inconvenience.</p>{{prior_slot_html}}{{message_html}}"
+        "<p>You can <a href=\"{{revive_url}}\">book a new time</a> whenever "
+        "suits you.</p>"
+        "<p>— The GigsFill Team</p>")
 
 
 @router.post("/api/admin/demo-requests/{req_id}/revert-to-pending")
@@ -2426,11 +2481,11 @@ def admin_cancel_demo(req_id: int, data: dict, admin=Depends(check_admin), db=De
         try:
             smtp = _get_smtp(db)
             site_url = _get_site_url(db)
-            html = _build_admin_side_cancel_email_html(row, prior_slot, message, site_url)
+            subj, html = _build_admin_side_cancel_email_html(
+                row, prior_slot, message, site_url)
             _send_email_via_smtp(
-                smtp, row["email"],
-                "Your GigsFill demo has been cancelled",
-                html,
+                smtp, row["email"], subj, html,
+                template_key="demo_cancelled_by_us",
             )
         except Exception as e:
             logger.error(f"admin-side cancel email failed for #{req_id}: {e}", exc_info=True)
@@ -2630,23 +2685,24 @@ def admin_send_message(req_id: int, data: dict,
         site_url = (_get_site_url(db) or "https://gigsfill.com").rstrip("/")
         reply_url = f"{site_url}/demo/message/{_sign_message_token(req_id)}"
         name = (row.get("first_name") or row.get("name") or "there").split()[0]
-        html = (
-            '<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;'
-            'max-width:560px;margin:0 auto;padding:24px;color:#111827;">'
-            f'<p style="margin:0 0 14px;font-size:15px;">Hi {_h_escape(name)},</p>'
-            '<p style="margin:0 0 12px;font-size:14px;color:#374151;">'
-            'A message about your GigsFill demo:</p>'
-            '<div style="background:#f3f4f6;border-left:3px solid #8b5cf6;padding:12px 14px;'
-            'border-radius:4px;white-space:pre-wrap;font-size:14px;">'
-            f'{_h_escape(body)}</div>'
-            f'<p style="margin:20px 0 0;"><a href="{reply_url}" '
-            'style="display:inline-block;background:#8b5cf6;color:#fff;padding:11px 22px;'
-            'border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;">Reply</a></p>'
-            '<p style="margin:14px 0 0;font-size:12px;color:#6b7280;">'
-            'Or just reply to this email.</p></div>'
-        )
-        _send_email_via_smtp(smtp, row["email"],
-                             "A message about your GigsFill demo", html)
+        # Was a bare <div> with no logo and no footer -- an unbranded note
+        # in the middle of a branded thread. `_demo_quote` carries
+        # `white-space: pre-wrap`, so the admin's line breaks survive.
+        subj, html = _render_demo_email(
+            "demo_admin_message",
+            {
+                "name": name,
+                "message_html": _demo_quote(body),
+                "reply_url": reply_url,
+            },
+            "A message about your GigsFill demo",
+            "<p>Hi {{name}},</p>"
+            "<p>A message about your GigsFill demo:</p>{{message_html}}"
+            "<p><a href=\"{{reply_url}}\">Reply</a>, or just reply to this "
+            "email — it reaches us either way.</p>"
+            "<p>— The GigsFill Team</p>")
+        _send_email_via_smtp(smtp, row["email"], subj, html,
+                             template_key="demo_admin_message")
     except Exception as e:
         logger.error(f"demo message to prospect failed for #{req_id}: {e}", exc_info=True)
         raise HTTPException(502, "Message saved, but the email couldn't be sent.")
@@ -2687,15 +2743,14 @@ def admin_resend_confirmation(req_id: int,
     try:
         smtp = _get_smtp(db)
         site_url = _get_site_url(db)
-        prospect_html = _build_prospect_confirmation_html(
+        prospect_subj, prospect_html = _build_prospect_confirmation_html(
             row, slot, site_url, mode="new", meeting_url=meeting_url
         )
         ics = _build_ics(row, slot, meeting_url=meeting_url)
         _send_email_via_smtp(
-            smtp, row["email"],
-            f"Your GigsFill demo — {_fmt_slot_human(slot, _row_tz(row))}",
-            prospect_html,
-            attachments=[("gigsfill-demo.ics", "text/calendar", ics)]
+            smtp, row["email"], prospect_subj, prospect_html,
+            attachments=[("gigsfill-demo.ics", "text/calendar", ics)],
+            template_key=confirmation_template_key("new")
         )
     except Exception as e:
         # Surface the failure. A resend that silently does nothing is the
@@ -2855,43 +2910,33 @@ def _build_admin_cancel_alert_html(req_row: dict, prior_slot: dict | None,
 </table></td></tr></table></body></html>"""
 
 
-def _build_prospect_cancel_ack_html(req_row: dict, site_url: str = "") -> str:
-    """Short 'we heard you' email sent to the prospect after they cancel
-    themselves via the confirmation-email button. Includes a 'Pick new
-    times' button that reuses the reschedule endpoint — since prospect
-    cancels land on `status='cancelled'`, that endpoint now revives the
-    row instead of rejecting."""
-    import html as _h
+def _build_prospect_cancel_ack_html(req_row: dict, site_url: str = ""):
+    """The 'we heard you' email after a prospect cancels themselves.
+
+    Returns `(subject, html)` since 2026-12-27 -- the body is the
+    admin-editable `demo_cancel_acknowledged` template rather than an
+    f-string, and the subject has to come from the same row or the owner
+    can edit one half of the email and not the other.
+
+    The 'Pick new times' button reuses the RESCHEDULE endpoint: a prospect
+    cancel lands on `status='cancelled'`, and that endpoint revives the row
+    rather than rejecting it.
+    """
     site_url = site_url or "https://gigsfill.com"
     revive_tok = _sign_reschedule_token(int(req_row["id"]))
-    revive_url = f"{site_url}/?reschedule={revive_tok}#request-demo"
-    # Jul 2026 dark-theme rebrand.
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"></head>
-<body style="margin:0;padding:0;background:#0f1419;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0f1419;"><tr><td style="padding:32px 16px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#151b28;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,0.4);overflow:hidden;">
-<tr><td style="padding:28px 32px 20px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;">
-  <h1 style="margin:0;font-size:22px;font-weight:700;">Your demo is cancelled</h1>
-</td></tr>
-<tr><td style="padding:28px 32px;color:#e5e7eb;font-size:15px;line-height:1.6;">
-  <p style="margin:0 0 16px;">Hi {_h.escape(req_row.get('name') or 'there')},</p>
-  <p style="margin:0 0 16px;">Your GigsFill demo has been cancelled — no calendar invite will be sent, and we've cleared the time on our end.</p>
-  <p style="margin:16px 0 12px;">Changed your mind? Pick a few new times below and we'll rebook.</p>
-  <div style="margin:16px 0 8px;text-align:center;">
-    <a href="{revive_url}"
-       style="display:inline-block;padding:12px 28px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;">
-      📅 Pick new times
-    </a>
-  </div>
-  <p style="margin:14px 0 0;font-size:12px;color:#94a3b8;text-align:center;">
-    Opens the same 3-slot picker on gigsfill.com. Your details are pre-filled.
-  </p>
-  <p style="margin:20px 0 0;color:#94a3b8;font-size:13px;">— The GigsFill Team</p>
-</td></tr>
-<tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#6b7280;">
-  GigsFill — Live music, booked right.
-</td></tr>
-</table></td></tr></table></body></html>"""
+    return _render_demo_email(
+        "demo_cancel_acknowledged",
+        {
+            "name": req_row.get("name") or "there",
+            "revive_url": f"{site_url}/?reschedule={revive_tok}#request-demo",
+        },
+        "Your GigsFill demo is cancelled",
+        "<p>Hi {{name}},</p>"
+        "<p>Your GigsFill demo has been cancelled — no calendar invite will "
+        "be sent, and we have cleared the time on our end.</p>"
+        "<p>Changed your mind? <a href=\"{{revive_url}}\">Pick a few new "
+        "times</a> and we will rebook.</p>"
+        "<p>— The GigsFill Team</p>")
 
 
 def _build_admin_reschedule_alert_html(req_row: dict, prior_slot: dict | None,
@@ -3094,7 +3139,7 @@ def prospect_accept_admin_slot(token: str, db=Depends(get_db)):
         # Use the 'new' mode intentionally — from prospect's perspective
         # this is a fresh confirmation ("we found a time that works"),
         # not a change. Admin also sees a normal Demo Confirmed email.
-        prospect_html = _build_prospect_confirmation_html(
+        prospect_subj, prospect_html = _build_prospect_confirmation_html(
             fresh, slot, site_url, mode="new", meeting_url=meeting_url
         )
         admin_html = _build_admin_confirmation_html(
@@ -3102,10 +3147,9 @@ def prospect_accept_admin_slot(token: str, db=Depends(get_db)):
         )
         ics = _build_ics(fresh, slot, meeting_url=meeting_url)
         _send_email_via_smtp(
-            smtp, fresh["email"],
-            f"Your GigsFill demo is confirmed — {_fmt_slot_human(slot, _row_tz(fresh))}",
-            prospect_html,
-            attachments=[("gigsfill-demo.ics", "text/calendar", ics)]
+            smtp, fresh["email"], prospect_subj, prospect_html,
+            attachments=[("gigsfill-demo.ics", "text/calendar", ics)],
+            template_key=confirmation_template_key("new")
         )
         _send_email_via_smtp(
             smtp, admin_email,
@@ -3314,10 +3358,12 @@ def prospect_cancel_submit(token: str, db=Depends(get_db)):
             admin_html
         )
         if row.get("email"):
-            ack_html = _build_prospect_cancel_ack_html(row, site_url)
+            # Subject and body both come from the template now, so the
+            # owner cannot edit one half of this email and not the other.
+            ack_subj, ack_html = _build_prospect_cancel_ack_html(row, site_url)
             _send_email_via_smtp(
-                smtp, row["email"],
-                "Your GigsFill demo is cancelled", ack_html
+                smtp, row["email"], ack_subj, ack_html,
+                template_key="demo_cancel_acknowledged"
             )
     except Exception as e:
         logger.error(f"cancel notify failed for demo #{req_id}: {e}", exc_info=True)
@@ -3473,75 +3519,47 @@ def _h_escape(s: str) -> str:
 # ─────────────────────────── morning-of reminder ───────────────────────────
 
 def _build_prospect_reminder_html(req_row: dict, slot: dict, local_tz_label: str,
-                                    site_url: str = "", meeting_url: str = "") -> str:
-    """Prospect-side reminder — friendly, brief, includes the same
-    add-to-calendar buttons + change/cancel buttons the confirmation
-    email carries so if something comes up last-minute prospect can act
-    without hunting for the older email."""
-    import html as _h
-    slot_human = _fmt_slot_human(slot, _row_tz(req_row))
+                                    site_url: str = "", meeting_url: str = ""):
+    """Prospect-side "your demo is today" reminder. Returns `(subject, html)`.
+
+    Carries the same add-to-calendar and change/cancel links the
+    confirmation does, so a prospect whose morning has changed can act
+    without hunting for the older email.
+
+    `calendar_buttons_html` and `meeting_line_html` are already-composed
+    HTML from `_build_calendar_buttons_html` and `_fmt_meeting_line`, and
+    are named `*_html` so `is_safe_key()` passes them through -- escaping
+    either one mails the markup as text, which is exactly how
+    `venue_address_link` shipped broken for six months.
+    """
     if not site_url:
         site_url = "https://gigsfill.com"
-    cal_links = _build_calendar_links(req_row, slot, site_url, meeting_url=meeting_url)
-    cal_buttons = _build_calendar_buttons_html(cal_links)
-    # Mint fresh signed tokens on every reminder — same salts + TTLs as
-    # the confirmation email uses, so clicking either button lands on
-    # the exact same flows already validated.
+    slot_human = _fmt_slot_human(slot, _row_tz(req_row))
+    cal_links = _build_calendar_links(req_row, slot, site_url,
+                                      meeting_url=meeting_url)
+    # Fresh signed tokens on every reminder -- same salts and TTLs as the
+    # confirmation, so either button lands on an already-validated flow.
     reschedule_tok = _sign_reschedule_token(int(req_row["id"]))
     cancel_tok = _sign_cancel_token(int(req_row["id"]))
-    reschedule_url = f"{site_url}/?reschedule={reschedule_tok}#request-demo"
-    cancel_url = f"{site_url}/demo/cancel/{cancel_tok}"
-    # Jul 2026 dark-theme rebrand.
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"></head>
-<body style="margin:0;padding:0;background:#0f1419;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0f1419;"><tr><td style="padding:32px 16px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#151b28;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,0.4);overflow:hidden;">
-
-<tr><td style="padding:28px 32px 20px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;">
-  <h1 style="margin:0;font-size:22px;font-weight:700;">Your GigsFill demo is today ⏰</h1>
-</td></tr>
-
-<tr><td style="padding:28px 32px;color:#e5e7eb;font-size:15px;line-height:1.6;">
-  <p style="margin:0 0 16px;">Hi {_h.escape(req_row.get('name') or 'there')},</p>
-  <p style="margin:0 0 20px;">Quick reminder — your GigsFill demo is scheduled for later today:</p>
-  <div style="background:#0f172a;border:1px solid rgba(139,92,246,0.35);border-radius:8px;padding:20px;margin:0 0 20px;text-align:center;">
-    <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:#94a3b8;margin-bottom:4px;">Today at</div>
-    <div style="font-size:20px;font-weight:700;color:#e5e7eb;">{_h.escape(slot_human)}</div>
-  </div>
-
-  {_fmt_meeting_line(meeting_url, req_id=req_row.get("id"), site_url=site_url)}
-
-  <p style="margin:0 0 4px;font-size:12px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;font-weight:600;">Not on your calendar yet?</p>
-  {cal_buttons}
-
-  <p style="margin:20px 0 0;">{"Nothing to prepare — just click the link above at your scheduled time." if meeting_url else "We'll send the video call link an hour before we meet. Nothing to prepare — just show up."}</p>
-
-  <div style="margin:24px 0 0;padding-top:20px;border-top:1px solid rgba(255,255,255,0.08);">
-    <p style="margin:0 0 12px;font-size:13px;color:#94a3b8;">Something come up? Change your time or let us know you can't make it:</p>
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0;">
-      <tr>
-        <td align="center" style="padding:0 6px 0 0;" width="50%">
-          <a href="{reschedule_url}"
-             style="display:inline-block;width:92%;padding:11px 0;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;text-align:center;box-sizing:border-box;">
-            📅 Change time
-          </a>
-        </td>
-        <td align="center" style="padding:0 0 0 6px;" width="50%">
-          <a href="{cancel_url}"
-             style="display:inline-block;width:92%;padding:10px 0;background:transparent;border:1px solid #ef4444;color:#fca5a5;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;text-align:center;box-sizing:border-box;">
-            ✗ Cancel demo
-          </a>
-        </td>
-      </tr>
-    </table>
-  </div>
-</td></tr>
-
-<tr><td style="padding:16px 32px;background:#0f172a;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#6b7280;">
-  GigsFill — Live music, booked right.
-</td></tr>
-
-</table></td></tr></table></body></html>"""
+    return _render_demo_email(
+        "demo_reminder_today",
+        {
+            "name": req_row.get("name") or "there",
+            "slot_human": slot_human,
+            "calendar_buttons_html": _build_calendar_buttons_html(cal_links),
+            "meeting_line_html": _fmt_meeting_line(
+                meeting_url, req_id=req_row.get("id"), site_url=site_url),
+            "reschedule_url": f"{site_url}/?reschedule={reschedule_tok}#request-demo",
+            "cancel_url": f"{site_url}/demo/cancel/{cancel_tok}",
+        },
+        f"Your GigsFill demo is today — {slot_human}",
+        "<p>Hi {{name}},</p>"
+        "<p>Quick reminder — your GigsFill demo is scheduled for later "
+        "today, at {{slot_human}}.</p>{{meeting_line_html}}"
+        "{{calendar_buttons_html}}"
+        "<p>Need to change something? <a href=\"{{reschedule_url}}\">Change "
+        "the time</a> or <a href=\"{{cancel_url}}\">cancel the demo</a>.</p>"
+        "<p>— The GigsFill Team</p>")
 
 
 def _build_admin_reminder_html(req_row: dict, slot: dict, site_url: str,
@@ -3596,7 +3614,7 @@ def _build_admin_reminder_html(req_row: dict, slot: dict, site_url: str,
   {location_line}
   {notes_html}
 
-  {_fmt_meeting_line(meeting_url, req_id=req_row.get("id"), site_url=site_url)}
+  {_fmt_meeting_line(meeting_url, req_id=req_row.get("id"), site_url=site_url, light=False)}
 
   <div style="margin-top:20px;padding-top:14px;border-top:1px solid rgba(255,255,255,0.06);">
     <div style="font-size:12px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;font-weight:600;margin-bottom:4px;">Not on your calendar yet?</div>
@@ -3990,12 +4008,18 @@ def send_pending_demo_reminders(cursor) -> int:
 
             # Send prospect + admin emails
             meeting_url = (row.get("meeting_url") or "").strip() or platform_meeting_url
-            p_html = _build_prospect_reminder_html(row, slot, tz_name, site_url, meeting_url)
+            p_subj, p_html = _build_prospect_reminder_html(
+                row, slot, tz_name, site_url, meeting_url)
             a_html = _build_admin_reminder_html(row, slot, site_url, meeting_url)
-            p_subj = f"Your GigsFill demo is today — {_fmt_slot_human(slot, _row_tz(row))}"
+            # `p_subj` comes from the template above and must NOT be
+            # reassigned here -- it was, and that made the template's
+            # subject a value computed and thrown away, which is the same
+            # inertness as a stale `?v=`. The ADMIN subject stays inline:
+            # that one mails the operator and is exempt from the rule.
             a_subj = f"[Demo Today] {row.get('name','')} — {_fmt_slot_human(slot, _row_tz(row))}"
 
-            p_ok = _send_email_via_smtp(smtp, row["email"], p_subj, p_html)
+            p_ok = _send_email_via_smtp(smtp, row["email"], p_subj, p_html,
+                                        template_key="demo_reminder_today")
             a_ok = _send_email_via_smtp(smtp, admin_email, a_subj, a_html)
 
             if p_ok or a_ok:
@@ -4299,16 +4323,15 @@ def admin_create_direct_demo(data: dict, request: Request,
         meeting_url = _get_meeting_url(row, db)
         # mode="new": the prospect never proposed times, so nothing was
         # "changed" — the copy must not imply they picked this slot.
-        prospect_html = _build_prospect_confirmation_html(
+        prospect_subj, prospect_html = _build_prospect_confirmation_html(
             row, slot, site_url, mode="new", prior_slot=None, meeting_url=meeting_url)
         admin_html = _build_admin_confirmation_html(
             row, slot, site_url, mode="new", prior_slot=None, meeting_url=meeting_url)
         ics = _build_ics(row, slot, meeting_url=meeting_url)
         _send_email_via_smtp(
-            smtp, email,
-            f"Your GigsFill demo is confirmed — {_fmt_slot_human(slot, _direct_tz)}",
-            prospect_html,
-            attachments=[("gigsfill-demo.ics", "text/calendar", ics)])
+            smtp, email, prospect_subj, prospect_html,
+            attachments=[("gigsfill-demo.ics", "text/calendar", ics)],
+            template_key=confirmation_template_key("new"))
         _send_email_via_smtp(
             smtp, admin_email,
             f"[Demo Booked] {name} — {_fmt_slot_human(slot, _direct_tz)}",

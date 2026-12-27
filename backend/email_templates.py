@@ -748,6 +748,274 @@ TEMPLATES = {
 </tbody>
 </table>''',
     },
+    # ── the demo-request thread ───────────────────────────────────────
+    # 2026-12-26/27. These seven were f-string bodies in
+    # `routes/demo_requests.py` -- the last user-facing mail in `routes/`
+    # outside the template system, and the ONLY GigsFill email a
+    # prospective venue ever sees, since they have no account yet.
+    #
+    # They were DARK (`#0f1419` body, `#151b28` card, Jul 2026 rebrand)
+    # while all other templates are light, and CLAUDE.md states the rule
+    # they were breaking: *an email body is NOT a splash page ... read in
+    # mail clients, light on purpose*. The owner's 2026-12-27 call was to
+    # bring them into the house shell rather than teach this file a second
+    # one, so `_carries_its_own_shell`, the detail-row rule and the
+    # two-canonical-buttons rule each have exactly one thing to reason
+    # about and nobody adding the next demo email has to pick.
+    #
+    # The confirmation is THREE templates rather than one with a `mode`
+    # branch, because its flavors differ in subject AND headline and the
+    # owner has to be able to read each on its own:
+    #   demo_confirmed           -- first booking
+    #   demo_time_changed_by_us  -- we moved it; leads with the apology
+    #   demo_rebooked            -- the prospect moved it; no apology
+    #
+    # The composed keys are named so `email_html_safe.is_safe_key()` lets
+    # them through unescaped: `*_html` for the blocks (`prior_slot_html`,
+    # `message_html`, `suggested_html`, `meeting_line_html`,
+    # `calendar_buttons_html`) and `*_url` for the links. Everything else
+    # -- the prospect's own name, the admin's free-text message, the
+    # formatted time -- is escaped by the renderer, which is
+    # `gig_hold._render`, the one carrying the whole safe-key rule rather
+    # than a fourth copy of it.
+    #
+    # There is deliberately no separator <tr>: three identical rule rows
+    # per template tripped `test_no_template_repeats_any_identical_table_
+    # row`, so the border sits on the section label instead.
+    "demo_confirmed": {
+        "subject": 'Your GigsFill demo is confirmed — {{slot_human}}',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Your demo is scheduled</h1><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{name}},</p><p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Your GigsFill demo is scheduled for:</p>{{prior_slot_html}}<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 6px; margin: 0 0 20px 0;"><tbody><tr><td style="padding: 16px 20px; text-align: center;"><p style="margin: 0 0 4px 0; font-size: 12px; font-weight: 600; color: #6d28d9; text-transform: uppercase; letter-spacing: 0.08em;">Confirmed time</p><p style="margin: 0; font-size: 20px; font-weight: 700; color: #111827;">{{slot_human}}</p></td></tr></tbody></table>{{meeting_line_html}}<p style="margin: 0 0 4px 0; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; font-weight: 600; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em;">Add to your calendar</p>{{calendar_buttons_html}}<p style="margin: 0 0 4px 0; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; font-weight: 600; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em;">Questions before the demo?</p><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Send us a note and we'll reply by email &mdash; handy if you cannot get into the call.</p><p style="margin: 0 0 20px 0;"><a href="{{message_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Message us</a></p><p style="margin: 0 0 4px 0; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; font-weight: 600; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em;">Need to change something?</p><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><a href="{{reschedule_url}}" style="color: #6d28d9;">Change the time</a> &nbsp;&middot;&nbsp; <a href="{{cancel_url}}" style="color: #dc2626;">Cancel the demo</a></p><p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— The GigsFill Team</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
+    "demo_time_changed_by_us": {
+        "subject": 'Your GigsFill demo — time changed — {{slot_human}}',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">We had to change your demo time</h1><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{name}},</p><p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Sorry for the shuffle &mdash; something came up on our end and we had to move your GigsFill demo to a different one of your preferred times.</p>{{prior_slot_html}}<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 6px; margin: 0 0 20px 0;"><tbody><tr><td style="padding: 16px 20px; text-align: center;"><p style="margin: 0 0 4px 0; font-size: 12px; font-weight: 600; color: #6d28d9; text-transform: uppercase; letter-spacing: 0.08em;">New confirmed time</p><p style="margin: 0; font-size: 20px; font-weight: 700; color: #111827;">{{slot_human}}</p></td></tr></tbody></table>{{meeting_line_html}}<p style="margin: 0 0 4px 0; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; font-weight: 600; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em;">Add to your calendar</p>{{calendar_buttons_html}}<p style="margin: 0 0 4px 0; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; font-weight: 600; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em;">Questions before the demo?</p><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Send us a note and we'll reply by email &mdash; handy if you cannot get into the call.</p><p style="margin: 0 0 20px 0;"><a href="{{message_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Message us</a></p><p style="margin: 0 0 4px 0; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; font-weight: 600; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em;">Need to change something?</p><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><a href="{{reschedule_url}}" style="color: #6d28d9;">Change the time</a> &nbsp;&middot;&nbsp; <a href="{{cancel_url}}" style="color: #dc2626;">Cancel the demo</a></p><p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— The GigsFill Team</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
+    "demo_rebooked": {
+        "subject": 'Your new GigsFill demo time is confirmed — {{slot_human}}',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Your new demo time is confirmed</h1><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{name}},</p><p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Thanks for the update &mdash; we have confirmed one of your new preferred times.</p>{{prior_slot_html}}<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 6px; margin: 0 0 20px 0;"><tbody><tr><td style="padding: 16px 20px; text-align: center;"><p style="margin: 0 0 4px 0; font-size: 12px; font-weight: 600; color: #6d28d9; text-transform: uppercase; letter-spacing: 0.08em;">Updated time</p><p style="margin: 0; font-size: 20px; font-weight: 700; color: #111827;">{{slot_human}}</p></td></tr></tbody></table>{{meeting_line_html}}<p style="margin: 0 0 4px 0; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; font-weight: 600; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em;">Add to your calendar</p>{{calendar_buttons_html}}<p style="margin: 0 0 4px 0; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; font-weight: 600; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em;">Questions before the demo?</p><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Send us a note and we'll reply by email &mdash; handy if you cannot get into the call.</p><p style="margin: 0 0 20px 0;"><a href="{{message_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Message us</a></p><p style="margin: 0 0 4px 0; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; font-weight: 600; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em;">Need to change something?</p><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><a href="{{reschedule_url}}" style="color: #6d28d9;">Change the time</a> &nbsp;&middot;&nbsp; <a href="{{cancel_url}}" style="color: #dc2626;">Cancel the demo</a></p><p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— The GigsFill Team</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
+    "demo_reminder_today": {
+        "subject": 'Your GigsFill demo is today — {{slot_human}}',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Your demo is today</h1><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{name}},</p><p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Quick reminder &mdash; your GigsFill demo is scheduled for later today:</p><table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 6px; margin: 0 0 20px 0;"><tbody><tr><td style="padding: 16px 20px; text-align: center;"><p style="margin: 0 0 4px 0; font-size: 12px; font-weight: 600; color: #6d28d9; text-transform: uppercase; letter-spacing: 0.08em;">Today at</p><p style="margin: 0; font-size: 20px; font-weight: 700; color: #111827;">{{slot_human}}</p></td></tr></tbody></table>{{meeting_line_html}}<p style="margin: 0 0 4px 0; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; font-weight: 600; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em;">Add to your calendar</p>{{calendar_buttons_html}}<p style="margin: 0 0 4px 0; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; font-weight: 600; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em;">Need to change something?</p><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;"><a href="{{reschedule_url}}" style="color: #6d28d9;">Change the time</a> &nbsp;&middot;&nbsp; <a href="{{cancel_url}}" style="color: #dc2626;">Cancel the demo</a></p><p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— The GigsFill Team</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
+    "demo_declined": {
+        "subject": 'About your GigsFill demo request',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">About your demo request</h1><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{name}},</p><p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Thanks for asking for a GigsFill demo. We were not able to make any of the times you picked work.</p>{{message_html}}{{suggested_html}}<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">If you would still like to see GigsFill, pick a new time and we will take it from there.</p><p style="margin: 0 0 20px 0;"><a href="{{revive_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Pick a new time</a></p><p style="margin: 0 0 24px 0; font-size: 13px; color: #6b7280;">That opens the same three-slot picker on gigsfill.com, with your details already filled in.</p><p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— The GigsFill Team</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
+    "demo_cancelled_by_us": {
+        "subject": 'Your GigsFill demo has been cancelled',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Your demo has been cancelled</h1><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{name}},</p><p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">We have had to cancel your GigsFill demo. Sorry for the inconvenience.</p>{{prior_slot_html}}{{message_html}}<p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">You can book a new time whenever suits you.</p><p style="margin: 0 0 20px 0;"><a href="{{revive_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Book a new time</a></p><p style="margin: 0 0 24px 0; font-size: 13px; color: #6b7280;">That opens the same three-slot picker on gigsfill.com, with your details already filled in.</p><p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— The GigsFill Team</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
+    "demo_cancel_acknowledged": {
+        "subject": 'Your GigsFill demo is cancelled',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">Your demo is cancelled</h1><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{name}},</p><p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">That is done &mdash; your GigsFill demo is cancelled and nobody will be expecting you.</p><p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">If you change your mind, you can book a new time whenever you like.</p><p style="margin: 0 0 20px 0;"><a href="{{revive_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Book a new time</a></p><p style="margin: 0 0 24px 0; font-size: 13px; color: #6b7280;">That opens the same three-slot picker on gigsfill.com, with your details already filled in.</p><p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— The GigsFill Team</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
+    "demo_admin_message": {
+        # The eighth, and found by the sweep rather than by reading: a
+        # sixth prospect-facing sender hiding in `admin_send_message`.
+        # It was already LIGHT -- it never got the Jul 2026 dark rebrand --
+        # but it was a bare `<div>` with no logo and no footer, so a
+        # prospect got an unbranded note in the middle of a branded thread.
+        #
+        # `message_html` is the admin's own words, escaped by `_demo_quote`
+        # and carrying `white-space: pre-wrap` so the line breaks they
+        # typed survive; without it a three-paragraph note arrives as one
+        # run-on sentence.
+        "subject": 'A message about your GigsFill demo',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">A message about your demo</h1><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{name}},</p>{{message_html}}<p style="margin: 0 0 20px 0;"><a href="{{reply_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Reply</a></p><p style="margin: 0 0 24px 0; font-size: 13px; color: #6b7280;">Or just reply to this email &mdash; it reaches us either way.</p><p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— The GigsFill Team</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
     "artist_connect_account_action_needed": {
         # 2026-12-26. This was an f-string in
         # `services/connect_health._maybe_email_artist`, the last
