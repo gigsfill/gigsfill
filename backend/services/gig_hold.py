@@ -2928,7 +2928,14 @@ def _dispatch_template(db, to_email: str, template_key: str, vars: dict,
             if not smtp:
                 logger.error(f"[HOLD] SMTP not configured — can't send {template_key} to {to_email}")
                 return
-            ok = send_email(smtp, to_email, subject, body)
+            # `template_key` is already resolved here, and `send_email`
+            # has accepted it since `email_log` began -- passing it is what
+            # puts the row in that table under the template it came from.
+            # Without it every hold offer, reminder and decline logged with
+            # a NULL `template_key`, which is 27 of the 153 unattributed
+            # rows found on 2026-12-26.
+            ok = send_email(smtp, to_email, subject, body,
+                            template_key=template_key)
             if not ok:
                 logger.error(f"[HOLD] SMTP send FAILED for {template_key} → {to_email}")
         finally:
