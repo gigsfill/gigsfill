@@ -2,11 +2,83 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** December 26, 2026.
+**Last updated:** December 27, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-12-27 (the only emails a prospect ever sees were f-strings):**
+  `routes/demo_requests.py` was the last user-facing mail in `routes/`
+  outside the template system, and it is the sharpest case of the owner's
+  2026-11-19 rule: a demo prospect has **no account**, so these are the
+  only GigsFill emails they have ever received.
+
+  **Scoped before it was touched.** The module has 21 `_send_email_via_smtp`
+  call sites and 13 body builders, which reads as a very large job; in fact
+  one builder is a landing PAGE and eight are operator mail, leaving
+  **five** prospect-facing builders -- plus a sixth the sweep found later,
+  hiding in `admin_send_message`. One of the five is misleadingly named:
+  `_build_admin_side_cancel_email_html` means cancelled BY the admin and
+  goes to `row["email"]`, the prospect. Kept rather than renamed, because
+  the name is the address four call sites already use; the docstring is the
+  fix.
+
+  **The theme was the owner's call.** These bodies were dark (`#0f1419` /
+  `#151b28`, a Jul 2026 rebrand) while all 93 other templates are light,
+  and CLAUDE.md states the rule they broke: *an email body is NOT a splash
+  page ... read in mail clients, light on purpose*. Offered dark-with-a-
+  second-shell, light-house-shell, or leave them; he chose the house shell,
+  so `_carries_its_own_shell`, the detail-row rule and the
+  two-canonical-buttons rule each have exactly one thing to reason about.
+
+  **Eight templates, not six.** The confirmation is THREE
+  (`demo_confirmed`, `demo_time_changed_by_us`, `demo_rebooked`) rather
+  than one with a `mode` branch, because the flavors differ in subject AND
+  headline AND the sentence under them, and the owner has to be able to
+  read each on its own. `confirmation_template_key()` is the one speller,
+  because the five call sites need the key too, for the log row.
+
+  **Four things worth keeping.**
+
+  The builders return `(subject, html)` now, so the subject is editable
+  too -- and **one call site re-assigned it** two lines below the builder
+  that had just produced it, which made the template's subject a value
+  computed and thrown away. Identical text, so no behavioral test could
+  see it; it is pinned as a source property.
+
+  `_fmt_meeting_line` is **shared with the admin emails, which stayed
+  dark**. Lightening it outright would have put a light panel in a dark
+  email; leaving it put a black slab in the middle of a white card. It
+  takes `light` now, defaulting to light, and the two admin callers pass
+  `light=False`. **Found by screenshotting the rendered email in headless
+  chromium, not by reading it** -- there is no browser in the suite, so
+  what the test pins is only that the two themes do not bleed.
+
+  The first attempt at that threading used a regex that stopped at the
+  first `)` and produced `req_row.get("id", light=False)` -- which parses,
+  and fails only when the function runs. Paren-matching, for the third
+  time in this repo.
+
+  And the sweep's own hole: `template_key` **present is not enough**, since
+  `template_key=None` satisfies a membership check and logs exactly the
+  NULL the change exists to end. That mutation survived the first draft.
+
+  Also: `_demo_quote` carries `white-space: pre-wrap`, so an admin's
+  line breaks survive; without it a three-paragraph note arrives as one
+  run-on sentence. And the mojibake in the first screenshot (`Â·`, `â€"`)
+  was a **preview artifact** -- the file is valid UTF-8 and `MIMEText`
+  declares the charset; `python -m http.server` does not.
+
+  `tests/test_a_demo_email_is_a_template.py` (66 tests, 12/12 mutations
+  caught). 94 -> 102 templates.
+
+- **2026-12-27b (hold emails now say which template they came from):**
+  `gig_hold._dispatch_template` already had `template_key` in scope and
+  `scheduler.send_email` has accepted it since `email_log` began; it simply
+  was not passed. One line, and 27 of the 153 unattributed rows found while
+  scoping the sweep. The rest of that gap is still open -- 29 of 32
+  `_smtp_send` call sites pass no key.
 
 - **2026-12-26c (a test with an expiry date, and three that then passed for
   the wrong reason):** Found by the full suite, not by looking for it.
