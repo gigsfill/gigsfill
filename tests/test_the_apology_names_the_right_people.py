@@ -80,18 +80,38 @@ def test_it_does_not_blame_the_reader():
         assert phrase not in body, f"this reads as blame: {phrase!r}"
 
 
-def test_it_says_the_account_survived():
-    """The first question a reader has, and the reason they might not
-    bother: is my stuff still there."""
-    assert "Nothing was lost" in TEMPLATES[KEY]["body"]
+def test_it_names_what_is_actually_there():
+    """The first question a reader has: is my stuff still here.
+
+    2026-12-27, the owner: *"did they actually set anything up yet? if
+    not, lose this"*. **Checked**: both recipients filled in a real signup
+    profile -- a bio of 456 and 166 characters, location, artist type,
+    lineup, repertoire and styles -- so the reassurance is TRUE and stays.
+    What they have NOT got is photos, video, availability or a single gig.
+
+    So the copy names the three things that really exist rather than
+    claiming "anything you set up", which was vague enough to promise a
+    body of work that is not there. If a future recipient has an empty
+    profile this sentence becomes false for them, which is why it names
+    its contents instead of gesturing at them."""
+    body = TEMPLATES[KEY]["body"]
+    assert "your bio, where you are based and what you play" in body
+    assert "anything you set up" not in body, (
+        "vague enough to promise more than these accounts hold")
 
 
-def test_it_offers_the_way_out_as_well_as_the_way_in():
-    """Somebody who has waited two months may simply want the account
-    gone, and an apology that only offers 'confirm' is not an apology."""
+def test_the_only_action_is_the_one_link():
+    """An earlier draft also offered *"reply and we'll close the
+    account"*. The owner cut it (2026-12-27) -- an owner decision
+    reversing my own, repointed here rather than worked around, which is
+    this repo's rule for exactly that. One email, one thing to do."""
     body = TEMPLATES[KEY]["body"]
     assert "{{verify_url}}" in body
-    assert "closed the account" in body
+    assert "closed the account" not in body
+    # One call to action, not two.
+    assert body.count("<a href=") == 3, (
+        "expected the logo link, the confirm button and the footer link "
+        "only -- a second action dilutes the one that matters")
 
 
 def test_the_link_window_is_not_written_out_by_hand():

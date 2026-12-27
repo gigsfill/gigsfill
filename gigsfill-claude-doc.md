@@ -57,8 +57,26 @@ The list below tracks meaningful changes after the initial sync from the codebas
   already-verified account, so clicking the link in a test cannot mark
   somebody else's address as confirmed.
 
-  13 tests, 6/6 mutations caught. 102 -> 103 templates. Sent once, to
-  `jcarta@gigsfill.com` only.
+  **Two cuts on the owner's read of the draft (same day).** The
+  *"if you would rather we closed the account, just reply"* line is GONE:
+  one email, one thing to do, and a second action dilutes the one that
+  matters. That reverses my own design call, so the test asserting its
+  presence was repointed rather than worked around -- this repo's rule for
+  exactly that -- and now pins the opposite, plus a count of the anchors
+  in the body so a second call to action cannot creep back.
+
+  And he asked the right question about the reassurance panel: *"did they
+  actually set anything up yet? if not, lose this"*. **Checked rather than
+  assumed, and the answer kept it** -- both recipients filled in a real
+  signup profile, with bios of 456 and 166 characters, location, artist
+  type, lineup, repertoire and styles. What they have NOT got is photos,
+  video, availability or a single gig, which is why the copy now names the
+  three things that exist (*"your bio, where you are based and what you
+  play"*) instead of claiming *"anything you set up"* -- vague enough to
+  promise a body of work that is not there.
+
+  13 tests, 6/6 mutations caught. 102 -> 103 templates. Sent twice, to the
+  operator address only, and nothing has gone to any of the three artists.
 
 - **2026-12-27 (the only emails a prospect ever sees were f-strings):**
   `routes/demo_requests.py` was the last user-facing mail in `routes/`
