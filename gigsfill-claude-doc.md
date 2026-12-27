@@ -8,6 +8,58 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-27c (the apology the 2026-10-14 outage never got):** The owner,
+  on being shown that two real artists had never received a verification
+  email: *"let's not send verification emails. i want you to send me a test
+  email that these users would receive. we need to aplogize and let them
+  know we realized they never received email, etc..."*
+
+  **The audience is smaller than the incident, and that is the finding.**
+  The 2026-10-14f entry names four users whose signup verification emails
+  were dropped. Checked rather than assumed: **#43 and #45 have since
+  verified on their own**, so an apology telling them "we never sent it"
+  would be the accurate-sounding sentence saying the opposite of the
+  truth. The honest audience is *inside the outage window AND still
+  unverified*, which is **two** -- Katluna & The Chills (never logged in)
+  and NadeanSings (reset their password in November and logged in on
+  2026-12-15, still unverified, two months on a half-finished account).
+
+  **It is deliberately not every unverified user.** Faultline (uid 41)
+  signed up on 2026-10-10, three days BEFORE the outage began, and is also
+  unverified. There is no evidence their mail failed -- they simply never
+  clicked -- so telling them "it was never sent" would be a guess dressed
+  as a fact. They want the ordinary `email_verification` re-send.
+
+  `account_verification_missed` is the template, in the house light shell.
+  `{{link_window}}` comes from `VERIFY_TOKEN_MAX_AGE_HUMAN`, which is
+  derived from `VERIFY_TOKEN_MAX_AGE` (30 days), so the copy cannot
+  disagree with the constant -- a test fails on a literal "30 days" in the
+  body. It offers the way OUT as well as the way in ("if you would rather
+  we closed the account, just reply"), because somebody who has waited two
+  months may simply want it gone, and an apology that only offers
+  *confirm* is not an apology.
+
+  **There is deliberately NO automated sender**, and
+  `tests/test_the_apology_names_the_right_people.py` holds a tripwire on
+  that: nothing in `backend/` outside `email_templates.py` may name the
+  key. It is a one-off apology for a closed incident, and a scheduler job
+  that mails an apology on a timer is how one person receives it four
+  times -- and it would reach the people the measured audience excludes,
+  because no code anywhere encodes that list.
+
+  **One test note worth keeping.** The test send returned `False` from a
+  bare shell and `True` once `.env` was loaded: a plain shell in
+  `/opt/gigsfill` has no environment, so the Zoho transport reads as
+  unconfigured, `transport_needs_password()` returns True and the blank
+  password refuses the send. Same trap as always, this time while
+  verifying rather than while coding. The test was rendered with uid 44's
+  real name and signup date but a verify token minted for the OWNER's
+  already-verified account, so clicking the link in a test cannot mark
+  somebody else's address as confirmed.
+
+  13 tests, 6/6 mutations caught. 102 -> 103 templates. Sent once, to
+  `jcarta@gigsfill.com` only.
+
 - **2026-12-27 (the only emails a prospect ever sees were f-strings):**
   `routes/demo_requests.py` was the last user-facing mail in `routes/`
   outside the template system, and it is the sharpest case of the owner's

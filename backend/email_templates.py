@@ -1016,6 +1016,59 @@ TEMPLATES = {
 </tbody>
 </table>''',
     },
+    "account_verification_missed": {
+        # 2026-12-27. The apology for the 2026-10-14 outage, which dropped
+        # four signup verification emails to real people (changelog
+        # 2026-10-14f). That entry fixed the CAUSE and never remediated the
+        # victims: nobody re-sent, and two of the four are still unverified
+        # two and a half months later, one of them having reset their
+        # password and logged in since without ever being told why their
+        # account was half-finished.
+        #
+        # **Measured before it was written.** Of the four, #43 and #45 have
+        # since verified on their own, so they must NOT receive this -- an
+        # apology for an email somebody evidently did get is the
+        # accurate-sounding sentence saying the opposite of the truth. The
+        # honest audience is the users who were inside the outage window
+        # AND are still unverified, which is TWO.
+        #
+        # Deliberately NOT sent to every unverified user. One other
+        # account (uid 41) signed up three days BEFORE the outage and is
+        # also unverified; we have no evidence their mail failed, so
+        # telling them "we never sent it" would be a guess dressed as a
+        # fact. They want the ordinary `email_verification` re-send.
+        #
+        # There is deliberately NO automated sender for this. It is a
+        # one-off apology for a specific, closed incident, and a scheduler
+        # job that mails an apology on a timer is how one person gets it
+        # four times.
+        "subject": 'We owe you an apology — your GigsFill account was never finished',
+        "body": '''<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa;">
+<tbody>
+<tr>
+<td style="padding: 40px 20px;">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<tbody>
+<tr>
+<td style="padding: 32px 40px 24px 40px; border-bottom: 1px solid #eee;"><a href="https://gigsfill.com" target="_blank" style="text-decoration:none;border:0;display:inline-block;"><img src="https://gigsfill.com/app/static/img/gigsfill-logo_light.png" alt="GigsFill" width="160" height="40" style="height: 40px; width: 160px; max-width: 160px; display: block; border: 0; outline: none;"></a></td>
+</tr>
+<tr>
+<td style="padding: 32px 40px;">
+<h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111827;">We owe you an apology</h1><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">Hi {{user_name}},</p><p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">You created a GigsFill account on <strong>{{signup_date}}</strong>, and we never sent you the email that would have finished setting it up. That was a fault on our end, not anything you did &mdash; and because the email never left our system, there was no way for you to know it was missing.</p><p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">We are sorry it has taken us this long to notice.</p><table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 6px; margin: 0 0 24px 0;"><tbody><tr><td style="padding: 18px 20px;"><p style="margin: 0 0 6px 0; font-size: 15px; line-height: 1.55; color: #5b21b6; font-weight: 600;">Your account is still here.</p><p style="margin: 0; font-size: 14px; line-height: 1.55; color: #5b21b6;">Nothing was lost. Your profile and anything you set up are exactly as you left them &mdash; the only thing missing is this one click.</p></td></tr></tbody></table><p style="margin: 0 0 20px 0;"><a href="{{verify_url}}" style="display:inline-block;background-color:#8b5cf6;background-image:linear-gradient(135deg,#8b5cf6,#06b6d4);border:1px solid #8b5cf6;color:#ffffff;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:600;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">Confirm my email address</a></p><p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">That link works for the next {{link_window}}. If it has expired by the time you get to it, sign in and we will send you a fresh one straight away.</p><p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #4b5563;">And if you would rather we closed the account, just reply to this email and we will take care of it.</p><p style="margin: 0 0 24px 0; font-size: 14px; color: #6b7280;">— John, GigsFill</p>
+</td>
+</tr>
+<tr>
+<td style="padding: 24px 40px; background-color: #f8f9fa; border-top: 1px solid #eee;">
+<p style="margin: 0; color: #6b7280; font-size: 12px; text-align: center;">&copy; 2026 GigsFill &middot; <a href="https://gigsfill.com" style="color: #1a1a2e; text-decoration: none;">gigsfill.com</a></p>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>''',
+    },
     "artist_connect_account_action_needed": {
         # 2026-12-26. This was an f-string in
         # `services/connect_health._maybe_email_artist`, the last

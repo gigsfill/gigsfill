@@ -1,0 +1,131 @@
+"""The apology for the 2026-10-14 outage, and who may receive it.
+
+That outage dropped four signup verification emails to real people
+(changelog 2026-10-14f). The entry fixed the CAUSE and never remediated
+the victims: nobody re-sent, and two of the four were still unverified two
+and a half months later -- one of them having reset their password and
+logged in since, without ever being told why their account was
+half-finished.
+
+**The audience was measured, and it is smaller than the incident.** Of the
+four named in that entry, #43 and #45 have since verified on their own.
+Sending them "we never sent you the email" would be an accurate-sounding
+sentence saying the opposite of the truth -- this repo's recurring failure
+shape. The honest audience is: inside the outage window AND still
+unverified.
+
+**And it is NOT every unverified user.** One other account signed up three
+days BEFORE the outage and is also unverified. We have no evidence their
+mail failed; they simply never clicked. Telling them "it was never sent"
+would be a guess dressed as a fact, and they want the ordinary
+`email_verification` re-send instead.
+
+**There is deliberately no automated sender**, and the last test here is a
+tripwire for that. This is a one-off apology for a specific, closed
+incident; a scheduler job that mails an apology on a timer is how one
+person receives it four times. It is sent by hand, once, to a list a human
+has read.
+"""
+
+import ast
+import os
+import re
+
+import pytest
+
+from backend.email_templates import TEMPLATES
+
+
+KEY = "account_verification_missed"
+SUPPLIED = {"user_name", "signup_date", "verify_url", "link_window"}
+
+
+def test_the_template_exists():
+    assert KEY in TEMPLATES
+
+
+def test_it_carries_the_house_shell():
+    body = TEMPLATES[KEY]["body"].lstrip()
+    assert body.startswith('<table role="presentation"')
+    assert "#f8f9fa" in TEMPLATES[KEY]["body"]
+
+
+def test_it_advertises_only_what_the_sender_supplies():
+    """A `{{var}}` nothing fills mails literal braces to someone we have
+    already let down once."""
+    found = set(re.findall(r"\{\{(\w+)\}\}", TEMPLATES[KEY]["body"]))
+    assert found <= SUPPLIED, f"unsupplied: {sorted(found - SUPPLIED)}"
+
+
+@pytest.mark.parametrize("var", sorted(SUPPLIED))
+def test_every_supplied_variable_is_used(var):
+    """An unused variable here means a sentence was cut and the value is
+    now computed for nothing -- the inertness shape."""
+    assert "{{" + var + "}}" in TEMPLATES[KEY]["body"], var
+
+
+def test_it_takes_the_blame():
+    """The whole point. A version that says 'you never confirmed your
+    address' is the same email we already failed to send."""
+    body = TEMPLATES[KEY]["body"].lower()
+    assert "fault on our end" in body
+    assert "not anything you did" in body
+    assert "sorry" in body
+
+
+def test_it_does_not_blame_the_reader():
+    body = TEMPLATES[KEY]["body"].lower()
+    for phrase in ("you did not", "you never clicked", "you failed",
+                   "you forgot", "please remember"):
+        assert phrase not in body, f"this reads as blame: {phrase!r}"
+
+
+def test_it_says_the_account_survived():
+    """The first question a reader has, and the reason they might not
+    bother: is my stuff still there."""
+    assert "Nothing was lost" in TEMPLATES[KEY]["body"]
+
+
+def test_it_offers_the_way_out_as_well_as_the_way_in():
+    """Somebody who has waited two months may simply want the account
+    gone, and an apology that only offers 'confirm' is not an apology."""
+    body = TEMPLATES[KEY]["body"]
+    assert "{{verify_url}}" in body
+    assert "closed the account" in body
+
+
+def test_the_link_window_is_not_written_out_by_hand():
+    """`VERIFY_TOKEN_MAX_AGE_HUMAN` is derived from the constant so the
+    copy cannot disagree with it. A literal "30 days" in the body goes
+    stale the moment the constant moves."""
+    body = TEMPLATES[KEY]["body"]
+    assert "{{link_window}}" in body
+    assert "30 days" not in body, "the window is hard-coded in the copy"
+
+
+def test_nothing_sends_this_automatically():
+    """The tripwire. A sweep, a scheduler tick or a route that mails this
+    is how a one-off apology reaches somebody four times -- and it would
+    reach people the measured audience deliberately excludes, because no
+    code anywhere knows that list.
+    """
+    root = os.path.join(os.path.dirname(__file__), "..", "backend")
+    hits = []
+    for dirpath, _dirs, files in os.walk(root):
+        for fn in files:
+            if not fn.endswith(".py"):
+                continue
+            path = os.path.join(dirpath, fn)
+            with open(path, encoding="utf-8") as fh:
+                src = fh.read()
+            if KEY not in src:
+                continue
+            # The definition itself is fine; a CALL naming it is not.
+            if os.path.abspath(path) == os.path.abspath(
+                    os.path.join(root, "email_templates.py")):
+                continue
+            hits.append(os.path.relpath(path, root))
+    assert not hits, (
+        f"{KEY} is referenced by {hits} -- if an automated sender is "
+        "really wanted, the audience rule in this file's docstring has to "
+        "move into code first, because nothing else encodes it")
