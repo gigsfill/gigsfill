@@ -8,6 +8,64 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-28b (a deep-dive pass: one defect, one stale pointer, and six
+  clean bills):** Asked for another sweep of everything. What it found is
+  mostly worth recording as CLEAN, so the next pass does not re-derive it.
+
+  **One real defect, and it was mine.** `PRAGMA foreign_key_check`
+  reported a violation on `platform_settings`: that table's `updated_by`
+  is `INTEGER REFERENCES users(id)`, and flipping the mail hold earlier in
+  the session wrote a free-text note into it. SQLite does not enforce
+  column types, so the string was accepted silently and only the FK check
+  saw it. Set to NULL -- the honest value, since no signed-in user made
+  that change through the app. Zero violations now; `integrity_check` ok.
+
+  **One stale pointer, the same one twice.** CLAUDE.md was corrected on
+  12-26 for naming `artist-profile-init.js` as the public profile
+  renderer. The identical claim was still in
+  `_resolve_booking_contact`'s own docstring in `routes/artists.py` -- the
+  doc was fixed and the CODE was not, which is the copy that actually
+  misleads someone mid-edit. It now names `artist-profile-v2.js` and
+  points at the `booking_contact.for_viewer` gate.
+
+  **Clean, and worth knowing it is clean:** no stuck money (0 processing,
+  0 payment_failed, 0 charge_retry, 0 pending_transfer, all venues
+  active); no scheduler or API errors in three days; **no cache-buster
+  disagreements and no unversioned shared JS** -- that documented trap is
+  fully closed; no orphan rows in any of the nine tables that FK to
+  `gigs`; no NOT NULL drift between `db.py` and production; 173 `typeof`
+  guards and not one inert; no stuck contracts, expired-but-live hold
+  offers, or slots pointing at a cancelled gig.
+
+  **Security, second pass.** 38 state-changing endpoints take no required
+  session and all are legitimate -- auth, token-gated links, the Stripe
+  webhook, public RSVP. `approve_booking` was checked closely because it
+  creates an obligation and takes only an optional user: it verifies the
+  token against `pending_approval_tokens` WITH expiry, or requires a
+  session plus `check_venue_access`, and a GET carrying a token renders a
+  confirm form rather than mutating -- the Jul 2026 prefetch defense. Both
+  retired relays (`/api/recommend`, the legacy invite endpoint) return
+  **410** live.
+
+  **One thing noted and deliberately NOT changed:**
+  `GET /api/artists/{id}` -- the endpoint the 12-26 scraper walked -- has
+  no rate limit at all. nginx's two `limit_req` locations cover the auth
+  paths and `/api/(gigs|venues|artists)/public`, and the catch-all
+  `location /` has none. The data behind it is gated now, so what remains
+  is roster enumeration and a DoS surface. Adding a limit to the catch-all
+  would touch every authenticated endpoint, including a page load that
+  fires many calls at once, so it is a judgment call for the owner rather
+  than a quiet edit.
+
+  **And a non-finding worth keeping, because it is the documented trap.**
+  Two gigs sat `open` past their date and looked like a sweep that had
+  stopped running. It had not: `_prune_expired_unbooked_gigs` builds its
+  cutoff from **platform-local** time and the check above used
+  `date('now')`, which is UTC. At 17:32 Pacific on 12-27 the UTC date is
+  already 12-28, so the UTC arithmetic said one gig qualified and the
+  sweep's own arithmetic said it did not. The sweep was right. Three
+  clocks, and the one in the analysis was wrong.
+
 - **2026-12-28 (half the mail could not be traced to a template):**
   `email_log` has recorded every outbound message since 2026-11-13, and
   **258 of its first 447 rows carried a NULL `template_key`** -- so "what
