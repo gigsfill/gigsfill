@@ -5,7 +5,7 @@ from backend.db import get_db
 from backend.routes.auth import get_current_user, get_optional_user
 from datetime import datetime
 import logging
-from backend.utils import to_admin_bool, utcnow_naive
+from backend.utils import coerce_frequency_days, to_admin_bool, utcnow_naive
 from backend.rate_limiter import limiter
 
 logger = logging.getLogger("gigsfill.venues")
@@ -44,7 +44,9 @@ def create_venue(data: dict, user=Depends(get_current_user), db=Depends(get_db))
     default_pay_dollars, default_pay_cents = split_default_pay(
         data.get("default_pay"))
     
-    performance_frequency = data.get("performance_frequency_days", 30)
+    # See `coerce_frequency_days`: the column is INTEGER in name only.
+    performance_frequency = coerce_frequency_days(
+        data.get("performance_frequency_days"), default=30)
     capacity = data.get("capacity", 0)
     
     # Get amenity fields - EXACT match to signup
@@ -1038,7 +1040,11 @@ def update_venue(venue_id: int, data: dict, request: Request,
         "notes_to_artists_visible": (
             None if data.get("notes_to_artists_visible") is None
             else (1 if int(data.get("notes_to_artists_visible") or 0) else 0)),
-        "artist_frequency_days": data.get("artist_frequency_days"),
+        # None leaves the stored rule alone under the COALESCE below,
+        # which is also where an unreadable value lands -- a junk PUT
+        # must not silently reset a rule the venue never retyped.
+        "artist_frequency_days": coerce_frequency_days(
+            data.get("artist_frequency_days")),
         "website_url": data.get("website_url"),
         # 2026-09-14: same 0/1/None coercion for website_public. None →
         # COALESCE preserves the stored value; 0 or 1 → explicit toggle.
@@ -1361,7 +1367,11 @@ def resolve_preferred_request(
     action = data.get("action")
     pay_dollars = data.get("pay_dollars_override")
     pay_cents = data.get("pay_cents_override")
-    frequency_days = data.get("frequency_days_override")
+    # Same column family, same affinity trap: every reader COALESCEs
+    # this ahead of the venue default, so junk here poisons the read
+    # for one artist exactly as the venue column does for all of them.
+    frequency_days = coerce_frequency_days(
+        data.get("frequency_days_override"))
 
     if action not in ("approved", "denied"):
         raise HTTPException(400, "Invalid action")

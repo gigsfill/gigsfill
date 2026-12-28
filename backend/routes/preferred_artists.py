@@ -5,6 +5,7 @@ from sqlalchemy import text
 from backend.db import get_db
 from backend.routes.auth import get_current_user
 from backend.rate_limiter import limiter
+from backend.utils import coerce_frequency_days
 from backend.utils import get_all_entity_users
 from backend.utils import utcnow_naive
 from backend.services.venue_clock import VenueClock as _VenueClock
@@ -2479,7 +2480,10 @@ async def update_preferred_artist_override(id: int, request: Request, db=Depends
     if "frequency_days_override" in data:
         val = data["frequency_days_override"]
         updates.append("frequency_days_override = :freq")
-        params["freq"] = int(val) if val is not None and val != '' else None
+        # `int(val)` raised a bare 500 on anything non-numeric; the
+        # helper lands it on None instead, which is this column's own
+        # spelling of "no override, use the venue default".
+        params["freq"] = coerce_frequency_days(val)
     
     if updates:
         # Snapshot the row before so the audit log captures the

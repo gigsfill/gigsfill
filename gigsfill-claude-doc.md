@@ -8,6 +8,90 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-28g (a frequency rule is a number, at all four doors):**
+
+  Follow-up to the 500 that 12-28f describes finding on film. The demo
+  seed wrote the word `"Weekly"` into `venues.artist_frequency_days`, and
+  the honest half of that entry was that production is clean (28/30/60/90
+  only) and the control is `<input type="number" min="0" max="365">`, so
+  no venue can do it through the UI. What was left standing was the
+  hardening: **none of the doors is typed by FastAPI** -- each takes a
+  bare `dict` -- so an API client could, and nothing downstream survives
+  it.
+
+  **SQLite's affinity is why a column declared INTEGER needs a guard.**
+  It converts `"30"` to the integer 30 and is a silent NO-OP on
+  `"Weekly"`, which it stores as TEXT in that INTEGER column. So the bad
+  value is accepted without complaint at the door and every READER
+  crashes on it afterwards: `gig_modal`'s `int(freq_days)` 500s the gig
+  modal **for every artist at that venue**, not only the one whose
+  booking triggered it, and `open_gig_digest`'s `freq_days > 0` raises
+  `TypeError` mid-sweep. The blast radius is the whole venue, from one
+  write.
+
+  **`utils.coerce_frequency_days` is the one coercion**, placed beside
+  `to_admin_bool` and under the same rule: call it, never restate the
+  parse inline. **FOUR doors**, and they spell the key four different
+  ways, which is exactly why this cannot be a Pydantic model per route --
+  `auth.signup` (`performance_frequency`), `POST /api/venues`
+  (`performance_frequency_days`), `PUT /api/venues/{id}`
+  (`artist_frequency_days`) and the preferred-artist PATCH
+  (`frequency_days_override`). A fifth door was found while sweeping:
+  `venues.py`'s respond-to-request endpoint bound
+  `frequency_days_override` with no coercion at all, the same poison one
+  column over, where every reader `COALESCE`s it AHEAD of the venue
+  default -- so junk there breaks the read for one artist exactly as the
+  venue column does for all of them. The preferred-artist PATCH's bare
+  `int(val)` was the one door that failed LOUDLY (a 500 at the write,
+  which poisons nothing); it goes through the helper now so all four
+  agree.
+
+  **An unreadable value means "not told", and the default belongs to the
+  CALLER.** The two create paths pass 30, the figure the signup form
+  itself offers; both update paths pass `None` so a junk PUT leaves the
+  stored rule ALONE rather than resetting it to something the venue never
+  typed. Those two directions do not tolerate each other's value: a
+  create door with no default writes NULL where the form promises 30, and
+  an update door given 30 is the destructive half. Out of range CLAMPS
+  rather than falling back, because a number we can read is an intention
+  we can honor -- 1000 means "a very long time" and 365 is the nearest
+  thing to it, while a negative means no limit, which is what 0 already
+  spells and what every reader's `> 0` test already does with it.
+
+  **A ZERO IS AN ANSWER** and is the one mutation of the helper that is
+  silently destructive: 0 is this field's own spelling of *unlimited*, so
+  a guard written `if not raw` imposes a 30-day rule on every venue that
+  deliberately chose no limit. Pinned by its own case.
+
+  Four test lessons, two of them from mutants that survived a first
+  draft. **`default=30` lives only in the keyword**, so dropping it from
+  signup leaves every behavioral assertion green AND
+  `test_fresh_signup.py` green (its venue sends the field) while an
+  omitting signup silently stores NULL -- the defaults are therefore read
+  per door out of the AST. The **call site is the property** for the same
+  reason the `_resolve_booking_contact` sweep needed one: every assertion
+  about the helper calls it directly, so deleting its one use in a route
+  changes nothing. **`OverflowError` is not decoration** -- `float("inf")`
+  parses and `int()` of it then raises, so a bare `ValueError` guard 500s
+  the write door on the literal string `"inf"`, which is how the suite
+  found a hole in the fix itself. And the sweep had to be scoped to a
+  receiver named `data`: its first version matched any dict `.get` and
+  reported six false offenders that are all DB-ROW reads
+  (`(_vf or {}).get(...)`, `pref.get(...)`), which are correctly
+  uncoerced because the guard belongs at the door -- a sweep that cannot
+  tell a row from a request body hides itself behind its own noise.
+  One branch was **deleted rather than pinned**: an explicit
+  `isinstance(raw, bool)` guard survived mutation as an equivalent
+  mutant, because the parse goes through `str()` and `float("True")`
+  already refuses it, and an unexercised guard reads as the thing keeping
+  `True` from becoming a one-day rule.
+
+  `tests/test_a_frequency_rule_is_a_number.py` (36 cases) is the sweep;
+  it also proves the PREMISE in SQLite rather than assuming it, the
+  "constraint IS the bug" rule, since a test that assumed the column
+  refused a string would pass against a door with no guard at all.
+  Sections updated: this changelog.
+
 - **2026-12-28f (the slate, finished: Payments, Find Gigs, Showcases,
   Getting Paid):**
 

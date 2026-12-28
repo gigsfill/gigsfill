@@ -181,6 +181,74 @@ def to_admin_bool(v):
     return bool(v)
 
 
+# Both number inputs that write this field declare `min="0" max="365"`
+# (`app/signup-new.html`, `app/user-profile.html`), and 0 means unlimited.
+FREQUENCY_DAYS_MIN = 0
+FREQUENCY_DAYS_MAX = 365
+
+
+def coerce_frequency_days(raw, default=None):
+    """A frequency-days value as a real integer, or `default`.
+
+    Covers `venues.artist_frequency_days` and
+    `preferred_artists.frequency_days_override` -- the same number, read
+    through one `COALESCE` in a dozen queries. Call it at every write
+    door; never restate the parse inline, the `to_admin_bool` rule and for
+    the same reason.
+
+    **Why a column declared INTEGER needs this.** SQLite's type affinity
+    converts `"30"` to the integer 30 and is a silent NO-OP on `"Weekly"`,
+    which it stores as TEXT in an INTEGER column -- so the bad value is
+    accepted at the door and every READER then crashes on it:
+    `gig_modal`'s `int(freq_days)` 500s the gig modal for EVERY artist at
+    that venue, not just the one whose booking triggered it, and
+    `open_gig_digest`'s `freq_days > 0` raises `TypeError` mid-sweep.
+    None of the four doors is typed by FastAPI (each takes a bare `dict`),
+    and each spells the key differently (`performance_frequency`,
+    `performance_frequency_days`, `artist_frequency_days`,
+    `frequency_days_override`), which is why the guard belongs here rather
+    than in a Pydantic model per route.
+
+    **An unreadable value means "not told"**, which is why `default`
+    belongs to the caller: the two create paths pass 30, the figure the
+    signup form itself offers, while both update paths pass `None` so a
+    junk value leaves the stored rule ALONE instead of silently resetting
+    it to something the venue never typed.
+
+    Out of range CLAMPS rather than falling back, because a number we can
+    read is an intention we can honor: 1000 means "a very long time" and
+    `FREQUENCY_DAYS_MAX` is the nearest thing to it, while a negative
+    means no limit, which is what 0 already spells and what every reader's
+    `> 0` test already does with it. A fraction truncates -- the column is
+    whole days.
+
+    A ZERO IS AN ANSWER and survives: it is this field's own spelling of
+    "unlimited", so a guard written `if not raw` would impose a 30-day
+    rule on every venue that deliberately chose no limit -- which is the
+    one mutation of this function that is silently destructive.
+
+    There is deliberately NO `isinstance(raw, bool)` guard, though `True`
+    reaching `int()` would read as a one-day rule: the parse goes through
+    `str()` first, so a JSON `true` arrives as `"True"`, which `float()`
+    refuses on its own. A mutation removing such a guard SURVIVES every
+    test here, because it is an equivalent mutant rather than a gap, and
+    an unexercised branch reads as the thing keeping `True` out.
+    """
+    if raw is None:
+        return default
+    txt = str(raw).strip()
+    if txt == "":
+        return default
+    try:
+        days = int(float(txt))
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError is not decoration: `float("inf")` parses and then
+        # `int()` of it raises, so a bare ValueError guard 500s the write
+        # door on the literal string "inf". `"nan"` raises ValueError.
+        return default
+    return max(FREQUENCY_DAYS_MIN, min(FREQUENCY_DAYS_MAX, days))
+
+
 # ─── Per-venue timezone support ────────────────────────────────────────────────
 #
 # Each venue has its own IANA timezone (column `venues.timezone`). Used for:

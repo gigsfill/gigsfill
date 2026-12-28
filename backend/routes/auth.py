@@ -786,7 +786,13 @@ def signup(request: Request, data: dict, response: Response):
             default_pay_dollars, default_pay_cents = split_default_pay(
                 data.get("default_pay"))
             
-            performance_frequency = data.get("performance_frequency", 30)
+            # Coerced, never bound raw: this column is INTEGER in name
+            # only -- SQLite stores an unparseable string as TEXT and
+            # every reader then crashes on it. 30 is the figure the
+            # signup form itself offers, so "not told" lands there.
+            from backend.utils import coerce_frequency_days as _cfd
+            performance_frequency = _cfd(
+                data.get("performance_frequency"), default=30)
             capacity = data.get("capacity", 0)
             
             # v73: Get amenity fields
