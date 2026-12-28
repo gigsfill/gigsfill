@@ -8,6 +8,67 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-28d (the key rotation of 2026-09-22 was finally finished):**
+  `GIGSFILL_SECRET_KEY_PREVIOUS` was removed from the `secret.conf`
+  drop-in on BOTH units. 97 days after the rotation; the grace window
+  closed on 12-21.
+
+  **What the second key was for.** `GIGSFILL_SECRET_KEY` signs a dozen
+  token families that are verified by SIGNATURE ALONE, with no database
+  lookup -- one-click unsubscribe (90d), contact reply and admin reply
+  (90d), six demo-prospect links (30-60d), gig-reminder responses,
+  line-up reaffirm, user-message replies. Rotating the key means every
+  one of those already sitting in somebody's inbox was signed with the
+  old one, and a signature made by a key the server no longer knows is
+  indistinguishable from a forgery. `signing_keys()` returns both, newest
+  first, and `loads_rotating` tries each in turn, so sent links keep
+  working while new ones are signed with the new key.
+
+  **Why the grace period exists at all** is deliverability, not
+  convenience: Gmail and Yahoo have required a working one-click
+  unsubscribe from bulk senders since 2024, and a hard cutover would have
+  turned every unsubscribe link already mailed into a dead end -- people
+  press "mark as spam" instead, and the domain that takes the reputation
+  hit is the one also carrying contracts and payout notices. Sessions
+  deliberately do NOT use the rotating path; logging everyone out is the
+  POINT of a rotation.
+
+  **Why finishing it matters.** A key still listed is still a working
+  key. Until the old one is out of the environment the rotation has paid
+  its inconvenience and bought none of its security, and the usual reason
+  to rotate is that the old key may be compromised. 90 days is the number
+  because the longest token it signs lives 90 days; past that it is dead
+  weight with a live key's privileges.
+
+  **Three checks, and only the last two prove anything.** Editing the file
+  proves nothing: without `systemctl daemon-reload` systemd keeps serving
+  the old drop-in while the file reads correctly -- the stale-cache-buster
+  shape, in systemd. So the gates were the RUNNING PROCESSES
+  (`/proc/<pid>/environ` on both units: `_PREVIOUS=0 CURRENT=1`) and a
+  functional round trip: `signing_keys()` returns 1, a freshly minted
+  token verifies, and **a token signed with a foreign key is now
+  REJECTED** -- which is the only assertion that distinguishes a finished
+  rotation from an edited file. Both drop-ins were backed up first
+  (`secret.conf.bak-20261228-023646`) and verified byte-identical, and
+  they remain mirrored, which `db.py`'s own note requires or the scheduler
+  cannot sign.
+
+  Live afterwards: both units active, zero errors in either journal, and
+  the homepage, app, API, a vanity URL and the calendar all 200.
+
+  **A correction worth recording:** this was reported to the owner several
+  times as something only he could do, because an early sandbox denial on
+  an unrelated command was generalised into "systemd edits are refused".
+  `sudo` works here. The denial should have been tested rather than
+  assumed.
+
+  Noted while checking what the repo says about it: `nginx-gigsfill.conf`
+  is tracked TWICE, in `ops/` and in `scripts/`. All three copies (plus
+  live) agree on code lines today, and `tests/test_the_two_csps_agree.py`
+  compares the app's CSP against the `scripts/` one only -- so the `ops/`
+  copy is a second declaration nothing watches. Not a defect now; it is
+  the shape the CSP drift of Jul 2026 came in.
+
 - **2026-12-28c (76 KB of dead JavaScript, and an honest "no" on the rate
   limit):** The owner: *"delete dead files if we don't need. and, the rate
   limit issue, not sure what this really is, but if it's critical or

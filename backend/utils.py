@@ -100,7 +100,20 @@ def signing_keys():
     of a rotation.
 
     Drop `GIGSFILL_SECRET_KEY_PREVIOUS` once the longest TTL (90 days)
-    has elapsed since the rotation.
+    has elapsed since the rotation. **Done for the 2026-09-22 rotation on
+    2026-12-28**, 97 days in -- the variable is gone from the `secret.conf`
+    drop-in on BOTH units and from both running processes, and this
+    function now returns a single key. The mechanism stays, because the
+    next rotation needs it; what must not linger is the retired KEY.
+
+    Finishing it is the half that is easy to skip. Until the old key is
+    actually out of the environment it is still a working key, so a
+    rotation left in this state has paid the inconvenience and bought
+    none of the security -- and the usual reason to rotate is that the
+    old key may be compromised. The check that it took is not that the
+    file was edited: it is that a token signed with a foreign key is now
+    REJECTED, and that `systemctl daemon-reload` ran, without which
+    systemd keeps serving the old drop-in while the file reads correctly.
     """
     import os
     keys = []
