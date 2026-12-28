@@ -1062,7 +1062,8 @@ class EmailService:
             return ''
         return self.render_template(template['body'], variables)
 
-    def _send_raw(self, to_email: str, subject: str, html_body: str) -> bool:
+    def _send_raw(self, to_email: str, subject: str, html_body: str,
+                  template_key: str = None) -> bool:
         """Send a raw HTML email (bypasses user preference checks). For non-registered users."""
         if not self.enabled:
             logger.error("EMAIL DROPPED - raw send to %s: EmailService is disabled",
@@ -1081,7 +1082,11 @@ class EmailService:
             msg['To'] = to_email
             msg.attach(_Text(html_body, 'html'))
             import smtplib as _smtp
-            _smtp_send(self.smtp_server, self.smtp_port, self.smtp_username, self.smtp_password, msg)
+            # Named so the `email_log` row is filed under the template the
+            # caller rendered -- these raw senders are handed a finished
+            # subject and body, so only the caller knows the key.
+            _smtp_send(self.smtp_server, self.smtp_port, self.smtp_username,
+                       self.smtp_password, msg, template_key=template_key)
             return True
         except Exception as e:
             logger.error(f"_send_raw FAILED to {to_email}: {e}")
@@ -1092,7 +1097,8 @@ class EmailService:
         return self._send_raw(to_email, subject, html_body)
 
 
-    def _send_raw_email(self, to_email: str, subject: str, html_body: str) -> bool:
+    def _send_raw_email(self, to_email: str, subject: str, html_body: str,
+                        template_key: str = None) -> bool:
         """Send a raw HTML email without adding any wrapper"""
         import smtplib
         from email.mime.text import MIMEText
@@ -1127,7 +1133,8 @@ class EmailService:
         self.last_error = None
         self.last_error_permanent = False
         try:
-            _smtp_send(self.smtp_server, self.smtp_port, self.smtp_username, self.smtp_password, msg)
+            _smtp_send(self.smtp_server, self.smtp_port, self.smtp_username,
+                       self.smtp_password, msg, template_key=template_key)
             logger.info(f"Raw email sent to {to_email}: {subject}")
             return True
         except Exception as e:

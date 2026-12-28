@@ -1496,7 +1496,8 @@ def _send_reset_email_direct(db, to_email: str, first_name: str, reset_url: str)
     # DigitalOcean blocks outbound SMTP from this droplet, so production
     # sends go out over the Zoho Mail HTTPS API. See email_service._smtp_send.
     from backend.email_service import _smtp_send
-    _smtp_send(smtp_server, smtp_port, smtp_email, smtp_password, msg)
+    _smtp_send(smtp_server, smtp_port, smtp_email, smtp_password, msg,
+               template_key='password_reset')
 
 
 @router.post("/api/reset-password")
@@ -1746,7 +1747,8 @@ def _send_verification_email(db, user_id: int, email: str, first_name: str, base
         # Shared transport — see email_service._smtp_send (Zoho HTTPS API
         # in production; DO blocks outbound SMTP from this droplet).
         from backend.email_service import _smtp_send
-        _smtp_send(smtp_server, smtp_port, smtp_email, smtp_password, msg)
+        _smtp_send(smtp_server, smtp_port, smtp_email, smtp_password, msg,
+                   template_key='email_verification')
         logger.info(f"_send_verification_email: sent directly to {email}")
     except Exception as _e2:
         logger.error(f"_send_verification_email fallback failed: {_e2}")

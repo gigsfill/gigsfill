@@ -2044,11 +2044,67 @@ sentence. One non-finding worth recording: the mojibake in the first
 screenshot (`Â·`, `â€"`) was a PREVIEW artifact -- the file is valid UTF-8
 and `MIMEText` declares the charset, while `python -m http.server` does
 not.
-**The attribution half is still open.** `gig_hold._dispatch_template` and
-every demo sender now pass `template_key`, which is 27 + the demo rows of
-the 153; the rest are **29 of 32 `_smtp_send` call sites** that render a
-template and never name it, most of them behind
-`payout_scheduler._send_html_email`'s 14 callers.
+**The attribution half was closed on 2026-12-28**, and how the scan kept
+being WRONG is the transferable part. `email_log` has carried every
+outbound message since 2026-11-13 and **258 of its first 447 rows had a
+NULL `template_key`**, so more than half the mail could not be traced to
+a template. Three separate things made the first scans wrong by a wide
+margin. **Aliased imports**: `email_dispatch` does
+`from backend.email_service import _smtp_send as _bk_smtp`, so a scan on
+the literal name reports that file as having NO transport calls at all --
+while it holds the largest group of unattributed rows. **Positional
+arguments**: `pooled_send(pool, msg, template_key, user_id)` is really
+called as `pooled_send(_smtp, msg, notification_type, None)`, so a
+keyword-only check called 61 sites broken when 58 were and would have
+"fixed" three that were already right; the index comes from
+`inspect.signature` now. And **the helper, not the call**:
+`payout_scheduler._send_html_email` had no such parameter, so its 14
+callers had nothing to pass -- the rule was unsatisfiable until it was
+threaded, and threading it is what let 13 of them name their template
+(the 14th is `_send_admin_alert`, which renders nothing).
+**`tests/test_every_send_names_its_template.py` DERIVES the rule rather
+than listing exemptions**, because a hand-classified list of thirty call
+sites is a second copy of a belief nobody re-reads -- the `TEMPLATE_VARS`
+mistake. The property is: *a send whose enclosing function renders a
+template must name it*, and operator mail, hand-built f-string bodies and
+the SMS gateway fall outside it automatically. **Three signals, and the
+third is the one that matters.** A renderer called directly; a renderer
+ONE CALL DEEP (the `mark_sent` correction again -- not two, or every
+route in the tree reaches a renderer eventually and the rule says
+nothing); and **a literal that is a known template key**, which is the
+only signal that catches `fire_cancelled_gig_blast`: it calls no renderer
+at any depth, because its `render()` is a LOCAL `{{var}}` substituter and
+the template row is fetched elsewhere. A mutation dropping that blast's
+key survived TWICE before the third signal existed, and adding it
+immediately found two more real senders
+(`admin._send_thread_email` -> `admin_user_message`,
+`user_messages._notify_admin_of_reply` -> `admin_user_reply_notice`).
+Comments and docstrings are stripped before that check, for the fifth
+time in this repo. **One gap is accepted and documented rather than
+hidden**: a typo in a hand-built LABEL (`showcase_venue_pitch`) is not
+caught, because a label is free text with nothing to check it against --
+the cost is one mislabelled column in the admin Email Log, and no
+delivery, preference or template lookup reads it. Result: **49 of 75
+transport call sites name their template, up from 4**, and the 26 that do
+not are operator mail, hand-built bodies and SMS.
+**Adding `template_key` broke 21 tests and none of them were about the
+code**: every stub of `send_email` / `_send_html_email` / `_smtp_send`
+with fixed arity raises `TypeError` on a new keyword, which the senders'
+own `except` swallows, so the outbox is empty and the assertions go
+vacuous. `**_kw` is the fix, and the blast tests are the ones that caught
+it honestly -- they carry an `assert outbox` guard that says *"nothing
+was sent, so every assertion here would be vacuous"* instead of passing.
+**Two tests needed repointing, and the distinction matters.**
+`test_every_template_has_a_sender.py` failed on
+`account_verification_missed` and was RIGHT -- a dropdown template nothing
+sends is a loose end, and the apology's audience rule lived only in a
+shell command. It moved into `services/outage_apology.py`, whose
+`recipients()` applies the rule to live rows and whose `send()` defaults
+to `dry_run=True`; the tripwire became *nothing calls the sender*. And
+`test_email_send_guards.py` pinned the LITERAL text of a call that gained
+a keyword -- a red suite saying nothing about the guard it protects -- so
+it anchors on the property now. A test that breaks on an argument list is
+not the same thing as a test that found something.
 
 **Four renderers substitute `{{var}}`, and the allowlist of composed-HTML
 keys lives in `backend/email_html_safe.py` — once.** `email_service`,

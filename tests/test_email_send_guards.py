@@ -78,8 +78,15 @@ def test_the_reminder_schedulers_only_record_a_send_that_went():
         "the availability reminder marks sent outside the success branch"
 
     sched = (Path(__file__).resolve().parent.parent / "backend" / "scheduler.py").read_text()
-    j = sched.index("if send_email(smtp_config, _uemail, subject, body):")
-    block = sched[j:j + 1600]
-    assert "_sent_any = True" in block
+    # Anchored on the PROPERTY, not on the argument list. This used to pin
+    # the literal `if send_email(smtp_config, _uemail, subject, body):`,
+    # which broke on 2026-12-28 the moment that call gained a
+    # `template_key` -- a red suite saying nothing about the guard it
+    # exists to protect. The guard is that `gig_email_log` is written only
+    # inside the branch where a send succeeded.
+    j = sched.index("if send_email(smtp_config, _uemail,")
+    block = sched[j:j + 1800]
+    assert "_sent_any = True" in block, \
+        "the confirmation sender no longer records whether anything went"
     assert "if _sent_any:" in block, \
         "gig_email_log is written without checking that anything was sent"

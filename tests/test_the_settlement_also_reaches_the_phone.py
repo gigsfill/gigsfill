@@ -199,7 +199,7 @@ def night(fresh, monkeypatch):
                              "body": msg.get_payload(decode=True).decode()}))
     monkeypatch.setattr(ps, "_get_smtp_settings", lambda conn: {"username": "x"})
     monkeypatch.setattr(ps, "_send_html_email",
-                        lambda settings, to, subject, body: mails.append(
+                        lambda settings, to, subject, body, **_kw: mails.append(
                             {"to": to, "subject": subject, "body": body}))
     monkeypatch.setattr(ps, "_pref_enabled", lambda *a, **k: True)
 

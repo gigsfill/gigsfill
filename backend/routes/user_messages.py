@@ -192,7 +192,8 @@ def _notify_admin_of_reply(db, thread_id: int, thread_row, body: str) -> bool:
         smtp = get_smtp_settings(conn.cursor())
     finally:
         conn.close()
-    ok = bool(send_email(smtp, to, _render(tpl["subject"]), _render(tpl["body"])))
+    ok = bool(send_email(smtp, to, _render(tpl["subject"]), _render(tpl["body"]),
+                         template_key="admin_user_reply_notice"))
     logger.info("[USER MSG] admin notice thread=%s to=%s ok=%s", thread_id, to, ok)
     return ok
 

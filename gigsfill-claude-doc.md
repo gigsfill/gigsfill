@@ -2,11 +2,118 @@
 
 **Purpose of this document.** This is a self-contained reference for the GigsFill codebase. If you're starting a new chat with Claude, paste this whole file in your first message and Claude will have a working understanding of the entire system without re-reading the code.
 
-**Last updated:** December 27, 2026.
+**Last updated:** December 28, 2026.
 
 ## Changelog
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
+
+- **2026-12-28 (half the mail could not be traced to a template):**
+  `email_log` has recorded every outbound message since 2026-11-13, and
+  **258 of its first 447 rows carried a NULL `template_key`** -- so "what
+  went out, under which template" was unanswerable for most of it. That is
+  the operational half of the owner's 2026-11-19 rule: being able to READ
+  what GigsFill says to people is worth little if the log cannot say which
+  of 103 templates a message came from.
+
+  **49 of 75 transport call sites now name their template, up from 4.**
+  The 26 that do not are operator mail, hand-built f-string bodies and the
+  SMS gateway.
+
+  **Three things made the scan wrong before it was right**, each by a wide
+  margin, and each is the transferable part:
+
+  - **Aliased imports.** `email_dispatch` does `from backend.email_service
+    import _smtp_send as _bk_smtp`, so a scan matching the literal name
+    reports that file as having no transport calls at all -- while it
+    holds the single largest group of unattributed rows. Same blindness as
+    `test_every_notification_knows_its_side.py`'s.
+  - **Positional arguments.** `pooled_send(pool, msg, template_key,
+    user_id)` is called as `pooled_send(_smtp, msg, notification_type,
+    None)` -- the key IS passed, third and positionally. A keyword-only
+    check called 61 sites broken when 58 were, and would have had me
+    "fix" three that were already correct. The index is read from
+    `inspect.signature` now, so it cannot drift from the parameter order.
+  - **The helper, not the call.** `payout_scheduler._send_html_email` had
+    no `template_key` parameter at all, so its 14 callers had nothing to
+    pass. Threading it is what let 13 of them name their template; the
+    14th is `_send_admin_alert`, which renders nothing.
+
+  **The sweep DERIVES its rule rather than listing exemptions**, because a
+  hand-classified list of thirty call sites is a second copy of a belief
+  nobody re-reads -- the `TEMPLATE_VARS` mistake, which came to advertise
+  25 variables that did not exist. The property is *a send whose enclosing
+  function renders a template must name it*, and operator mail, hand-built
+  bodies and SMS fall outside it automatically.
+
+  **Three signals, and the third is the one that matters.** A renderer
+  called directly; a renderer ONE CALL DEEP (the `mark_sent` correction
+  again -- not two deep, or every route reaches a renderer eventually and
+  the rule stops saying anything); and **a literal that is a known
+  template key**. Only the third catches
+  `routes/gigs.py:fire_cancelled_gig_blast`, which calls no renderer at
+  any depth: its `render()` is a LOCAL `{{var}}` substituter and the
+  template row is fetched elsewhere. A mutation dropping that blast's key
+  **survived twice** before the third signal existed -- and adding it
+  immediately found two more real senders,
+  `admin._send_thread_email` (`admin_user_message`) and
+  `user_messages._notify_admin_of_reply` (`admin_user_reply_notice`).
+  Comments and docstrings are stripped before that check, the fifth time
+  in this repo.
+
+  **One gap is accepted and written down rather than hidden.** A typo in a
+  hand-built LABEL -- `showcase_venue_pitch`, which labels a message with
+  no template behind it -- is not caught, because a label is free text
+  with nothing to check it against. The cost is one mislabelled column in
+  the admin Email Log; no delivery, preference or template lookup reads
+  it. A typo on a RENDERED key still fails.
+
+  **Adding the keyword broke 21 tests and not one was about the code.**
+  Every stub of `send_email` / `_send_html_email` / `_smtp_send` with
+  fixed arity raises `TypeError` on a new keyword, the senders' own
+  `except` swallows it, the outbox is empty and the assertions go vacuous.
+  `**_kw` is the fix. The blast tests are the ones that caught it
+  honestly: they carry an `assert outbox` guard that says *"nothing was
+  sent, so every assertion here would be vacuous"* rather than passing.
+
+  Also fixed along the way, each the same asymmetry: `email_dispatch`'s
+  cancellation fallback logged nothing while the pooled attempt two lines
+  above passed the key positionally, and `admin_payments` labelled every
+  one of its emails `"admin_action"` on the pooled path and nothing on the
+  fallback -- both now name the template that was rendered.
+  `availability_reminder` gained a `TEMPLATE_KEY` constant so its fetch
+  and its log row cannot drift; it was the single biggest source of NULL
+  rows (19 in December) and its subject is a bare `{{subject_line}}`, so
+  nothing could match it back after the fact.
+
+  **And the suite caught my own loose end.**
+  `tests/test_every_template_has_a_sender.py` failed on
+  `account_verification_missed` -- *"in the admin dropdown and nothing
+  sends it"* -- and it was right: the audience rule for the outage apology
+  lived only in a shell command, which is fine for one send and useless
+  afterwards. Rather than take the `NO_SENDER` exemption, the rule moved
+  into **`backend/services/outage_apology.py`**: `recipients()` applies it
+  against live rows (unverified AND inside the window), so it empties
+  itself as people verify instead of trusting a list that drifts, and
+  `send(db, dry_run=True)` defaults to a DRY RUN because a function that
+  mails real people on its default arguments is one tab-completion from
+  doing it by accident. The verify token is minted at send time, not
+  carried over -- an October token would have expired twice. The tripwire
+  moved with it: *nothing calls the sender*, plus an assertion that
+  `recipients()` still tests BOTH halves of the rule, since the dangerous
+  edit is somebody widening that query to every unverified user and
+  mailing the person the window deliberately excludes.
+
+  One more test needed repointing rather than working around.
+  `test_email_send_guards.py` pinned the LITERAL
+  `if send_email(smtp_config, _uemail, subject, body):`, which broke the
+  moment that call gained a `template_key` -- a red suite saying nothing
+  about the guard it exists to protect. It anchors on the property now
+  (`gig_email_log` is written only inside the success branch), and both
+  real defects it guards against were re-confirmed by mutation.
+
+  `tests/test_every_send_names_its_template.py` (7 tests, 9/10 mutations
+  caught, the tenth accepted above).
 
 - **2026-12-27c (the apology the 2026-10-14 outage never got):** The owner,
   on being shown that two real artists had never received a verification

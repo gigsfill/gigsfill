@@ -28,6 +28,7 @@ has read.
 """
 
 import ast
+import inspect
 import os
 import re
 
@@ -123,29 +124,54 @@ def test_the_link_window_is_not_written_out_by_hand():
     assert "30 days" not in body, "the window is hard-coded in the copy"
 
 
-def test_nothing_sends_this_automatically():
-    """The tripwire. A sweep, a scheduler tick or a route that mails this
-    is how a one-off apology reaches somebody four times -- and it would
-    reach people the measured audience deliberately excludes, because no
-    code anywhere knows that list.
+BACKEND = os.path.join(os.path.dirname(__file__), "..", "backend")
+SENDER = "services/outage_apology.py"
+
+
+def test_the_audience_rule_lives_in_code():
+    """It was first applied from a shell, which is fine for one send and
+    useless afterwards -- the rule is the whole of what makes this email
+    honest. `tests/test_every_template_has_a_sender.py` was right to fail
+    on a dropdown template nothing sends.
     """
-    root = os.path.join(os.path.dirname(__file__), "..", "backend")
-    hits = []
-    for dirpath, _dirs, files in os.walk(root):
+    from backend.services import outage_apology as OA
+    assert OA.TEMPLATE_KEY == KEY
+    # The window is the discriminator, not a list of ids.
+    assert OA.OUTAGE_START < OA.OUTAGE_END
+    src = inspect.getsource(OA.recipients)
+    assert "email_verified" in src and "BETWEEN" in src, (
+        "the audience must be BOTH unverified AND inside the window; "
+        "either half alone mails somebody the wrong sentence")
+
+
+def test_it_does_not_send_on_its_default_arguments():
+    """A function that mails real people by default is one tab-completion
+    away from doing it by accident, and this one is only ever invoked by
+    hand."""
+    from backend.services import outage_apology as OA
+    assert inspect.signature(OA.send).parameters["dry_run"].default is True
+
+
+def test_nothing_calls_the_sender():
+    """The tripwire. A scheduler tick or a route that mails this is how a
+    one-off apology reaches somebody four times -- and it would reach the
+    people `recipients()` deliberately excludes the moment somebody
+    "helpfully" widens the query to all unverified users.
+    """
+    callers = []
+    for dirpath, _dirs, files in os.walk(BACKEND):
         for fn in files:
             if not fn.endswith(".py"):
                 continue
             path = os.path.join(dirpath, fn)
+            rel = os.path.relpath(path, BACKEND).replace(os.sep, "/")
+            if rel in (SENDER, "email_templates.py"):
+                continue
             with open(path, encoding="utf-8") as fh:
                 src = fh.read()
-            if KEY not in src:
-                continue
-            # The definition itself is fine; a CALL naming it is not.
-            if os.path.abspath(path) == os.path.abspath(
-                    os.path.join(root, "email_templates.py")):
-                continue
-            hits.append(os.path.relpath(path, root))
-    assert not hits, (
-        f"{KEY} is referenced by {hits} -- if an automated sender is "
-        "really wanted, the audience rule in this file's docstring has to "
-        "move into code first, because nothing else encodes it")
+            if "outage_apology" in src or KEY in src:
+                callers.append(rel)
+    assert not callers, (
+        f"{SENDER} is reached from {callers} -- this is a one-off apology "
+        "for a closed incident; sending it on a timer is how one person "
+        "receives it four times")

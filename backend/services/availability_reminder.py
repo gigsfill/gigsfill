@@ -29,6 +29,13 @@ from datetime import date, datetime, timedelta
 
 logger = logging.getLogger("gigsfill.availability_reminder")
 
+#: The template this module renders AND the key its `email_log` rows are
+#: filed under. One constant, because the two were a literal and a nothing:
+#: the fetch named the template and the send named no key at all, so 19 of
+#: December's unattributable rows came from here -- and its subject is a
+#: bare `{{subject_line}}`, so nothing can match them back after the fact.
+TEMPLATE_KEY = "member_availability_reminder"
+
 # A member is "covered" when their marked days reach at least this far ahead.
 # Venues commonly book 1–2 months out, so a horizon inside this window means
 # the band genuinely does not know whether they are free for gigs on offer.
@@ -254,11 +261,11 @@ def send_availability_reminders(cursor, smtp_config, site_url="https://gigsfill.
     # exist on this schema, so a missing row raises rather than returning None
     # and the `if not tpl` below would never run.
     try:
-        tpl = get_template(cursor, "member_availability_reminder")
+        tpl = get_template(cursor, TEMPLATE_KEY)
     except Exception:
         tpl = None
     if not tpl:
-        logger.warning("[AVAIL] template member_availability_reminder missing; nothing sent")
+        logger.warning("[AVAIL] template %s missing; nothing sent", TEMPLATE_KEY)
         return 0
 
     due = members_needing_reminder(cursor, today=today)[:limit]
@@ -307,7 +314,12 @@ def send_availability_reminders(cursor, smtp_config, site_url="https://gigsfill.
         }
         subject = render_template(tpl["subject"], variables)
         body = render_template(tpl["body"], variables)
-        if send_email(smtp_config, m["email"], subject, body):
+        # `member_availability_reminder` is the single biggest source of
+        # NULL `template_key` rows in `email_log` -- 19 of December's --
+        # because its subject is a bare `{{subject_line}}`, so nothing can
+        # even match it back to a template after the fact.
+        if send_email(smtp_config, m["email"], subject, body,
+                      template_key=TEMPLATE_KEY):
             mark_sent(cursor, m["user_id"])
             # Let go of the write lock before the NEXT iteration sends.
             #

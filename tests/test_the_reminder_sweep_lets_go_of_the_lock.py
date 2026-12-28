@@ -115,7 +115,11 @@ class _Logger:
         self.ok = []
         self.failed = []
 
-    def __call__(self, _smtp, to_email, _subject, _body):
+    # `**_kw` because the real `send_email` grows keywords -- it gained
+    # `template_key` on 2026-12-28. A stub with fixed arity turns every
+    # such addition into a red suite that says nothing about the code,
+    # which is the trap `_email_venue_cancellation` already taught here.
+    def __call__(self, _smtp, to_email, _subject, _body, **_kw):
         log = _connect(self.path)
         t0 = time.monotonic()
         try:

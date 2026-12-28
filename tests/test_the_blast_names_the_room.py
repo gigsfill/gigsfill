@@ -178,7 +178,12 @@ def outbox(monkeypatch):
     through `EmailService`, so this is the only chokepoint."""
     sent = []
 
-    def _capture(server, port, user, pw, msg):
+    # `**_kw`: `_smtp_send` grows keywords -- the blasts gained
+    # `template_key` on 2026-12-28 -- and a fixed-arity stub makes the
+    # send raise into the sender's own except, leaving the outbox empty
+    # and every assertion below vacuous. The `assert outbox` guard in
+    # these tests is what caught it.
+    def _capture(server, port, user, pw, msg, **_kw):
         body = ""
         for part in msg.walk():
             if part.get_content_type() == "text/html":

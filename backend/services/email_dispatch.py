@@ -762,8 +762,13 @@ def send_booking_emails(db, gig_id_or_details, slot_id: int = None, skip_artist:
                         msg['To'] = vu["email"]
                         msg['X-Mailer'] = 'GigsFill'
                         msg.attach(_BT(body, 'html'))
+                        # `template_key` is what files this row in `email_log`
+                        # under the template it was rendered from. This block
+                        # bypasses `send_notification_email` (which passes it
+                        # for itself), so it has to name the key here.
                         _bk_smtp(email_service.smtp_server, email_service.smtp_port,
-                                 email_service.smtp_username, email_service.smtp_password, msg)
+                                 email_service.smtp_username, email_service.smtp_password, msg,
+                                 template_key='venue_gig_booked')
                         logger.info(f"[BOOKING EMAIL] venue booked sent to {vu['email']}")
                     else:
                         result = email_service.send_notification_email(
@@ -1082,8 +1087,12 @@ def send_cancellation_emails(db, gig_details: dict, cancellation_reason: str = "
                     return True
                 except Exception as _pe:
                     logger.warning(f"[CANCEL EMAIL] pooled send failed, falling back to per-call: {_pe}")
+            # The pooled attempt above passes `notification_type` as its third
+            # POSITIONAL argument; this fallback has to name the same key, or a
+            # pooled failure silently drops the attribution with the retry.
             _do_send(email_service.smtp_server, email_service.smtp_port,
-                     email_service.smtp_username, email_service.smtp_password, msg)
+                     email_service.smtp_username, email_service.smtp_password, msg,
+                     template_key=notification_type)
             logger.info(f"[CANCEL EMAIL] _cancel_send SUCCESS to {to_email}")
             return True
 
@@ -1366,7 +1375,8 @@ def send_contract_sign_email(db, venue_id: int, artist_id: int, gig_id: int, gig
                     msg['X-Mailer'] = 'GigsFill'
                     msg.attach(_CST(body, 'html'))
                     _cs_smtp2(email_service.smtp_server, email_service.smtp_port,
-                              email_service.smtp_username, email_service.smtp_password, msg)
+                              email_service.smtp_username, email_service.smtp_password, msg,
+                              template_key='venue_contract_sign_needed')
                     logger.info(f"Contract sign email sent to {vu['email']} for gig {gig_id}")
                 else:
                     result = email_service.send_notification_email(

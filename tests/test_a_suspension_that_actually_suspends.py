@@ -663,8 +663,11 @@ def suspending(fresh, db, monkeypatch):
     monkeypatch.setattr(bdb, "SessionLocal", fresh["Session"])
     mails = []
     monkeypatch.setattr(ps, "_get_smtp_settings", lambda conn: {"username": "x"})
+    # `**_kw`: the real `_send_html_email` grows keywords -- it gained
+    # `template_key` on 2026-12-28 -- and a fixed-arity stub turns every
+    # such addition into a red suite that says nothing about the code.
     monkeypatch.setattr(ps, "_send_html_email",
-                        lambda s, to, subj, body: mails.append(
+                        lambda s, to, subj, body, **_kw: mails.append(
                             {"to": to, "subject": subj, "body": body}))
     monkeypatch.setattr(ps, "_get_admin_emails", lambda conn: ["admin@susp.test"])
     monkeypatch.setattr(ps, "_pref_enabled", lambda *a, **k: True)
@@ -1932,8 +1935,11 @@ def _outbox(fresh, db, monkeypatch):
 
     mails = []
     monkeypatch.setattr(ps, "_get_smtp_settings", lambda conn: {"username": "x"})
+    # `**_kw`: the real `_send_html_email` grows keywords -- it gained
+    # `template_key` on 2026-12-28 -- and a fixed-arity stub turns every
+    # such addition into a red suite that says nothing about the code.
     monkeypatch.setattr(ps, "_send_html_email",
-                        lambda s, to, subj, body: mails.append(
+                        lambda s, to, subj, body, **_kw: mails.append(
                             {"to": to, "subject": subj, "body": body}))
     monkeypatch.setattr(ps, "_pref_enabled", lambda *a, **k: True)
     db.rollback()

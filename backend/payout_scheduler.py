@@ -1576,7 +1576,8 @@ def _transfer_to_artists(conn, stripe, payout_rows, charge_id, venue_id, parent_
                             done.</p>
                             <p>— The GigsFill Team</p>""")
                     for email in _get_entity_emails(conn, 'artist', a_info["id"]):
-                        _send_html_email(smtp_settings, email, _ob_subject, _ob_body)
+                        _send_html_email(smtp_settings, email, _ob_subject, _ob_body,
+                            template_key='artist_payout_onboarding_required')
             except Exception as e:
                 logger.error(f"Artist onboarding notification error: {e}")
             _send_admin_alert(conn, f"Artist Not Onboarded — Transfer Blocked (Payout #{payout_id})",
@@ -2099,7 +2100,8 @@ def _warn_artists_on_upcoming_gigs(conn, venue_id, exclude_gig_id=None, tz=None)
                     booking changes.</p>
                     <p>&mdash; The GigsFill Team</p>""")
                 for email in _get_entity_emails(conn, 'artist', aid):
-                    _send_html_email(settings, email, subject, body)
+                    _send_html_email(settings, email, subject, body,
+                        template_key='artist_venue_suspended_upcoming')
                 warned += 1
         if warned:
             logger.warning(
@@ -2399,7 +2401,7 @@ def _carries_its_own_shell(html_body):
         ("<!doctype", "<html", "<table"))
 
 
-def _send_html_email(settings, to_email, subject, html_body):
+def _send_html_email(settings, to_email, subject, html_body, template_key=None):
     import smtplib
     from email.mime.text import MIMEText
     from email.mime.multipart import MIMEMultipart
@@ -2444,7 +2446,13 @@ def _send_html_email(settings, to_email, subject, html_body):
     # _smtp_send's context managers.
     try:
         from backend.email_service import _smtp_send
-        _smtp_send(smtp_server, smtp_port, from_email, email_pass, msg)
+        # `template_key` files the `email_log` row under the template the
+        # body came from. Every user-facing sender in this module renders
+        # through `_render_template` and so knows its key; only
+        # `_send_admin_alert` passes none, because it mails the operator
+        # and is not rendered from a template at all.
+        _smtp_send(smtp_server, smtp_port, from_email, email_pass, msg,
+                   template_key=template_key)
     except Exception as e:
         logger.error(f"Email send error for {to_email}: {e}")
 
@@ -2665,7 +2673,8 @@ def _send_payout_email(conn, txn):
                     on <strong>{_gdate}</strong> has been processed.</p>
                     <p style="font-size:18px;font-weight:700;color:#10b981;">Payout: ${payout/100:.2f}</p>
                     <p>The funds will appear in your connected Stripe account shortly.</p>
-                    <p>— The GigsFill Team</p>""")
+                    <p>— The GigsFill Team</p>""",
+                    template_key='artist_payment_sent')
             return
 
         # Door-deal aware {pay} line. The template renders "Gig Pay: ${{pay}}",
@@ -2759,7 +2768,8 @@ def _send_payout_email(conn, txn):
         if _pref_enabled(conn, 'artist', gig_info["artist_id"], 'artist_payment_sent'):
             emails = _get_entity_emails(conn, 'artist', gig_info["artist_id"])
             for email in emails:
-                _send_html_email(settings, email, subject, body)
+                _send_html_email(settings, email, subject, body,
+                    template_key='artist_payment_sent')
                 _delivered = True
 
         logger.info(f"Payout email sent for txn {txn['id']}")
@@ -2993,7 +3003,8 @@ def _notify_artists_payout_pending(conn, parent_txn_id):
             )
             if _pref_enabled(conn, 'artist', child["artist_id"], 'artist_payment_sent'):
                 for email in _get_entity_emails(conn, 'artist', child["artist_id"]):
-                    _send_html_email(settings, email, subject, body)
+                    _send_html_email(settings, email, subject, body,
+                        template_key='artist_payout_pending_settlement')
             _create_artist_payout_notification(conn, child)
         logger.info(f"ACH pending-payout notices sent for parent txn {parent_txn_id}")
     except Exception as e:
@@ -3242,7 +3253,8 @@ def _send_venue_charged_email(conn, txn, venue_id, via_ach=False):
         if _pref_enabled(conn, 'venue', venue_id, 'venue_payment_charged'):
             emails = _get_entity_emails(conn, 'venue', venue_id)
             for email in emails:
-                _send_html_email(settings, email, subject, body)
+                _send_html_email(settings, email, subject, body,
+                    template_key='venue_payment_charged')
                 _delivered = True
 
         logger.info(f"Venue charged email sent for txn {txn['id']}")
@@ -3433,7 +3445,8 @@ def _send_charge_failed_email(conn, txn, reason):
                     If you get nowhere, reply to this email and we will step in.</p>
                     <p>&mdash; The GigsFill Team</p>""")
             for email in _get_entity_emails(conn, 'artist', _p["artist_id"]):
-                _send_html_email(settings, email, subject, body)
+                _send_html_email(settings, email, subject, body,
+                    template_key='artist_venue_charge_failed')
             logger.info(f"Charge failed email sent to artist {_p['artist_id']} for txn {txn['id']}")
     except Exception as e:
         logger.error(f"Charge failed email error: {e}")
@@ -3486,7 +3499,8 @@ def _send_venue_payment_warning(conn, txn, venue_id, attempt):
                 interruption and venue suspension.</p>
                 <p>— The GigsFill Team</p>""")
         for email in emails:
-            _send_html_email(settings, email, subject, body)
+            _send_html_email(settings, email, subject, body,
+                template_key='venue_charge_failed_retry')
     except Exception as e:
         logger.error(f"Venue warning email error: {e}")
 
@@ -3542,7 +3556,8 @@ def _send_venue_suspended_email(conn, venue_id, reason):
                 artists who are waiting.</p>
                 <p>— The GigsFill Team</p>""")
         for email in emails:
-            _send_html_email(settings, email, subject, body)
+            _send_html_email(settings, email, subject, body,
+                template_key='venue_suspended_payment')
     except Exception as e:
         logger.error(f"Venue suspended email error: {e}")
 
@@ -3635,7 +3650,8 @@ def _send_transfer_failed_emails(conn, txn, venue_id):
         if _pref_enabled(conn, 'artist', gig_info["artist_id"], 'artist_venue_payment_issue'):
             artist_emails = _get_entity_emails(conn, 'artist', gig_info["artist_id"])
             for email in artist_emails:
-                _send_html_email(settings, email, subject, body)
+                _send_html_email(settings, email, subject, body,
+                    template_key='transfer_failed_artist')
         logger.info(f"Transfer failed email sent to artist for txn {txn['id']}")
 
         # --- Venue email ---
@@ -3660,7 +3676,8 @@ def _send_transfer_failed_emails(conn, txn, venue_id):
         if _pref_enabled(conn, 'venue', venue_id, 'transfer_failed_venue'):
             venue_emails = _get_entity_emails(conn, 'venue', venue_id)
             for email in venue_emails:
-                _send_html_email(settings, email, subject, body)
+                _send_html_email(settings, email, subject, body,
+                    template_key='transfer_failed_venue')
         logger.info(f"Transfer failed email sent to venue for txn {txn['id']}")
 
     except Exception as e:
@@ -3855,7 +3872,8 @@ def remind_unpublished_drafts(conn, tz=None, today=None, now=None):
                 f"Review my calendar</a></p>",
             )
             for addr in emails:
-                _send_html_email(settings, addr, subject, body)
+                _send_html_email(settings, addr, subject, body,
+                    template_key='venue_unpublished_drafts')
             sent += 1
             logger.info(f"[DRAFT_REMINDER] venue {venue_id}: {len(rows)} draft(s), "
                         f"{len(soon)} within {DRAFT_REMINDER_WINDOW_DAYS}d, "
@@ -4061,7 +4079,8 @@ def remind_expiring_pro_licenses(conn, tz=None, today=None, now=None):
                 f'Licensing</a></p>',
             )
             for addr in emails:
-                _send_html_email(settings, addr, subject, body)
+                _send_html_email(settings, addr, subject, body,
+                    template_key='venue_pro_license_expiring')
             if not emails:
                 logger.info(f"[PRO_EXPIRY] venue {venue_id} has no reachable "
                             f"email; the claim is already taken")

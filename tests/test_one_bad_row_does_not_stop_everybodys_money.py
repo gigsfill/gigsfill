@@ -171,7 +171,7 @@ def iso(fresh, monkeypatch):
     monkeypatch.setattr(ps, "_get_smtp_settings", lambda conn: {"username": "x"})
     monkeypatch.setattr(ps, "_get_admin_emails", lambda conn: ["a@iso.test"])
     monkeypatch.setattr(ps, "_send_html_email",
-                        lambda s, to, subj, body: alerts.append(
+                        lambda s, to, subj, body, **_kw: alerts.append(
                             {"to": to, "subject": subj, "body": body}))
     conns = []
 

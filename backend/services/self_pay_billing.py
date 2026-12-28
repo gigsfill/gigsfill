@@ -254,7 +254,10 @@ def _notify_venue(db, venue_id, template_key, variables):
         body = render_template(tpl["body"], variables)
         sent = 0
         for addr in _venue_emails(db, venue_id):
-            if send_email(cfg, addr, subject, body):
+            # `template_key` is this function's own parameter -- the key was
+            # already in hand and simply never reached the log row.
+            if send_email(cfg, addr, subject, body,
+                          template_key=template_key):
                 sent += 1
         logger.info("[SelfPayBilling] %s -> venue %s (%d recipient(s))",
                     template_key, venue_id, sent)

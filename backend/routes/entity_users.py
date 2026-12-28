@@ -631,7 +631,9 @@ def _send_invitation_email(email_service, to_email, inviter_name, entity_name, e
     # the exact path the working recommend/notification emails use. This is
     # why invitations silently failed to deliver while other emails worked.
     try:
-        return email_service._send_raw_email(to_email=to_email, subject=subject, html_body=body)
+        return email_service._send_raw_email(
+            to_email=to_email, subject=subject, html_body=body,
+            template_key='entity_invitation')
     except Exception as e:
         logger.error(f"Invitation email send failed to {to_email}: {e}")
         return False

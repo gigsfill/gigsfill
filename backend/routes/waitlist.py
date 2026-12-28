@@ -2076,7 +2076,8 @@ def _send_waitlist_exhausted_email(db, gig_id: int, gig, hours_until: float,
                     msg['X-Mailer'] = 'GigsFill'
                     msg.attach(_WT(body, 'html'))
                     _we_smtp(email_service.smtp_server, email_service.smtp_port,
-                             email_service.smtp_username, email_service.smtp_password, msg)
+                             email_service.smtp_username, email_service.smtp_password, msg,
+                             template_key="waitlist_exhausted_venue")
                 else:
                     email_service.send_notification_email(
                         user_email=vu["email"], user_id=vu["user_id"],

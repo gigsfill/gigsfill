@@ -206,7 +206,8 @@ async def notify_town(body: NotifyTown, admin=Depends(check_admin), db=Depends(g
         try:
             ok = send_email(smtp, r["email"],
                             render_template(template["subject"], variables),
-                            render_template(template["body"], variables))
+                            render_template(template["body"], variables),
+                            template_key="coverage_town_live")
         except Exception as e:
             logger.warning(f"[COVERAGE] send to {r['email']} raised: {e}")
             ok = False

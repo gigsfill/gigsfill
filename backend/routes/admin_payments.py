@@ -169,11 +169,20 @@ def _send_admin_email(db, recipients, template_name, variables):
                     # redirect and the email_log row both come from
                     # pooled_send instead.
                     from backend.email_service import pooled_send
-                    if not pooled_send(_pool, msg, "admin_action", None):
+                    # Both paths name the TEMPLATE that was rendered, not the
+                    # category "admin_action": the pooled call labelled every
+                    # one of these the same in `email_log`, and the per-call
+                    # fallback below labelled them nothing at all, so a
+                    # pooled failure silently changed the attribution. It
+                    # feeds only the demo redirect, the dev hold and the log
+                    # row, and `template_name` is in none of ALWAYS_LIVE, so
+                    # nothing about delivery changes.
+                    if not pooled_send(_pool, msg, template_name, None):
                         continue
                 else:
                     _smtp_send(email_service.smtp_server, email_service.smtp_port,
-                               email_service.smtp_username, email_service.smtp_password, msg)
+                               email_service.smtp_username, email_service.smtp_password,
+                               msg, template_key=template_name)
                 # Confirmation line — without it, the success path is silent
                 # and admin can't tell from logs whether the auto-notify went
                 # out. Same one-liner pattern as email_dispatch.py.

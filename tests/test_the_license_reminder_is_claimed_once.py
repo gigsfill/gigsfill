@@ -128,8 +128,11 @@ def room(real_schema, monkeypatch):
 
     sent = []
     notes = []
+    # `**_kw`: the real `_send_html_email` grows keywords -- it gained
+    # `template_key` on 2026-12-28 -- and a fixed-arity stub turns every
+    # such addition into a red suite that says nothing about the code.
     monkeypatch.setattr(ps, "_send_html_email",
-                        lambda settings, to, subject, body:
+                        lambda settings, to, subject, body, **_kw:
                         sent.append({"to": to, "subject": subject, "body": body}))
     monkeypatch.setattr(ps, "_get_smtp_settings", lambda conn: {"username": "x"})
     monkeypatch.setattr(ps._nsvc, "notify_venue_team",

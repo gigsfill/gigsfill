@@ -593,7 +593,7 @@ def mail_spy(monkeypatch):
     out = []
     monkeypatch.setattr(ps, "_get_smtp_settings", lambda conn: {"username": "x"})
     monkeypatch.setattr(ps, "_send_html_email",
-                        lambda settings, to, subject, body: out.append(
+                        lambda settings, to, subject, body, **_kw: out.append(
                             {"to": to, "subject": subject, "body": body}))
     monkeypatch.setattr(ps, "_pref_enabled", lambda *a, **k: True)
     return out
@@ -712,7 +712,7 @@ def dispatch_spy(monkeypatch):
     sent_msgs = []
     monkeypatch.setattr(bes, "EmailService", _DispatchRecorder)
     monkeypatch.setattr(bes, "_smtp_send",
-                        lambda host, port, user, pw, msg: sent_msgs.append(msg))
+                        lambda host, port, user, pw, msg, **_kw: sent_msgs.append(msg))
     monkeypatch.setattr(bes, "smtp_pooling_supported", lambda: False)
     monkeypatch.setattr(ed, "smtp_pooling_supported", lambda: False, raising=False)
     # `**k` rather than a copy of the signature. 2026-11-19: this stub

@@ -41,8 +41,13 @@ def _resolve_booking_contact(db, artist_id: int, value):
     how a band names a bandmate or agent, and the delegation only started
     working in Oct 2026 (before that the list silently fell back to the owner
     alone). But `artists.booking_contact` is read VERBATIM on both sides:
-    `artist-profile-init.js` prints `Booking: <value>` on the PUBLIC profile,
-    and the venue-side UI prints the field as-is. Storing the raw id therefore
+    `artist-profile-v2.js` prints it on the PUBLIC profile (this said
+    `artist-profile-init.js` until 2026-12-28 -- that file is loaded by NO
+    page, and naming it here sent a reader to edit dead code; the same
+    stale claim was in CLAUDE.md), and the venue-side UI prints the field
+    as-is. Since 2026-12-26 the public half goes through
+    `services/booking_contact.for_viewer`, which publishes the NAME and
+    holds the email and phone behind a session. Storing the raw id therefore
     publishes "Booking: 7" and loses the contact entirely. Nothing downstream
     resolves it, and production holds zero numeric values precisely because
     the dropdown could not write one until that Oct fix -- the defect has

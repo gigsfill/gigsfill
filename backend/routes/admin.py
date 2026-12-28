@@ -5206,7 +5206,8 @@ def _send_thread_email(db, user_row: dict, thread_id: int, subject: str,
     try:
         return bool(send_email(smtp, user_row["email"],
                                _render(tpl["subject"]) if tpl else subject,
-                               _render(tpl["body"]) if tpl else body_to_html(new_body)))
+                               _render(tpl["body"]) if tpl else body_to_html(new_body),
+                               template_key="admin_user_message"))
     except Exception as e:
         logger.error(f"[USER MSG] send failed to {user_row['email']}: {e}")
         return False

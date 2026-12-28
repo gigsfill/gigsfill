@@ -581,7 +581,8 @@ def process_gig_confirmation(cursor, smtp_config):
                 _p = cursor.fetchone()
                 if _p and _p[0] == 0:
                     continue
-                if send_email(smtp_config, _uemail, subject, body):
+                if send_email(smtp_config, _uemail, subject, body,
+                              template_key='venue_gig_confirmation_reminder'):
                     _sent_any = True
             if _sent_any:
                 # 2026-08-08 audit fix (finding #13): key on per-artist
@@ -1223,7 +1224,8 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
                                       # the recipient is told they are unsubscribed and
                                       # keeps getting the mail — worse than having no
                                       # unsubscribe at all, and a strong spam signal.
-                                      unsub_user_id=_uid, unsub_type=template_key):
+                                      unsub_user_id=_uid, unsub_type=template_key,
+                                      template_key=template_key):
                             _ok = True
                     if _ok:
                         sent_count += 1
@@ -1422,7 +1424,8 @@ def process_open_gig_notifications(cursor, smtp_config, notification_key):
                         subject = render_template(template['subject'], variables)
                         body    = render_template(template['body'], variables)
                         if send_email(smtp_config, a_email, subject, body,
-                                      unsub_user_id=user_id, unsub_type=template_key):
+                                      unsub_user_id=user_id, unsub_type=template_key,
+                                      template_key=template_key):
                             sent_count += 1
 
             cursor.execute("""
@@ -1695,7 +1698,8 @@ def process_radius_blast(cursor, smtp_config):
                 body = render_template(template['body'], variables)
                 if send_email(smtp_config, a_email, subject, body,
                               unsub_user_id=user_id,
-                              unsub_type='cancelled_gig_radius_blast'):
+                              unsub_type='cancelled_gig_radius_blast',
+                              template_key='cancelled_gig_radius_blast'):
                     sent_count += 1
 
             cursor.execute("""

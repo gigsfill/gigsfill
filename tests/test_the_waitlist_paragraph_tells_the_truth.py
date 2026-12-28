@@ -105,8 +105,13 @@ def var_spy(monkeypatch):
     import backend.services.email_dispatch as ed
     msgs = []
     monkeypatch.setattr(bes, "EmailService", _Render)
+                        # `**_kw`: `_smtp_send` grows keywords -- it gained
+                        # `template_key` at these call sites on 2026-12-28 --
+                        # and a fixed-arity stub makes the send raise into the
+                        # sender's own except, so the outbox is empty and every
+                        # assertion below would be vacuous.
     monkeypatch.setattr(bes, "_smtp_send",
-                        lambda host, port, user, pw, msg: msgs.append(msg))
+                        lambda host, port, user, pw, msg, **_kw: msgs.append(msg))
     monkeypatch.setattr(bes, "smtp_pooling_supported", lambda: False)
     monkeypatch.setattr(ed, "smtp_pooling_supported", lambda: False,
                         raising=False)
