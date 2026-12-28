@@ -796,6 +796,25 @@ def venue_payments(demo, st: Stage):
     `stripe.PaymentMethod.retrieve`. So the shot is the Payment Method
     section and its real controls, which is exactly what the line
     describes.
+
+    **A native `<select>` popup does not survive the capture, and that
+    was MEASURED rather than assumed** (2026-12-28). Clicking the chooser
+    and taking a `page.screenshot()` shows the option list perfectly --
+    and the same click in a RECORDED video shows the select closed, with
+    only its focus ring, because the popup is browser chrome and the
+    video is a screencast of the page surface. A take built on the
+    screenshot would have shipped a click that opens nothing. So the list
+    is rendered IN the page by setting `size`, which is the same element
+    showing its own real options, and `size` is put back before the next
+    shot so the pane reads normally.
+
+    The BANK option ships `hidden` and `venueCheckAchAvailable` unhides
+    it from the setup-intent's `ach_enabled` -- which this instance
+    cannot answer, having no Stripe keys. It is unhidden here because
+    `ach_payments_enabled` is **'1'** in production, so a real venue
+    genuinely sees both rails; the demo simply cannot reach the call that
+    says so. Checked before filming it: showing a venue a bank option it
+    does not get would be the kind of claim this series does not make.
     """
     page = st.page
     loads = _Loads(page, st)
@@ -806,32 +825,80 @@ def venue_payments(demo, st: Stage):
     _drawn(page)
     _freeze_reloads(page)
     st.mark("start")
-    st.beat(1.2)                                     # the month, before anything moves
+    st.beat(0.8)                                     # the month, before anything moves
 
-    _tab(page, st, "payments", settle=2.6)
-    st.beat(2.4)                                     # the tab, arriving
+    # ── line 1 (body ~0.2s): the calendar, then Payments opening ──
+    _tab(page, st, "payments", settle=2.0)
+    st.beat(1.0)
 
-    for sel in ("#venueAddCardSection", "#venueCardElement", "#venueAddCardBtn"):
+    # ── line 2 (body ~7.0s): the Payment Method chooser, opened ──
+    since = st.now()
+    for sel in ("#venuePmChoice", "#venueAddCardSection", "#venueAddCardBtn"):
         if _scroll_to(page, sel, "center"):
             break
-    st.beat(3.2)                                     # Payment Method, held to read
+    st.beat(0.6)
+    st._step("payment method", since)
 
+    opened = False
+    if page.locator("#venuePmChoice").count():
+        # Both rails visible: the bank option is real and on in production.
+        page.evaluate("""() => {
+            const o = document.getElementById('venuePmChoiceBank');
+            if (o) o.hidden = false;
+        }""")
+        st.click("#venuePmChoice", settle=0.35, approach=0.7)
+        # ...and now draw the list the screencast can actually see.
+        opened = bool(page.evaluate("""() => {
+            const s = document.getElementById('venuePmChoice');
+            if (!s) return false;
+            s.dataset.gfSize = s.size;
+            s.size = s.options.length;
+            s.style.width = 'auto';
+            return true;
+        }"""))
+        st.beat(5.0)                                 # both options, held to read
+        if opened:
+            # The list CLOSES again and nothing is picked. Choosing a rail
+            # fires `venuePickMethod`, which mounts the Stripe card element
+            # -- and this instance has no keys, so the pane that expands is
+            # an amber "Stripe is not configured yet. Contact platform
+            # admin..." banner, which sat on screen for six seconds of the
+            # first take under the line about collecting payment. The
+            # chooser showing both rails IS the shot the line describes;
+            # the form behind it is the part that cannot be filmed, and
+            # reaching for it anyway is how a demo defect gets published.
+            page.evaluate("""() => {
+                const s = document.getElementById('venuePmChoice');
+                s.size = Number(s.dataset.gfSize || 0);
+                s.style.width = '';
+                s.blur();
+            }""")
+            st.beat(2.6)                             # the section, settling
+    else:
+        st.beat(7.6)
+
+    # ── lines 3-4 (body ~12.8 / ~18.7): Who Pays the Artist ──
+    since = st.now()
     if _scroll_to(page, "#venueBillingModeCard", "center"):
-        st.beat(3.0)                                 # Who Pays the Artist
+        st.beat(6.6)
+        st._step("who pays", since)
 
-    # Billing History is the shot the fee sentences are read over: the
-    # charge and the payout are different numbers on the same night.
+    # ── lines 5-7 (body ~24.9 on): Billing History, the shot the fee
+    # sentences are read over -- the charge and the payout are different
+    # numbers on the same night.
+    since = st.now()
     for sel in ("#venueTxnTable", "#venueTransactions", "#billingHistory",
                 "[id*=illingHistory]", "[id*=Transactions]"):
         if _scroll_to(page, sel, "start"):
             break
-    st.beat(4.0)
-    page.mouse.wheel(0, 260)
-    st.beat(4.0)
-    page.mouse.wheel(0, 260)
-    st.beat(4.0)
-    page.mouse.wheel(0, 260)
-    st.beat(4.0)
+    st.beat(4.6)
+    st._step("billing history", since)
+    page.mouse.wheel(0, 240)
+    st.beat(5.0)
+    page.mouse.wheel(0, 240)
+    st.beat(5.2)
+    page.mouse.wheel(0, 220)
+    st.beat(3.6)
     st.mark("payments")
     return st
 

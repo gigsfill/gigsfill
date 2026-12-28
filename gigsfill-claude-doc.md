@@ -8,6 +8,74 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-28h (the Payments cut: an overlap, a pulldown that does not
+  film, and 6 dB between sentences):**
+
+  Three notes from the owner on `payments`, all three measurable, and the
+  measurement is the entry.
+
+  **":09, voice over overlaps each other"** -- it did, by **0.73s**. Line
+  1 measures 6.33s against the 5.60s gap the script gave it, while the
+  later gaps carried +0.77, +0.97 and +1.25s of air nobody was using.
+  `narrate.py` has warned about this since it was written, at a 0.25s
+  tolerance, and the warning goes to **stderr** -- which a `tail` of
+  stdout does not show, so it fired into a pipe nobody read. Cue times
+  are ARITHMETIC over measured clip durations; redistributing the slack
+  flat fixed it and cost the cut nothing.
+
+  **"show the mouse click on the pulldown ... so user can see credit
+  card/bank account"** -- and a native `<select>` popup **does not survive
+  the capture**. Clicking it and taking a `page.screenshot()` renders the
+  option list perfectly; the same click in a RECORDED video shows the
+  select closed with only its focus ring, because the popup is browser
+  chrome while the video is a screencast of the page surface. Both were
+  rendered and compared before the shot was built -- a take designed off
+  the screenshot would have shipped a click that opens nothing, and it
+  would have looked right in every still. The list is drawn IN the page by
+  setting the select's `size`, which is the same element showing its own
+  real options.
+
+  Two things checked before filming it. The **Bank Account option ships
+  `hidden`**, unhidden by `venueCheckAchAvailable` from the setup-intent's
+  `ach_enabled`, which a keyless demo cannot answer -- so it is unhidden
+  for the shot, and that is only honest because `ach_payments_enabled` is
+  **'1'** in production and a real venue genuinely sees both rails. And
+  the first take **PICKED** a rail, which fires `venuePickMethod`, mounts
+  the Stripe card element, and expands an amber *"Stripe is not configured
+  yet. Contact platform admin to add API keys"* that sat on screen for six
+  seconds under the line about collecting payment. The chooser showing
+  both rails IS the shot the line describes; the form behind it is the
+  part that cannot be filmed, and reaching for it anyway is how a demo
+  defect gets published. Caught on a contact sheet, not by the take, which
+  reported success.
+
+  **"some are louder and sound a bit different"** -- the seven lines
+  measured **-15.2 to -21.2 LUFS, a 6 dB spread**, because the TTS returns
+  each clip at whatever level it likes and nothing had ever looked.
+  `narrate.mix` now lifts or drops each clip to **-18 LUFS with PLAIN
+  GAIN**, deliberately not `loudnorm`'s own normalization: that
+  compresses, and compression is exactly what makes one line sound
+  different from the next. An `alimiter` at -1 dBTP holds the ceiling, so
+  a quiet line with a loud transient is corrected by shaving the transient
+  rather than by holding the whole line down -- capping the gain at the
+  peak instead left a 1.3 dB residual on two of the seven. Measured in the
+  RENDERED track rather than trusting the computed gains: **6.0 dB ->
+  0.1 dB**, no clipped samples.
+
+  **The fix is in the shared mixer, so the other five were measured too**,
+  which is the half that would otherwise have been missed: `two-ways` was
+  **4.4 dB** and `showcases` **3.7 dB** apart, both wide enough to hear.
+  Re-mixed from cached clips and re-joined with `--from-body`, so no TTS
+  request and no re-shoot -- both come out at exactly their published
+  durations (60.50s and 61.17s), picture untouched. `find-gigs` (2.2) and
+  `getting-paid` (2.3) were left alone.
+
+  Published: `payments-9f6ed053ac.mp4` (51.7s, re-shot),
+  `two-ways-to-book-1f3e2ea829.mp4` and `showcases-f62ce854ce.mp4` (audio
+  only). The superseded files are left serving rather than deleted,
+  because links may already have been shared.
+  Sections updated: this changelog, `video/scripts/venue-payments.md`.
+
 - **2026-12-28g (a frequency rule is a number, at all four doors):**
 
   Follow-up to the 500 that 12-28f describes finding on film. The demo

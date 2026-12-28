@@ -209,8 +209,57 @@ def parse(slug):
 
 # ── assembly ──────────────────────────────────────────────────────────────
 
+# One level for every line. The TTS returns each clip at whatever level it
+# feels like -- the Payments track measured -15.2 to -21.2 LUFS across
+# seven lines, a 6 dB spread, which is plainly audible as "some are louder
+# and sound a bit different" (the owner, 2026-12-28).
+TARGET_LUFS = -18.0
+# True-peak ceiling. A clip that needs +3.2 dB to reach the target but
+# already peaks at -3.3 dBTP would land at -0.1 and risk clipping on the
+# mix, so the gain is capped by whichever of the two limits binds first.
+CEILING_DBTP = -1.0
+
+
+def measure(path: pathlib.Path):
+    """(integrated LUFS, true peak dBTP) for one clip."""
+    r = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostats", "-i", str(path),
+         "-af", "loudnorm=print_format=json", "-f", "null", "-"],
+        capture_output=True, text=True)
+    blob = r.stderr[r.stderr.rfind("{"):r.stderr.rfind("}") + 1]
+    try:
+        d = json.loads(blob)
+        return float(d["input_i"]), float(d["input_tp"])
+    except Exception:
+        return None
+
+
+def gain_db(path: pathlib.Path):
+    """How much to lift or drop this clip so every line sits together.
+
+    PLAIN GAIN, deliberately, not `loudnorm`'s own normalization: that
+    compresses, and compression is what makes one line "sound a bit
+    different" from the next. A single number per clip equalizes BETWEEN
+    lines and leaves the delivery inside a line exactly as spoken.
+
+    The gain is NOT capped by the clip's peak. Two of the seven Payments
+    lines are peak-bound -- quiet overall but with a loud transient -- and
+    capping them left a 1.3 dB residual spread, so the ceiling is held by
+    `alimiter` in the chain instead, which shaves the transient rather
+    than holding the whole line down. One to two dB of reduction on a
+    consonant is inaudible; 6 dB between two sentences is not.
+
+    Unmeasurable means 0 dB -- a clip we cannot read is one to leave
+    alone, never one to guess a correction for.
+    """
+    m = measure(path)
+    if not m:
+        return 0.0
+    return round(TARGET_LUFS - m[0], 2)
+
+
 def mix(clips, dest: pathlib.Path, total):
-    """One track: every clip laid at its own start time.
+    """One track: every clip laid at its own start time, at one level.
 
     `adelay` places each one and `amix` sums them. `normalize=0` on the
     mix, or ffmpeg divides every clip's level by the number of inputs and
@@ -220,9 +269,16 @@ def mix(clips, dest: pathlib.Path, total):
     for _, path in clips:
         args += ["-i", str(path)]
     chains = []
-    for i, (start, _) in enumerate(clips):
+    for i, (start, path) in enumerate(clips):
         ms = int(start * 1000)
-        chains.append(f"[{i}:a]adelay={ms}|{ms},aresample=48000[a{i}]")
+        g = gain_db(path)
+        vol = f"volume={g}dB," if abs(g) >= 0.05 else ""
+        # `limit` is LINEAR, not dB: -1 dBTP is 10**(-1/20). `level=disabled`
+        # or alimiter helpfully re-normalizes afterwards and undoes the
+        # balancing this function just did.
+        lim = f"alimiter=limit={10 ** (CEILING_DBTP / 20):.4f}:level=disabled,"
+        chains.append(
+            f"[{i}:a]{vol}{lim}adelay={ms}|{ms},aresample=48000[a{i}]")
     mixed = "".join(f"[a{i}]" for i in range(len(clips)))
     chains.append(f"{mixed}amix=inputs={len(clips)}:normalize=0[mix]")
     chains.append(f"[mix]apad,atrim=0:{total:.3f}[out]")
@@ -325,6 +381,18 @@ def main():
         print(f"  ! the last line ends at {last_end:.1f}s but the video is "
               f"{total:.1f}s -- it would be cut off", file=sys.stderr)
     track = SCRIPTS / f"{args.slug}.wav"
+    # Say what the balancing did. A level correction that happens silently
+    # is one nobody checks: the 6 dB spread that prompted it had been in
+    # three published cuts before anyone said so out loud.
+    lv = [(i + 1, measure(p)) for i, (_, p) in enumerate(clips)]
+    heard = [m[0] for _, m in lv if m]
+    if heard:
+        print(f"  levels in : {min(heard):.1f} .. {max(heard):.1f} LUFS "
+              f"(spread {max(heard) - min(heard):.1f} dB)")
+        for n, m in lv:
+            if m and abs(gain_db(clips[n - 1][1])) >= 0.05:
+                print(f"    line {n}: {m[0]:+.1f} LUFS "
+                      f"{gain_db(clips[n - 1][1]):+.2f} dB")
     mix(clips, track, total)
 
     # When the voice starts and stops, for the music envelope. The bed
