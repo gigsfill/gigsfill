@@ -72,15 +72,20 @@ def test_changed_scripts_carry_a_cache_buster():
                 f"{html.name}: {m.group(1)} has no cache-buster"
 
 
+# 2026-12-28: `artist-profile-init.js`, `venue-profile-init.js` and
+# `modals.preview.js` were DELETED -- loaded by no page, no dynamic
+# injection, 76 KB between them. Two were near-duplicates of live
+# renderers, which is how a stale pointer in CLAUDE.md and in
+# `_resolve_booking_contact`'s docstring sent a reader to edit the
+# dead copy. Their entries here went with them.
 _CHANGED = {
     "activity-center.js", "admin-directory.js", "admin-init.js",
-    "artist-booked-gigs-modal.js", "artist-profile-init.js", "artist.edit.js",
+    "artist-booked-gigs-modal.js", "artist.edit.js",
     "contact-modal.js", "demo-request-modal.js", "gf-modals.js",
     "gig-modal.js", "messages.js",
-    "modals.js", "modals.preview.js", "my-artists.js", "my-venues-redesign.js",
+    "modals.js", "my-artists.js", "my-venues-redesign.js",
     "onboarding-checklist.js", "public-gigs-list-modal.js", "user-affiliate.js",
-    "venue-gig-details-modal.js", "venue-profile-init.js",
-    "venue-payment-guard.js", "venue-stripe-payment.js",
+    "venue-gig-details-modal.js", "venue-payment-guard.js", "venue-stripe-payment.js",
     "venue.create-gigs.js", "venue.edit.js",
 }
 

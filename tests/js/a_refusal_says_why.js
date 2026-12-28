@@ -220,11 +220,6 @@ console.log('\n— the helper —');
           'innerHTML placeholder; also hosted by public-gigs.html, which has no ' +
           'api-globals.js',
       },
-      'venue-profile-init.js': {
-        'Failed to load reviews':
-          'this file is loaded by NO page — dead code, left with this tombstone ' +
-          'rather than fixed, so a future caller shows up here',
-      },
       'venue.contracts.js': {
         'Failed to generate contract': 'the catch is `{}`',
         'Failed': 'innerHTML placeholder',

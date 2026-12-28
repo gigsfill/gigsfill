@@ -8,6 +8,50 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-28c (76 KB of dead JavaScript, and an honest "no" on the rate
+  limit):** The owner: *"delete dead files if we don't need. and, the rate
+  limit issue, not sure what this really is, but if it's critical or
+  important let's fix it."*
+
+  **Deleted: `artist-profile-init.js` (28 KB), `venue-profile-init.js`
+  (38 KB), `modals.preview.js` (10 KB)** -- 1,296 lines. Loaded by no
+  page, reached by no dynamic injection, and **zero requests across every
+  retained nginx log**. The only remaining mentions were comments, one of
+  which pointed from one dead file to another.
+
+  Two of the three were near-duplicates of LIVE renderers, which is not a
+  cosmetic problem: a stale pointer in CLAUDE.md *and* in
+  `_resolve_booking_contact`'s own docstring named `artist-profile-init.js`
+  as the public profile renderer, and following it would have meant
+  editing dead code. That is the cost of leaving these around, and it had
+  already been paid twice this week.
+
+  Their maintenance entries went with them -- `_CHANGED` in
+  `test_modal_backdrop.py`, and the `venue-profile-init.js` exemption in
+  `tests/js/a_refusal_says_why.js`, which existed only because the file
+  did. A stale exemption reads as a decision already taken.
+
+  **The rate limit: assessed, and deliberately NOT changed.**
+  `GET /api/artists/{id}` has no limit in nginx or app-side. Measured
+  before deciding: 1,669 requests across 44 IPs in the retained logs, one
+  IP accounting for 1,390 of them, busiest minute **59 requests**. Three
+  reasons it is not worth acting on. It would not have stopped the
+  2026-12-26 scrape, which was one request per exit IP across 25 IPs --
+  defeating per-IP limits is the technique, and is exactly why the
+  existing `gf_api` zone did not help. The data behind it is public by
+  design: those profiles are in the sitemap and render on public pages,
+  and the email and phone that mattered are gated as of 12-26. And a limit
+  would have to sit well above 59/min to be safe, which leaves it catching
+  almost nothing.
+
+  What it would buy is protection from a single IP hammering -- a crude
+  DoS or a naive scraper -- which nginx absorbed at that peak without
+  trouble. The cheap version, if ever wanted, is adding `/api/artists/`
+  and `/api/venues/` to the EXISTING `gf_api` zone (20r/s, burst 40,
+  roughly 20x observed peak) rather than putting a limit on the catch-all
+  `location /`, which carries every authenticated endpoint including page
+  loads that fire many calls at once.
+
 - **2026-12-28b (a deep-dive pass: one defect, one stale pointer, and six
   clean bills):** Asked for another sweep of everything. What it found is
   mostly worth recording as CLEAN, so the next pass does not re-derive it.
