@@ -1337,6 +1337,79 @@ BED_OFFSETS = {
 }
 
 
+# Where the finished mix lands. -18 LUFS is about a dB quieter than these
+# cuts used to run, and -2 dBTP is the half that matters.
+MASTER_LUFS = -18.0
+MASTER_TP = -2.0
+
+
+def master(src: pathlib.Path, dest: pathlib.Path,
+           lufs=None, tp=None):
+    """One loudness and one REAL ceiling for the finished track.
+
+    The mix used to end on `alimiter=limit=0.95` and that is the whole of
+    the distortion the owner heard (2026-12-28). Three things were wrong
+    with it and only the third is audible on its own.
+
+    `alimiter` limits SAMPLE peaks. The peak that matters on playback is
+    the TRUE peak -- the value the waveform reaches BETWEEN samples, which
+    a reconstruction filter restores and which can sit well above the
+    highest stored sample. All six cuts measured a clean sample peak and
+    **0.0 to +0.2 dBTP**, so `astats` reported "no clipped samples" about
+    files that were already over. A check that cannot see the failure mode
+    reads as a pass.
+
+    0.95 is -0.45 dBFS, which leaves nothing for the AAC encoder, and a
+    lossy codec overshoots by design: it reconstructs a waveform, not a
+    sample list. Encoding a mix that is already at the ceiling is asking
+    the decoder to clip it.
+
+    And bare `alimiter` applies its own auto level adjustment, so it was
+    pushing the mix UP toward that ceiling as well as holding it there.
+
+    So the track is normalized instead, two-pass, which is the only way
+    `loudnorm` hits a stated target rather than drifting toward one: pass
+    one measures, pass two applies. `linear=true` asks for a single gain
+    across the whole file -- no compression, so the per-clip balancing
+    `narrate.mix` did survives intact -- and `loudnorm` falls back to
+    dynamic normalization only if that gain cannot meet the ceiling,
+    which is worth knowing about and so is printed.
+    """
+    lufs = MASTER_LUFS if lufs is None else lufs
+    tp = MASTER_TP if tp is None else tp
+    spec = f"I={lufs}:TP={tp}:LRA=11"
+
+    probe = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostats", "-i", str(src),
+         "-af", f"loudnorm={spec}:print_format=json", "-f", "null", "-"],
+        capture_output=True, text=True).stderr
+    try:
+        m = json.loads(probe[probe.rfind("{"):probe.rfind("}") + 1])
+        measured = (f":measured_I={m['input_i']}:measured_TP={m['input_tp']}"
+                    f":measured_LRA={m['input_lra']}"
+                    f":measured_thresh={m['input_thresh']}"
+                    f":offset={m['target_offset']}:linear=true")
+        was = f"{float(m['input_i']):.1f} LUFS / {float(m['input_tp']):+.1f} dBTP"
+    except Exception as e:
+        # Unmeasurable means ONE PASS, which drifts toward the target
+        # rather than hitting it -- but it still enforces the ceiling,
+        # and a ceiling applied imprecisely beats no ceiling at all.
+        print(f"  ! could not measure {src.name} ({e}); one-pass master",
+              file=sys.stderr)
+        measured, was = "", "unmeasured"
+
+    out = subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-nostats", "-i", str(src),
+         "-af", f"loudnorm={spec}{measured}",
+         "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "1", str(dest)],
+        capture_output=True, text=True)
+    if out.returncode:
+        raise RuntimeError(f"master failed: {out.stderr[-600:]}")
+    kind = "dynamic" if "dynamic" in out.stderr else "linear"
+    print(f"  master: {was}  ->  {lufs} LUFS / {tp} dBTP ({kind})")
+    return dest
+
+
 def soundtrack(voice, music, seconds, dest: pathlib.Path, music_db=-12.0,
                solo_db=-4.0, first=3.3, last_end=None, slug_for_bed=None):
     """Voice over music, at one level all the way through.
@@ -1439,16 +1512,21 @@ def soundtrack(voice, music, seconds, dest: pathlib.Path, music_db=-12.0,
         f"volume=eval=frame:volume='{env}',"
         f"afade=t=out:st={max(0.0, seconds - fade):.3f}:d={fade}[bed];"
         f"[0:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=mono[voc];"
-        f"[voc][bed]amix=inputs=2:normalize=0:duration=longest[mix];"
-        f"[mix]alimiter=limit=0.95[out]"
+        f"[voc][bed]amix=inputs=2:normalize=0:duration=longest[out]"
     )
+    # FLOAT, not s16, and no limiter here. The mix is handed to `master`
+    # below, which needs the real peaks to measure; writing s16 at this
+    # point clips them off and then reports a clean file.
+    raw = dest.with_name(dest.stem + "-premaster.wav")
     subprocess.run([
         "ffmpeg", "-y", "-loglevel", "error",
         "-i", str(voice),
         "-stream_loop", "-1", "-i", str(music),
         "-filter_complex", chain, "-map", "[out]",
-        "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "1", str(dest),
+        "-c:a", "pcm_f32le", "-ar", "48000", "-ac", "1", str(raw),
     ], check=True)
+    master(raw, dest)
+    raw.unlink(missing_ok=True)
     return dest
 
 

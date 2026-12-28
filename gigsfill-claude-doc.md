@@ -8,6 +8,59 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-28i (the mix was clipping between the samples, in all six):**
+
+  The owner, on the three cuts rebalanced an hour earlier: *"balance is
+  better, but the overall level is distorted. and, the other two files are
+  also overall too loud, distorting!"* He was right, it was not the
+  balancing, and it was **all six**, not three.
+
+  **`astats` could not see it, which is the whole lesson.** 28-12-h closed
+  with "no clipped samples, flat factor 0.000" and that was a true
+  statement about the wrong quantity. `alimiter` and `astats` both work on
+  SAMPLE peaks; what a listener hears is the TRUE peak -- the value the
+  waveform reaches BETWEEN samples, which the reconstruction filter
+  restores on playback and which sits above the highest stored sample
+  whenever the signal is dense. Measured as dBTP the six cuts were
+  **+0.2, +0.0, 0.0, 0.0, -0.1, -0.2** -- at or over the ceiling, every
+  one. A check that cannot observe the failure mode reads as a pass, the
+  same shape as a source assertion that cannot see an inert fix.
+
+  **The cause was the last filter in the chain**, `alimiter=limit=0.95`,
+  and three things were wrong with it. 0.95 is -0.45 dBFS, which leaves
+  nothing for the AAC encoder -- and a lossy codec overshoots by design,
+  because it reconstructs a waveform rather than a list of samples, so
+  encoding a mix already at the ceiling asks the decoder to clip it. It
+  limits sample peaks, so it never addressed the quantity that was over.
+  And bare `alimiter` applies its own auto level adjustment, so it was
+  pushing the mix UP toward that ceiling as well as holding it there.
+
+  **`record.master` replaces it**: two-pass `loudnorm` to **-18 LUFS and
+  -2.0 dBTP**. Two-pass because a single pass drifts toward a target
+  instead of hitting it, and **`linear=true`** because a single gain
+  across the file leaves the per-clip balancing of 28-12-h intact --
+  compression here would undo it and is itself what makes one line sound
+  unlike the next. All six normalized linearly; the filter reports which,
+  and it is printed, because a fallback to dynamic is worth knowing about.
+  The mix is written as **f32 before mastering**, not s16: writing s16
+  first clips the peaks off and then measures a clean file.
+
+  After AAC: **-18.0 LUFS and -1.7 to -2.0 dBTP** across all six, and the
+  measurement is taken on the ENCODED mp4 rather than the wav, since the
+  encoder is where the overshoot was.
+
+  **`post-a-gig` could not be re-cut** -- `--from-body` refused it, its
+  cards predating `cards.html`, and regenerating them would have changed
+  the look of an approved video nobody asked to change. Its audio was
+  mastered and **remuxed with `-c:v copy`** instead: same duration, same
+  2936 frames, video stream untouched. Worth keeping as the move for any
+  audio-only fix to a cut whose picture is settled.
+
+  Published: `payments-7b90c8c100`, `two-ways-to-book-1a8a3ad794`,
+  `showcases-20728c5c2f`, `find-gigs-fd6246f2a2`,
+  `getting-paid-904f4bd5bd`, `post-a-gig-3d7f32a83d`.
+  Sections updated: this changelog.
+
 - **2026-12-28h (the Payments cut: an overlap, a pulldown that does not
   film, and 6 dB between sentences):**
 
