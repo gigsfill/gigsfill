@@ -1281,12 +1281,31 @@ not navigate and must still surface the server's own sentence, or the
 bounce is worse than the bug.
 Severity, measured rather than assumed: **three real artists are unverified
 today** (all `is_test = 0`, all with locations), each sent
-`artist_weekly_nothing_new` on 12-01, 12-08 and 12-15, one of whom reset
-their password on 11-19 and logged in on 12-15. No verification email has
-gone to any of them since `email_log` began on 11-13. What they CANNOT
-currently lose is a booking: the only two open gigs at a real venue are at
-Wolfe Canyon Taphouse, which is `is_live = 0` and owned by the platform
-owner, and Aztec Shawnee is 961–1370 miles from all three.
+`artist_weekly_nothing_new` weekly since 12-01, one of whom reset their
+password on 11-19 and logged in on 12-15. What they CANNOT currently lose
+is a booking: the only two open gigs at a real venue are at Wolfe Canyon
+Taphouse, which is `is_live = 0` and owned by the platform owner, and
+Aztec Shawnee is 961–1370 miles from all three.
+**Two of the three were chased on 2026-12-27 and the third deliberately
+was not.** `email_log` begins on 11-13, so it is structurally blind to
+their October signups and said nothing either way -- the answer came from
+the changelog instead, where entry 2026-10-14f names the four signup
+verification emails the 40-hour outage dropped. Katluna & The Chills and
+NadeanSings signed up INSIDE that window (the second by six minutes) and
+got `account_verification_missed`, the apology. **Faultline did not, and
+the distinction is the point**: they signed up on 10-10, three days BEFORE
+the outage began, so mail was healthy and they almost certainly received
+the welcome email and never clicked it. Telling them "we never sent it"
+would be a guess dressed as a fact. Their record is worth knowing for the
+next time somebody asks whether these are dead accounts: **two failed
+login attempts at 05:21, eight minutes before the account existed**, then
+a signup at 05:29 with a real profile (San Diego, Live Band, Full Band,
+Covers, Rock, a 101-character bio, name and phone) -- and then zero
+successful logins ever, `last_login` NULL, zero `public_activity` rows,
+no media, no availability, no gigs. Somebody who tried to sign in to an
+account they did not have, signed up instead, and never came back. The
+owner's call on 12-27 was to **leave it** rather than send the ordinary
+`email_verification` re-send.
 
 **Account recovery is not a preference.** `send_notification_email` asks
 `user_has_email_enabled(user_id, type)` BEFORE it looks for a template, and

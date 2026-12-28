@@ -75,8 +75,26 @@ The list below tracks meaningful changes after the initial sync from the codebas
   play"*) instead of claiming *"anything you set up"* -- vague enough to
   promise a body of work that is not there.
 
-  13 tests, 6/6 mutations caught. 102 -> 103 templates. Sent twice, to the
-  operator address only, and nothing has gone to any of the three artists.
+  13 tests, 6/6 mutations caught. 102 -> 103 templates.
+
+  **Sent 2026-12-27 18:07 to the two recipients and nobody else.** The
+  audience rule is applied in CODE at the moment of sending -- unverified
+  AND inside the outage window, asserted to be exactly two -- rather than
+  trusted from a list typed earlier, because the list and the database can
+  drift between writing the email and sending it.
+
+  **Faultline was deliberately left**, on the owner's call. Their record,
+  for the next time somebody asks whether these are dead accounts: two
+  FAILED login attempts at 05:21:44, eight minutes before the account
+  existed, then a signup at 05:29 with a real profile (San Diego, Live
+  Band, Full Band, Covers, Rock, a 101-character bio, name and phone) --
+  and then nothing at all. Zero successful logins ever, `last_login` NULL,
+  zero `public_activity`, no media, no availability, no gigs. Somebody who
+  tried to sign in to an account they did not have, signed up instead and
+  never came back. They signed up on 10-10, three days BEFORE the outage,
+  so mail was healthy and they almost certainly got the welcome email and
+  did not click it; the apology would have been false for them, and the
+  ordinary `email_verification` re-send was offered and declined.
 
 - **2026-12-27 (the only emails a prospect ever sees were f-strings):**
   `routes/demo_requests.py` was the last user-facing mail in `routes/`
