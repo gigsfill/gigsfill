@@ -8,6 +8,108 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-28e (Feature videos: VENUES / Two Ways to Book, and a harness
+  that stopped guessing):**
+
+  The owner asked for a second video, after Post a Gig: *"we need another one
+  that shows the two types of venue uses now. bands Auto-book and venues
+  curate own calendar, collect availability then create own calendar"*, same
+  intro/outro, same music, same voice, around a minute. Published at
+  **`two-ways-to-book-ed3f4eeb73.mp4`**, 60.5s. The first cut was published
+  and then **revised against eight notes**, of which the interesting one was
+  *":19-38, the screen shots are bad, we just see the empty calendar or a
+  blank screen for alot of time."*
+
+  **Those blanks were the page reloading itself, and the recording harness was
+  filming the reloads.** That took far longer to establish than it should
+  have, and the sequence is the lesson. Four separate mechanisms were blamed
+  and three of them were real but incidental: `gf-reload-after-save.js`
+  refreshes after any successful write, so the booking-mode `PUT` schedules
+  one; `gfSuppressReload()` cannot be polled for, because `_schedule`'s timer
+  calls `_reloadWhenNothingIsOpen()` which reloads IMMEDIATELY when no dialog
+  is up, leaving no window for a 120ms poll to land in; restoring the
+  UNWRAPPED `window.fetch` (captured by an init script before any page script
+  runs) does remove that one deterministically; and `sw-register.js` reloads
+  on `controllerchange`, which a brand-new browser profile triggers every
+  take. **A reload at roughly 60s after load survived all four and is still
+  unidentified** -- `maintenance_mode` is `false`, so the 60s maintenance poll
+  is not it, and the two `location.reload()` sites in
+  `venue-create-gigs-init.js` are showcase-pitch paths. It is recorded here as
+  an open question rather than explained away.
+
+  **What actually unblocked it was making the step tolerant instead of
+  predictive**, and that is the transferable half: `_open_lineup` clicks ONCE
+  (the click is the gesture being filmed), asserts the state through the
+  page's own `gfOpenLineupSection(true)`, and returns only once the panel has
+  STAYED open with its nights drawn. Predicting the reload failed five times;
+  surviving it worked first time.
+
+  **Three product facts the pipeline had not caught up with**, each of which
+  cost a take. `saveVenueBookingMode` opens with
+  `if (!window._emailNotifLoaded) return;` -- so clicking the switch before
+  the Email Center's own fetch lands moves it on screen, saves NOTHING, and
+  reports nothing anywhere; the flow now waits for that flag and then confirms
+  the save by watching `body.dataset.gfBookingMode` go to `venue_books`, which
+  is the one place the server's answer is published. `gfOpenLineupSection(open)`
+  TOGGLES when called with no argument, which is how the button is wired, so
+  the obvious "it did not open, click again" retry CLOSES it -- a two-click,
+  nine-second pattern two takes filmed. And an XPath `[...][1]` predicate is
+  per-CONTEXT, not global, so it still resolves to every match and Playwright
+  takes a hidden first one: `.calendar .day`'s first cell is an
+  `other-month past-date`, and the night row and Pick button had the same
+  shape. Each symptom is a full 15-30s timeout on a page that drew correctly
+  the whole time, which reads as flakiness rather than a selector bug.
+
+  **Two diagnostics that lied, both mine.** `_open_lineup` wrapped every step
+  in `except Exception: pass`, so two takes failed with a closed panel and no
+  indication of which step failed. And its steady-check returned 0 both when
+  the panel was CLOSED and when it was open but had not fetched its rows yet,
+  printing *"it shut again"* eight times at a panel that was open throughout.
+  `rows: 6` beside a closed section was read as proof it had opened and been
+  closed; the board renders its nights into the section while it is still
+  shut, so that number never meant that, and several theories rested on the
+  misreading. Open and drawn are separate conditions now, each with its own
+  wait and its own message.
+
+  **Narration.** The owner replaced *"Hands-on rooms work the other way"* and
+  the line after it with one sentence of his own: *"If you want to pick which
+  artists play a given night, turn this on, and nobody can auto-book your
+  gigs."* **"auto-book" is load-bearing** -- the switch's own copy says
+  *artists cannot book your gigs*, which a venue can hear as *nobody can book
+  this room at all*, the opposite of what a curate venue wants. Five further
+  wordings were his, and *"your preferred artists"* turned out to be the
+  accurate phrasing as well as the friendlier one: `block_if_not_roster` sits
+  on `declare_availability`, so at a hand-booking venue only approved roster
+  acts CAN mark themselves available. *"Nothing goes out until you press
+  Finalize Calendar"* is its own line so it lands over the lit **Ready To
+  Finalize** bubble rather than over a board with nothing on it -- the old
+  line said it over an empty one.
+
+  **`narrate.py` spoke the close-card row.** `parse()` skips only
+  `*(silence)*`, and the table said `*(music only)*`, so it rendered a 14.9s
+  clip of that phrase and pushed the voice to 69.0s against a 60.5s video. Its
+  own length check caught it (*"the last line ends at 69.0s but the video is
+  60.5s"*), which is what that guard is for. The TTS also hit a transient
+  free-tier 429 mid-run; the per-line cache (keyed on a hash of the text) meant
+  the retry asked only for the four missing lines.
+
+  **The cut.** 54.7s body at 1.0x -- no speed-up, because the switch's help
+  text and the act names have to be readable, and with the harness no longer
+  waiting out reloads it does not need one. The single surviving blank, the
+  unidentified ~60s reload, is measured frame by frame at 33-36s of the cut
+  and passed through at 4x, so about a second remains instead of four. Music
+  bed opens 22s into the track so the loud part lands near :34; a spectrogram
+  of 53-64s showed a continuous sub-bass drone (DC to ~500 Hz) in the SOURCE
+  track, audible only because no voice covers it, removed with
+  `highpass=f=80:poles=2` placed BEFORE `dynaudnorm`. Close card 9s -> 6s.
+
+  Files: `video/record.py`, `video/demo_env.py`, `video/narrate.py`,
+  `video/scripts/venue-two-ways-to-book.md`,
+  `app/static/preview/two-ways-to-book-ed3f4eeb73.mp4`. The superseded
+  `two-ways-to-book-dc0ce1cd61.mp4` was deleted at the owner's request. **No
+  app code and no tests touched** -- nothing here runs in the request path,
+  and every product fact above was read, not changed.
+
 - **2026-12-28d (the key rotation of 2026-09-22 was finally finished):**
   `GIGSFILL_SECRET_KEY_PREVIOUS` was removed from the `secret.conf`
   drop-in on BOTH units. 97 days after the rotation; the grace window
@@ -16749,12 +16851,51 @@ where every click really lands in the finished cut, after the head trim,
 the speed-up and the open card, and the script is set to that. A line
 starts a beat *before* the thing it describes.
 
-**Current state.** One video finished: VENUES / Post a Gig, 97.9s
+**Current state.** TWO videos finished. VENUES / Post a Gig, 97.9s
 (3.2s open + 79.7s body + 15.0s close), British read, music bed trimmed
-to its audible window so it starts on frame one and plays once. The body
-runs at four speeds, not one: see `PLANS` in `record.py`. Five more in the slate: VENUES/Calendar,
+to its audible window so it starts on frame one and plays once; its body
+runs at four speeds, not one. VENUES / Two Ways to Book, 60.5s
+(3.2s open + 51.3s body + 6.0s close), the auto-book / curate split --
+essentially one speed, because the switch's help text and the act names
+have to be READ, with a single 4x segment over the page reloading
+itself. See `PLANS` in `record.py` for both. Four more in the slate:
 VENUES/Payments, ARTISTS/Find Gigs, ARTISTS/Showcases, ARTISTS/Getting
 Paid.
+
+**A page that reloads itself is the hard part of filming this app, and
+the answer is to SURVIVE it, not predict it.** `venue-create-gigs.html`
+refreshes under the recorder for at least two reasons and probably
+three: `gf-reload-after-save.js` after any successful write (the
+booking-mode `PUT` is one), `sw-register.js` on `controllerchange`
+(which a brand-new browser profile triggers every take), and something
+unidentified about 60 seconds after load -- `maintenance_mode` is
+`false`, so the 60s maintenance poll is not it. Five attempts to predict
+or prevent the reload failed; what worked first time was asserting the
+state afterwards and re-asserting if it moved (`_open_lineup`). Two
+levers exist if a future take needs them, and both are in `record.py`:
+`service_workers="block"` on the context, and `_freeze_reloads`, which
+restores the UNWRAPPED `window.fetch` captured by an init script before
+any page script runs -- `gfSuppressReload()` ALONE cannot be polled for,
+because `_schedule`'s timer reloads immediately when no dialog is up.
+
+**Three app behaviours a take must respect, each of which cost one.**
+`saveVenueBookingMode` opens with `if (!window._emailNotifLoaded) return;`,
+so clicking that switch early moves it on screen and saves nothing,
+silently -- wait for the flag, then confirm via
+`body.dataset.gfBookingMode`. `gfOpenLineupSection(open)` TOGGLES with no
+argument, so a "click it again" retry closes what it meant to open; pass
+`true` explicitly. And an XPath `[...][1]` predicate is per-CONTEXT, not
+global, so Playwright still takes a hidden first match -- `.calendar .day`
+begins with an `other-month past-date` cell. All three present as a long
+timeout on a page that drew correctly, which reads as flakiness.
+
+**A diagnostic that conflates two states is worse than none.** The board
+renders its nights into the Gig Line-Up section WHILE IT IS STILL SHUT,
+so a row count says nothing about whether the panel is open; reading
+`rows: 6` as "it opened and something closed it" sent four takes chasing
+the wrong thing. Open and drawn are separate waits with separate
+messages now. Same rule as the `except Exception: pass` that hid which
+step had failed.
 
 **Claims in these videos are claims.** The fee line has to match
 `platform_settings` on the day it is recorded, and "the day after it's

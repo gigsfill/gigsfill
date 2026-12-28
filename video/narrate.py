@@ -300,7 +300,19 @@ def main():
     # to a 174-second video. Newest wins, which is the one just rendered.
     fast = sorted(out.glob(f"{args.slug}-body-*x.mp4"),
                   key=lambda f: f.stat().st_mtime)
-    body = fast[-1] if fast else out / f"{args.slug}-body.mp4"
+    plain = out / f"{args.slug}-body.mp4"
+    body = fast[-1] if fast else plain
+    # ...and at speed 1.0 there IS no sped-up body, because there is
+    # nothing to speed up -- so the glob above finds only whatever a
+    # PREVIOUS take at some other speed left behind, and "newest wins"
+    # quietly means "a stale file from a different cut". That is how a
+    # 51.1s video came to be measured as 32.8s (2026-12-28), which would
+    # have truncated five of its ten lines. The plain body being newer
+    # than every sped-up one is exactly the signal that this take did not
+    # speed anything up.
+    if body is not plain and plain.exists() and (
+            plain.stat().st_mtime > body.stat().st_mtime):
+        body = plain
     if open_card.exists() and close_card.exists() and body.exists():
         measured = duration(open_card) + duration(body) + duration(close_card)
     else:

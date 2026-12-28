@@ -248,12 +248,27 @@ def deal_month(db_path, venue_email=VENUE["email"]):
     ]
     for d, start, end, pay, who in plan:
         aid, atype = artists.get(who, (None, "Live Band"))
-        con.execute(
+        cur = con.execute(
             "INSERT INTO gigs (venue_id, artist_id, date, start_time, end_time, "
             " pay, status, artist_type, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
             (vid, aid, d.isoformat(), start, end, float(pay),
              "booked" if aid else "open", atype))
+        # One slot per night, which is what posting a gig really creates.
+        # Without it the gig has NO `gig_slots` rows, the Gig Line-Up board
+        # reads "0 open slots", and every act on it is labelled "No
+        # Matching Slot" -- true of a slotless gig, and the wrong picture
+        # under narration about picking somebody (2026-12-28). A legacy
+        # single-slot gig with no slot rows is a real shape, but it is not
+        # the shape a venue posting a night today ends up with.
+        con.execute(
+            "INSERT INTO gig_slots (gig_id, slot_number, start_time, end_time, "
+            " pay, artist_id, status, artist_type, band_formats, styles) "
+            "VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (cur.lastrowid, start, end, float(pay), aid,
+             "booked" if aid else "open", atype,
+             "Trio,Full Band" if atype == "Live Band" else "",
+             "Rock,Americana,Indie,Blues,Folk" if atype == "Live Band" else ""))
     con.commit()
     con.close()
     return {"empty_friday": fri2.isoformat()}
@@ -304,14 +319,44 @@ def mark_set_up(db_path):
                 " 'Thousand Oaks', 'CA', '91360', 'ssn', 'demo', '0000', "
                 " CURRENT_TIMESTAMP, ?)",
                 (aid, ARTIST["artist_name"], date.today().year))
-    for etype, eid, keys in (
-            ("venue", vid, ("email_notifications", "contract_settings",
-                            "edit_profile")),
-            ("artist", aid, ("edit_profile",))):
+    # Every checklist task, READ FROM THE PRODUCT rather than listed here.
+    #
+    # This was a hand-written tuple of three keys, and on 2026-12-23
+    # `pro_licensing` was added to `VENUE_TASKS` -- so from that day the
+    # demo venue opened on the Setup Checklist modal, which sits over the
+    # calendar and fails any take on the first `wait_for_selector`. The
+    # README already warns that a venue without these rows "opens on the
+    # Setup Checklist, which is a different video"; what it could not warn
+    # about is the list growing underneath. Deriving it means the next
+    # task added costs nothing here.
+    #
+    # `payments` and `tax_settings` are additionally gated on real rows by
+    # `_check_venue_mandatory`, and this function seeds those (a card, a
+    # W-9) a few lines above -- the visit row alone would not satisfy them.
+    try:
+        from backend.routes.onboarding import VENUE_TASKS, ARTIST_TASKS
+        venue_keys = tuple(t["key"] for t in VENUE_TASKS)
+        artist_keys = tuple(t["key"] for t in ARTIST_TASKS)
+    except Exception:
+        # Importable in the recording venv; if that ever stops being true,
+        # fall back to the known list rather than leaving the checklist up.
+        venue_keys = ("email_notifications", "payments", "contract_settings",
+                      "tax_settings", "pro_licensing", "edit_profile")
+        artist_keys = ("edit_profile",)
+    for etype, eid, keys in (("venue", vid, venue_keys),
+                             ("artist", aid, artist_keys)):
         for k in keys:
             con.execute("INSERT OR IGNORE INTO onboarding_visits "
                         "(entity_type, entity_id, task_key) VALUES (?, ?, ?)",
                         (etype, eid, k))
+    # Live, so the room is not wearing "Your venue is hidden -- no artist
+    # can see it yet" across the top of every frame. That banner is
+    # correct and useful for a real venue mid-setup, and it is the wrong
+    # sentence to put in a marketing video about a working calendar.
+    # `is_live` is the product's own switch (Settings -> Venue Visibility),
+    # not a flag invented for filming.
+    con.execute("UPDATE venues SET is_live = 1 WHERE id = ?", (vid,))
+
     # Three acts the room already knows. The Hold Gig panel offers a gig
     # to these first, in order, and with an empty list it has nothing to
     # show -- "My Artists (0)" is a true thing about a brand-new venue
@@ -325,6 +370,60 @@ def mark_set_up(db_path):
 
     con.commit()
     con.close()
+
+
+def seed_availability(db_path, venue_email=VENUE["email"]):
+    """Acts that have marked themselves free for the open nights.
+
+    A `venue_books` room's whole screen is "who can play this date", and
+    with no rows the Gig Line-Up board is honest and empty -- which is a
+    true thing about a venue that switched the setting on five minutes
+    ago, and the wrong thing to film. Same reasoning as the preferred
+    list in `mark_set_up`.
+
+    An availability declaration is one row: `gig_waitlist` with
+    `source='availability'` (`booking_mode.SOURCE_AVAILABILITY`), which
+    is exactly what `declare_availability` writes. Nothing here invents a
+    state the product cannot reach -- these are the rows an artist
+    pressing "I'm Available" would leave.
+
+    Returns the gig ids that now have somebody on them, soonest first, so
+    the flow can open one by name instead of guessing at the board.
+    """
+    con = sqlite3.connect(str(db_path))
+    vid = con.execute("SELECT v.id FROM venues v JOIN users u ON u.id = v.user_id "
+                      "WHERE u.email = ?", (venue_email,)).fetchone()[0]
+    def artist_id(name):
+        row = con.execute("SELECT id FROM artists WHERE name = ?", (name,)).fetchone()
+        return row[0] if row else None
+
+    # The open nights the month was dealt with, soonest first. Taking them
+    # from the table rather than recomputing the dates keeps this in step
+    # with `deal_month` if the plan there ever changes.
+    open_gigs = [r[0] for r in con.execute(
+        "SELECT id FROM gigs WHERE venue_id = ? AND status = 'open' "
+        "  AND artist_id IS NULL ORDER BY date", (vid,)).fetchall()]
+
+    # Three acts on the first open night and two on the second: enough to
+    # look like a choice, few enough to read at a glance. The first night
+    # is the one the flow opens, so it gets the fuller list.
+    casting = [
+        ("The Harbor Lights", "Jess & the Lowtide", "The Wild Mile"),
+        ("Nora Vance", "The Wild Mile"),
+    ]
+    filled = []
+    for gid, names in zip(open_gigs, casting):
+        for name in names:
+            aid = artist_id(name)
+            if aid is None:
+                continue
+            con.execute("INSERT OR IGNORE INTO gig_waitlist "
+                        "(gig_id, artist_id, source) VALUES (?, ?, 'availability')",
+                        (gid, aid))
+        filled.append(gid)
+    con.commit()
+    con.close()
+    return filled
 
 
 @contextlib.contextmanager
@@ -341,6 +440,7 @@ def running(keep=False, port=PORT):
         accounts = seed(base, db)
         mark_set_up(db)
         stage = deal_month(db)
+        available_gigs = seed_availability(db)
 
         class Demo:
             pass
@@ -349,6 +449,9 @@ def running(keep=False, port=PORT):
         demo.venue, demo.artist = accounts["venue"], accounts["artist"]
         demo.password = PASSWORD
         demo.empty_friday = stage["empty_friday"]
+        # Open nights that already have acts marked available, soonest
+        # first -- the Gig Line-Up board's content for a curate video.
+        demo.available_gigs = available_gigs
         # Looked up here rather than through /api/me in the page: that
         # fetch raced the post-login navigation and died with "execution
         # context was destroyed" half the time.

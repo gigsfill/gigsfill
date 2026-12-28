@@ -229,8 +229,534 @@ def venue_post_a_gig(demo, st: Stage):
     st.mark("end")
 
 
+def _drawn(page, timeout=30000):
+    """Block until the calendar is really on screen, not merely present.
+
+    Three separate things make "present" the wrong property here. The
+    cells exist while the page is still a skeleton, with no dates in
+    them and the month header reading the literal "Month YYYY". The
+    FIRST `.calendar .day` is an `other-month past-date` cell, which is
+    not visible -- so a `wait_for_selector` on the default visible state
+    waits on a hidden element for the full timeout however well the page
+    has drawn. And `h2, h3` as a fallback selector matches whichever
+    heading comes first in the document, which is not this one: the real
+    header is `#monthLabel`.
+
+    So the wait is a single predicate on the two things that only
+    become true once the data has landed -- the header losing its
+    placeholder, and at least one gig bubble actually rendered.
+    """
+    page.wait_for_selector(".calendar .day", state="attached", timeout=timeout)
+    try:
+        page.wait_for_function(
+            "() => {"
+            "  const h = document.getElementById('monthLabel');"
+            "  if (!h || /Month\\s+YYYY/i.test(h.textContent)) return false;"
+            "  return document.querySelectorAll('.calendar .gig').length > 0;"
+            "}", timeout=timeout)
+    except Exception:
+        # A month with genuinely no gigs in it still has to be filmable,
+        # so fall back to the header alone rather than to a bare sleep.
+        try:
+            page.wait_for_function(
+                "() => { const h = document.getElementById('monthLabel');"
+                "  return h && !/Month\\s+YYYY/i.test(h.textContent); }",
+                timeout=8000)
+        except Exception:
+            page.wait_for_timeout(2500)
+    page.wait_for_timeout(900)
+
+
+_SPY_JS = """
+(() => {
+  // Record every call to the disclosure's opener, INCLUDING the one the
+  // button's own listener makes, and keep the record in sessionStorage
+  // so it survives the reloads that erased three earlier `window`-based
+  // spies and left every diagnostic reading `spy: None`.
+  if (window.__gfSpyOn) return;
+  window.__gfSpyOn = 1;
+  const log = (what) => {
+    try {
+      const k = '__gfSpy';
+      const a = JSON.parse(sessionStorage.getItem(k) || '[]');
+      a.push(what);
+      sessionStorage.setItem(k, JSON.stringify(a.slice(-40)));
+    } catch (e) {}
+  };
+  log({ ev: 'doc', t: Date.now() });
+  const wrap = () => {
+    const orig = window.gfOpenLineupSection;
+    if (typeof orig !== 'function' || orig.__wrapped) return false;
+    const w = function (open) {
+      let st = '';
+      try { st = (new Error()).stack.split('\\n').slice(2, 5).join(' <- '); }
+      catch (e) {}
+      log({ ev: 'call', open: String(open), t: Date.now(), st: st });
+      return orig.apply(this, arguments);
+    };
+    w.__wrapped = 1;
+    window.gfOpenLineupSection = w;
+    return true;
+  };
+  if (!wrap()) {
+    const iv = setInterval(() => { if (wrap()) clearInterval(iv); }, 50);
+  }
+})();
+"""
+
+
+_FREEZE_JS = """
+(() => {
+  // Restore the UNWRAPPED fetch, captured by an init script before
+  // gf-reload-after-save.js ever ran. With the wrapper gone no write
+  // schedules a refresh at all, so there is no timer left to race.
+  if (window.__gfRealFetch) { window.fetch = window.__gfRealFetch; }
+  // ...and cancel anything already pending from a write before this.
+  try { window.gfSuppressReload && window.gfSuppressReload(); } catch (e) {}
+  if (window.__gfFrozen) return;
+  window.__gfFrozen = setInterval(() => {
+    try { window.gfSuppressReload && window.gfSuppressReload(); } catch (e) {}
+  }, 60);
+})();
+"""
+
+
+def _freeze_reloads(page):
+    """Stop `gf-reload-after-save.js` refreshing the page for the rest of
+    the take.
+
+    ONE booking-mode save schedules TWO reloads here, about twelve
+    seconds apart -- measured with a load listener, after four takes of
+    reasoning about it wrongly. The second was landing on the
+    freshly-opened Gig Line-Up panel and closing it, and NO "wait for the
+    reload to land" can be right, because a later write simply schedules
+    another one.
+
+    Nor is `gfSuppressReload()` on an interval enough, which cost a fifth
+    take: `_schedule`'s timer calls `_reloadWhenNothingIsOpen()` and that
+    reloads IMMEDIATELY when no dialog is up, so there is no window for a
+    poll to cancel it -- one reload duly slipped through at t=46.71.
+
+    What is deterministic is removing the cause. The module schedules
+    from inside its own `window.fetch` wrapper, so restoring the
+    unwrapped function -- captured by an init script before any page
+    script ran -- means no write schedules anything. The interval stays
+    as a belt-and-braces for a refresh queued before this point.
+
+    This is honest footage: the refresh redraws the SAME screen, so what
+    it contributes to a recording is only the half-drawn skeleton the
+    owner asked us to get rid of.
+    """
+    try:
+        page.add_init_script(_FREEZE_JS)
+    except Exception as e:
+        print(f"  [freeze] add_init_script: {e}", file=sys.stderr)
+    try:
+        page.evaluate(_FREEZE_JS)
+        ok = page.evaluate("() => window.fetch === window.__gfRealFetch")
+        print(f"  [freeze] fetch unwrapped: {ok}", file=sys.stderr)
+    except Exception as e:
+        print(f"  [freeze] could not install: {e}", file=sys.stderr)
+
+
+class _Loads:
+    """Count page loads, so a reload can be WAITED OUT rather than guessed.
+
+    Measuring this was the only thing that explained the Gig Line-Up
+    section refusing to stay open: ONE booking-mode save produces TWO
+    reloads about 11 seconds apart, and the second was landing on top of
+    the freshly-opened panel and closing it. Every story I told about
+    that before counting the loads was wrong, including the two fixes
+    built on a single fixed sleep.
+    """
+
+    def __init__(self, page, st):
+        self.n = 0
+        self.last = 0.0
+        self.st = st
+        page.on("load", self._hit)
+
+    def _hit(self):
+        self.n += 1
+        self.last = self.st.now()
+        print(f"  [load] #{self.n} t={self.last:6.2f}", file=sys.stderr)
+
+
+def _await_next_load(page, st, loads, cap=5.0, quiet=1.5):
+    """Wait for the reload that follows a booking-mode save, then settle.
+
+    Unwrapping `fetch` removed ONE of the two reloads a save produces;
+    the other still arrives about eleven seconds later and comes from
+    somewhere else, so it is waited FOR rather than prevented. Waiting on
+    a quiet period alone cannot do this -- the gap between the click and
+    that reload is longer than any quiet window short enough to be
+    useful, so the quiet test passes while the reload is still coming.
+
+    Returns True if it arrived. Not arriving is fine: `cap` then bounds
+    the wait and the take carries on, which is the right failure for a
+    thing that is a nuisance rather than a step.
+    """
+    baseline = loads.n
+    started = st.now()
+    while st.now() - started < cap:
+        if loads.n > baseline:
+            break
+        page.wait_for_timeout(250)
+    came = loads.n > baseline
+    # ...and let any follow-up land before anything touches the page.
+    last_seen = loads.n
+    calm = st.now()
+    while st.now() - calm < quiet:
+        if loads.n != last_seen:
+            last_seen = loads.n
+            calm = st.now()
+        page.wait_for_timeout(200)
+    _drawn(page)
+    print(f"  [reload] after save: arrived={came} total={loads.n}",
+          file=sys.stderr)
+    return came
+
+
+def _settle_reloads(page, st, loads, quiet=7.0, cap=40.0):
+    """Block until no page load has happened for `quiet` seconds.
+
+    A single successful write on this page can schedule more than one
+    refresh, and `gf-reload-after-save.js` also DEFERS while a dialog is
+    up -- so "wait for the reload" is the wrong shape. What the next step
+    needs is a page that has stopped reloading.
+    """
+    started = st.now()
+    while st.now() - started < cap:
+        idle = st.now() - max(loads.last, started - quiet)
+        if idle >= quiet:
+            break
+        page.wait_for_timeout(500)
+    _drawn(page)
+
+
+def _open_lineup(page, st, cap=45.0, hold=2.0):
+    """Open the Gig Line-Up disclosure and make sure it STAYS open.
+
+    Two facts, both measured rather than reasoned about, decide the shape
+    of this.
+
+    `gfOpenLineupSection(open)` TOGGLES when called with no argument,
+    which is how the button is wired -- so a click on an already-open
+    panel CLOSES it, and the obvious "it did not open, click again"
+    retry re-opens it. That is a two-click, nine-second pattern two
+    takes filmed. So the click happens ONCE, for the gesture, and the
+    state is asserted afterwards through the page's own opener with an
+    explicit `true`, which is idempotent by construction.
+
+    And this page reloads itself at times that move from take to take --
+    t=14, t=45, t=76 across three runs, under three different theories,
+    none of which survived the next run. A reload closes the panel and
+    empties `window`, so no amount of opening it ONCE is enough. Rather
+    than keep predicting the reload, this re-opens whenever it finds the
+    panel shut and only returns once it has STAYED open for `hold`
+    seconds with its nights drawn. That is the property the next step
+    actually needs, and it does not care what caused the reload.
+    """
+    clicked = False
+    started = st.now()
+    while st.now() - started < cap:
+        try:
+            if not clicked:
+                st.click("#toggleLineupSection", settle=1.2)
+                clicked = True
+            page.evaluate("() => window.gfOpenLineupSection"
+                          " && window.gfOpenLineupSection(true)")
+        except Exception:
+            # Almost certainly a navigation mid-call; let it land.
+            page.wait_for_timeout(500)
+            try:
+                _drawn(page, timeout=20000)
+            except Exception:
+                pass
+            continue
+
+        # OPEN and DREW ROWS are two different conditions, and reporting
+        # them as one is how the first version of this loop printed "it
+        # shut again" eight times at a panel that was open the whole
+        # time and simply had not finished fetching.
+        try:
+            page.wait_for_function(
+                "() => { const b = document.getElementById("
+                "'lineupSectionBody');"
+                "  return b && getComputedStyle(b).display !== 'none'"
+                "    && b.querySelectorAll('.lineup-gig-toggle').length > 0; }",
+                timeout=20000)
+        except Exception:
+            st_now = page.evaluate("""() => {
+                const b = document.getElementById('lineupSectionBody');
+                return {
+                  open: !!(b && getComputedStyle(b).display !== 'none'),
+                  rows: b ? b.querySelectorAll('.lineup-gig-toggle').length : -1,
+                };
+            }""")
+            print(f"  [lineup] not ready yet: {st_now} -- re-asserting",
+                  file=sys.stderr)
+            continue
+
+        # ...and it has to STAY open, which is the half a reload breaks.
+        steady = st.now()
+        ok = True
+        while st.now() - steady < hold:
+            page.wait_for_timeout(300)
+            try:
+                shut = page.evaluate(
+                    "() => { const b = document.getElementById("
+                    "'lineupSectionBody');"
+                    "  return !b || getComputedStyle(b).display === 'none'; }")
+            except Exception:
+                ok = False
+                break
+            if shut:
+                ok = False
+                break
+        if ok:
+            return True
+        print("  [lineup] it was open and then shut -- re-opening",
+              file=sys.stderr)
+
+    diag = page.evaluate("""() => {
+        const b = document.getElementById('lineupSectionBody');
+        const t = document.getElementById('toggleLineupSection');
+        return {
+          hasFn: typeof window.gfOpenLineupSection,
+          bodyDisplay: b ? getComputedStyle(b).display : null,
+          aria: t ? t.getAttribute('aria-expanded') : null,
+          mode: document.body.dataset.gfBookingMode || null,
+          rows: document.querySelectorAll(
+              '#lineupSectionBody .lineup-gig-toggle').length,
+          spy: (() => { try {
+              return JSON.parse(sessionStorage.getItem('__gfSpy') || '[]');
+          } catch (e) { return 'unreadable'; } })(),
+        };
+    }""")
+    raise RuntimeError(f"Gig Line-Up would not stay open: {diag}")
+
+
+def venue_two_ways_to_book(demo, st: Stage):
+    """VENUES / Two Ways to Book. See scripts/venue-two-ways-to-book.md.
+
+    The two shapes of the product, in the venue's own screens: artists
+    booking the open slots themselves, and the room deciding instead.
+
+    The switch is the subject, so it is shown being thrown rather than
+    described -- `#venue_books_own_lineup` in Settings -> Booking
+    Policies, whose own `onchange` saves it. Its label and help text are
+    the honest description of the mode and are held on screen long enough
+    to read, which is also why the narration is a plain reading of them.
+
+    `demo.available_gigs` is seeded by `demo_env.seed_availability`: the
+    Gig Line-Up board's whole content is "who can play this date", and at
+    a venue that switched the setting on five minutes ago there is
+    nothing there. Those rows are what an artist pressing "I'm Available"
+    leaves behind, not an invented state.
+    """
+    page = st.page
+
+    # COUNT THE RELOADS, rather than inferring them from what is missing.
+    # Two takes were diagnosed backwards from a vanished `window` property;
+    # a load listener says how many there were and exactly when.
+    loads = _Loads(page, st)
+
+    # KEEP A HANDLE ON THE REAL `fetch`, before any page script runs.
+    # `gf-reload-after-save.js` wraps `window.fetch` at load and schedules
+    # its refresh from inside that wrapper, so restoring the original is
+    # the only way to stop the refresh DETERMINISTICALLY -- see
+    # `_freeze_reloads`. An init script runs before every document's own
+    # scripts, which is the one moment the unwrapped function exists.
+    page.add_init_script("window.__gfRealFetch = window.fetch;")
+    page.add_init_script(_SPY_JS)
+
+    cal = f"{demo.base_url}/app/venue-create-gigs.html?venue_id={demo.venue_id}"
+    # `domcontentloaded`, not `networkidle`: this page polls
+    # (`/api/maintenance-status`, the unread badge, the hold-offer banner),
+    # so the network never goes idle and a 30s `networkidle` goto times out
+    # on a page that is in fact already drawn. The explicit wait below is
+    # the real readiness signal and always was.
+    page.goto(cal, wait_until="domcontentloaded")
+    _drawn(page)                                     # a DRAWN month, not a skeleton
+    st.mark("start")                                 # everything before this is cut
+    st.beat(1.4)                                     # the month, open and booked
+
+    # ── 1. the default: artists book it themselves ───────────────────────
+    # A BOOKED night, opened. The owner's note on the first cut was that
+    # :19-:38 was "the empty calendar or a blank screen for a lot of
+    # time" -- so this half now opens a real gig and shows a real act on
+    # it rather than pointing at an empty cell and waiting.
+    booked = ('xpath=//div[contains(@class,"day")]'
+              '[.//*[contains(@class,"gig")]][1]')
+    try:
+        page.wait_for_selector(booked, timeout=8000)
+        st.click(booked, settle=1.6)                 # the night, as an artist took it
+        st.beat(2.6)
+        page.keyboard.press("Escape")
+        st.beat(0.9)
+    except Exception:
+        st.beat(1.6)
+
+    # ── 2. the switch ────────────────────────────────────────────────────
+    st.click('text="Settings"', settle=1.0)
+    page.wait_for_timeout(600)
+    # The INPUT is hidden -- a styled switch, `<label class="toggle-switch">
+    # <input id=...><span class="toggle-slider">` -- so the input carries
+    # the state and the SLIDER is what a person clicks. Waiting on the
+    # input resolves to a hidden element and times out.
+    toggle = "#venue_books_own_lineup"
+    slider = f"{toggle} + .toggle-slider"
+    page.wait_for_selector(toggle, state="attached", timeout=20000)
+    page.eval_on_selector(
+        toggle, "el => el.closest('label').scrollIntoView("
+                "{block:'center', behavior:'instant'})")
+    page.wait_for_selector(slider, timeout=15000)
+    # THE TOGGLE IS A NO-OP UNTIL THE SETTINGS HAVE LOADED.
+    # `saveVenueBookingMode` opens with `if (!window._emailNotifLoaded)
+    # return;` -- so clicking the slider before the Email Center's own
+    # fetch has landed moves the switch on screen, saves NOTHING, and
+    # reports nothing anywhere. Present is not working, again.
+    try:
+        page.wait_for_function("() => window._emailNotifLoaded === true",
+                               timeout=20000)
+    except Exception:
+        page.wait_for_timeout(2000)
+
+    # READ IT FIRST, THEN THROW IT. Saving the booking mode is a
+    # successful PUT, so `gf-reload-after-save.js` reloads the page about
+    # a second later -- the same mechanism as picking an act. Holding on
+    # the help text AFTER the click therefore films the reload wiping it,
+    # which is where two of the blank "Month YYYY" stretches came from.
+    # The sentence is what the narration is reading, so it gets its hold
+    # while the page is still standing still.
+    st.beat(3.4)                                     # its own sentence, held to read
+    _freeze_reloads(page)                            # no half-drawn skeletons
+    st.click(slider, settle=1.0)                     # artists can no longer book
+
+    # CONFIRM THE SAVE TOOK, rather than assuming it. `_revealLineupTab`
+    # publishes the mode onto `body.dataset.gfBookingMode` from the one
+    # place that has the server's answer, so that attribute going to
+    # `venue_books` is the honest signal that the PUT came back ok.
+    try:
+        page.wait_for_function(
+            "() => document.body.dataset.gfBookingMode === 'venue_books'",
+            timeout=20000)
+    except Exception:
+        pass
+    st.beat(0.9)                                     # the switch moves
+
+    # ── 3. who is free, and the choosing ─────────────────────────────────
+    _await_next_load(page, st, loads)
+
+    # BACK TO THE CALENDAR, through the page's own switcher rather than a
+    # tab CLICK. `#lineupSection` lives inside the calendar panel, so it
+    # is legitimately hidden while Settings is showing -- and clicking
+    # the tab button raced a navigation already in flight for 3.6s in an
+    # earlier take. `switchTab` is button-optional on both calendars and
+    # changes no URL, so it cannot reload anything.
+    try:
+        page.evaluate("() => window.switchTab && window.switchTab('calendar')")
+    except Exception:
+        pass
+    page.wait_for_timeout(700)
+
+    # The Gig Line-Up TAB was removed on 2026-12-04 -- the board is a
+    # collapsible section at the top of the Calendar page now
+    # (`#lineupSection`), and `?tab=lineup` renders nothing at all.
+    page.wait_for_selector("#lineupSection", timeout=30000)
+    try:
+        page.eval_on_selector(
+            "#lineupSection",
+            "el => el.scrollIntoView({block:'start', behavior:'instant'})")
+    except Exception:
+        pass
+    st.beat(1.0)
+
+    _open_lineup(page, st)
+    page.wait_for_timeout(1000)
+    st.beat(2.2)                                     # the board's own sentence
+
+    # The night somebody has answered for.
+    #
+    # NOT by XPath `[...][1]`: that predicate is per-CONTEXT, not global,
+    # so it still resolves to every matching button and Playwright takes
+    # the first -- which here is a collapsed row that is not visible, so
+    # the wait burns its whole timeout however well the board drew. The
+    # same shape as `.calendar .day`'s hidden `other-month` first cell.
+    # So the page is asked which row is really on screen, and the answer
+    # comes back as that row's own `data-gig`, which is unique.
+    gig_id = page.evaluate("""() => {
+        const rows = Array.from(
+            document.querySelectorAll('#lineupSectionBody .lineup-gig-toggle'));
+        const vis = rows.filter(r => {
+            const b = r.getBoundingClientRect();
+            return b.width > 0 && b.height > 0;
+        });
+        const want = vis.find(r => /available/i.test(r.textContent || ''));
+        const pick = want || vis[0];
+        return pick ? pick.getAttribute('data-gig') : null;
+    }""")
+    if not gig_id:
+        raise RuntimeError("no visible line-up night to open")
+    night = '.lineup-gig-toggle[data-gig="%s"]' % gig_id
+    page.wait_for_selector(night, state="visible", timeout=15000)
+    try:
+        page.eval_on_selector(
+            night, "el => el.scrollIntoView({block:'center', behavior:'instant'})")
+    except Exception:
+        pass
+    page.wait_for_timeout(400)
+    st.click(night, settle=1.6)                      # Show Act(s)
+    page.wait_for_timeout(900)
+
+    # Bring the whole list into frame. The owner: *"the screen needs to be
+    # moved up so we can see all the options"* -- the acts rendered below
+    # the fold, so the shot was three names with their slot pickers cut
+    # off. Scrolled by the LAST act rather than the night, so the bottom
+    # of the list is what has to be visible.
+    try:
+        page.eval_on_selector_all(
+            "#lineupSectionBody .lineup-artist-row, #lineupSectionBody [class*=artist-row]",
+            "els => { if (els.length) els[els.length-1]"
+            ".scrollIntoView({block:'center', behavior:'instant'}); }")
+    except Exception:
+        pass
+    page.wait_for_timeout(700)
+    st.beat(2.6)                                     # three acts, each pickable
+
+    # ── 4. picking one, and what it leaves behind ────────────────────────
+    # Picking is a successful write, so `gf-reload-after-save.js` reloads
+    # the page about a second later -- which is correct product behaviour
+    # and, filmed naively, means the next few seconds are a half-drawn
+    # skeleton calendar reading "Month YYYY". The first take of this shot
+    # did exactly that. So the reload is WAITED OUT, and what it redraws
+    # is the shot: the chip row at the top, where "Ready To Finalize" has
+    # gone from 0 to 1 because this night now has somebody picked for it.
+    # Same per-context `[1]` trap as the night row above, so this asks
+    # for a button that is actually VISIBLE and takes the first of those.
+    pick = '#lineupSectionBody button:visible:text-is("Pick")'
+    try:
+        page.wait_for_selector(pick, timeout=8000)
+        st.click(pick, settle=1.0)
+        st.beat(1.0)                                 # the pick registers
+        _settle_reloads(page, st, loads, quiet=2.0, cap=10.0)
+        page.eval_on_selector(
+            "body", "() => window.scrollTo({top: 0, behavior: 'instant'})")
+        st.beat(3.0)                                 # Ready To Finalize, now 1
+    except Exception:
+        st.beat(2.0)
+
+    st.beat(1.2)
+    st.mark("lineup")
+
+    return st
+
+
 FLOWS = {
     "venue-post-a-gig": ("VENUES", "Post a Gig", venue_post_a_gig),
+    "venue-two-ways-to-book": ("VENUES", "Two Ways to Book",
+                                venue_two_ways_to_book),
 }
 
 
@@ -254,6 +780,30 @@ FLOWS = {
 PLANS = {
     "venue-post-a-gig": [(0.0, 52.0, 1.9), (52.0, 78.0, 3.4),
                          (78.0, 146.0, 1.9), (146.0, None, 1.4)],
+    # Two Ways to Book is a reading video, not a typing one: the switch's
+    # help text and the act list both have to be legible, so it never hits
+    # the 3.4x stretch Post a Gig uses for its form-filling. 1.2x is the
+    # compromise that keeps a 67.8s take under about 65s finished -- the
+    # owner asked for "around a minute" and then for more on screen, and
+    # those pull against each other. The holds are what make the copy
+    # readable, so the speed came up rather than the holds coming down.
+    # Two Ways to Book is a READING video, not a typing one: the
+    # switch's help text and the act list both have to be legible, so it
+    # never hits the 3.4x stretch Post a Gig uses for form-filling. With
+    # the harness no longer waiting out reloads it does not need to be
+    # sped up at all -- a 54.7s take plus the two cards is 63.9s, which
+    # is the "around a minute" that was asked for.
+    # Segments are in the BODY's own 1x clock (subtract the 3.2s open
+    # card from a time read off the finished cut). The middle one is the
+    # page reloading itself between Settings and the Gig Line-Up board:
+    # measured frame by frame at 33-36s of the cut, which is 29.8-33.8
+    # here -- one black frame and three of the "Month YYYY" skeleton.
+    # That reload is real product behaviour and cannot be predicted, so
+    # it is not waited out; it is simply passed through at 4x, which
+    # leaves about a second of it instead of four. The rest stays at 1x
+    # because the switch's help text and the act names have to be read.
+    "venue-two-ways-to-book": [(0.0, 29.5, 1.0), (29.5, 34.0, 4.0),
+                               (34.0, None, 1.0)],
 }
 
 
@@ -365,8 +915,18 @@ def music_for(slug):
     return bed if bed.exists() else None
 
 
+#: Seconds to skip INTO the track, per video, on top of its first
+#: audible sample. `venue-two-ways-to-book` wants the chorus at about
+#: 0:34 and the track reaches full strength at 0:56, so it starts 22s in
+#: (2026-12-28, the owner: *"make the music kick in faster louder part of
+#: the track earlier, like :34 or so"*).
+BED_OFFSETS = {
+    "venue-two-ways-to-book": 22.0,
+}
+
+
 def soundtrack(voice, music, seconds, dest: pathlib.Path, music_db=-12.0,
-               solo_db=-4.0, first=3.3, last_end=None):
+               solo_db=-4.0, first=3.3, last_end=None, slug_for_bed=None):
     """Voice over music, at one level all the way through.
 
     It used to duck: `sidechaincompress` keyed on the voice pulled the
@@ -402,6 +962,18 @@ def soundtrack(voice, music, seconds, dest: pathlib.Path, music_db=-12.0,
     # The bed's audible window, which is not its file. The cut is sized
     # to where the music PLAYS; see bed_window.
     seek, bed_end = bed_window(music)
+    # Where in the TRACK this video starts. `bed_window` finds the first
+    # audible sample so the music starts on frame one; that is about
+    # loudness at t=0, not about which section plays when. This track is
+    # a slow build -- soft to ~16s, climbing to ~48s, full from ~56s --
+    # so a video that starts at the top spends its whole length in the
+    # build and lands the big section under the close card, where there
+    # is no voice and it reads as a drone. Starting further in puts the
+    # chorus where the video needs it. Measured per video, in the track's
+    # own clock.
+    offset = BED_OFFSETS.get(slug_for_bed or "", 0.0)
+    if offset:
+        seek = seek + offset
     plays = bed_end - seek
     if plays and seconds > plays + 1.0:
         print(f"  ! the cut is {seconds:.1f}s and {music.name} plays for "
@@ -441,6 +1013,16 @@ def soundtrack(voice, music, seconds, dest: pathlib.Path, music_db=-12.0,
     chain = (
         f"[1:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=mono,"
         f"atrim={seek:.3f}:{seek + seconds:.3f},asetpts=N/SR/TB,"
+        # The drone, gone. A spectrogram of the close card showed a solid
+        # band from DC to ~500 Hz running continuously under the music --
+        # the owner heard it as "humming under the track", and it is only
+        # audible there because no voice is over it. `highpass` at 80 Hz
+        # with two poles takes the sustained sub-bass and leaves the
+        # musical content: nothing a phone or a laptop speaker can
+        # reproduce lives below it anyway, and on something that can, it
+        # was mud rather than bass. Before `dynaudnorm`, so the normaliser
+        # is not busy lifting energy that is about to be thrown away.
+        f"highpass=f=80:poles=2,"
         f"dynaudnorm=f=150:g=9:p=0.95:m=20,"
         f"volume=eval=frame:volume='{env}',"
         f"afade=t=out:st={max(0.0, seconds - fade):.3f}:d={fade}[bed];"
@@ -532,12 +1114,14 @@ def build_audio(slug, body, final):
         return (soundtrack(voice, music, seconds, track,
                            music_db=MUSIC_DB[0], solo_db=MUSIC_SOLO_DB[0],
                            first=edges.get("first", 3.3),
-                           last_end=edges.get("last_end")),
+                           last_end=edges.get("last_end"),
+                           slug_for_bed=slug),
                 " + voice + music")
     if voice:
         return voice, " + voice"
     track = OUT / f"{slug}-audio.wav"
-    return soundtrack(None, music, seconds, track) or music, " + music"
+    return (soundtrack(None, music, seconds, track, slug_for_bed=slug)
+            or music), " + music"
 
 
 def bed_window(path, floor_db=-40.0):
@@ -655,6 +1239,18 @@ def main():
                 device_scale_factor=1,
                 record_video_dir=str(raw_dir),
                 record_video_size={"width": W, "height": H},
+                # NO SERVICE WORKER, because the app reloads itself when
+                # one takes control. `sw-register.js` listens for
+                # `controllerchange` and calls `location.reload()` -- which
+                # is right in the product (a fresh worker has to control
+                # the tab it was fetched by) and ruinous on film: every
+                # take runs in a BRAND NEW browser profile, so the worker
+                # installs, activates and reloads the page out from under
+                # whatever was on screen. That is the reload that kept
+                # closing the Gig Line-Up panel, and it is nothing to do
+                # with `gf-reload-after-save.js`, which I blamed for it
+                # across four takes.
+                service_workers="block",
             )
             context.add_init_script(path=str(ROOT / "cursor.js"))
             # Sign in through the context's own request client, which
