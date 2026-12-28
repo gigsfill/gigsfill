@@ -34,5 +34,6 @@ A line starts a beat *before* the thing it describes.
 | 4 | 0:19.9 | "GigsFill takes nothing out of artist pay. The venue covers our fee." | **Payout Summary**. |
 | 5 | 0:24.6 | "Every gig you've played is listed here: what it paid, and when it landed." | **Earnings History**. |
 | 6 | 0:29.4 | "By month, or by venue." | Earnings by Month / By Venue. |
-| 7 | 0:32.1 | "And your tax form comes from Stripe at the end of the year." | **Form 1099-K**. |
-| — | 0:49.0 | *(silence)* | **Close card** — logo, gigsfill.com, the artist CTA line. |
+| 7 | 0:32.4 | "Need to track who in the band gets paid what? Press Band Splits and it works out the shares for you. It doesn’t touch the payment — it’s just a simple way to keep your own record of who gets what." | The **Band Splits** column in Earnings History, the cursor clicking the button, the panel opening with the amount to divide. |
+| 8 | 0:45.0 | "And your tax form comes from Stripe at the end of the year." | **Form 1099-K**. |
+| — | 0:51.0 | *(silence)* | **Close card** — logo, gigsfill.com, the artist CTA line. |

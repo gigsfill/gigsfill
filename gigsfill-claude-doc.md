@@ -8,6 +8,113 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-28l (a voice that changed mid-script, and two buttons nobody mentioned):**
+
+  Four asks in one evening, and the first is the one with a lesson. The
+  owner, on the Showcases video: *"the last line of video uses female
+  voice, i'd like to use the same voice throughout the video"*. He was
+  right, and the cause is **not** a wrong `--voice`: every clip in that
+  script was spoken as Charon by one model with one style, and line 8
+  still came back at **178 Hz** against 84-129 Hz for the other seven.
+  The model simply rendered one line in another register.
+
+  **Nothing could have caught it.** The clip is the right length, the
+  right loudness and the right words, so every check `narrate.py` had
+  passed it; the only instrument was somebody listening to the finished
+  cut, and three published videos went out first. `narrate.fundamental()`
+  is the measurement now -- median F0 by autocorrelation over voiced
+  frames, pure Python because this venv has no numpy -- and
+  `f0_outliers()` flags anything more than `F0_TOLERANCE` (40%) off the
+  SCRIPT'S OWN MEDIAN. Deliberately a ratio and never an absolute
+  male/female band: *"this line does not match the other eight"* is the
+  actual complaint and holds for any voice. It prints on every run,
+  passing or failing, because a check that only speaks up when it fails
+  is one nobody believes is running. It found a **second** one
+  immediately -- Getting Paid line 2 at 174 Hz -- which no ear had
+  reported.
+
+  Fixing one needs **`--reroll N`**, which is the non-obvious half: the
+  cache key is `sha1(voice|model[|style]|text)`, so the same line asks for
+  the same file for ever and a plain re-run quietly reuses the bad take.
+  The flag deletes first. A re-roll is nondeterministic, so measure again:
+  178 -> 87 Hz and 174 -> 148 Hz, both in one attempt.
+
+  Two things learned about the quota while doing it, now in
+  `video/README.md`'s neighbours and in memory. The **(voice, model,
+  style) recipe of each video is recorded nowhere but the cache hash** --
+  running `narrate.py` with different flags does not re-speak a script, it
+  speaks a parallel set of files beside it and mixes those, so the recipe
+  has to be recovered by brute-forcing combinations against the files on
+  disk. And the **two models have separate free-tier day caps**:
+  `gemini-2.5-flash-preview-tts` is about ten requests a day and
+  `gemini-3.8-flash-tts` has far more room, so a 429 blocks the videos on
+  one recipe and not the others. The cap rolls rather than resetting on a
+  clock -- 429 at 14:30 Pacific, two requests available again by 15:10.
+
+  **Showcases** (*"voiceover talks about Emailing Venues, click the 'Email
+  A Venue' button, so they can see it ... we don't mention the '3. We Got
+  A Venue' button"*). Both buttons are `.sh-btn` with no id, built by
+  `artist-showcases-panel.js` with the step number in the LABEL, so the
+  label is the selector and both are drawn only while
+  `status != 'confirmed'`. The dialogs are typed into, because each one
+  REWRITES its letter from the boxes above -- an empty dialog films as a
+  form, while filling two fields and watching the letter change films as
+  the claim the line makes. Send is never pressed; the shot wants the
+  letter, not a result banner, which is the same decision as not picking a
+  rail in the Payments pulldown.
+
+  That first take was 116s of body against 67s of voice and **the typing
+  was 44 seconds of it**: `Stage.type_into` moves the real mouse and sends
+  one CDP round trip PER CHARACTER, so a 26-character email cost 13.8s of
+  screen time. `_prefill()` is the fix for the fields nobody reads --
+  value plus a real `input` event, which is load-bearing rather than
+  decoration, since a bare `.value =` fires nothing and both letters would
+  stay as they were.
+
+  **Getting Paid** gained the Band Splits click (*"Need help tracking who
+  in the band should get paid what?"*), and while in there: the 1099 line
+  had always been read over the **Payments** tab while the 1099-K block
+  lives in `#artistTaxInfo-subtab` under **Taxes**. That is the Find Gigs
+  complaint exactly (*"the voiceover says ... but the visuals is just the
+  calendar page"*), nobody had reported it, and it is the same defect. The
+  sub-tab is CLICKED rather than switched in script, because
+  `switchArtistLegalSubtab(name, btn)` dereferences `btn` on its third
+  line and a null would throw. Measured on the first corrected take, the
+  1099 block still arrived ~2s AFTER its line, so 2.4s came out of the
+  splits hold to buy the picture its beat in front -- a line leads its
+  shot, it does not caption it.
+
+  **A new video, ARTISTS / Availability**, whose subject is the Band
+  Calendar because that IS the Availability tab (`#bandCalendar` in
+  `mode="band"`, and nothing else). The other sense of the word -- "I'm
+  Available", telling one venue about one night -- stays in Find Gigs,
+  which already films the button and the bulk list. `seed_band_days_off`
+  is the stage set: three bandmates on `entity_users` (surnames
+  deliberately varied, since the grid draws INITIALS and a collision
+  renders as one square repeated), a month with GAPS in it because a grid
+  where everybody is away every day says nothing about seeing when the
+  band is free, one day all four have marked, and two members marked off
+  on the SOONEST OPEN NIGHT -- taken from the gigs table rather than
+  computed, because a date chosen by arithmetic lands on a night with no
+  gig four times in five and the booking warning only exists on a gig
+  modal. Lines 7 and 8 are the argument the feature makes and nothing in
+  them may suggest a mark blocks a booking: the 2026-10-05 and 2026-12-06
+  passes removed every such refusal. The video deliberately does NOT say
+  venues never see this -- the notice is artist-facing at all three
+  surfaces, but `everyone_off` still suppresses the venue's bulk ask and
+  the venue is told about that by name, which is one clause too many for
+  sixty seconds and a flat claim would be false.
+
+  Files: `video/narrate.py` (`fundamental`, `f0_outliers`,
+  `F0_TOLERANCE`, `--reroll`), `video/record.py` (`_point_at`,
+  `_click_at`, `_prefill`, `_close_gf_modal`, `_dump_modal_buttons` hoisted
+  to module level and `artist_find_gigs` delegating to them;
+  `artist_showcases` and `artist_getting_paid` rewritten;
+  `artist_availability` added to `SIDES`/`FLOWS`/`PLANS`),
+  `video/demo_env.py` (`BANDMATES`, `seed_band_days_off`,
+  `demo.band_days`), `video/scripts/artist-showcases.md`,
+  `artist-getting-paid.md`, and a new `artist-availability.md`.
+
 - **2026-12-28k (delivery level, and three shots that were three STATES):**
 
   The owner: *"my audio interface was messed up. so, do one more check on

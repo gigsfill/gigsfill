@@ -455,6 +455,117 @@ def seed_availability(db_path, venue_email=VENUE["email"]):
     return filled
 
 
+# The band, for the Availability video. Invented, every one -- and the
+# surnames are deliberately varied, because `band-calendar.js` draws each
+# member as INITIALS (first letter of first and last name) and three
+# people whose initials collide render as one square repeated.
+BANDMATES = [
+    ("Rosa", "Delacroix", "rosa.d@example.com"),
+    ("Theo", "Nakamura", "theo.n@example.com"),
+    ("Gil", "Baptiste", "gil.b@example.com"),
+]
+
+
+def seed_band_days_off(db_path, artist_name=ARTIST["artist_name"]):
+    """A band whose members have marked days, for the Availability tab.
+
+    The tab is one thing -- `#bandCalendar` in `mode="band"` -- and with a
+    one-person act it is an empty grid, which is a true thing about a solo
+    artist and the wrong thing to film under narration about seeing when
+    everyone is free.
+
+    These are the rows the product itself writes. A member clicking a day
+    on this grid gets `member_days_off(user_id, artist_id, day)` with the
+    band's id; the same person marking themselves off on their own profile
+    gets `artist_id = 0`, which covers every band they play in. Both
+    shapes are seeded, because line 6 of the script is about exactly that
+    difference and the grid labels them apart (`scope` is "band" or
+    "all").
+
+    Days are relative to TODAY and are chosen so the month on screen has
+    gaps in it: a grid where everybody is away every day says nothing
+    about seeing when the band is free. One day carries all three, which
+    is the `everyone_off` case the closing lines are about -- and which
+    still refuses nothing.
+    """
+    con = sqlite3.connect(str(db_path))
+    row = con.execute("SELECT id, user_id FROM artists WHERE name = ?",
+                      (artist_name,)).fetchone()
+    if not row:
+        con.close()
+        return 0
+    aid, owner_id = row
+
+    ids = []
+    for first, last, email in BANDMATES:
+        got = con.execute("SELECT id FROM users WHERE email = ?",
+                          (email,)).fetchone()
+        if got:
+            ids.append(got[0])
+            continue
+        con.execute(
+            "INSERT INTO users (email, password, first_name, last_name, "
+            " phone, email_verified, created_at) "
+            "VALUES (?,?,?,?,?,1,datetime('now'))",
+            (email, "x-not-a-login", first, last, "8055550000"))
+        ids.append(con.execute("SELECT last_insert_rowid()").fetchone()[0])
+        # On the act, so `_member_ids_for_artist` returns them. Without
+        # this the calendar endpoint answers `{"days": {}, "members": []}`
+        # and the grid is empty however many days-off rows exist.
+        con.execute(
+            "INSERT OR IGNORE INTO entity_users (entity_type, entity_id, "
+            " user_id, role, created_at) "
+            "VALUES ('artist', ?, ?, 'member', datetime('now'))",
+            (aid, ids[-1]))
+
+    today = date.today()
+    # (member index or None for the account's own user, days from today,
+    #  band-scoped or global)
+    marks = [
+        (0, 4, True), (0, 5, True), (0, 18, True),
+        (1, 9, True), (1, 10, True), (1, 11, False),   # Theo is away a week
+        (2, 12, True), (2, 26, True),
+        (None, 19, True),                              # the viewer's own
+        # The one night nobody can make. It still books -- the dialog
+        # warns and names all four, and nothing refuses.
+        (0, 23, True), (1, 23, True), (2, 23, True), (None, 23, True),
+    ]
+    for who, offset, band_scoped in marks:
+        uid = owner_id if who is None else ids[who]
+        con.execute(
+            "INSERT OR IGNORE INTO member_days_off (user_id, artist_id, day, "
+            " created_at) VALUES (?,?,?,datetime('now'))",
+            (uid, aid if band_scoped else 0,
+             (today + timedelta(days=offset)).isoformat()))
+    # ── a marked day that is ALSO an open night ────────────────────────
+    #
+    # Line 7 is "the booking still goes through -- we warn you and name
+    # who's out", and that warning only exists on a gig modal. A day
+    # chosen by arithmetic lands on a night with no gig on it perhaps
+    # four times in five, so the date is taken from the gigs table
+    # instead: two members off on the soonest open night, which is a
+    # warning and not the `everyone_off` one, because the stronger
+    # sentence belongs to the day nobody can make.
+    warn_day = None
+    row = con.execute(
+        "SELECT date FROM gigs WHERE status = 'open' AND artist_id IS NULL "
+        "  AND date(date) > date('now') ORDER BY date LIMIT 1").fetchone()
+    if row:
+        warn_day = str(row[0])[:10]
+        for uid in ids[:2]:
+            con.execute(
+                "INSERT OR IGNORE INTO member_days_off (user_id, artist_id, "
+                " day, created_at) VALUES (?,?,?,datetime('now'))",
+                (uid, aid, warn_day))
+
+    con.commit()
+    n = con.execute("SELECT COUNT(*) FROM member_days_off").fetchone()[0]
+    con.close()
+    return {"rows": n, "warn_day": warn_day,
+            "marked": [(today + timedelta(days=o)).isoformat()
+                       for _, o, _ in marks]}
+
+
 def seed_showcase(db_path, artist_name=ARTIST["artist_name"]):
     """A showcase with fans who answered and venues who were pitched.
 
@@ -629,6 +740,7 @@ def running(keep=False, port=PORT):
         stage = deal_month(db)
         available_gigs = seed_availability(db)
         seed_showcase(db)
+        band_days = seed_band_days_off(db)
         settled = (0 if os.environ.get("GF_NO_PAID_SEED")
                    else seed_paid_history(db))
 
@@ -643,6 +755,7 @@ def running(keep=False, port=PORT):
         # Open nights that already have acts marked available, soonest
         # first -- the Gig Line-Up board's content for a curate video.
         demo.available_gigs = available_gigs
+        demo.band_days = band_days
         demo.settled_gigs = settled
         # Looked up here rather than through /api/me in the page: that
         # fetch raced the post-login navigation and died with "execution

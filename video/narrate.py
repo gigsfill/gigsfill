@@ -20,11 +20,13 @@ printed -- not in a command, not in an error. Errors from the API are
 scrubbed of it before they are shown.
 """
 import argparse
+import array
 import base64
 import hashlib
 import json
 import pathlib
 import re
+import statistics
 import subprocess
 import sys
 import time
@@ -227,6 +229,93 @@ def parse(slug):
 TARGET_FLOOR = -24.0     # never aim lower than this, however quiet a clip is
 
 
+# ── is this the same person speaking? ─────────────────────────────────────
+#
+# 2026-12-28, the owner, on the Showcases video: *"the last line of video
+# uses female voice, i'd like to use the same voice throughout the video"*.
+# He was right, and the cause is not a wrong `--voice`: every clip in that
+# script was spoken as Charon by one model, and line 8 still came back at
+# 178 Hz against 84-129 Hz for the other seven. The model simply rendered
+# one line in another register.
+#
+# Nothing could catch that. The clip is the right length, the right loudness
+# and the right words, so every check this file had passed it -- the only
+# instrument was somebody listening to the finished cut, and three published
+# videos went out before anyone said so. The SECOND one (Getting Paid line
+# 2, 174 Hz) was found by this function and not by an ear.
+#
+# Measured as a ratio against the script's own median, never an absolute
+# band: a male/female threshold would be a guess about one voice, while
+# "this line does not match the other eight" is the actual complaint and
+# holds for any voice the script is spoken in.
+F0_TOLERANCE = 0.40      # >40% off the script's median is not the same reader
+F0_LO, F0_HI = 70.0, 350.0   # the search window, in Hz
+
+
+def fundamental(path: pathlib.Path):
+    """Median fundamental frequency of a clip, in Hz, or None.
+
+    Plain autocorrelation over 40 ms frames, in pure Python -- there is no
+    numpy in this venv, and at 8 kHz over a six-second clip it costs well
+    under a second, which is cheaper than the API call that produced the
+    file.
+
+    Only VOICED frames count: silence and consonants have no period to
+    find, and averaging them in drags every clip toward the middle of the
+    search window, which is exactly where the two faults would hide.
+    """
+    tmp = path.with_suffix(".f0.wav")
+    try:
+        r = subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(path),
+             "-ar", "8000", "-ac", "1", "-c:a", "pcm_s16le", str(tmp)],
+            capture_output=True)
+        if r.returncode:
+            return None
+        with wave.open(str(tmp)) as w:
+            buf = array.array("h")
+            buf.frombytes(w.readframes(w.getnframes()))
+    except Exception:
+        return None
+    finally:
+        tmp.unlink(missing_ok=True)
+
+    SR, FRAME, HOP = 8000, 320, 160
+    lo, hi = int(SR / F0_HI), int(SR / F0_LO)
+    found = []
+    for off in range(0, max(0, len(buf) - FRAME - hi), HOP):
+        fr = buf[off:off + FRAME + hi]
+        energy = sum(x * x for x in fr[:FRAME])
+        if energy < FRAME * (1500 ** 2):          # silence, or a breath
+            continue
+        best, best_lag = 0.0, 0
+        for lag in range(lo, hi):
+            c = sum(fr[i] * fr[i + lag] for i in range(FRAME))
+            if c > best:
+                best, best_lag = c, lag
+        # A periodic frame correlates strongly with itself one period on.
+        # Below this it is a fricative or noise, where the "best" lag is
+        # whichever one happened to win and means nothing.
+        if best_lag and best / energy > 0.35:
+            found.append(SR / best_lag)
+    return statistics.median(found) if found else None
+
+
+def f0_outliers(paths):
+    """(index, hz, median) for every clip that is not the same reader.
+
+    An unmeasurable clip is reported as neither -- we cannot say it is
+    wrong, and guessing would re-speak a good line at ten requests a day.
+    """
+    hz = [fundamental(p) for p in paths]
+    known = [h for h in hz if h]
+    if len(known) < 3:
+        return [], None          # too few to have a median worth trusting
+    mid = statistics.median(known)
+    return ([(i, h, mid) for i, h in enumerate(hz)
+             if h and abs(h - mid) / mid > F0_TOLERANCE], mid)
+
+
 def measure(path: pathlib.Path):
     """(integrated LUFS, true peak dBTP) for one clip."""
     r = subprocess.run(
@@ -307,6 +396,11 @@ def main():
     ap.add_argument("--style", default=None,
                     help=f"delivery: {' | '.join(STYLES)}, or a literal "
                          f"instruction. Only {STYLED_MODEL} obeys it.")
+    ap.add_argument("--reroll", default="",
+                    help="line numbers (1-based, comma separated) to throw "
+                         "away and speak again -- for a clip the voice "
+                         "check flagged, since the cache key is the text "
+                         "and re-running alone would reuse the bad take")
     ap.add_argument("--length", type=float, default=None,
                     help="seconds of track to write (default: the video's)")
     args = ap.parse_args()
@@ -328,8 +422,14 @@ def main():
             print(f"{v:10s} {duration(dest):4.1f}s  {dest}")
         return
 
+    reroll = {int(n) for n in re.findall(r"\d+", args.reroll)}
+    bad = reroll - set(range(1, len(lines) + 1))
+    if bad:
+        sys.exit(f"--reroll names line(s) {sorted(bad)}, but this script "
+                 f"has {len(lines)}")
+
     clips = []
-    for start, text in lines:
+    for n, (start, text) in enumerate(lines, 1):
         # The style is part of the key, but only when there IS one: an
         # empty field appended unconditionally would change every hash
         # and re-speak ten already-cached lines at ten requests a day.
@@ -338,6 +438,12 @@ def main():
             f"{args.voice}|{args.model}{'|' + style if style else ''}|{text}"
             .encode()).hexdigest()[:12]
         dest = CACHE / args.slug / f"{h}.wav"
+        # A re-roll has to DELETE first. The key is a hash of the text, so
+        # the same line asks for the same file for ever -- which is the
+        # point of the cache and is also why a bad take cannot be escaped
+        # by re-running, only by throwing the file away.
+        if n in reroll:
+            dest.unlink(missing_ok=True)
         if not dest.exists():
             speak(key, text, args.voice, dest, model=args.model)
         clips.append((start, dest))
@@ -404,6 +510,17 @@ def main():
         if worst > 0:
             print(f"  ! a clip was BOOSTED by {worst:+.2f} dB -- the "
                   f"balancing must only ever attenuate", file=sys.stderr)
+
+    # Is it the same reader throughout? Printed every run, because a check
+    # that only speaks up when it fails is one nobody believes is running.
+    odd, mid = f0_outliers([p for _, p in clips])
+    if mid:
+        print(f"  voice     : median {mid:.0f} Hz")
+    for i, hz, m in odd:
+        print(f"  ! line {i + 1} is {hz:.0f} Hz against a median of {m:.0f} "
+              f"-- that is not the same voice. Re-speak it with "
+              f"--reroll {i + 1}", file=sys.stderr)
+
     mix(clips, track, total)
 
     # When the voice starts and stops, for the music envelope. The bed

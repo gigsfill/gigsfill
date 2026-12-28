@@ -903,6 +903,169 @@ def venue_payments(demo, st: Stage):
     return st
 
 
+def _dump_modal_buttons(page, label):
+    """What IS on screen, when the thing we aimed at is not.
+
+    "It never rendered" is the start of the question, not the answer: the
+    usual causes are a label that changed, a dialog that had not opened
+    yet, and a row whose buttons are drawn only in some states.
+    """
+    try:
+        got = page.evaluate("""() => {
+            const t = n => [...(n ? n.querySelectorAll('button,a') : [])]
+                .map(e => (e.id ? '#' + e.id + ' ' : '')
+                          + (e.className || '') + ' :: '
+                          + (e.textContent || '').trim().slice(0, 30));
+            // VISIBLE only. `user-dropdown.js` injects a hidden
+            // `#gf-global-modals` container -- the Help dialog and its
+            // friends -- into every page at load, so a bare `.gf-modal`
+            // match reports a dialog nobody opened and sends the next
+            // reader after the wrong thing entirely.
+            const shown = el => {
+                if (!el) return false;
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+            };
+            const m = [...document.querySelectorAll(
+                '.gf-modal, .modal-overlay:not(.hidden)')].find(shown) || null;
+            return {modal: t(m).slice(0, 14),
+                    page: t(document.body).filter(Boolean).slice(0, 14)};
+        }""")
+        print(f"  ! {label} never rendered. modal={got['modal']}",
+              file=sys.stderr)
+        print(f"    page buttons={got['page']}", file=sys.stderr)
+    except Exception as e:
+        print(f"  ! {label} never rendered ({e})", file=sys.stderr)
+
+
+def _gfbc_to_marks(page, st, hops=3):
+    """Step the band calendar forward until members' marks are on screen.
+
+    It opens on the CURRENT month, and `seed_band_days_off` writes its
+    days a few weeks out -- so on 2026-12-28 every mark was in January and
+    the first take filmed an empty December grid under narration about
+    seeing when the band is free. The grid also greys the past, so most of
+    that month could not have been clicked either.
+
+    Stepping rather than computing a month: the seed's offsets can move,
+    and "go to where the dots are" stays true when they do.
+    """
+    for _ in range(hops):
+        try:
+            if page.locator(".gfbc-dot").count():
+                return True
+            nxt = page.locator('.gfbc-nav [data-nav="1"]').first
+            if not nxt.count():
+                return False
+            box = nxt.bounding_box(timeout=2000)
+            if not box:
+                return False
+            st.glide(box["x"] + box["width"] / 2,
+                     box["y"] + box["height"] / 2, 0.25)
+            page.mouse.down(); st.beat(0.06); page.mouse.up()
+            st.beat(1.0)
+        except Exception:
+            return False
+    return bool(page.locator(".gfbc-dot").count())
+
+
+def _prefill(page, selector, value):
+    """Put a value in a field without filming 10 seconds of typing.
+
+    `Stage.type_into` moves the real mouse, clicks, and sends one CDP
+    round trip PER CHARACTER: a 26-character email cost 13.8s of body on
+    the first Showcases take, and four such fields were 44s of a 67s
+    video. So the field that MATTERS is typed and the rest are filled.
+
+    The `input` event is the point of this and not decoration -- both
+    showcase dialogs rewrite their letter from these boxes, and a value
+    assigned straight to `.value` fires nothing, so the message would
+    stay as it was and the shot would show a form being ignored.
+    """
+    try:
+        page.evaluate("""([sel, val]) => {
+            const el = document.querySelector(sel);
+            if (!el) return;
+            el.value = val;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+        }""", [selector, value])
+        return True
+    except Exception:
+        return False
+
+
+def _point_at(page, st, sels, label, hold, dump=_dump_modal_buttons):
+    """Glide the cursor onto the first of `sels` that is really there.
+
+    The box comes from the LOCATOR, not through `Stage.point_at`, whose
+    `wait_for_selector` waits 15s on a miss -- three misses in a row is 45
+    seconds of body for nothing, and the Book-button step cost 10.6s that
+    way (2026-12-28).
+
+    `0.4`, never `0.9`. `Stage.glide` turns its argument into
+    `seconds * FPS` mouse steps and every step is a CDP round trip costing
+    ~0.25s, so the wall clock is several times the number asked for: 0.9
+    cost 9.5s per move, and three of them put 25s of cursor-gliding into a
+    50s video. The parameter is MOTION, not duration.
+
+    A miss is reported and does not raise -- but a caller inside a
+    `try/except` must remember that the shot then simply does not happen,
+    which is how the Book-button step came to report success with the
+    cursor never moving at all.
+    """
+    since = st.now()
+    hit = False
+    for sel in sels:
+        try:
+            loc = page.locator(sel).first
+            if not loc.count():
+                continue
+            box = loc.bounding_box(timeout=2000)
+            if not box:
+                continue
+            st.glide(box["x"] + box["width"] / 2,
+                     box["y"] + box["height"] / 2, 0.4)
+            hit = True
+            break
+        except Exception:
+            continue
+    st._step(label, since)
+    if not hit and dump:
+        dump(page, label)
+    st.beat(hold)
+    return hit
+
+
+def _click_at(page, st, sels, label, hold, settle=1.2):
+    """`_point_at`, then press where the cursor actually is.
+
+    Never `page.click(...)`: a synthetic click somewhere the pointer never
+    went films as a thing that happened by itself, which is the whole
+    reason these videos move a real mouse.
+    """
+    if not _point_at(page, st, sels, label, 0.25):
+        return False
+    page.mouse.down()
+    st.beat(0.07)
+    page.mouse.up()
+    st.beat(settle)
+    st.beat(hold)
+    return True
+
+
+def _close_gf_modal(page, st=None, settle=0.8):
+    """Close a `gf-modals` dialog and anything inline beside it."""
+    try:
+        page.evaluate("""() => {
+            if (window.closeAllModals) { try { window.closeAllModals(); } catch (e) {} }
+        }""")
+    except Exception:
+        pass
+    if st:
+        st.beat(settle)
+
+
 def _close_abg_modal(page):
     """Close the artist calendar's modal.
 
@@ -962,42 +1125,15 @@ def artist_find_gigs(demo, st: Stage):
         return night
 
     def _point(sels, label, hold):
-        """Glide the cursor onto the first of `sels` that is really there.
+        """The shared one, with this page's own miss report.
 
-        The box is taken from the LOCATOR rather than through
-        `Stage.point_at`, whose `wait_for_selector` waits 15s on a miss --
-        three misses in a row is 45 seconds of body for nothing, and the
-        Book-button step cost 10.6s that way.
-
-        A miss DUMPS the modal's actual buttons, because "it never
-        rendered" is the start of the question, not the answer.
+        `modalActions` / `modalBody` are the ARTIST CALENDAR's ids and
+        exist on no other page (CLAUDE.md, on `#modalOverlay`), so the
+        dump is passed in rather than guessed at by the helper.
         """
-        since = st.now()
-        hit = False
-        for sel in sels:
+        def _dump(pg, lbl):
             try:
-                loc = page.locator(sel).first
-                if not loc.count():
-                    continue
-                box = loc.bounding_box(timeout=2000)
-                if not box:
-                    continue
-                # 0.4, not 0.9. `Stage.glide` turns its argument into
-                # `seconds * FPS` mouse steps and each step is a CDP round
-                # trip costing ~0.25s, so the wall clock is several times
-                # the number asked for: 0.9 cost 9.5s per pointer move and
-                # three of them put 25s of cursor-gliding into a 50s video.
-                # The parameter is motion, not duration.
-                st.glide(box["x"] + box["width"] / 2,
-                         box["y"] + box["height"] / 2, 0.4)
-                hit = True
-                break
-            except Exception:
-                continue
-        st._step(label, since)
-        if not hit:
-            try:
-                got = page.evaluate("""() => {
+                got = pg.evaluate("""() => {
                     const r = document.getElementById('modalActions');
                     const b = document.getElementById('modalBody');
                     const t = n => [...(n ? n.querySelectorAll('button,a') : [])]
@@ -1006,13 +1142,13 @@ def artist_find_gigs(demo, st: Stage):
                                   + (e.textContent || '').trim().slice(0, 30));
                     return {actions: t(r), body: t(b).slice(0, 12)};
                 }""")
-                print(f"  ! {label} never rendered. actions={got['actions']}",
+                print(f"  ! {lbl} never rendered. actions={got['actions']}",
                       file=sys.stderr)
                 print(f"    body buttons={got['body']}", file=sys.stderr)
             except Exception as e:
-                print(f"  ! {label} never rendered ({e})", file=sys.stderr)
-        st.beat(hold)
-        return hit
+                print(f"  ! {lbl} never rendered ({e})", file=sys.stderr)
+
+        return _point_at(page, st, sels, label, hold, dump=_dump)
 
     def _db(*stmts):
         _c = sqlite3.connect(str(demo.db_path))
@@ -1215,27 +1351,109 @@ def artist_showcases(demo, st: Stage):
     st.beat(2.0)
 
     _tab(page, st, "showcases", settle=2.6)
-    st.beat(4.0)                                     # the panel
+    st.beat(3.0)                                     # the panel
 
     for sel in ("#shList", "#showcasesList", "[id^=sh]", ".sh-list"):
         if _scroll_to(page, sel, "start"):
             break
-    # Long holds on purpose: this is a READING panel -- the headcount
-    # line, the reply tallies and the row of controls are the content,
-    # and `narrate.py` measured the voice at 60.8s over a 45.3s cut, so
-    # the body was simply too short for what it had to say.
-    st.beat(6.0)
+    # A READING panel: the headcount line, the reply tallies and the row
+    # of controls are the content.
+    st.beat(3.4)                                     # L2, creating one
     page.mouse.wheel(0, 240)
-    st.beat(6.5)
-    page.mouse.wheel(0, 240)
-    st.beat(6.5)
-    page.mouse.wheel(0, 240)
-    st.beat(6.5)
-    page.mouse.wheel(0, -360)
-    st.beat(6.5)
-    page.mouse.wheel(0, -360)
-    st.beat(6.0)
-    st.beat(5.0)
+    st.beat(4.0)                                     # L3, the list and replies
+
+    # ── L4: "press Email A Venue and add the venues you want to ask" ────
+    #
+    # 2026-12-28, the owner: *"voiceover talks about Emailing Venues, click
+    # the 'Email A Venue' button, so they can see it"*. The words name the
+    # button now as well, which is the Find Gigs lesson -- a line about a
+    # control read over a page that does not show it is the complaint that
+    # re-shot that video.
+    #
+    # There is no id on any of these: `artist-showcases-panel.js` builds
+    # them as `.sh-btn` with the step number in the label, so the label IS
+    # the selector. Both are drawn only while `status !== 'confirmed'`,
+    # which `demo_env.seed_showcase` leaves as `open`.
+    _scroll_to(page, ".sh-actions", "center")
+    _click_at(page, st, ['.sh-btn:has-text("2. Email A Venue")',
+                         'button:has-text("Email A Venue")'],
+              "click 2. Email A Venue", 4.0, settle=2.0)
+
+    # ── L5: "we send it for you, as a real pitch, in your name" ─────────
+    #
+    # Typed, because the message REWRITES ITSELF from the venue and the
+    # booker's name ("Fill in the venue or the booker's name above and it
+    # rewrites itself"). An empty dialog films as a form; filling two
+    # boxes and watching the letter change films as the claim the line
+    # makes. The room is the one `seed_showcase` already has a YES from.
+    #
+    # Send is NEVER pressed. The demo's SMTP host is a closed port so
+    # nothing could leave, but the shot wants the letter, not a result
+    # banner -- the same decision as not picking a rail in the Payments
+    # pulldown.
+    try:
+        _prefill(page, "#gfsc-vemail", "booking@parlourroom.example")
+        st.beat(0.8)
+        st.type_into("#gfsc-vname", "The Parlour Room", delay=22)
+        st.beat(1.4)
+        _scroll_to(page, "#gfsc-vmessage", "center")
+        st.beat(3.6)
+    except Exception as _e:
+        print(f"  ! pitch dialog did not fill ({_e})", file=sys.stderr)
+        st.beat(5.0)
+
+    # ── L6: "they answer yes or no straight from the email" ─────────────
+    _close_gf_modal(page, st, settle=1.0)
+    _click_at(page, st, ['.sh-btn:has-text("Who Replied")',
+                         'button:has-text("Who Replied")'],
+              "click Who Replied", 3.6, settle=1.8)
+    _close_gf_modal(page, st, settle=1.0)
+
+    # ── L7: "a yes becomes a real gig on your calendar" ─────────────────
+    page.mouse.wheel(0, 200)
+    st.beat(3.2)
+
+    # ── L8: "then press We Got A Venue..." ─────────────────────────────
+    #
+    # 2026-12-28, the owner: *"we don't mention the '3. We Got A Venue'
+    # button. we should add this, after the venue says yes, notify your
+    # fans with the final gig details and venue details"*.
+    #
+    # `showcase-actions.lockIn` is what it opens, and the dialog is the
+    # announcement: the two audience radios ("Said yes or maybe" /
+    # "Everyone on my list") with every person named underneath, and a
+    # message written from the venue and address. Typing them is again
+    # what makes the letter appear -- `defaultAnnouncement` quotes the
+    # room, the address and the set times, which is exactly the list the
+    # narration reads out.
+    _scroll_to(page, ".sh-actions", "center")
+    _click_at(page, st, ['.sh-btn:has-text("3. We Got A Venue")',
+                         'button:has-text("We Got A Venue")'],
+              "click 3. We Got A Venue", 2.6, settle=2.0)
+    try:
+        st.type_into("#gfsc-venue", "The Parlour Room", delay=22)
+        st.beat(0.5)
+        _prefill(page, "#gfsc-address", "118 Harbor Street")
+        st.beat(1.6)
+        # The written announcement, then back up to the audience choice --
+        # that order because the line names the details first and the
+        # choice of who gets them second.
+        _scroll_to(page, "#gfsc-message", "center")
+        st.beat(4.0)
+        _scroll_to(page, "#gfsc-annwrap", "center")
+        st.beat(4.6)
+        page.mouse.wheel(0, 150)
+        st.beat(3.6)
+    except Exception as _e:
+        print(f"  ! announce dialog did not fill ({_e})", file=sys.stderr)
+        st.beat(8.0)
+    _close_gf_modal(page, st, settle=1.0)
+
+    # ── L9: the close argument ─────────────────────────────────────────
+    _scroll_to(page, ".sh-actions", "center")
+    st.beat(4.4)
+    page.mouse.wheel(0, -320)
+    st.beat(4.4)
     st.mark("showcases")
     return st
 
@@ -1275,12 +1493,286 @@ def artist_getting_paid(demo, st: Stage):
     for sel in ("#earningsHistory", "[id*=arningsHistory]", "[id*=arnings]"):
         if _scroll_to(page, sel, "start"):
             break
-    st.beat(3.6)
-    page.mouse.wheel(0, 320)
-    st.beat(3.4)
-    page.mouse.wheel(0, 320)
-    st.beat(3.0)
+    st.beat(4.2)                                     # L5, Earnings History
+    page.mouse.wheel(0, 300)
+    st.beat(2.6)                                     # L6, by month / by venue
+
+    # ── L7: Band Splits ────────────────────────────────────────────────
+    #
+    # 2026-12-28, the owner: *"let's add a click on the 'Band Splits'
+    # button ... This doesn't affect payments, its just a simple way for
+    # you to keep track of money splits internally."*
+    #
+    # `artist-stripe-payment.js` draws the button per earnings ROW with no
+    # id, so the label is the selector -- and the column HEADING says
+    # "Band Splits" too, which is a `<th>` and not a `button`, so the
+    # element name is what keeps them apart.
+    #
+    # Opening it POSTs `/splits/start` (see `gf-reload-after-save.js`,
+    # which skips it for exactly that reason), so this click creates a
+    # real splits row in the throwaway database. It moves no money --
+    # that is the whole claim the line makes.
+    if _click_at(page, st, ['button:has-text("Band Splits")'],
+                 "click Band Splits", 1.0, settle=2.2):
+        _scroll_to(page, '[id^="splitsBody-"]', "center")
+        st.beat(4.0)                                 # the amount to divide
+        page.mouse.wheel(0, 180)
+        st.beat(3.0)                                 # the member lines
+    else:
+        st.beat(8.6)
+
+    # ── L8: "your tax form comes from Stripe at the end of the year" ───
+    #
+    # The 1099-K block is in the TAXES tab (`artist-book-gigs.html:2539`,
+    # inside `#artistTaxInfo-subtab`), not in Payments -- so until now
+    # this line was read over the Payments tab with the thing it names
+    # nowhere on screen. That is the Find Gigs complaint exactly
+    # (*"the voiceover says ... but the visuals is just the calendar
+    # page"*); nobody had reported it here, and it is the same defect.
+    #
+    # The sub-tab is clicked rather than switched in script, because
+    # `switchArtistLegalSubtab(name, btn)` dereferences `btn` on its
+    # third line and a null would throw.
+    _tab(page, st, "taxes", settle=1.6)
+    _click_at(page, st,
+              ['button.artist-legal-subtab:has-text("Tax Information")',
+               '.artist-legal-subtab:has-text("Tax Information")'],
+              "click Tax Information", 0.4, settle=1.2)
+    if not _scroll_to(page, 'h2:has-text("1099-K")', "center"):
+        _scroll_to(page, "#w9Status", "center")
+    st.beat(5.4)
     st.mark("getting-paid")
+    return st
+
+
+def artist_availability(demo, st: Stage):
+    """ARTISTS / Availability. See scripts/artist-availability.md.
+
+    The Availability tab holds exactly one thing -- `#bandCalendar` in
+    `mode="band"` (`band-calendar.js`) -- so the Band Calendar IS the
+    subject. The other sense of the word, telling one venue you want one
+    night, belongs to Find Gigs, which already films "I'm Available" and
+    the bulk list.
+
+    `#availabilitySection` ships `display:none` and is revealed by the
+    auto-mount, which needs `artist_id` in the URL -- the same parameter
+    the whole page needs, and whose absence alerts "No artist selected"
+    and aborts the module (CLAUDE.md).
+
+    `demo_env.seed_band_days_off` is the stage set: three bandmates on
+    `entity_users`, a month with GAPS in it (a grid where everyone is
+    away every day says nothing about seeing when the band is free), one
+    day all four have marked, and two members off on the soonest OPEN
+    night so the booking warning has something to warn about.
+    """
+    page = st.page
+    loads = _Loads(page, st)
+    page.add_init_script("window.__gfRealFetch = window.fetch;")
+
+    def _note(r):
+        if r.status >= 400 and "/api/" in r.url:
+            _http_errors.append((r.status, r.url))
+            print(f"  [http] {r.status} {r.url.split('?')[0][-70:]}",
+                  file=sys.stderr)
+    page.on("response", _note)
+
+    cal = (f"{demo.base_url}/app/artist-book-gigs.html"
+           f"?artist_id={demo.artist_id}&tab=availability")
+    page.goto(cal, wait_until="domcontentloaded")
+    page.wait_for_timeout(2600)
+    _freeze_reloads(page)
+    st.mark("start")
+
+    # ── L1: "keep track of all members' availability" ──────────────────
+    _tab(page, st, "availability", settle=2.4)
+    try:
+        page.wait_for_selector(".gfbc-grid", state="visible", timeout=9000)
+    except Exception:
+        print("  ! the band calendar never drew", file=sys.stderr)
+    _scroll_to(page, "#availabilitySection", "start")
+    st.beat(1.8)
+    _gfbc_to_marks(page, st)
+    st.beat(2.2)
+
+    days = (getattr(demo, "band_days", None) or {})
+    marked = days.get("marked") or []
+    warn_day = days.get("warn_day")
+
+    # ── L2: "click a day you're gone. No reason needed." ────────────────
+    #
+    # A day NOBODY has marked, so the click is visibly the thing that
+    # marks it -- clicking one that already carries a dot films as
+    # opening a day rather than marking one, and on a multi-band account
+    # that is literally what it does.
+    try:
+        blank = page.evaluate("""() => {
+            const today = new Date();
+            const iso = today.getFullYear() + '-'
+                + String(today.getMonth() + 1).padStart(2, '0') + '-'
+                + String(today.getDate()).padStart(2, '0');
+            const cells = [...document.querySelectorAll('.gfbc-cell[data-day]')];
+            const free = cells.filter(c => !c.querySelector('.gfbc-dot')
+                                        && !c.classList.contains('gfbc-pad')
+                                        && !c.disabled
+                                        && c.dataset.day > iso);
+            return free.length ? free[Math.floor(free.length / 2)].dataset.day : null;
+        }""")
+    except Exception:
+        blank = None
+    if blank:
+        _click_at(page, st, [f'.gfbc-cell[data-day="{blank}"]'],
+                  f"mark {blank}", 2.6, settle=1.4)
+    else:
+        print("  ! no unmarked day to click", file=sys.stderr)
+        st.beat(3.6)
+
+    # ── L3: "everyone marks their own days ... when you're all free" ────
+    st.beat(2.6)
+
+    # ── L4: "each square is one member's initials. Hover one." ─────────
+    #
+    # `mouseenter` on a cell calls `peek()`, which fills `.gfbc-detail`
+    # -- an in-grid panel, not a floating popup, so the shot has to put
+    # that panel on screen as well as move the cursor.
+    hover = None
+    for d in marked:
+        if page.locator(f'.gfbc-cell[data-day="{d}"]').count():
+            hover = d
+            break
+    if hover:
+        _point_at(page, st, [f'.gfbc-cell[data-day="{hover}"]'],
+                  f"hover {hover}", 1.2, dump=None)
+        _scroll_to(page, ".gfbc-detail", "center")
+        st.beat(3.0)
+    else:
+        st.beat(5.8)
+
+    # ── L5: "or open All Dates for the whole list" ─────────────────────
+    _click_at(page, st, ['.gfbc-listbtn'], "click All dates", 2.2, settle=1.2)
+    _close_gf_modal(page, st, settle=0.6)
+    try:
+        page.evaluate("""() => {
+            const x = document.querySelector('.gfbc-list [data-close="1"],'
+                                           + ' .gfbc-listwrap [data-close="1"],'
+                                           + ' [data-close="1"]');
+            if (x) x.click();
+        }""")
+    except Exception:
+        pass
+    st.beat(0.8)
+
+    # ── L6: "mark yourself off on your own profile ... every band" ─────
+    #
+    # The SAME grid in `mode="me"`, which is a different page. A member
+    # marking themselves there writes `artist_id = 0`, which is why the
+    # seed carries one such row -- the grid labels the two scopes apart
+    # and this line is about exactly that difference.
+    try:
+        # `#myCalendar` lives inside user-profile.html's OWN availability
+        # tab, so the page needs telling which tab -- `?tab=` is the
+        # convention on every one of these pages and there is no hash
+        # handling anywhere (CLAUDE.md).
+        page.goto(f"{demo.base_url}/app/user-profile.html?tab=availability",
+                  wait_until="domcontentloaded")
+        page.wait_for_timeout(2200)
+        _freeze_reloads(page)
+        _scroll_to(page, '[data-gfbc-mode="me"]', "start")
+        st.beat(1.4)
+        _gfbc_to_marks(page, st)
+        st.beat(2.6)
+    except Exception as _e:
+        print(f"  ! profile calendar not reached ({_e})", file=sys.stderr)
+        st.beat(5.4)
+
+    # ── L7: "the booking still goes through -- we warn you" ────────────
+    #
+    # The warning is on the "I'm Available" gesture, NOT on Book. Measured
+    # rather than assumed: the first take opened the right night and the
+    # gig modal carried no notice at all, because the only two callers of
+    # `_membersOffNotice` in the whole tree are inside
+    # `gig-modal._gmMarkAvailable`, which is what the availability button
+    # runs. (The server's `members_off_notice` reaches the booking EMAIL
+    # and the in-app offer row; the browser's copy belongs to this one
+    # gesture.) So the shot has to be the dialog that really exists.
+    #
+    # `_availabilityBtn` only draws at a `venue_books` venue, and
+    # `roster_block_reason` wants the act approved there, so both are set
+    # the way Find Gigs sets them -- in the database, between opens, with
+    # no reload, because `openGigModal` -> `fetchModalData` is a bare
+    # uncached `fetch`.
+    #
+    # Cancel is what gets pressed. The dialog IS the shot; joining the
+    # waitlist would be a state the next line has no use for.
+    try:
+        _c = sqlite3.connect(str(demo.db_path))
+        for _sql, _a in (
+            ("INSERT OR IGNORE INTO preferred_artists (venue_id, artist_id, "
+             "status) VALUES (?, ?, 'approved')",
+             (demo.venue_id, demo.artist_id)),
+            ("UPDATE preferred_artists SET status = 'approved' "
+             "WHERE venue_id = ? AND artist_id = ?",
+             (demo.venue_id, demo.artist_id)),
+            ("UPDATE venues SET booking_mode = 'venue_books' WHERE id = ?",
+             (demo.venue_id,)),
+            # A BLANK SLATE on this night, which is the non-obvious half.
+            # `seed_availability` has already declared this act free for
+            # every open gig, and the modal draws only the answer NOT yet
+            # given (CLAUDE.md) -- so the footer offered "Can't Play" and
+            # the availability button this shot needs was correctly
+            # absent. Found from the miss report naming the real buttons,
+            # which is the whole reason that dump exists.
+            ("DELETE FROM gig_waitlist WHERE artist_id = ? AND gig_id IN "
+             "(SELECT id FROM gigs WHERE date = ?)",
+             (demo.artist_id, warn_day or "")),
+            ("DELETE FROM gig_artist_declines WHERE artist_id = ? AND gig_id IN "
+             "(SELECT id FROM gigs WHERE date = ?)",
+             (demo.artist_id, warn_day or ""))):
+            _c.execute(_sql, _a)
+        _c.commit(); _c.close()
+
+        page.goto(f"{demo.base_url}/app/artist-book-gigs.html"
+                  f"?artist_id={demo.artist_id}", wait_until="domcontentloaded")
+        _drawn(page)
+        _freeze_reloads(page)
+        night = (f'.calendar .day[data-date="{warn_day}"] .gig' if warn_day
+                 else '.calendar .gig')
+        # The artist calendar opens on the CURRENT month and the soonest
+        # open night is usually the next one -- the first take asked for
+        # 2027-01-09 on a December grid and reported "never rendered".
+        for _ in range(3):
+            if page.locator(night).count():
+                break
+            try:
+                st.click("#nextMonth", settle=1.0)
+                _drawn(page)
+            except Exception:
+                break
+        _scroll_to(page, night, "center")
+        if _click_at(page, st, [night], f"open {warn_day}", 1.4, settle=1.6):
+            if _click_at(page, st,
+                         ("#modalActions ._gig-btn-green:visible",
+                          "._gig-btn-green:visible",
+                          "button:has-text(\"I'm Available\")"),
+                         "I'm Available", 0.4, settle=1.8):
+                st.beat(4.4)                         # the names, and the advice
+            else:
+                st.beat(5.0)
+        else:
+            st.beat(5.6)
+    except Exception as _e:
+        print(f"  ! the warning dialog did not open ({_e})", file=sys.stderr)
+        st.beat(5.6)
+
+    # ── L8 / L9: the close ─────────────────────────────────────────────
+    _close_gf_modal(page, st, settle=0.4)
+    _close_abg_modal(page)
+    _tab(page, st, "availability", settle=1.4)
+    _scroll_to(page, "#availabilitySection", "start")
+    _gfbc_to_marks(page, st)
+    st.beat(3.6)
+    page.mouse.wheel(0, 200)
+    st.beat(3.6)
+    st.mark("availability")
     return st
 
 
@@ -1295,6 +1787,7 @@ SIDES = {
     "artist-find-gigs": "artist",
     "artist-showcases": "artist",
     "artist-getting-paid": "artist",
+    "artist-availability": "artist",
 }
 
 
@@ -1306,6 +1799,7 @@ FLOWS = {
     "artist-find-gigs": ("ARTISTS", "Find Gigs", artist_find_gigs),
     "artist-showcases": ("ARTISTS", "Showcases", artist_showcases),
     "artist-getting-paid": ("ARTISTS", "Getting Paid", artist_getting_paid),
+    "artist-availability": ("ARTISTS", "Availability", artist_availability),
 }
 
 
@@ -1358,6 +1852,22 @@ PLANS = {
     # need no segment at all.
     "venue-payments": [(0.0, None, 1.0)],
     "artist-getting-paid": [(0.0, None, 1.0)],
+    # Availability is a reading video -- the grid, the initials, the
+    # who-is-away list and the warning dialog all have to be legible -- so
+    # everything that is CONTENT stays at 1x and only the transit moves.
+    # It is the only one of the seven that leaves the page twice (to the
+    # profile for `mode="me"`, then back to the calendar for the warning),
+    # and those two stretches are a goto, a load and a month step with
+    # nothing to read in them: 24s of the 87.4s body.
+    #
+    # Measured off the take of 2026-12-28 (body clock, head trimmed 8.6s):
+    # mark 11.7 · hover 20.0 · All dates 25.9 · profile load 33.5 ·
+    # calendar load 48.8 · night opens 59.6 · the dialog 68.0 · ends 87.4.
+    # A plan is measured against the take it was cut from and does NOT
+    # survive a re-shoot -- re-derive these before trusting them.
+    "artist-availability": [(0.0, 29.0, 1.0), (29.0, 35.0, 4.0),
+                            (35.0, 41.0, 1.0), (41.0, 59.0, 4.0),
+                            (59.0, None, 1.0)],
     # 64.4s of body against 49.0s of speech: sped to put the last
     # word just before the close card instead of 18s of silence.
     "artist-showcases": [(0.0, None, 1.24)],
