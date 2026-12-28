@@ -903,6 +903,24 @@ def venue_payments(demo, st: Stage):
     return st
 
 
+def _close_abg_modal(page):
+    """Close the artist calendar's modal.
+
+    It is `#modalOverlay` toggled by a `hidden` CLASS -- NOT a `gf-modals`
+    dialog, so `closeAllModals()` does nothing to it and the first take
+    left it open over every later shot. One copy, because the Find Gigs
+    flow now opens and closes it twice.
+    """
+    try:
+        page.evaluate("""() => {
+            if (window.closeAllModals) { try { window.closeAllModals(); } catch (e) {} }
+            const m = document.getElementById('modalOverlay');
+            if (m) m.classList.add('hidden');
+        }""")
+    except Exception:
+        pass
+
+
 def artist_find_gigs(demo, st: Stage):
     """ARTISTS / Find Gigs. See scripts/artist-find-gigs.md.
 
@@ -924,6 +942,85 @@ def artist_find_gigs(demo, st: Stage):
                   file=sys.stderr)
     page.on("response", _note)
 
+    # Defined BEFORE the first shot that calls one. They sat below the
+    # Book shot, which calls `_point`, and that shot is wrapped in a
+    # `try/except` -- so the NameError was swallowed and the take
+    # reported success with the cursor never moving to the button at
+    # all. A swallowed error reads as a pass (2026-12-28).
+    def _reopen(label):
+        """Re-open the SAME night. No reload: `openGigModal` calls
+        `fetchModalData`, a bare `fetch` with no cache, so a database
+        change is visible on the next open. Reloading cost ~8s of body
+        AND reset the calendar to the opening month, so the January night
+        the first half filmed was no longer on screen -- which is what the
+        "never rendered" warning caught."""
+        night = (f'.calendar .day[data-date="{gig_night}"] .gig' if gig_night
+                 else next((w for w in wanted if page.locator(w).count()),
+                           wanted[0]))
+        _scroll_to(page, night, "center")
+        st.click(night, settle=1.5)
+        return night
+
+    def _point(sels, label, hold):
+        """Glide the cursor onto the first of `sels` that is really there.
+
+        The box is taken from the LOCATOR rather than through
+        `Stage.point_at`, whose `wait_for_selector` waits 15s on a miss --
+        three misses in a row is 45 seconds of body for nothing, and the
+        Book-button step cost 10.6s that way.
+
+        A miss DUMPS the modal's actual buttons, because "it never
+        rendered" is the start of the question, not the answer.
+        """
+        since = st.now()
+        hit = False
+        for sel in sels:
+            try:
+                loc = page.locator(sel).first
+                if not loc.count():
+                    continue
+                box = loc.bounding_box(timeout=2000)
+                if not box:
+                    continue
+                # 0.4, not 0.9. `Stage.glide` turns its argument into
+                # `seconds * FPS` mouse steps and each step is a CDP round
+                # trip costing ~0.25s, so the wall clock is several times
+                # the number asked for: 0.9 cost 9.5s per pointer move and
+                # three of them put 25s of cursor-gliding into a 50s video.
+                # The parameter is motion, not duration.
+                st.glide(box["x"] + box["width"] / 2,
+                         box["y"] + box["height"] / 2, 0.4)
+                hit = True
+                break
+            except Exception:
+                continue
+        st._step(label, since)
+        if not hit:
+            try:
+                got = page.evaluate("""() => {
+                    const r = document.getElementById('modalActions');
+                    const b = document.getElementById('modalBody');
+                    const t = n => [...(n ? n.querySelectorAll('button,a') : [])]
+                        .map(e => (e.id ? '#' + e.id + ' ' : '')
+                                  + (e.className || '') + ' :: '
+                                  + (e.textContent || '').trim().slice(0, 30));
+                    return {actions: t(r), body: t(b).slice(0, 12)};
+                }""")
+                print(f"  ! {label} never rendered. actions={got['actions']}",
+                      file=sys.stderr)
+                print(f"    body buttons={got['body']}", file=sys.stderr)
+            except Exception as e:
+                print(f"  ! {label} never rendered ({e})", file=sys.stderr)
+        st.beat(hold)
+        return hit
+
+    def _db(*stmts):
+        _c = sqlite3.connect(str(demo.db_path))
+        for sql, args in stmts:
+            _c.execute(sql, args)
+        _c.commit(); _c.close()
+
+
     cal = f"{demo.base_url}/app/artist-book-gigs.html?artist_id={demo.artist_id}"
     page.goto(cal, wait_until="domcontentloaded")
     _drawn(page)
@@ -934,10 +1031,10 @@ def artist_find_gigs(demo, st: Stage):
     # The radius control: the line says 1-100 and the label says so too.
     for sel in ("#calendarRadius", "#radiusMiles", "[id*=adius]"):
         if _scroll_to(page, sel, "center"):
-            st.beat(3.0)
+            st.beat(2.2)
             break
     else:
-        st.beat(1.5)
+        st.beat(1.2)
 
     # A FUTURE, OPEN night -- `.gig.open` is `getGigClass`'s own answer
     # for a bookable one. The first `.calendar .gig` is a PAST date (the
@@ -970,53 +1067,106 @@ def artist_find_gigs(demo, st: Stage):
         pass
     gig = next((w for w in wanted if page.locator(w).count()), wanted[0])
     print(f"  [shot] night class: {gig}", file=sys.stderr)
+    gig_night = None
     try:
         page.wait_for_selector(gig, state="visible", timeout=15000)
         _scroll_to(page, gig, "center")
+        # `data-date` is on the `.day` CELL, not on the bubble inside it,
+        # so a `.gig[data-date=]` selector matches nothing and the second
+        # open would silently land on a different night.
+        gig_night = page.locator(gig).first.evaluate(
+            "el => el.closest('[data-date]') && "
+            "el.closest('[data-date]').getAttribute('data-date')")
         st.click(gig, settle=1.8)
-        st.beat(4.5)                                 # pay, times, what the room wants
-        st.beat(3.5)                                 # the Book / availability controls
+        st.beat(3.2)                                 # pay, times, what the room wants
+        # "...you book it yourself. RIGHT HERE." -- so the cursor goes to
+        # the Book button and STAYS on it (2026-12-28, the owner: *"make
+        # the mouse move to the book button then, pause 2 seconds, we
+        # leave that page too quickly"*). Pointing at the thing the line
+        # names is the shot; the modal closing while the line is still
+        # being read is what it replaced.
+        # The open-slot Book button is `.book-slot-btn`, which lives in the
+        # SLOT ROW rather than in `#modalActions` -- an actions-row selector
+        # finds nothing here and the cursor never arrives.
+        _point((".book-slot-btn:visible",
+                "#modalBody button:has-text('Book')",
+                "._gig-btn-violet:visible"), "book button", 3.0)
     except Exception:
         st.beat(3.0)
 
-    # CLOSE IT PROPERLY. This page's modal is `#modalOverlay` toggled by
-    # a `hidden` CLASS -- it is not a `gf-modals` dialog, so
-    # `closeAllModals()` does nothing to it, and the first take left it
-    # open over every later shot.
-    try:
-        page.evaluate("""() => {
-            if (window.closeAllModals) { try { window.closeAllModals(); } catch (e) {} }
-            const m = document.getElementById('modalOverlay');
-            if (m) m.classList.add('hidden');
-        }""")
-    except Exception:
-        pass
-    page.wait_for_timeout(900)
+    _close_abg_modal(page)
+    page.wait_for_timeout(700)
 
-    # "Mark a whole run of dates at once" is the BULK availability list,
-    # reached from `#artistMarkAvailBtn` on the calendar. The
-    # `availability` TAB is the Band Calendar -- which members are away
-    # -- a different feature that the line does not describe.
-    # BOTH MODES, because the narration describes both and one venue
-    # cannot be in two of them. Lines 4-5 need a venue artists can book
-    # (the Book button above); lines 6-7 need one that books its own
-    # line-up, where the only gesture is telling them you are free. The
-    # bulk list is explicit about it -- with no `venue_books` venue on
-    # the calendar it says "Nothing To Mark Yet", which is true and is
-    # the wrong screen for the line. So the room switches modes, which
-    # is a thing a real venue does, and the page is reloaded to see it.
+    # "If you're not a preferred artist of a venue, ASK THEM HERE." The
+    # button is real and is `reqPref_<gig id>`, but it only renders when
+    # `preferred_status === null` -- and this act is approved at the demo
+    # venue, which is what lines 3-4 need. So the approval is dropped and
+    # the same night re-opened, which is the identical device the mode
+    # switch below already uses: show the state the line describes rather
+    # than read the line over a calendar (2026-12-28, the owner: *"the
+    # visuals is just the calendar page. we should show them the button,
+    # so it matches what the voice is saying"*).
+    # THREE states, because the three lines describe three different ones
+    # and the modal renders exactly one at a time. The act is approved at
+    # an `artist_books` venue for lines 3-4 (the Book button); not
+    # approved for line 5 (the Ask button, which `gig-modal.js` only draws
+    # when `preferred_status === null`); and approved again at a
+    # `venue_books` venue for line 6 -- because `_availabilityBtn` returns
+    # NOTHING when `availability_block && !already`, so a non-preferred
+    # act at a hand-booking venue has no availability control at all. That
+    # is correct behavior and it means lines 5 and 6 cannot share a shot.
+    ok5 = ok6 = False
     try:
-        _c = sqlite3.connect(str(demo.db_path))
-        _c.execute("UPDATE venues SET booking_mode = 'venue_books' WHERE id = ?",
-                   (demo.venue_id,))
-        _c.commit()
-        _c.close()
+        # line 5 -- "if you're not a preferred artist ... ask them here"
+        _db(("DELETE FROM preferred_artists WHERE venue_id = ? AND artist_id = ?",
+             (demo.venue_id, demo.artist_id)))
+        st.beat(0.4)
+        _reopen("ask")
+        st.beat(1.0)                                 # Preferred Status Required
+        ok5 = _point(("button[id^='reqPref_']:visible",
+                      "#modalActions ._gig-btn-cyan:visible"),
+                     "ask-preferred button", 2.2)
+        _close_abg_modal(page)
+        page.wait_for_timeout(500)
+
+        # line 6 -- "if they book their own line-up ... tell them you're
+        # available". Approved again, and the room switches to booking its
+        # own line-up, which is a thing a real venue does.
+        _db(("INSERT OR IGNORE INTO preferred_artists (venue_id, artist_id, "
+             "status) VALUES (?, ?, 'approved')", (demo.venue_id, demo.artist_id)),
+            ("UPDATE preferred_artists SET status = 'approved' WHERE venue_id = ? "
+             "AND artist_id = ?", (demo.venue_id, demo.artist_id)),
+            ("UPDATE venues SET booking_mode = 'venue_books' WHERE id = ?",
+             (demo.venue_id,)))
+        st.beat(0.4)
+        _reopen("avail")
+        st.beat(1.2)
+        ok6 = _point(("#modalActions ._gig-btn-green:visible",
+                      "._gig-btn-green:visible",
+                      "#modalActions button:has-text('Available')",
+                      "button:has-text(\"I'm Available\")"),
+                     "availability button", 2.2)
+    except Exception as e:
+        print(f"  [states] {e}", file=sys.stderr)
+    if not (ok5 and ok6):
+        print(f"  ! ask={ok5} avail={ok6}", file=sys.stderr)
+
+    _close_abg_modal(page)
+    page.wait_for_timeout(500)
+
+    # ONE reload, here and only here. Dropping the reload is right for the
+    # three modal shots -- `fetchModalData` is a bare fetch -- but the BULK
+    # list reads the page's own cached gig rows (`_abgAllGigs`), which were
+    # loaded before the mode switch. So it rendered "Nothing To Mark Yet":
+    # a true sentence about stale data, under a line about marking a whole
+    # run of dates. Caught on a contact sheet; the take reported success.
+    try:
         page.reload(wait_until="domcontentloaded")
         _drawn(page)
         _freeze_reloads(page)
-        st.beat(1.2)
+        st.beat(0.6)
     except Exception as e:
-        print(f"  [mode] could not switch: {e}", file=sys.stderr)
+        print(f"  [bulk] reload failed: {e}", file=sys.stderr)
 
     # The button ships `display:none` and is revealed by
     # `_abgSyncAvailBulkBtn()`, which needs a venue behind it; when that
@@ -1031,9 +1181,9 @@ def artist_find_gigs(demo, st: Stage):
         page.wait_for_selector("#artistMarkAvailBtn", state="visible",
                                timeout=8000)
         st.click("#artistMarkAvailBtn", settle=2.0)
-        st.beat(5.0)                                 # a whole run of dates at once
+        st.beat(3.0)                                 # a whole run of dates at once
         page.mouse.wheel(0, 260)
-        st.beat(4.0)
+        st.beat(2.8)
     except Exception:
         _tab(page, st, "availability", settle=2.4)
         st.beat(4.5)
@@ -1214,8 +1364,21 @@ PLANS = {
     # Find Gigs switches the venue's booking mode partway through, which
     # reloads the page; measured frame by frame, the skeleton is 25-29s
     # of the body. Passed through at 4x like the others.
-    "artist-find-gigs": [(0.0, 24.5, 1.0), (24.5, 30.0, 4.0),
-                         (30.0, None, 1.0)],
+    # The 4x window was a blank stretch in the OLD body, and the body
+    # was rebuilt on 2026-12-28; at the same offsets it now lands inside
+    # the Book-button hold, speeding up the one shot the owner asked to
+    # slow down. A speed plan is measured against the take it was cut
+    # from and does not survive a re-shoot.
+    # The one reload left in this take, passed through at 4x: it is real
+    # product behaviour, it cannot be predicted, and at 1x it is about
+    # seven seconds of "Month YYYY" skeleton and a re-drawn December --
+    # the dead air the owner objected to on `two-ways`. Measured in the
+    # BODY's own clock (subtract the 3.2s open card from a time read off
+    # the finished cut). Re-derived 2026-12-28 after the body was rebuilt;
+    # the previous window was measured against a take that no longer
+    # exists and landed inside the Book-button hold.
+    "artist-find-gigs": [(0.0, 47.5, 1.0), (47.5, 53.5, 4.0),
+                         (53.5, None, 1.0)],
 }
 
 
@@ -1337,76 +1500,107 @@ BED_OFFSETS = {
 }
 
 
-# Where the finished mix lands. Both numbers came down after the owner
-# reported his meters pinned in the red at -18 LUFS / -2 dBTP: a peak
-# meter swinging to -2 reads as "about to clip" even when nothing is,
-# and a product video is not competing for loudness with anything.
-MASTER_LUFS = -20.0
-MASTER_TP = -4.0
+# Where the finished mix lands. These are DELIVERY numbers, not taste:
+# YouTube, Instagram, TikTok and Facebook normalize loud content DOWN to
+# about -14 LUFS and do NOT turn quiet content UP, so a cut mastered at
+# -21 plays several dB under everything around it in a feed and sounds
+# thin for a reason the viewer will not diagnose.
+#
+# -15 rather than -14, measured rather than chosen: at -14 the true-peak
+# limiter takes LRA from 5.0 to 2.7 and STILL lands 0.6 dB short, because
+# a TTS voice has an 18 dB crest and the peaks are isolated transients. At
+# -15/-1.0 it lands on target having cost 0.8 of LRA. One dB under the
+# platform target is inaudible; an audibly squashed voice is not.
+MASTER_LUFS = -15.0
+MASTER_TP = -1.0
+
+
+def _loudness(path):
+    """(integrated LUFS, true peak dBTP, LRA), or None."""
+    r = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostats", "-i", str(path),
+         "-af", "loudnorm=print_format=json", "-f", "null", "-"],
+        capture_output=True, text=True).stderr
+    try:
+        d = json.loads(r[r.rfind("{"):r.rfind("}") + 1])
+        return float(d["input_i"]), float(d["input_tp"]), float(d["input_lra"]), d
+    except Exception:
+        return None
 
 
 def master(src: pathlib.Path, dest: pathlib.Path, lufs=None, tp=None):
-    """One loudness and one REAL ceiling, applied as a single gain.
+    """One loudness and one REAL ceiling for the finished track.
 
-    Three attempts at this, and the first two are the lesson.
+    Four passes at this, and the first three are the lesson.
 
-    The mix used to end on `alimiter=limit=0.95`. `alimiter` and `astats`
-    both work on SAMPLE peaks, and what a listener hears is the TRUE peak
-    -- the value the waveform reaches BETWEEN samples, which the
-    reconstruction filter restores on playback and which sits above the
-    highest stored sample whenever the signal is dense. All six cuts
-    measured a clean sample peak and **0.0 to +0.2 dBTP**, so `astats`
-    reported "no clipped samples" about files that were already over. A
-    check that cannot observe the failure mode reads as a pass.
+    **Sample peak is not the peak.** The mix used to end on
+    `alimiter=limit=0.95`, and both `alimiter` and `astats` work on sample
+    peaks while what a listener hears is the TRUE peak -- the value the
+    waveform reaches BETWEEN samples, restored by the reconstruction
+    filter on playback. All six cuts measured a clean sample peak and
+    **0.0 to +0.2 dBTP**. `astats` reported "no clipped samples" about
+    files that were already over, which is a check that cannot observe the
+    failure mode reading as a pass.
 
-    The second attempt normalized with two-pass `loudnorm`, which fixed
-    the ceiling and still left the voice sounding clipped -- because the
-    distortion was not here at all. `narrate.mix` was BOOSTING quiet
-    clips into a per-clip limiter, and a 5 ms attack is faster than one
-    cycle of a male voice's fundamental. That is fixed where it was
-    caused; see `narrate.TARGET_FLOOR`.
+    **Then the ceiling was fixed and the level was set far too low**,
+    chasing a distortion report that turned out to be the owner's audio
+    interface. -20 LUFS is clean and uncompetitive: a social feed
+    normalizes loud content down and leaves quiet content alone, so being
+    conservative there is not safe, it is just quiet.
 
-    So there is now **no dynamics processing anywhere in the chain**.
-    This applies ONE gain, the smaller of what the loudness target asks
-    for and what the ceiling allows, so the result can be under the
-    loudness target but can never be over the ceiling. Nothing is
-    compressed, nothing is limited, and the per-clip balancing survives
-    exactly.
+    **Pure gain is preferred and usually cannot reach a delivery target.**
+    So: if the gain that hits `lufs` also respects `tp`, that single gain
+    is applied and nothing is reshaped. Otherwise two-pass `loudnorm` does
+    it -- two-pass because one pass drifts toward a target instead of
+    hitting it -- and the LRA before and after is printed, because the
+    cost of reaching a loudness target is dynamics and that cost should be
+    visible rather than discovered later by ear.
     """
     lufs = MASTER_LUFS if lufs is None else lufs
     tp = MASTER_TP if tp is None else tp
 
-    probe = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-nostats", "-i", str(src),
-         "-af", "loudnorm=print_format=json", "-f", "null", "-"],
-        capture_output=True, text=True).stderr
-    try:
-        m = json.loads(probe[probe.rfind("{"):probe.rfind("}") + 1])
-        in_i, in_tp = float(m["input_i"]), float(m["input_tp"])
-    except Exception as e:
-        # Unmeasurable means we do not know where the ceiling is, and a
-        # guess here is the thing that has already shipped twice. Leave
-        # the mix alone and say so, rather than apply an invented gain.
-        print(f"  ! could not measure {src.name} ({e}); NOT mastered",
-              file=sys.stderr)
-        in_i = in_tp = None
+    m = _loudness(src)
+    if not m:
+        # A guess here is what shipped twice. Leave the mix alone, loudly.
+        print(f"  ! could not measure {src.name}; NOT mastered", file=sys.stderr)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
+                        "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "1",
+                        str(dest)], check=True)
+        return dest
+    in_i, in_tp, in_lra, raw = m
 
-    if in_i is None:
-        gain = 0.0
+    if (lufs - in_i) <= (tp - in_tp) + 0.05:
+        gain = round(lufs - in_i, 2)
+        af = f"volume={gain}dB"
+        how = f"{gain:+.2f} dB, pure gain"
     else:
-        gain = round(min(lufs - in_i, tp - in_tp), 2)
+        af = (f"loudnorm=I={lufs}:TP={tp}:LRA=11"
+              f":measured_I={raw['input_i']}:measured_TP={raw['input_tp']}"
+              f":measured_LRA={raw['input_lra']}"
+              f":measured_thresh={raw['input_thresh']}"
+              f":offset={raw['target_offset']}")
+        how = "two-pass loudnorm"
 
     out = subprocess.run(
         ["ffmpeg", "-y", "-hide_banner", "-nostats", "-i", str(src),
-         "-af", f"volume={gain}dB",
-         "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "1", str(dest)],
-        capture_output=True, text=True)
+         "-af", af, "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "1",
+         str(dest)], capture_output=True, text=True)
     if out.returncode:
         raise RuntimeError(f"master failed: {out.stderr[-600:]}")
-    if in_i is not None:
-        bound = "ceiling" if (tp - in_tp) < (lufs - in_i) else "loudness"
-        print(f"  master: {in_i:.1f} LUFS / {in_tp:+.1f} dBTP  {gain:+.2f} dB "
-              f"({bound})  ->  {in_i + gain:.1f} LUFS / {in_tp + gain:+.1f} dBTP")
+
+    after = _loudness(dest)
+    if after:
+        o_i, o_tp, o_lra, _ = after
+        lost = in_lra - o_lra
+        # The ABSOLUTE result, not the loss. `two-ways` starts at LRA 7.5
+        # because its bed is a slow build, and gives up 2.4 reaching the
+        # target -- which still leaves it wider than three of the others
+        # begin with. A relative test flags that and misses a cut that was
+        # narrow to start with and ends genuinely flat.
+        warn = "  <-- flat, check by ear" if o_lra < 2.5 else ""
+        print(f"  master: {in_i:.1f} LUFS / {in_tp:+.1f} dBTP / LRA {in_lra:.1f}"
+              f"  --{how}-->  {o_i:.1f} / {o_tp:+.1f} / LRA {o_lra:.1f}"
+              f" (lost {lost:.1f}){warn}")
     return dest
 
 

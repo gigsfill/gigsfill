@@ -8,6 +8,79 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-28k (delivery level, and three shots that were three STATES):**
+
+  The owner: *"my audio interface was messed up. so, do one more check on
+  overall levels so that my videos compete with other videos on social
+  media."* So the distortion reports in -i and -j were an equipment
+  fault, and -j's correction had gone much too far in the quiet
+  direction. **-20 LUFS is clean and uncompetitive**: YouTube, Instagram,
+  TikTok and Facebook normalize loud content DOWN to about -14 and do NOT
+  turn quiet content UP, so being conservative there is not safe, it is
+  just quiet.
+
+  **-15 rather than -14, measured.** Pure gain cannot reach a delivery
+  target here -- the mix has a 17 dB crest and the voice alone 18, because
+  a TTS voice peaks on isolated plosives. At -14 the true-peak limiter
+  takes LRA from 5.0 to 2.7 and STILL lands 0.6 dB short; at -15/-1.0 it
+  lands on target having cost 0.8. One dB under the platform target is
+  inaudible and an audibly squashed voice is not. Compression was tried
+  at source first and rejected on measurement: `acompressor` at 20-30 ms
+  attack moved crest from 18.0 to 17.8 dB while turning everything down,
+  because these are transients, not sustained level. All six now land at
+  **-15.2 to -15.8 LUFS with -0.6 to -0.8 dBTP** after AAC.
+  `master` prefers PURE GAIN and falls back to two-pass `loudnorm` only
+  when the ceiling makes that impossible, and prints the LRA before and
+  after, because the cost of reaching a loudness target is dynamics and
+  that cost should be visible rather than found later by ear. The
+  squash warning tests the ABSOLUTE result, not the loss: `two-ways`
+  starts at LRA 7.5 and gives up 2.4 reaching the target, which still
+  leaves it wider than three of the others begin with.
+
+  **And Find Gigs was re-shot.** The owner: *":23 ... make the mouse move
+  to the book button then, pause 2 seconds, we leave that page too
+  quickly"* and *":29, voiceover says 'if you're not a preferred artist,
+  ask them here', but the visuals is just the calendar page."* Both true:
+  the modal closed at ~25.7s and line 5 was read over a calendar.
+
+  **The modal renders exactly one of these at a time**, so the take flips
+  the database between opens rather than filming one screen and narrating
+  three: approved at an `artist_books` venue draws the Book button; no
+  approval draws `reqPref_<gig id>`, which `gig-modal.js` only renders
+  when `preferred_status === null`; approved again at a `venue_books`
+  venue draws "I'm Available". Lines 5 and 6 CANNOT share a shot --
+  `_availabilityBtn` returns NOTHING when `availability_block && !already`,
+  so a non-preferred act at a hand-booking venue has no availability
+  control, which is correct and is why the first attempt filmed an empty
+  footer.
+
+  Five things found doing it, and four are about the harness.
+  **No reload is needed between states** -- `openGigModal` calls
+  `fetchModalData`, a bare `fetch` with no cache -- and reloading cost ~8s
+  of body each time AND reset the calendar to the opening month, so the
+  January night the first half had filmed was no longer on screen.
+  **But the BULK list still needs one**, because it reads the page's own
+  cached gig rows and rendered "Nothing To Mark Yet": a true sentence
+  about stale data, under the line about marking a run of dates. Caught on
+  a contact sheet; the take reported success.
+  **`Stage.glide`'s argument is motion, not duration** -- it becomes
+  `seconds * FPS` mouse steps and each step is a CDP round trip costing
+  ~0.25s, so `glide(0.9)` cost **9.5 seconds** of wall clock and three
+  cursor moves put 25s into a 50s video. 0.4 is still a visible move.
+  **A helper defined below its first caller is a NameError the shot's own
+  `try` swallows**: the Book shot reported success with the cursor never
+  moving at all.
+  And **a speed plan does not survive a re-shoot** -- it is measured in
+  the body's own clock against a take that no longer exists, and at the
+  old offsets the 4x window landed inside the Book-button hold, speeding
+  up the one shot that had been asked to slow down. Re-derived against the
+  one reload that remains.
+
+  Published: `post-a-gig-c4b3f76e15`, `two-ways-to-book-4220f99b0d`,
+  `payments-6735506cf4`, `find-gigs-35ee251e7e` (69.5s, re-shot),
+  `showcases-9c507fd2d8`, `getting-paid-8cfd417c8b`.
+  Sections updated: this changelog, `video/scripts/artist-find-gigs.md`.
+
 - **2026-12-28j (the distortion was a limiter on the voice, not the level):**
 
   Third pass, and the correction of 28-12-i. The owner: *"no, still too
