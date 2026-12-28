@@ -8,6 +8,99 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-28f (the slate, finished: Payments, Find Gigs, Showcases,
+  Getting Paid):**
+
+  Four videos in one night, scripted to the owner's own wording after he
+  read the drafts: *"1. ... this isn't really true"* through to the
+  Showcases close, *"a simple way to get in front of a new venue and
+  confidently say that if they give you a chance, you will bring in a
+  certain amount of people."* Published as `payments-10599cb312.mp4`
+  (46.3s), `find-gigs-affc2b7be8.mp4` (53.4s),
+  `showcases-947b7938a9.mp4` (61.2s) and
+  `getting-paid-e4967fcf31.mp4` (44.9s).
+
+  **Every money claim was read off the live settings before it was
+  recorded**, which is Section 21's rule: `platform_fee_tiers` is
+  `1000:10,2500:7.5,0:5`, `platform_min_fee` $10, `platform_max_fee` 0,
+  and `platform_fee_artist_percent` **0**. A $300 night charges the venue
+  $330 and pays the act $300. The owner asked for the fee line to stay
+  generic rather than naming a worked example -- a sentence quoting
+  "three hundred and thirty" goes stale the day the tiers move, and
+  nothing fails when copy lies. One line was CUT for being untrue: a
+  draft said a bank account meant lower fees, and the processing cost is
+  absorbed on our side, so it does not.
+
+  **A 500 on film, and the hunt for it is the lesson.** The artist gig
+  modal rendered "Modal data fetch failed: 500" in a take that reported
+  SUCCESS. Four probes tried to reproduce it from outside and every one
+  failed on its own session, port or interpreter -- `urllib`'s cookie
+  jar and Playwright's `context.request` each came back "Not logged in"
+  after a 200 login, one hit a leftover `python3 -m http.server`, and one
+  started uvicorn with the Playwright venv. Each returned a status that
+  said nothing about the app and nearly became a conclusion. The fix was
+  to stop probing: `demo_env` writes the server log to a FILE (it was a
+  pipe nothing drained, so the traceback was being produced and thrown
+  away all along), `record.py` prints any non-2xx `/api/` response during
+  a take, and a run with errors dumps the app frames. That named it in
+  one run: `gig_modal.py:552`, `int(freq_days)` on the string
+  **'Weekly'**. Demo seed, not the app -- `venues.artist_frequency_days`
+  is INTEGER in name only under SQLite's dynamic typing, production holds
+  28/30/60/90 and nothing else, and the real signup field is
+  `<input type="number" min="0" max="365">`. **Worth hardening anyway:**
+  the server stores that field with no coercion
+  (`data.get("performance_frequency", 30)`), so an API client could put a
+  word there and 500 the gig modal for every artist at that venue.
+
+  **The demo set had to be built before it could be filmed**, and each
+  gap read as the product being empty rather than the seed being thin.
+  `seed_paid_history` writes the rows a settled booking leaves behind --
+  a `venue_charge` parent and an `artist_payout` child, the fee between
+  them from the REAL `platform_fees.gross_fee_cents` -- because a seeded
+  number that disagrees with the product is the one thing in these
+  videos that cannot be allowed. Two shapes had to be right and were not
+  at first: `artist_id` is **NULL on a venue_charge** (the UNIQUE index
+  `idx_transactions_gig_artist` refuses the pair otherwise), and on the
+  parent `amount_cents` is the gig pay with `venue_charge_cents` the
+  total -- inverted, Billing History rendered **Platform Fee $0.00**
+  beside a total that plainly included one. `seed_showcase` adds a
+  showcase mid-flight (6 RSVPs, 3 rooms pitched, one unclaimed YES with
+  terms), because the panel otherwise reads "No showcases yet" for 34
+  seconds under narration about replies. And `deal_month` gained a past
+  night for the DEMO ACT: both existing past gigs belong to other bands,
+  so the artist's Payments tab was a page of zeroes.
+
+  **An artist cannot see a test venue.** `is_test = 1` is what keeps the
+  demo venue from being auto-suspended for having no card -- right for
+  the venue videos, and exactly what filters it out of `list_gigs` for
+  everybody else, so the first artist take filmed an EMPTY calendar. It
+  is flipped only for the artist side; nothing suspends a venue inside a
+  60-second take, because that sweep is the scheduler's.
+
+  **Five shot-selection faults, each caught by looking at a contact
+  sheet rather than at an exit code.** The `availability` TAB is the
+  BAND CALENDAR, not the bulk "mark a run of dates" list (that is
+  `#artistMarkAvailBtn`, which ships `display:none`). The first
+  `.calendar .gig` is a PAST night, so the modal opened on "Past Gig
+  Details" -- no pay, no Book button. `getGigClass` has TWELVE outcomes
+  and `seed_availability` makes the open nights `available-mine`, so a
+  selector for `.open` alone matched nothing. `booked-mine` exists in
+  the opening month, so including it in the "advance a month?" test
+  meant the flow never advanced. And `closeAllModals()` is the
+  `gf-modals` API -- this page's modal is `#modalOverlay` toggled by a
+  `hidden` CLASS, so it sat open over every later shot.
+
+  **One venue cannot demonstrate both booking doors.** Lines 4-5 need a
+  room an artist can book; lines 6-7 need one that books its own
+  line-up. The bulk list says so itself -- *"None of the venues on your
+  calendar book their own line-up right now"* -- so Find Gigs switches
+  the venue's mode mid-take, which is a thing a real venue does.
+
+  Files: `video/record.py`, `video/demo_env.py`, four new
+  `video/scripts/*.md`, four new `app/static/preview/*.mp4`. **No app
+  code and no tests touched** -- every product fact above was read, not
+  changed.
+
 - **2026-12-28e (Feature videos: VENUES / Two Ways to Book, and a harness
   that stopped guessing):**
 
@@ -16851,7 +16944,32 @@ where every click really lands in the finished cut, after the head trim,
 the speed-up and the open card, and the script is set to that. A line
 starts a beat *before* the thing it describes.
 
-**Current state.** TWO videos finished. VENUES / Post a Gig, 97.9s
+**Current state.** SIX videos finished: VENUES / Post a Gig, Two Ways to
+Book and Payments; ARTISTS / Find Gigs, Showcases and Getting Paid. The
+slate is empty.
+
+**The TTS free tier is 10 requests per day PER MODEL, and that is the
+binding constraint on this whole series.** Four scripts is ~30 lines, so
+four videos cannot be narrated in one day on one model. What makes it
+workable: clips are cached by a hash of (voice, model, style, text), so
+re-timing a script costs nothing and only CHANGED lines are re-spoken;
+and the limit is per MODEL, so `--model gemini-2.5-flash-preview-tts` is
+a second allowance when the default is spent. The trade is that only
+that model applies a style prompt -- its default is "plain", so the read
+is the same `Charon` voice with an instruction rather than none.
+Payments, Find Gigs and Showcases were cut with it; Post a Gig (British
+style), Two Ways to Book and Getting Paid used the default model.
+
+**A cut must be as long as its narration, and that is arithmetic, not
+taste.** `narrate.py` prints each clip's measured length and warns when
+the last line runs past the video. Showcases needed three passes before
+the numbers were simply added up: eight lines totalling 49.0s (the
+owner's closing sentence alone is 10.3s) against a 41s body. Lay the
+cues out FROM the measured durations, then size the body to the sum --
+a body too short truncates the voice, and one too long ends in silence
+under the held logo.
+
+**Previously, before Payments and the artist three.** TWO videos. VENUES / Post a Gig, 97.9s
 (3.2s open + 79.7s body + 15.0s close), British read, music bed trimmed
 to its audible window so it starts on frame one and plays once; its body
 runs at four speeds, not one. VENUES / Two Ways to Book, 60.5s

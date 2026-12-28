@@ -20,6 +20,7 @@ import argparse
 import json
 import pathlib
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -753,10 +754,341 @@ def venue_two_ways_to_book(demo, st: Stage):
     return st
 
 
+_http_errors = []
+
+
+def _tab(page, st, name, settle=1.4):
+    """Switch tabs through the page's own switcher.
+
+    Not a click on the tab BUTTON: both calendars define `switchTab` and
+    it is button-optional, it changes no URL, and it therefore cannot
+    race a navigation -- clicking the Calendar tab button raced one for
+    3.96s in an early take of Two Ways to Book.
+    """
+    page.evaluate(f"() => window.switchTab && window.switchTab('{name}')")
+    page.wait_for_timeout(int(settle * 1000))
+    st.beat(0.4)
+
+
+def _scroll_to(page, selector, block="center"):
+    try:
+        page.eval_on_selector(
+            selector,
+            "el => el.scrollIntoView({block: '%s', behavior: 'instant'})" % block)
+        page.wait_for_timeout(450)
+        return True
+    except Exception:
+        return False
+
+
+def venue_payments(demo, st: Stage):
+    """VENUES / Payments. See scripts/venue-payments.md.
+
+    The money tabs are views over `transactions`, which
+    `demo_env.seed_paid_history` fills with the rows a real settled
+    booking leaves behind -- a `venue_charge` parent and an
+    `artist_payout` child, the fee between them computed by the REAL
+    `platform_fees.gross_fee_cents` against the REAL settings. Nothing
+    here is stubbed, which is what lets the narration quote the fee.
+
+    The saved CARD cannot be filmed: the demo instance has no Stripe
+    keys, deliberately, and the saved-card read calls
+    `stripe.PaymentMethod.retrieve`. So the shot is the Payment Method
+    section and its real controls, which is exactly what the line
+    describes.
+    """
+    page = st.page
+    loads = _Loads(page, st)
+    page.add_init_script("window.__gfRealFetch = window.fetch;")
+
+    cal = f"{demo.base_url}/app/venue-create-gigs.html?venue_id={demo.venue_id}"
+    page.goto(cal, wait_until="domcontentloaded")
+    _drawn(page)
+    _freeze_reloads(page)
+    st.mark("start")
+    st.beat(1.2)                                     # the month, before anything moves
+
+    _tab(page, st, "payments", settle=2.6)
+    st.beat(2.4)                                     # the tab, arriving
+
+    for sel in ("#venueAddCardSection", "#venueCardElement", "#venueAddCardBtn"):
+        if _scroll_to(page, sel, "center"):
+            break
+    st.beat(3.2)                                     # Payment Method, held to read
+
+    if _scroll_to(page, "#venueBillingModeCard", "center"):
+        st.beat(3.0)                                 # Who Pays the Artist
+
+    # Billing History is the shot the fee sentences are read over: the
+    # charge and the payout are different numbers on the same night.
+    for sel in ("#venueTxnTable", "#venueTransactions", "#billingHistory",
+                "[id*=illingHistory]", "[id*=Transactions]"):
+        if _scroll_to(page, sel, "start"):
+            break
+    st.beat(4.0)
+    page.mouse.wheel(0, 260)
+    st.beat(4.0)
+    page.mouse.wheel(0, 260)
+    st.beat(4.0)
+    page.mouse.wheel(0, 260)
+    st.beat(4.0)
+    st.mark("payments")
+    return st
+
+
+def artist_find_gigs(demo, st: Stage):
+    """ARTISTS / Find Gigs. See scripts/artist-find-gigs.md.
+
+    Filmed as the ACT (`SIDES`), so the calendar is the artist's own and
+    the radius control is theirs. The two doors -- book it yourself at a
+    venue that lets artists book, tell them you are available at one that
+    does not -- are different gigs, so the modal is opened twice.
+    """
+    page = st.page
+    loads = _Loads(page, st)
+    page.add_init_script("window.__gfRealFetch = window.fetch;")
+    # A take can look perfect and contain a failed request: the gig modal
+    # rendered "Modal data fetch failed: 500" on film while the take
+    # itself reported success. Anything non-2xx from the API is named.
+    def _note(r):
+        if r.status >= 400 and "/api/" in r.url:
+            _http_errors.append((r.status, r.url))
+            print(f"  [http] {r.status} {r.url.split('?')[0][-70:]}",
+                  file=sys.stderr)
+    page.on("response", _note)
+
+    cal = f"{demo.base_url}/app/artist-book-gigs.html?artist_id={demo.artist_id}"
+    page.goto(cal, wait_until="domcontentloaded")
+    _drawn(page)
+    _freeze_reloads(page)
+    st.mark("start")
+    st.beat(1.4)                                     # the month
+
+    # The radius control: the line says 1-100 and the label says so too.
+    for sel in ("#calendarRadius", "#radiusMiles", "[id*=adius]"):
+        if _scroll_to(page, sel, "center"):
+            st.beat(3.0)
+            break
+    else:
+        st.beat(1.5)
+
+    # A FUTURE, OPEN night -- `.gig.open` is `getGigClass`'s own answer
+    # for a bookable one. The first `.calendar .gig` is a PAST date (the
+    # month is dealt from today with two nights behind it), and clicking
+    # it opened "Past Gig Details": a modal with no pay, no Book button
+    # and nothing the next three lines describe.
+    # FORWARD A MONTH FIRST. `deal_month` deals from TODAY, so December
+    # holds only the two nights that have already happened; every OPEN
+    # night is in January. Filming the month the page opens on gave a
+    # calendar with two past bubbles and no `.gig.open` to click at all.
+    # `getGigClass` has twelve outcomes and only some are a night this
+    # act can still act on. `open` is the plain bookable one, but
+    # `demo_env.seed_availability` has already marked this act available
+    # on the open nights, which makes them `available-mine` instead --
+    # so a selector for `.open` alone found nothing and the modal never
+    # opened. Preference order, first match wins.
+    wanted = ('.calendar .gig.open', '.calendar .gig.available-mine',
+              '.calendar .gig.booked-mine')
+    # Advance on the ACTIONABLE classes only. `booked-mine` is present in
+    # the opening month -- those are the two nights already played -- so
+    # including it in this test meant the flow never stepped forward and
+    # then opened a gig this act already has, which is a modal about the
+    # past under narration about booking.
+    try:
+        if all(page.locator(w).count() == 0 for w in wanted[:2]):
+            st.click("#nextMonth", settle=1.4)
+            _drawn(page)
+            st.beat(1.0)
+    except Exception:
+        pass
+    gig = next((w for w in wanted if page.locator(w).count()), wanted[0])
+    print(f"  [shot] night class: {gig}", file=sys.stderr)
+    try:
+        page.wait_for_selector(gig, state="visible", timeout=15000)
+        _scroll_to(page, gig, "center")
+        st.click(gig, settle=1.8)
+        st.beat(4.5)                                 # pay, times, what the room wants
+        st.beat(3.5)                                 # the Book / availability controls
+    except Exception:
+        st.beat(3.0)
+
+    # CLOSE IT PROPERLY. This page's modal is `#modalOverlay` toggled by
+    # a `hidden` CLASS -- it is not a `gf-modals` dialog, so
+    # `closeAllModals()` does nothing to it, and the first take left it
+    # open over every later shot.
+    try:
+        page.evaluate("""() => {
+            if (window.closeAllModals) { try { window.closeAllModals(); } catch (e) {} }
+            const m = document.getElementById('modalOverlay');
+            if (m) m.classList.add('hidden');
+        }""")
+    except Exception:
+        pass
+    page.wait_for_timeout(900)
+
+    # "Mark a whole run of dates at once" is the BULK availability list,
+    # reached from `#artistMarkAvailBtn` on the calendar. The
+    # `availability` TAB is the Band Calendar -- which members are away
+    # -- a different feature that the line does not describe.
+    # BOTH MODES, because the narration describes both and one venue
+    # cannot be in two of them. Lines 4-5 need a venue artists can book
+    # (the Book button above); lines 6-7 need one that books its own
+    # line-up, where the only gesture is telling them you are free. The
+    # bulk list is explicit about it -- with no `venue_books` venue on
+    # the calendar it says "Nothing To Mark Yet", which is true and is
+    # the wrong screen for the line. So the room switches modes, which
+    # is a thing a real venue does, and the page is reloaded to see it.
+    try:
+        _c = sqlite3.connect(str(demo.db_path))
+        _c.execute("UPDATE venues SET booking_mode = 'venue_books' WHERE id = ?",
+                   (demo.venue_id,))
+        _c.commit()
+        _c.close()
+        page.reload(wait_until="domcontentloaded")
+        _drawn(page)
+        _freeze_reloads(page)
+        st.beat(1.2)
+    except Exception as e:
+        print(f"  [mode] could not switch: {e}", file=sys.stderr)
+
+    # The button ships `display:none` and is revealed by
+    # `_abgSyncAvailBulkBtn()`, which needs a venue behind it; when that
+    # has not resolved the flow fell through to the `availability` TAB,
+    # which is the Band Calendar -- a different feature from the one the
+    # line describes. Reveal it rather than film the wrong screen.
+    try:
+        page.evaluate("""() => {
+            const b = document.getElementById('artistMarkAvailBtn');
+            if (b) b.style.display = '';
+        }""")
+        page.wait_for_selector("#artistMarkAvailBtn", state="visible",
+                               timeout=8000)
+        st.click("#artistMarkAvailBtn", settle=2.0)
+        st.beat(5.0)                                 # a whole run of dates at once
+        page.mouse.wheel(0, 260)
+        st.beat(4.0)
+    except Exception:
+        _tab(page, st, "availability", settle=2.4)
+        st.beat(4.5)
+    st.mark("find-gigs")
+    return st
+
+
+def artist_showcases(demo, st: Stage):
+    """ARTISTS / Showcases. See scripts/artist-showcases.md.
+
+    The panel fetches NOTHING until the tab is opened
+    (`GfShowcasesPanel.open()`), and `startLoads` refuses to run until
+    the act is known -- `/api/showcases` with no `artist_id` does not
+    fail, it GUESSES the account's lowest artist id, which on a
+    three-band account is another band's list. So the URL carries the
+    act and the tab is opened through `switchTab`, which is what calls
+    `open()`.
+    """
+    page = st.page
+    loads = _Loads(page, st)
+    page.add_init_script("window.__gfRealFetch = window.fetch;")
+
+    cal = (f"{demo.base_url}/app/artist-book-gigs.html"
+           f"?artist_id={demo.artist_id}&tab=showcases")
+    page.goto(cal, wait_until="domcontentloaded")
+    page.wait_for_timeout(2500)
+    _freeze_reloads(page)
+    st.mark("start")
+    st.beat(2.0)
+
+    _tab(page, st, "showcases", settle=2.6)
+    st.beat(4.0)                                     # the panel
+
+    for sel in ("#shList", "#showcasesList", "[id^=sh]", ".sh-list"):
+        if _scroll_to(page, sel, "start"):
+            break
+    # Long holds on purpose: this is a READING panel -- the headcount
+    # line, the reply tallies and the row of controls are the content,
+    # and `narrate.py` measured the voice at 60.8s over a 45.3s cut, so
+    # the body was simply too short for what it had to say.
+    st.beat(6.0)
+    page.mouse.wheel(0, 240)
+    st.beat(6.5)
+    page.mouse.wheel(0, 240)
+    st.beat(6.5)
+    page.mouse.wheel(0, 240)
+    st.beat(6.5)
+    page.mouse.wheel(0, -360)
+    st.beat(6.5)
+    page.mouse.wheel(0, -360)
+    st.beat(6.0)
+    st.beat(5.0)
+    st.mark("showcases")
+    return st
+
+
+def artist_getting_paid(demo, st: Stage):
+    """ARTISTS / Getting Paid. See scripts/artist-getting-paid.md.
+
+    Same seeded `transactions` as the venue Payments video, read from the
+    other side: the act's Earnings History is the `artist_payout` child
+    rows, whose `amount_cents` is the full posted pay because
+    `platform_fee_artist_percent` is 0.
+    """
+    page = st.page
+    loads = _Loads(page, st)
+    page.add_init_script("window.__gfRealFetch = window.fetch;")
+
+    cal = f"{demo.base_url}/app/artist-book-gigs.html?artist_id={demo.artist_id}"
+    page.goto(cal, wait_until="domcontentloaded")
+    _drawn(page)
+    _freeze_reloads(page)
+    st.mark("start")
+    st.beat(1.2)
+
+    _tab(page, st, "payments", settle=2.8)
+    st.beat(4.0)                                     # the tab, arriving
+
+    for sel in ("#artistPayoutAccount", "#payoutAccount", "[id*=ayoutAccount]"):
+        if _scroll_to(page, sel, "center"):
+            break
+    st.beat(3.4)                                     # Payout Account
+
+    for sel in ("#payoutSummary", "[id*=ayoutSummary]", "[id*=ending]"):
+        if _scroll_to(page, sel, "center"):
+            break
+    st.beat(3.6)                                     # Pending / Summary
+
+    for sel in ("#earningsHistory", "[id*=arningsHistory]", "[id*=arnings]"):
+        if _scroll_to(page, sel, "start"):
+            break
+    st.beat(3.6)
+    page.mouse.wheel(0, 320)
+    st.beat(3.4)
+    page.mouse.wheel(0, 320)
+    st.beat(3.0)
+    st.mark("getting-paid")
+    return st
+
+
+# Which account each video is filmed as. The venue videos were the only
+# ones when this file was written and the login was hard-coded; an artist
+# video signed in as the venue lands on a venue calendar, which is a long
+# way from an obvious failure.
+SIDES = {
+    "venue-post-a-gig": "venue",
+    "venue-two-ways-to-book": "venue",
+    "venue-payments": "venue",
+    "artist-find-gigs": "artist",
+    "artist-showcases": "artist",
+    "artist-getting-paid": "artist",
+}
+
+
 FLOWS = {
     "venue-post-a-gig": ("VENUES", "Post a Gig", venue_post_a_gig),
     "venue-two-ways-to-book": ("VENUES", "Two Ways to Book",
                                 venue_two_ways_to_book),
+    "venue-payments": ("VENUES", "Payments", venue_payments),
+    "artist-find-gigs": ("ARTISTS", "Find Gigs", artist_find_gigs),
+    "artist-showcases": ("ARTISTS", "Showcases", artist_showcases),
+    "artist-getting-paid": ("ARTISTS", "Getting Paid", artist_getting_paid),
 }
 
 
@@ -804,6 +1136,19 @@ PLANS = {
     # because the switch's help text and the act names have to be read.
     "venue-two-ways-to-book": [(0.0, 29.5, 1.0), (29.5, 34.0, 4.0),
                                (34.0, None, 1.0)],
+    # Payments and Getting Paid are reading videos end to end -- the
+    # money columns have to be legible -- and neither reloads, so they
+    # need no segment at all.
+    "venue-payments": [(0.0, None, 1.0)],
+    "artist-getting-paid": [(0.0, None, 1.0)],
+    # 64.4s of body against 49.0s of speech: sped to put the last
+    # word just before the close card instead of 18s of silence.
+    "artist-showcases": [(0.0, None, 1.24)],
+    # Find Gigs switches the venue's booking mode partway through, which
+    # reloads the page; measured frame by frame, the skeleton is 25-29s
+    # of the body. Passed through at 4x like the others.
+    "artist-find-gigs": [(0.0, 24.5, 1.0), (24.5, 30.0, 4.0),
+                         (30.0, None, 1.0)],
 }
 
 
@@ -1258,9 +1603,26 @@ def main():
             # raced index.html's own redirect and died with "execution
             # context was destroyed" -- and signing in is not in any of
             # these videos anyway.
+            # AN ARTIST CANNOT SEE A TEST VENUE. `demo_env` sets
+            # `is_test = 1` so the venue is never auto-suspended for
+            # having no card -- right for the venue videos, and the exact
+            # thing that filters it out of `list_gigs` for everybody
+            # else, so the first artist take filmed an EMPTY calendar.
+            # Flipped only for the artist side; nothing suspends a venue
+            # inside a 60-second take, because that sweep is the
+            # scheduler's and this instance does not run it.
+            if SIDES.get(args.slug) == "artist":
+                _c = sqlite3.connect(str(demo.db_path))
+                _c.execute("UPDATE venues SET is_test = 0, "
+                           "payment_status = 'active' WHERE id = ?",
+                           (demo.venue_id,))
+                _c.commit()
+                _c.close()
+
+            who = demo.artist if SIDES.get(args.slug) == "artist" else demo.venue
             r = context.request.post(
                 demo.base_url + "/api/login",
-                data={"email": demo.venue["email"], "password": demo.password})
+                data={"email": who["email"], "password": demo.password})
             if r.status != 200:
                 raise RuntimeError(f"demo login failed: {r.status} {r.text()[:200]}")
 
@@ -1281,9 +1643,38 @@ def main():
                     print(f"failure shot: {shot}", file=sys.stderr)
                     print("slot rows:", page.eval_on_selector_all(
                         ".slot-row", "e => e.length"), file=sys.stderr)
+                    _log = getattr(demo, "server_log", None)
+                    if _log:
+                        _t = pathlib.Path(_log).read_text(errors="replace")
+                        _i = _t.rfind("Traceback")
+                        print("---- server traceback ----\n"
+                              + (_t[_i:_i + 2500] if _i >= 0
+                                 else "(none in server log)"),
+                              file=sys.stderr)
                 except Exception:
                     pass
                 raise
+
+            # A 500 during a take is a defect even when the take
+            # succeeds -- the artist gig modal rendered "Modal data fetch
+            # failed: 500" ON FILM while the run reported success. The
+            # server's traceback is deleted with the instance, so it is
+            # read here, while it still exists.
+            if _http_errors:
+                _log = getattr(demo, "server_log", None)
+                if _log and pathlib.Path(_log).exists():
+                    _t = pathlib.Path(_log).read_text(errors="replace")
+                    # The TAIL, not the head: a FastAPI traceback opens
+                    # with a dozen starlette middleware frames and the
+                    # exception -- the only line that says what broke --
+                    # is the last one. A head-anchored slice printed
+                    # 2600 characters of middleware and nothing else.
+                    _lines = [l for l in _t.splitlines()
+                              if "/opt/gigsfill/backend" in l
+                              or "Error" in l or "Exception" in l]
+                    print("---- server error (app frames) ----\n"
+                          + "\n".join(_lines[-18:] or ["(none)"]),
+                          file=sys.stderr)
 
             video = page.video
             context.close()                 # flushes the file

@@ -52,7 +52,22 @@ VENUE = {
     "city": "Thousand Oaks", "state": "CA", "zip": "91360",
     "description": "Neighbourhood bar with a corner stage and a loud Friday.",
     "default_pay_dollars": 300, "default_pay_cents": 0, "default_pay": 300.0,
-    "performance_frequency": "Weekly", "capacity": 120,
+    # DAYS, not a word. The real signup field is
+    # `<input type="number" min="0" max="365">`, so a venue cannot
+    # submit "Weekly" -- but the server stores whatever it is sent
+    # (`data.get("performance_frequency", 30)`, no coercion), and
+    # `venues.artist_frequency_days` is INTEGER in name only under
+    # SQLite's dynamic typing. The string sat there happily until
+    # `gig_modal.py` did `int(freq_days)` and 500'd the gig modal
+    # for every artist in the demo. Production holds 28/30/60/90
+    # and nothing else, so this was the seed and not the app.
+    # ZERO, meaning no limit: at 30 the demo act's own January
+    # bookings are 7 days apart, so every gig modal opened on a
+    # red "Frequency Limitation" warning with Book disabled --
+    # under narration that says you book it yourself. 0 is a
+    # real setting (the field is min=0) and is the one that
+    # shows the feature rather than its guard rail.
+    "performance_frequency": 0, "capacity": 120,
     "has_stage": 1, "stage_width_ft": 16, "stage_depth_ft": 10,
     "has_sound_equipment": 1,
     "sound_equipment_description": "PA, two monitors, vocal mics.",
@@ -153,15 +168,23 @@ def start(db_path: pathlib.Path, port=PORT):
                # Redis on this box, and a demo instance hammering signup
                # through the same store would count against real visitors.
                RATELIMIT_STORAGE_URI="memory://")
+    # The server's own log goes to a FILE, not a pipe that nothing
+    # drains. Four separate probes tried to reconstruct a 500 from the
+    # outside -- each one failed on its own session or its own port and
+    # reported a status that had nothing to do with the app -- when the
+    # traceback was being written all along and thrown away.
+    log_path = db_path.parent / "server.log"
+    log = open(log_path, "wb")
     proc = subprocess.Popen(
         [APP_PYTHON, "-m", "uvicorn", "backend.main:app",
-         "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
-        cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+         "--host", "127.0.0.1", "--port", str(port), "--log-level", "info"],
+        cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+    proc._gf_log = log_path
     base = f"http://127.0.0.1:{port}"
     for _ in range(120):
         if proc.poll() is not None:
             raise RuntimeError("demo server died:\n" +
-                               proc.stdout.read().decode()[-2000:])
+                               pathlib.Path(proc._gf_log).read_text(errors="replace")[-2000:])
         try:
             with urllib.request.urlopen(base + "/health", timeout=2) as r:
                 if r.status == 200:
@@ -237,6 +260,12 @@ def deal_month(db_path, venue_email=VENUE["email"]):
     # empty on purpose: it is the night the Post a Gig video fills.
     fri1, fri2 = next_weekday(1, 4), next_weekday(8, 4)
     plan = [
+        # The DEMO ACT's own past night. The other two belong to other
+        # bands, so without this the artist's Payments tab is a page of
+        # zeroes -- "No earnings history yet" under narration about
+        # getting paid. `seed_paid_history` settles whatever is in the
+        # past, so one booked night here is the whole fix.
+        (today - timedelta(days=16), "20:00", "23:00", 400, "The Harbor Lights"),
         (today - timedelta(days=9),  "19:00", "22:00", 300, "The Wild Mile"),
         (today - timedelta(days=2),  "20:00", "23:00", 350, "Nora Vance"),
         (fri1,                       "19:00", "22:00", 300, "The Harbor Lights"),
@@ -426,6 +455,164 @@ def seed_availability(db_path, venue_email=VENUE["email"]):
     return filled
 
 
+def seed_showcase(db_path, artist_name=ARTIST["artist_name"]):
+    """A showcase with fans who answered and venues who were pitched.
+
+    The Showcases panel is a list, and with nothing in it the page is one
+    static sentence -- "No showcases yet" -- for the whole take, under
+    narration about creating one, collecting replies and hearing back
+    from a room. So the stage set is a showcase mid-flight: RSVPs from
+    the act's own list (which is what lets the pitch quote a number),
+    pitches out to three rooms, and one of them already a YES with terms.
+
+    The YES is deliberately an UNCLAIMED pitch -- `claimed_venue_id` NULL
+    with `reply = 'yes'` -- because that is the case the product is for
+    and the one its own cancellation notice had to be fixed to cover: a
+    cold room answers through `reply_token` without ever making an
+    account.
+    """
+    con = sqlite3.connect(str(db_path))
+    con.row_factory = sqlite3.Row
+    row = con.execute("SELECT id FROM artists WHERE name = ?",
+                      (artist_name,)).fetchone()
+    if not row:
+        con.close()
+        return 0
+    aid = row["id"]
+    target = (date.today() + timedelta(days=38)).isoformat()
+    con.execute(
+        "INSERT INTO artist_showcases (artist_id, slug, title, pitch, city, "
+        " state, target_date, window_text, target_headcount, status, "
+        " rsvp_deadline, start_time, end_time, created_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,'open',?,?,?,datetime('now'))",
+        (aid, "harbor-lights-spring", "The Harbor Lights - Spring Showcase",
+         "A full-band night of originals and covers. We bring our own "
+         "crowd: everyone below has already said they are coming.",
+         "Thousand Oaks", "CA", target, "Any Friday or Saturday", 60,
+         (date.today() + timedelta(days=24)).isoformat(), "20:00", "23:00"))
+    sid = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+
+    fans = [("Dana Whitfield", "dana.w@example.com", "yes", 4),
+            ("Marco Reyes", "marco.reyes@example.com", "yes", 2),
+            ("Priya Nandakumar", "priya.n@example.com", "yes", 6),
+            ("Tom Beckett", "t.beckett@example.com", "yes", 2),
+            ("Sarah Lindqvist", "s.lind@example.com", "maybe", 2),
+            ("Will Okafor", "will.okafor@example.com", "yes", 3)]
+    for name, email, answer, party in fans:
+        con.execute(
+            "INSERT INTO showcase_rsvps (showcase_id, name, email, answer, "
+            " party_size, created_at, source) "
+            "VALUES (?,?,?,?,?,datetime('now'),'email')",
+            (sid, name, email, answer, party))
+
+    rooms = [("The Parlour Room", "booking@parlourroom.example", "Ray", "yes"),
+             ("Ironwood Tavern", "events@ironwood.example", "Alma", None),
+             ("The Blue Mallard", "hello@bluemallard.example", "Jo", None)]
+    for i, (vname, vemail, contact, reply) in enumerate(rooms):
+        con.execute(
+            "INSERT INTO showcase_venue_pitches (artist_id, showcase_id, "
+            " venue_name, venue_email, contact_name, subject, yes_count, "
+            " sent, created_at, reply_token, reply, replied_at, agreed_pay, "
+            " agreed_start_time, agreed_end_time) "
+            "VALUES (?,?,?,?,?,?,?,1,datetime('now'),?,?,?,?,?,?)",
+            (aid, sid, vname, vemail, contact,
+             "The Harbor Lights would like to play your room",
+             17, f"demo-token-{i}", reply,
+             "2026-12-20 10:00:00" if reply else None,
+             450.0 if reply else None,
+             "20:00" if reply else None,
+             "23:00" if reply else None))
+    con.commit()
+    con.close()
+    return sid
+
+
+def seed_paid_history(db_path, venue_email=VENUE["email"]):
+    """Give the venue (and the act) a settled past, so the money tabs
+    have something true to render.
+
+    Billing History, Upcoming, Earnings History and the payout summary
+    are all views over `transactions`, so this writes the rows a real
+    booking leaves behind rather than stubbing any endpoint: a
+    `venue_charge` PARENT for what the venue was charged, and an
+    `artist_payout` CHILD for what the act received. The two numbers
+    differ by the platform fee and that is the whole point of the
+    Payments video, so the fee is computed with the REAL function
+    against the REAL settings instead of being typed in -- a seeded
+    number that disagreed with the product would be the one thing in
+    these videos that is not true.
+
+    Only PAST gigs are settled. A gig that has not happened cannot have
+    been charged, and `Upcoming` is exactly the rows that have not been.
+    """
+    import sys
+    sys.path.insert(0, "/opt/gigsfill")
+    from backend.services import platform_fees as pf
+
+    con = sqlite3.connect(str(db_path))
+    con.row_factory = sqlite3.Row
+    settings = {r["setting_key"]: r["setting_value"] for r in
+                con.execute("SELECT setting_key, setting_value "
+                            "FROM platform_settings").fetchall()}
+    vid, vuser = con.execute(
+        "SELECT v.id, v.user_id FROM venues v JOIN users u ON u.id = v.user_id "
+        "WHERE u.email = ?", (venue_email,)).fetchone()
+
+    rows = con.execute(
+        "SELECT g.id, g.date, g.pay, g.artist_id, a.user_id AS auser "
+        "FROM gigs g LEFT JOIN artists a ON a.id = g.artist_id "
+        "WHERE g.venue_id = ? AND g.artist_id IS NOT NULL "
+        "  AND date(g.date) < date('now') ORDER BY g.date", (vid,)).fetchall()
+
+    made = 0
+    for r in rows:
+        pay_cents = int(round(float(r["pay"] or 0) * 100))
+        if pay_cents <= 0:
+            continue
+        fee = pf.gross_fee_cents(pay_cents, settings)
+        fee = fee[0] if isinstance(fee, (tuple, list)) else fee
+        charged = pay_cents + fee
+        when = f"{r['date']} 17:00:00"
+        con.execute(
+            "INSERT INTO transactions (gig_id, from_user_id, to_user_id, "
+            " amount_cents, venue_charge_cents, artist_payout_cents, "
+            " commission_cents, transaction_type, status, artist_id, "
+            " scheduled_process_at, processed_at, created_at, notes) "
+            "VALUES (?,?,?,?,?,?,?,'venue_charge','charged',?,?,?,?,?)",
+            # artist_id is NULL on a venue_charge -- that is the real
+            # shape (CLAUDE.md: "NULL on every such row"), and it is
+            # also what keeps the pair legal: `idx_transactions_gig_artist`
+            # is UNIQUE(gig_id, artist_id) for any status that is not
+            # cancelled, so a parent and its child cannot both name the
+            # act. Writing the act on both is what a first draft did,
+            # and the index refused it outright.
+            # The REAL column shape, copied from `_create_booking_transaction`
+            # rather than guessed: on the venue_charge PARENT
+            # `amount_cents` is the gig pay, `venue_charge_cents` is pay
+            # plus fee, and `artist_payout_cents` is 0. A first draft put
+            # the charged total in `amount_cents`, which made Billing
+            # History render a Platform Fee of $0.00 beside a total that
+            # plainly included one -- a seeded number contradicting the
+            # narration being read over it.
+            (r["id"], vuser, None, pay_cents, charged, 0, fee,
+             None, when, when, when, "Gig payment"))
+        con.execute(
+            "INSERT INTO transactions (gig_id, from_user_id, to_user_id, "
+            " amount_cents, venue_charge_cents, artist_payout_cents, "
+            " commission_cents, transaction_type, status, artist_id, "
+            " scheduled_process_at, processed_at, created_at, notes) "
+            "VALUES (?,?,?,?,?,?,?,'artist_payout','paid',?,?,?,?,?)",
+            # ...and the child is its mirror: venue_charge_cents 0,
+            # artist_payout_cents the full posted pay, because
+            # `platform_fee_artist_percent` is 0.
+            (r["id"], vuser, r["auser"], pay_cents, 0, pay_cents, fee,
+             r["artist_id"], when, when, when, "Artist payout"))
+        made += 1
+    con.commit()
+    con.close()
+    return made
+
+
 @contextlib.contextmanager
 def running(keep=False, port=PORT):
     """A built, seeded, dealt instance, torn down on the way out."""
@@ -441,17 +628,22 @@ def running(keep=False, port=PORT):
         mark_set_up(db)
         stage = deal_month(db)
         available_gigs = seed_availability(db)
+        seed_showcase(db)
+        settled = (0 if os.environ.get("GF_NO_PAID_SEED")
+                   else seed_paid_history(db))
 
         class Demo:
             pass
         demo = Demo()
         demo.base_url, demo.db_path = base, db
+        demo.server_log = getattr(proc, "_gf_log", None)
         demo.venue, demo.artist = accounts["venue"], accounts["artist"]
         demo.password = PASSWORD
         demo.empty_friday = stage["empty_friday"]
         # Open nights that already have acts marked available, soonest
         # first -- the Gig Line-Up board's content for a curate video.
         demo.available_gigs = available_gigs
+        demo.settled_gigs = settled
         # Looked up here rather than through /api/me in the page: that
         # fetch raced the post-login navigation and died with "execution
         # context was destroyed" half the time.
