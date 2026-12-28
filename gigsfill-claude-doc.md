@@ -8,6 +8,55 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-28j (the distortion was a limiter on the voice, not the level):**
+
+  Third pass, and the correction of 28-12-i. The owner: *"no, still too
+  hot. voiceover clipping a little. my audio meters are pinned in the
+  red."* The ceiling fix in -i was real and insufficient, because the
+  distortion was never in the master stage.
+
+  **`narrate.mix` was BOOSTING quiet clips into a limiter.** Balancing to
+  a fixed -18 LUFS meant lines at -21.2 and -20.6 got +3.2 and +2.6 dB,
+  which pushed them past the ceiling, and the `alimiter` added to hold
+  that ceiling then worked on every one of those peaks. Its default 5 ms
+  attack is **faster than one cycle of a male voice's fundamental** (100
+  Hz is a 10 ms period), so it modulates the waveform from inside and
+  produces harmonic distortion -- audible as "clipping a little" on the
+  voice alone, on a file whose every number looked correct. The raw TTS
+  clips were measured and are clean: -1.1 to -4.2 dBTP, nothing near full
+  scale. The hot voice track was ours.
+
+  **Balancing now only ever ATTENUATES.** `narrate.target_lufs` takes the
+  QUIETEST clip in the script rather than a fixed number, so every gain is
+  <= 0 and there is nothing to limit; the per-clip limiter is gone, and so
+  is the one in the mix. A warning fires if any gain comes out positive,
+  because a boost is the whole defect returning. `TARGET_FLOOR` stops one
+  broken clip dragging a script into a whisper.
+
+  **There is now no dynamics processing anywhere in the chain.**
+  `record.master` applies ONE gain, the smaller of what the loudness
+  target asks and what the ceiling allows -- so a cut can land under the
+  loudness target but never over the ceiling. Nothing compresses, nothing
+  limits.
+
+  **Verified by NULL TEST**, which is the only check that settles it: a
+  line pulled back out of the finished voice track, its gain undone, and
+  the original TTS clip subtracted from it leaves a residual of **-90 dB
+  peak / -95 dB RMS** -- dither, nothing else. The voice is a pure scaled
+  copy of the source, so no stage of ours reshapes it. Three loudness
+  measurements in a row had reported "fine" about files the owner could
+  hear were not; a null test cannot do that.
+
+  **The targets came down too**, since a peak meter swinging to -2 reads
+  as about-to-clip whether or not it is: **-20 LUFS and -4.0 dBTP**. All
+  six land at -20.4 to -21.3 LUFS with peaks at -3.9 to -4.1 after AAC,
+  against roughly -17 LUFS and 0.0 dBTP as originally published.
+
+  Published: `post-a-gig-8b2b76d1f3`, `two-ways-to-book-3a4daf4b3d`,
+  `payments-d94bd1ad64`, `find-gigs-30df5e10af`, `showcases-fc47cb7fcb`,
+  `getting-paid-25db90e8f3`.
+  Sections updated: this changelog.
+
 - **2026-12-28i (the mix was clipping between the samples, in all six):**
 
   The owner, on the three cuts rebalanced an hour earlier: *"balance is

@@ -213,11 +213,18 @@ def parse(slug):
 # feels like -- the Payments track measured -15.2 to -21.2 LUFS across
 # seven lines, a 6 dB spread, which is plainly audible as "some are louder
 # and sound a bit different" (the owner, 2026-12-28).
-TARGET_LUFS = -18.0
-# True-peak ceiling. A clip that needs +3.2 dB to reach the target but
-# already peaks at -3.3 dBTP would land at -0.1 and risk clipping on the
-# mix, so the gain is capped by whichever of the two limits binds first.
-CEILING_DBTP = -1.0
+#
+# The target is the QUIETEST clip in the script, not a fixed number, and
+# that is the whole correction of the first attempt. Balancing to a fixed
+# -18 meant BOOSTING the quiet lines, which pushed them into a limiter --
+# and `alimiter`'s 5 ms attack is faster than one cycle of a male voice's
+# fundamental, so it modulates the waveform from inside and adds harmonic
+# distortion. The owner heard it immediately: *"voiceover clipping a
+# little"*, on a file whose numbers all looked fine. Bringing everything
+# DOWN to the quietest line instead means every gain is negative or zero,
+# so no limiter is needed anywhere and none is used. The overall level is
+# restored once, linearly, by `record.master`.
+TARGET_FLOOR = -24.0     # never aim lower than this, however quiet a clip is
 
 
 def measure(path: pathlib.Path):
@@ -234,20 +241,23 @@ def measure(path: pathlib.Path):
         return None
 
 
-def gain_db(path: pathlib.Path):
-    """How much to lift or drop this clip so every line sits together.
+def target_lufs(paths):
+    """The level every clip comes down to: the quietest one present.
 
-    PLAIN GAIN, deliberately, not `loudnorm`'s own normalization: that
-    compresses, and compression is what makes one line "sound a bit
-    different" from the next. A single number per clip equalizes BETWEEN
-    lines and leaves the delivery inside a line exactly as spoken.
+    Clamped by `TARGET_FLOOR` so a single broken clip cannot drag a whole
+    script into a whisper, and an unmeasurable clip is simply not counted.
+    """
+    vals = [m[0] for m in (measure(p) for p in paths) if m]
+    return max(TARGET_FLOOR, min(vals)) if vals else TARGET_FLOOR
 
-    The gain is NOT capped by the clip's peak. Two of the seven Payments
-    lines are peak-bound -- quiet overall but with a loud transient -- and
-    capping them left a 1.3 dB residual spread, so the ceiling is held by
-    `alimiter` in the chain instead, which shaves the transient rather
-    than holding the whole line down. One to two dB of reduction on a
-    consonant is inaudible; 6 dB between two sentences is not.
+
+def gain_db(path: pathlib.Path, target):
+    """How much to drop this clip so every line sits together.
+
+    PLAIN GAIN, deliberately, and never positive: no limiter, no
+    compressor, nothing that reshapes the waveform. A single number per
+    clip equalizes BETWEEN lines and leaves the delivery inside a line
+    exactly as spoken.
 
     Unmeasurable means 0 dB -- a clip we cannot read is one to leave
     alone, never one to guess a correction for.
@@ -255,7 +265,7 @@ def gain_db(path: pathlib.Path):
     m = measure(path)
     if not m:
         return 0.0
-    return round(TARGET_LUFS - m[0], 2)
+    return round(min(0.0, target - m[0]), 2)
 
 
 def mix(clips, dest: pathlib.Path, total):
@@ -269,16 +279,15 @@ def mix(clips, dest: pathlib.Path, total):
     for _, path in clips:
         args += ["-i", str(path)]
     chains = []
+    target = target_lufs([p for _, p in clips])
     for i, (start, path) in enumerate(clips):
         ms = int(start * 1000)
-        g = gain_db(path)
+        g = gain_db(path, target)
         vol = f"volume={g}dB," if abs(g) >= 0.05 else ""
-        # `limit` is LINEAR, not dB: -1 dBTP is 10**(-1/20). `level=disabled`
-        # or alimiter helpfully re-normalizes afterwards and undoes the
-        # balancing this function just did.
-        lim = f"alimiter=limit={10 ** (CEILING_DBTP / 20):.4f}:level=disabled,"
-        chains.append(
-            f"[{i}:a]{vol}{lim}adelay={ms}|{ms},aresample=48000[a{i}]")
+        # No limiter. Every gain above is <= 0, so there is nothing to
+        # limit, and a limiter on a voice is what distorted the first
+        # attempt at this.
+        chains.append(f"[{i}:a]{vol}adelay={ms}|{ms},aresample=48000[a{i}]")
     mixed = "".join(f"[a{i}]" for i in range(len(clips)))
     chains.append(f"{mixed}amix=inputs={len(clips)}:normalize=0[mix]")
     chains.append(f"[mix]apad,atrim=0:{total:.3f}[out]")
@@ -387,12 +396,14 @@ def main():
     lv = [(i + 1, measure(p)) for i, (_, p) in enumerate(clips)]
     heard = [m[0] for _, m in lv if m]
     if heard:
+        tgt = target_lufs([p for _, p in clips])
         print(f"  levels in : {min(heard):.1f} .. {max(heard):.1f} LUFS "
-              f"(spread {max(heard) - min(heard):.1f} dB)")
-        for n, m in lv:
-            if m and abs(gain_db(clips[n - 1][1])) >= 0.05:
-                print(f"    line {n}: {m[0]:+.1f} LUFS "
-                      f"{gain_db(clips[n - 1][1]):+.2f} dB")
+              f"(spread {max(heard) - min(heard):.1f} dB) -> all down to "
+              f"{tgt:.1f}")
+        worst = max((gain_db(p, tgt) for _, p in clips), default=0.0)
+        if worst > 0:
+            print(f"  ! a clip was BOOSTED by {worst:+.2f} dB -- the "
+                  f"balancing must only ever attenuate", file=sys.stderr)
     mix(clips, track, total)
 
     # When the voice starts and stops, for the music envelope. The bed
