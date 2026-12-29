@@ -1978,13 +1978,13 @@ def artist_tell_your_venues(demo, st: Stage):
 
     # ── L1 / L2: the chase, over the calendar it replaces ──────────────
     _scroll_to(page, ".calendar", "start")
-    st.beat(5.4)
+    st.beat(4.6)
     page.mouse.wheel(0, 180)
-    st.beat(5.0)
+    st.beat(4.2)
 
     # ── L3: "imagine every room in your city was on GigsFill" ──────────
     page.mouse.wheel(0, -180)
-    st.beat(4.0)
+    st.beat(3.4)
 
     # ── L4: "you book the ones you want, yourself" ─────────────────────
     #
@@ -1999,17 +1999,17 @@ def artist_tell_your_venues(demo, st: Stage):
     except Exception:
         pass
     gig = next((w for w in wanted if page.locator(w).count()), wanted[0])
-    if _click_at(page, st, [gig], "open a night", 1.2, settle=1.8):
+    if _click_at(page, st, [gig], "open a night", 0.8, settle=1.6):
         _point_at(page, st,
                   ("#modalActions ._gig-btn-green:visible",
                    "#modalActions button:has-text('Book')",
-                   "button:has-text('Book')"), "the Book button", 3.4)
+                   "button:has-text('Book')"), "the Book button", 2.2)
     else:
         st.beat(6.0)
 
     # ── L5: "you're the one who knows them" ────────────────────────────
     _close_abg_modal(page)
-    st.beat(4.4)
+    st.beat(3.8)
 
     # ── L6: the menu ───────────────────────────────────────────────────
     _click_at(page, st, [".user-dropdown-trigger"], "the user menu", 1.0,
@@ -2017,7 +2017,7 @@ def artist_tell_your_venues(demo, st: Stage):
     _point_at(page, st,
               ['.user-dropdown-menu.open a:has-text("Recommend GigsFill")',
                'a:has-text("Recommend GigsFill")'],
-              "Recommend GigsFill", 1.6)
+              "Recommend GigsFill", 1.0)
 
     # ── L7: the dialog ─────────────────────────────────────────────────
     _click_at(page, st,
@@ -2032,10 +2032,19 @@ def artist_tell_your_venues(demo, st: Stage):
         st.beat(0.5)
         _prefill(page, "#recEmail", "booking@theparlourroom.example")
         st.beat(0.8)
-        st.type_into("#recMessage",
-                     "You should put the Thursday slots on here", delay=30)
-        st.beat(2.2)
-        _point_at(page, st, ["#recSubmitBtn"], "Send Recommendation", 3.0)
+        # SHORT on purpose. `type_into` sends one CDP round trip per
+        # character and the first take spent 10.5s on a 41-character
+        # sentence -- longer than the line describing it. The note only
+        # has to read as somebody's own words, not as an essay.
+        # RETYPE, not type: `openRecommendModal` prefills this box from
+        # `recommendDefaultNote()`, so typing appended into the middle of
+        # a ready-written sentence and produced a mangled one on film.
+        # Replacing it is also the better shot -- line 7 promises "a line
+        # in your own words", and watching the stock note go is what
+        # shows that.
+        st.retype("#recMessage", "Thursdays would suit us", delay=30)
+        st.beat(1.2)
+        _point_at(page, st, ["#recSubmitBtn"], "Send Recommendation", 2.0)
     except Exception as _e:
         print(f"  ! the recommend dialog did not fill ({_e})", file=sys.stderr)
         st.beat(8.0)
@@ -2048,9 +2057,9 @@ def artist_tell_your_venues(demo, st: Stage):
     except Exception:
         pass
     _scroll_to(page, ".calendar", "start")
-    st.beat(5.0)
+    st.beat(4.4)
     page.mouse.wheel(0, 150)
-    st.beat(4.6)
+    st.beat(4.0)
     st.mark("tell-your-venues")
     return st
 

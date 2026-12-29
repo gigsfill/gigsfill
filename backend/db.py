@@ -5549,7 +5549,20 @@ def setup_database():
         ("affiliate_reduced_after_days",    "365",   "Days after venue signup before rate reduces"),
         ("affiliate_min_payout_cents",      "5000",  "Minimum quarterly payout threshold (cents)"),
         ("affiliate_1099_threshold_cents",  "60000", "Annual earnings threshold for 1099 (cents)"),
-        ("affiliate_enabled",               "true",  "Enable affiliate program"),
+        # FALSE on a fresh database. The program was reviewed on its
+        # economics and retired on 2026-10-15 (a $300 gig nets $4.56 of
+        # margin and the 1% commission is $3 of it), and production has
+        # carried 'false' since 2026-03-12 -- but this default was still
+        # "true", so any NEW deploy switched the program back ON and the
+        # "Affiliate Perk" block in the Recommend dialog would promise a
+        # commission nobody would ever be paid. `affiliate-gate.js` hides
+        # every affiliate surface correctly; it just obeys this switch,
+        # and the switch was wrong at birth. Found filming the Tell Your
+        # Venues video against a throwaway database (2026-12-29).
+        #
+        # The INSERT below is guarded, so production's own row is
+        # untouched: this only ever decides what a fresh install gets.
+        ("affiliate_enabled",               "false", "Enable affiliate program"),
         ("affiliate_daily_send_cap",        "50",    "Max recommend-emails per affiliate per 24h (0=unlimited)"),
     ]
     for key, val, desc in aff_defaults:
