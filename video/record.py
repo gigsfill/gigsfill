@@ -1803,6 +1803,258 @@ def artist_availability(demo, st: Stage):
     return st
 
 
+def venue_artist_roster(demo, st: Stage):
+    """VENUES / Your Artist Roster. See scripts/venue-artist-roster.md.
+
+    `My Artists` is the venue calendar's third tab and has three sub-tabs
+    (`#maSubtabPreferred` / `#maSubtabSearch` / `#maSubtabInvite`). Every
+    row control is a plain `<button>` with no id -- `my-artists.js` builds
+    them inline -- so the LABEL is the selector, the same as the showcase
+    panel's.
+
+    `demo_env.seed_roster` is the stage set, because `mark_set_up` leaves
+    three acts all `approved` and four of this video's ten lines are about
+    the other states. Nothing is PRESSED that changes a state: Approve,
+    Revoke and Ban are pointed at, not clicked -- a take that approves an
+    act leaves the next shot describing a row that no longer says Pending,
+    and these are destructive in a way the pulldown in Payments was not.
+    """
+    page = st.page
+    loads = _Loads(page, st)
+    page.add_init_script("window.__gfRealFetch = window.fetch;")
+
+    def _note(r):
+        if r.status >= 400 and "/api/" in r.url:
+            _http_errors.append((r.status, r.url))
+            print(f"  [http] {r.status} {r.url.split('?')[0][-70:]}",
+                  file=sys.stderr)
+    page.on("response", _note)
+
+    page.goto(f"{demo.base_url}/app/venue-create-gigs.html"
+              f"?venue_id={demo.venue_id}&tab=artists",
+              wait_until="domcontentloaded")
+    page.wait_for_timeout(2600)
+    _freeze_reloads(page)
+    st.mark("start")
+
+    # ── L1: "all of your preferred artists are listed here" ────────────
+    _tab(page, st, "artists", settle=2.4)
+    try:
+        page.wait_for_selector("#myArtists", state="visible", timeout=9000)
+    except Exception:
+        print("  ! the roster never drew", file=sys.stderr)
+    _scroll_to(page, "#myArtists", "start")
+    st.beat(3.0)
+
+    # ── L2: "artists ask to join your roster. Approve or deny" ─────────
+    _scroll_to(page, 'button:has-text("Approve")', "center")
+    _point_at(page, st, ['button:has-text("Approve")'], "Approve", 2.8)
+
+    # ── L3: "or, search for an act and invite them yourself" ───────────
+    _click_at(page, st, ["#maSubtabSearch"], "Search Artists", 1.0,
+              settle=1.4)
+    # FILLED, not typed. Line 3 is 3.5 seconds long and `type_into`
+    # sends one CDP round trip per character -- four letters and the
+    # click in front of them cost 4.6s of body on the first take, which
+    # is longer than the line that describes them. The autocomplete
+    # needs a real `input` event either way, which `_prefill` sends.
+    _prefill(page, "#searchArtist", "Jess")
+    st.beat(2.2)                                     # the autocomplete
+    _point_at(page, st, ['button:has-text("Invite")'], "Invite", 1.6)
+
+    # ── L4: "they get an email, and you can see you're waiting" ────────
+    _click_at(page, st, ["#maSubtabPreferred"], "My Preferred Artists",
+              0.6, settle=1.4)
+    _scroll_to(page, 'button:has-text("Withdraw Invitation")', "center")
+    _point_at(page, st, ['button:has-text("Withdraw Invitation")'],
+              "Withdraw Invitation", 3.0)
+
+    # ── L5: "revoke them, or ban them from seeing your gigs at all" ────
+    #
+    # Pointed at, never pressed. Revoke drops the act off the list the
+    # next two lines are about, and Ban opens a confirm dialog that would
+    # sit over everything after it.
+    _scroll_to(page, 'button:has-text("Revoke")', "center")
+    _point_at(page, st, ['button:has-text("Revoke")'], "Revoke", 2.0)
+    _point_at(page, st, ['button:has-text("Ban")'], "Ban", 2.6)
+
+    # ── L6: "once they're approved, they can book your open nights" ────
+    _scroll_to(page, "#myArtists", "start")
+    st.beat(3.4)
+    page.mouse.wheel(0, 200)
+    st.beat(3.0)
+
+    # ── L7: the two overrides ──────────────────────────────────────────
+    #
+    # `.ma-pref-ovr` is the "Override Settings:" block on a preferred row:
+    # a Pay box and a Frequency box, both number inputs placeholdered with
+    # an em dash. `seed_roster` fills them (450 and 14) so the shot shows
+    # a venue that has really set them rather than two empty boxes.
+    if _scroll_to(page, ".ma-pref-ovr", "center"):
+        st.beat(3.0)
+        # The miss report is left ON here. It was suppressed on the first
+        # take and the Frequency point took under a second, so it did not
+        # appear in the step log either -- leaving no way to tell a fast
+        # hit from a silent miss without pulling frames.
+        # Named by their own classes, not by position. The first take
+        # asked for `.ma-pref-ovr input:nth-of-type(2)` and the second
+        # for `input + input`, and BOTH miss: the two boxes are not
+        # siblings and are not the same element type -- Pay is a text
+        # input with `inputmode="decimal"` and Frequency a number one --
+        # so neither a type index nor an adjacency selector reaches the
+        # second. It missed silently until the dump was turned back on.
+        _point_at(page, st, ['.ma-pref-ovr ._payOverrideBox',
+                             '._payOverrideBox'], "Pay override", 4.0)
+        _point_at(page, st, ['.ma-pref-ovr input[type="number"][data-pref-id]',
+                             'input[type="number"][data-pref-id]'],
+                  "Frequency override", 4.2)
+    else:
+        print("  ! the override block never drew", file=sys.stderr)
+        st.beat(12.0)
+
+    # ── L8: the record ─────────────────────────────────────────────────
+    #
+    # Opened from the "Notes" link on the row, which is a `<span>` and not
+    # a button (`myArtists.openArtistLog`). The panel mixes the venue's
+    # typed notes with lines DERIVED from its own bookings, which is what
+    # the line is about.
+    _click_at(page, st,
+              ['span:has-text("Notes")', '[onclick*="openArtistLog"]'],
+              "open the record", 1.2, settle=2.0)
+    _scroll_to(page, "#artistLogBody", "start")
+    st.beat(4.4)
+    page.mouse.wheel(0, 200)
+    st.beat(3.0)
+
+    # ── L9: "add your own notes to any of it" ──────────────────────────
+    try:
+        st.type_into('#artistLogBody textarea', "Great crowd - ask again",
+                     delay=38)
+        st.beat(2.4)
+    except Exception as _e:
+        print(f"  ! the note box was not reached ({_e})", file=sys.stderr)
+        st.beat(5.0)
+
+    # ── L10: the close ─────────────────────────────────────────────────
+    _close_gf_modal(page, st, settle=1.0)
+    _scroll_to(page, "#myArtists", "start")
+    st.beat(3.4)
+    st.mark("roster")
+    return st
+
+
+def artist_tell_your_venues(demo, st: Stage):
+    """ARTISTS / Tell Your Venues. See scripts/artist-tell-your-venues.md.
+
+    The only video in the set that asks the viewer for something, and it
+    ends on a real control: `Recommend GigsFill` in the user menu.
+
+    That menu is PORTALED to `document.body` by `initUserDropdown` -- it
+    is not a descendant of `.user-dropdown` any more, because a legacy
+    iOS scroller clips a `position: fixed` child (CLAUDE.md). So the open
+    state is `.user-dropdown-menu.open` and the item is found under
+    `body`, not inside the header.
+
+    Send is never pressed. The demo's SMTP host is a closed port so
+    nothing could leave, but the shot wants the filled dialog rather than
+    a result banner.
+    """
+    page = st.page
+    loads = _Loads(page, st)
+    page.add_init_script("window.__gfRealFetch = window.fetch;")
+
+    def _note(r):
+        if r.status >= 400 and "/api/" in r.url:
+            _http_errors.append((r.status, r.url))
+            print(f"  [http] {r.status} {r.url.split('?')[0][-70:]}",
+                  file=sys.stderr)
+    page.on("response", _note)
+
+    page.goto(f"{demo.base_url}/app/artist-book-gigs.html"
+              f"?artist_id={demo.artist_id}", wait_until="domcontentloaded")
+    _drawn(page)
+    _freeze_reloads(page)
+    st.mark("start")
+
+    # ── L1 / L2: the chase, over the calendar it replaces ──────────────
+    _scroll_to(page, ".calendar", "start")
+    st.beat(5.4)
+    page.mouse.wheel(0, 180)
+    st.beat(5.0)
+
+    # ── L3: "imagine every room in your city was on GigsFill" ──────────
+    page.mouse.wheel(0, -180)
+    st.beat(4.0)
+
+    # ── L4: "you book the ones you want, yourself" ─────────────────────
+    #
+    # The same night Find Gigs books, found the same way: the actionable
+    # classes only, since `booked-mine` is present in the opening month
+    # and is a modal about the past.
+    wanted = ('.calendar .gig.open', '.calendar .gig.available-mine')
+    try:
+        if all(page.locator(w).count() == 0 for w in wanted):
+            st.click("#nextMonth", settle=1.2)
+            _drawn(page)
+    except Exception:
+        pass
+    gig = next((w for w in wanted if page.locator(w).count()), wanted[0])
+    if _click_at(page, st, [gig], "open a night", 1.2, settle=1.8):
+        _point_at(page, st,
+                  ("#modalActions ._gig-btn-green:visible",
+                   "#modalActions button:has-text('Book')",
+                   "button:has-text('Book')"), "the Book button", 3.4)
+    else:
+        st.beat(6.0)
+
+    # ── L5: "you're the one who knows them" ────────────────────────────
+    _close_abg_modal(page)
+    st.beat(4.4)
+
+    # ── L6: the menu ───────────────────────────────────────────────────
+    _click_at(page, st, [".user-dropdown-trigger"], "the user menu", 1.0,
+              settle=1.0)
+    _point_at(page, st,
+              ['.user-dropdown-menu.open a:has-text("Recommend GigsFill")',
+               'a:has-text("Recommend GigsFill")'],
+              "Recommend GigsFill", 1.6)
+
+    # ── L7: the dialog ─────────────────────────────────────────────────
+    _click_at(page, st,
+              ['.user-dropdown-menu.open a:has-text("Recommend GigsFill")',
+               'a:has-text("Recommend GigsFill")'],
+              "open Recommend", 1.0, settle=1.6)
+    try:
+        page.wait_for_selector("#recName", state="visible", timeout=8000)
+        # FILLED, not typed: three boxes typed one character at a time is
+        # most of a minute, and only the last of them is worth watching.
+        _prefill(page, "#recName", "Ray Castellanos")
+        st.beat(0.5)
+        _prefill(page, "#recEmail", "booking@theparlourroom.example")
+        st.beat(0.8)
+        st.type_into("#recMessage",
+                     "You should put the Thursday slots on here", delay=30)
+        st.beat(2.2)
+        _point_at(page, st, ["#recSubmitBtn"], "Send Recommendation", 3.0)
+    except Exception as _e:
+        print(f"  ! the recommend dialog did not fill ({_e})", file=sys.stderr)
+        st.beat(8.0)
+
+    # ── L8 / L9: the close ─────────────────────────────────────────────
+    _close_gf_modal(page, st, settle=0.8)
+    try:
+        page.evaluate("() => { const m = document.getElementById('recommendModal');"
+                      "  if (m) m.classList.remove('show', 'open'); }")
+    except Exception:
+        pass
+    _scroll_to(page, ".calendar", "start")
+    st.beat(5.0)
+    page.mouse.wheel(0, 150)
+    st.beat(4.6)
+    st.mark("tell-your-venues")
+    return st
+
+
 # Which account each video is filmed as. The venue videos were the only
 # ones when this file was written and the login was hard-coded; an artist
 # video signed in as the venue lands on a venue calendar, which is a long
@@ -1815,6 +2067,8 @@ SIDES = {
     "artist-showcases": "artist",
     "artist-getting-paid": "artist",
     "artist-availability": "artist",
+    "venue-artist-roster": "venue",
+    "artist-tell-your-venues": "artist",
 }
 
 
@@ -1827,6 +2081,10 @@ FLOWS = {
     "artist-showcases": ("ARTISTS", "Showcases", artist_showcases),
     "artist-getting-paid": ("ARTISTS", "Getting Paid", artist_getting_paid),
     "artist-availability": ("ARTISTS", "Availability", artist_availability),
+    "venue-artist-roster": ("VENUES", "Your Artist Roster",
+                            venue_artist_roster),
+    "artist-tell-your-venues": ("ARTISTS", "Tell Your Venues",
+                                artist_tell_your_venues),
 }
 
 
@@ -1905,6 +2163,11 @@ PLANS = {
     # calendar load 48.8 · night opens 59.6 · the dialog 68.0 · ends 87.4.
     # A plan is measured against the take it was cut from and does NOT
     # survive a re-shoot -- re-derive these before trusting them.
+    # A reading video end to end: the row states, the override boxes
+    # and the record are all text. Derive a plan from the take's own
+    # shot log before changing this.
+    "venue-artist-roster": [(0.0, None, 1.0)],
+    "artist-tell-your-venues": [(0.0, None, 1.0)],
     "artist-availability": [(0.0, 29.0, 1.0), (29.0, 35.0, 4.0),
                             (35.0, 41.0, 1.0), (41.0, 59.0, 4.0),
                             (59.0, None, 1.0)],

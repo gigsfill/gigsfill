@@ -566,6 +566,108 @@ def seed_band_days_off(db_path, artist_name=ARTIST["artist_name"]):
                        for _, o, _ in marks]}
 
 
+def seed_roster(db_path, venue_email=VENUE["email"]):
+    """A roster with every state on it, for the Artist Roster video.
+
+    `mark_set_up` leaves three acts, all `approved`, which is the right
+    stage set for the Hold Gig panel and the wrong one here: four of the
+    video's ten lines are about the OTHER states, and a list where every
+    row says the same thing has nothing to point at.
+
+    `preferred_artists.status` carries four live values and the video
+    names three of them -- `pending` (they asked), `invited`
+    (`make_artist_preferred` wrote it and the act has not answered) and
+    `denied`, which `my-artists.js` renders in its merged
+    "Preferred Status Revoked/Banned" filter alongside `venue_artist_bans`.
+    A ban is a SEPARATE table, not a status, so the row keeps whatever
+    status it had and the ban is what hides the venue's gigs.
+
+    The overrides are real columns on the same row, and the pay one is
+    applied as a MAX against the gig's own figure -- it can only raise an
+    act's pay, which is what line 7 says.
+    """
+    con = sqlite3.connect(str(db_path))
+    con.row_factory = sqlite3.Row
+    vid = con.execute("SELECT v.id FROM venues v JOIN users u ON u.id = v.user_id "
+                      "WHERE u.email = ?", (venue_email,)).fetchone()[0]
+
+    def aid(name):
+        r = con.execute("SELECT id FROM artists WHERE name = ?", (name,)).fetchone()
+        return r["id"] if r else None
+
+    # (act, status) -- the three already seeded stay approved.
+    states = [("Jess & the Lowtide", "pending"),
+              ("Trivia With Ray", "invited")]
+    for name, status in states:
+        a = aid(name)
+        if not a:
+            continue
+        con.execute("INSERT OR IGNORE INTO preferred_artists (venue_id, "
+                    " artist_id, status) VALUES (?,?,?)", (vid, a, status))
+        con.execute("UPDATE preferred_artists SET status = ? "
+                    "WHERE venue_id = ? AND artist_id = ?", (status, vid, a))
+
+    # The overrides line 7 points at: a higher guarantee than the room's
+    # default $300, and a shorter gap than its own frequency rule.
+    a = aid(ARTIST["artist_name"])
+    if a:
+        con.execute("UPDATE preferred_artists SET pay_dollars_override = 450, "
+                    " pay_cents_override = 0, frequency_days_override = 14 "
+                    "WHERE venue_id = ? AND artist_id = ?", (vid, a))
+
+        # The record. Two typed notes with dates, because `note_date` is
+        # the day the note is ABOUT and `created_at` is when it was typed
+        # -- Saturday's show written up on Monday files under Saturday --
+        # and the panel is a dated LOG, so one note reads as an empty one.
+        # The automatic lines are DERIVED from the bookings already seeded
+        # (`services/venue_artist_log.timeline`) and are not written here;
+        # writing them would be a second copy that can contradict its
+        # source, which is the one failure deriving them rules out.
+        owner = con.execute("SELECT user_id FROM venues WHERE id = ?",
+                            (vid,)).fetchone()["user_id"]
+        for days, body in ((34, "Packed the room on a Thursday. Brought "
+                                "their own crowd and the bar did well."),
+                           (12, "Asked about a Friday in the spring - "
+                                "worth holding one for them.")):
+            con.execute(
+                "INSERT INTO venue_artist_notes (venue_id, artist_id, "
+                " note_date, body, author_user_id, created_at) "
+                "VALUES (?,?,?,?,?,datetime('now'))",
+                (vid, a, (date.today() - timedelta(days=days)).isoformat(),
+                 body, owner))
+
+        # A night this act called off, so line 8's *"every night they
+        # cancelled"* has something on screen to point at. The first take
+        # filmed a record of bookings only -- true, and the narration
+        # claiming more than the picture shows is the mismatch the owner
+        # has caught three times now.
+        #
+        # `cancelled_by` is the whole point of the row. The table records
+        # BOTH directions -- the venue-cancels branch writes one too, so
+        # the re-blast does not reach the act just taken off the night --
+        # so an unattributed row prints the neutral sentence rather than
+        # an accusation. This one is deliberately `artist`, because that
+        # is what the line is about; a venue-cancelled night would render
+        # as the venue's own doing and say nothing about the act.
+        _past = (date.today() - timedelta(days=21)).isoformat()
+        con.execute(
+            "INSERT INTO gigs (venue_id, title, date, start_time, end_time, "
+            " pay, status, artist_type, created_at) "
+            "VALUES (?,?,?,?,?,?,'open','Live Band',datetime('now'))",
+            (vid, "Saturday Night Live Music", _past, "20:00", "23:00", 300.0))
+        _gid = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+        con.execute(
+            "INSERT OR IGNORE INTO gig_cancelled_artists (gig_id, artist_id, "
+            " cancelled_by, cancelled_at) VALUES (?,?,'artist',?)",
+            (_gid, a, (date.today() - timedelta(days=24)).isoformat() + " 11:00:00"))
+
+    con.commit()
+    n = con.execute("SELECT COUNT(*) FROM preferred_artists WHERE venue_id = ?",
+                    (vid,)).fetchone()[0]
+    con.close()
+    return n
+
+
 def seed_showcase(db_path, artist_name=ARTIST["artist_name"]):
     """A showcase with fans who answered and venues who were pitched.
 
@@ -740,6 +842,7 @@ def running(keep=False, port=PORT):
         stage = deal_month(db)
         available_gigs = seed_availability(db)
         seed_showcase(db)
+        seed_roster(db)
         band_days = seed_band_days_off(db)
         settled = (0 if os.environ.get("GF_NO_PAID_SEED")
                    else seed_paid_history(db))

@@ -73,6 +73,16 @@ needs was correctly absent.
 
 A line starts a beat *before* the thing it describes.
 
+**Say:** GigsFill -> Gigs Fill
+
+(The same rule the Getting Paid script carries, and for the same reason:
+the camel case has no pronunciation the model can look up, so it guesses
+-- *"sounds like its saying 'Gigs Fuel'"* (the owner, 2026-12-28). Line 1
+contains the word, so the rule goes in BEFORE anything is spoken: a clip's
+cache key includes the substitution, and adding it afterwards would spend
+a second request on a line already paid for, against a quota of about ten
+a day.)
+
 | # | t | Narration | On screen |
 |---|------|-----------|-----------|
 | — | 0:00 | *(silence)* | **Open card** — GIGSFILL / ARTISTS / Availability. |

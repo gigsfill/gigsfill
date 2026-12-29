@@ -8,6 +8,69 @@
 
 The list below tracks meaningful changes after the initial sync from the codebase. Each entry covers what changed in the code AND the doc sections updated to reflect it. Whenever code changes, update the relevant doc sections AND add an entry here.
 
+- **2026-12-29a (two new videos, and the number that chose the second one):**
+
+  **VENUES / Your Artist Roster**, on the owner's pick from a shortlist:
+  `My Artists` is the venue's main screen after the calendar and nothing
+  covered it. Three movements, which is what his reordering produced --
+  who is on the list (2-5), what being on it gets them (6-7), and the
+  record (8-9) -- with the ban line moved up from last so the video does
+  not end on its most negative sentence.
+
+  `demo_env.seed_roster` is the stage set, because `mark_set_up` leaves
+  three acts all `approved` and four of the ten lines are about the other
+  states. Nothing is PRESSED: Approve, Revoke and Ban are pointed at,
+  since approving would leave the next shot describing a row that no
+  longer says Pending and Ban opens a dialog that would sit over
+  everything after it.
+
+  Two faults worth recording. **Line 8 claimed more than the screen
+  showed** -- *"every night they cancelled"* over a record holding only
+  bookings, which is the same voice-says-X-screen-shows-Y mismatch the
+  owner caught at :29 in Find Gigs and :44 in Getting Paid. A cancelled
+  night is seeded now, attributed to the ARTIST deliberately, since
+  `gig_cancelled_artists` records both directions and a venue-cancelled
+  row renders as the venue's own doing. And **the Frequency override
+  point missed silently on two takes**: both
+  `.ma-pref-ovr input:nth-of-type(2)` and `input + input` are wrong
+  because the two boxes are neither siblings nor the same element type
+  (Pay is a text input with `inputmode="decimal"`, Frequency a number
+  one). It only surfaced once the miss report was turned back on -- it
+  had been suppressed with `dump=None`, and a point that takes under a
+  second does not reach the step log either, so **a fast hit and a silent
+  miss look identical**. They are named by their own classes now
+  (`._payOverrideBox`, `input[type="number"][data-pref-id]`).
+
+  **ARTISTS / Tell Your Venues**, the only video in the set that asks the
+  viewer for something, and the reason is a measurement rather than a
+  hunch. On 2026-12-29 production holds **23 real artists, 2 real venues
+  of which 1 is live, and ZERO open gigs at a real live venue**, with one
+  demo request ever. The acts are here and there is nothing to book, so
+  posting artist videos recruits into an empty room; the owner's own
+  framing was *"artists need to drive this thing"*.
+
+  It ends on a control that already exists -- `Recommend GigsFill` in the
+  user menu -- and promises NOTHING, which was checked rather than
+  assumed: the affiliate program was retired behind a switch in Oct 2026
+  and production holds no `affiliate*` row in `platform_settings` at all.
+  Saying *"no commission and no catch"* out loud is also what keeps the
+  ask credible. The menu is PORTALED to `document.body` (a legacy iOS
+  scroller clips a `position: fixed` child), so the item is found under
+  `body` with `.user-dropdown-menu.open`, never inside `.user-dropdown`.
+
+  Both scripts carry the `**Say:** GigsFill -> Gigs Fill` rule from the
+  start, because the substitution is part of a clip's cache key and
+  adding it afterwards spends a second request on a line already paid
+  for. Nine videos now need 27 narration lines against a model that
+  allows about ten a day, so `voice-queue.sh` works the three outstanding
+  scripts IN ORDER rather than evenly -- a partial script cannot be mixed
+  at all, so finishing one is worth more than advancing three.
+
+  Files: `video/scripts/venue-artist-roster.md`,
+  `artist-tell-your-venues.md`, `video/record.py`
+  (`venue_artist_roster`, `artist_tell_your_venues`, both registered in
+  `SIDES`/`FLOWS`/`PLANS`), `video/demo_env.py` (`seed_roster`).
+
 - **2026-12-28l (a voice that changed mid-script, and two buttons nobody mentioned):**
 
   Four asks in one evening, and the first is the one with a lesson. The
