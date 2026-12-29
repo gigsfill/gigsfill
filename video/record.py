@@ -1429,7 +1429,7 @@ def artist_showcases(demo, st: Stage):
     _scroll_to(page, ".sh-actions", "center")
     _click_at(page, st, ['.sh-btn:has-text("3. We Got A Venue")',
                          'button:has-text("We Got A Venue")'],
-              "click 3. We Got A Venue", 2.6, settle=2.0)
+              "click 3. We Got A Venue", 1.9, settle=2.0)
     try:
         st.type_into("#gfsc-venue", "The Parlour Room", delay=22)
         st.beat(0.5)
@@ -1439,21 +1439,25 @@ def artist_showcases(demo, st: Stage):
         # that order because the line names the details first and the
         # choice of who gets them second.
         _scroll_to(page, "#gfsc-message", "center")
-        st.beat(4.0)
+        st.beat(3.2)
         _scroll_to(page, "#gfsc-annwrap", "center")
-        st.beat(4.6)
+        st.beat(4.0)
         page.mouse.wheel(0, 150)
-        st.beat(3.6)
+        st.beat(3.0)
     except Exception as _e:
         print(f"  ! announce dialog did not fill ({_e})", file=sys.stderr)
         st.beat(8.0)
     _close_gf_modal(page, st, settle=1.0)
 
     # ── L9: the close argument ─────────────────────────────────────────
+    #
+    # SHORT, deliberately. The closing line runs ~9.9s and the dialog it
+    # follows is the thing being summarised, so L9 plays over the panel
+    # rather than over a fresh scroll of it -- and the old 9s of settling
+    # here was most of why the body could not be paced to the voice
+    # without running the announcement dialog past reading speed.
     _scroll_to(page, ".sh-actions", "center")
-    st.beat(4.4)
-    page.mouse.wheel(0, -320)
-    st.beat(4.4)
+    st.beat(3.0)
     st.mark("showcases")
     return st
 
@@ -1493,9 +1497,17 @@ def artist_getting_paid(demo, st: Stage):
     for sel in ("#earningsHistory", "[id*=arningsHistory]", "[id*=arnings]"):
         if _scroll_to(page, sel, "start"):
             break
-    st.beat(4.2)                                     # L5, Earnings History
+    st.beat(4.6)                                     # L5, Earnings History
     page.mouse.wheel(0, 300)
-    st.beat(2.6)                                     # L6, by month / by venue
+    # 2026-12-28, the owner: *":30-:31, "By month or by Venue", lose this
+    # voiceover line, no need for it."* The LINE is gone from the script;
+    # the shot stays, because the scroll is what brings the Band Splits
+    # column into view and the by-month / by-venue panels are what the
+    # table sits under. The beat grew instead, so the click that follows
+    # lands under the line that names it rather than three seconds ahead
+    # of it (*":31 video showing "Band Splits" click, voiceover doesn't
+    # say it until :35"*).
+    st.beat(5.4)
 
     # ── L7: Band Splits ────────────────────────────────────────────────
     #
@@ -1517,9 +1529,9 @@ def artist_getting_paid(demo, st: Stage):
         _scroll_to(page, '[id^="splitsBody-"]', "center")
         st.beat(4.0)                                 # the amount to divide
         page.mouse.wheel(0, 180)
-        st.beat(3.0)                                 # the member lines
+        st.beat(2.0)                                 # the member lines
     else:
-        st.beat(8.6)
+        st.beat(7.0)
 
     # ── L8: "your tax form comes from Stripe at the end of the year" ───
     #
@@ -1533,14 +1545,29 @@ def artist_getting_paid(demo, st: Stage):
     # The sub-tab is clicked rather than switched in script, because
     # `switchArtistLegalSubtab(name, btn)` dereferences `btn` on its
     # third line and a null would throw.
-    _tab(page, st, "taxes", settle=1.6)
+    _tab(page, st, "taxes", settle=1.4)
     _click_at(page, st,
               ['button.artist-legal-subtab:has-text("Tax Information")',
                '.artist-legal-subtab:has-text("Tax Information")'],
-              "click Tax Information", 0.4, settle=1.2)
+              "click Tax Information", 0.4, settle=1.0)
+    # The line names three things in order -- the Tax Information tab, the
+    # W-9, and the Open Stripe Tax Center button -- so the shot visits
+    # them in that order instead of parking on one block for ten seconds.
+    # (2026-12-28, the owner: *"we click Tax Information tab, but don't
+    # talk about it ... add a quick 'Click the Tax Information tab to fill
+    # out your W 9 information or click the "Open Stripe Tax Center" to
+    # login to your Stripe page and look at your 1099 form.'"*)
+    _scroll_to(page, "#w9Status", "center")
+    st.beat(3.0)                                     # W-9 on file
     if not _scroll_to(page, 'h2:has-text("1099-K")', "center"):
-        _scroll_to(page, "#w9Status", "center")
-    st.beat(5.4)
+        page.mouse.wheel(0, 240)
+    st.beat(2.6)                                     # 1099-K & Tax Documents
+    _point_at(page, st,
+              ['a:has-text("Open Stripe Tax Center")',
+               'button:has-text("Open Stripe Tax Center")',
+               '[href*="stripe"]'],
+              "Open Stripe Tax Center", 2.6, dump=None)
+    st.beat(4.4)                                     # L9, settling
     st.mark("getting-paid")
     return st
 
@@ -1851,7 +1878,20 @@ PLANS = {
     # money columns have to be legible -- and neither reloads, so they
     # need no segment at all.
     "venue-payments": [(0.0, None, 1.0)],
-    "artist-getting-paid": [(0.0, None, 1.0)],
+    # 1.0 up to the Band Splits click, so that click keeps its lead over
+    # the line that names it, then 1.18 for the tail -- which is what the
+    # two new lines (the Tax Information instruction and the closing one)
+    # leave room for. Before this the body ran 61.1s against 53.5s of
+    # narration and the video ended with 13 seconds of nothing, which is
+    # the owner's *"voiceover done at :45, lots of wasted space"* in its
+    # second form.
+    #
+    # Measured off the take of 2026-12-28 (body clock, head trimmed 9.2s):
+    # the splits panel opens ~28.5 · Tax Information 41.3 · the cursor
+    # reaches Open Stripe Tax Center 51.3 · ends 61.1. At 1.18 the tax
+    # click lands at video 42.8 under a line starting at 42.7, and the
+    # Stripe button at 51.3 just as that line names it.
+    "artist-getting-paid": [(0.0, 29.0, 1.0), (29.0, None, 1.18)],
     # Availability is a reading video -- the grid, the initials, the
     # who-is-away list and the warning dialog all have to be legible -- so
     # everything that is CONTENT stays at 1x and only the transit moves.
@@ -1870,7 +1910,21 @@ PLANS = {
                             (59.0, None, 1.0)],
     # 64.4s of body against 49.0s of speech: sped to put the last
     # word just before the close card instead of 18s of silence.
-    "artist-showcases": [(0.0, None, 1.24)],
+    # Two speeds, and the boundary is the "3. We Got A Venue" click --
+    # because a CLICK has to land under the line that names it, and one
+    # rate for the whole take cannot place two clicks at once. 2026-12-28,
+    # the owner: *":45 is the video click of 'We Got a Venue', but the
+    # voiceover doesn't say this until :47"*. A line leads its picture; it
+    # does not caption it afterwards.
+    #
+    # Measured off the take of 2026-12-28 (body clock, head trimmed 7.0s):
+    # Email A Venue 17.9 · the pitch letter 28.5 · Who Replied 37.6 ·
+    # We Got A Venue 49.4 · the announcement letter 57.7 · ends 77.0.
+    # At 1.04 the first click lands at video 20.6 under a line starting at
+    # 20.6, and the second at 50.9 under one starting at 49.4; the tail
+    # then has to fit 27.6s of body into the 24.1s the closing line
+    # leaves, which is the 1.145. Re-derive both after any re-shoot.
+    "artist-showcases": [(0.0, 49.4, 1.04), (49.4, None, 1.145)],
     # Find Gigs switches the venue's booking mode partway through, which
     # reloads the page; measured frame by frame, the skeleton is 25-29s
     # of the body. Passed through at 4x like the others.

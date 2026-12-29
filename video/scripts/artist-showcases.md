@@ -26,12 +26,12 @@ A line starts a beat *before* the thing it describes.
 |---|------|-----------|-----------|
 | — | 0:00 | *(silence)* | **Open card** — GIGSFILL / ARTISTS / Showcases. |
 | 1 | 0:03.4 | "There's a room you want to play, and they're not on GigsFill." | The **Showcases** tab opening. |
-| 2 | 0:08.3 | "Make a showcase: the date you want, and what you're offering." | Creating one. |
-| 3 | 0:13.0 | "Send an email to your mailing list, collect their responses of who will attend." | The email list; replies coming in. |
-| 4 | 0:19.3 | "After you collect your fans' availability, press Email A Venue and add the venues you want to ask to book you." | The cursor clicking **2. Email A Venue**, and the dialog it opens. |
-| 5 | 0:27.4 | "We send it for you, as a real pitch, in your name, so the venue knows what they can expect if they book you." | The pitch going out. |
-| 6 | 0:35.0 | "They answer yes or no straight from the email. No account needed." | **Who Replied**. |
-| 7 | 0:40.6 | "A yes becomes a real gig on your calendar, with the pay agreed." | The gig appearing. |
-| 8 | 0:46.2 | "Then press We Got A Venue, and we email your fans the final details — the room, the address, the set times. You choose whether that goes to the people who said yes, or to your whole list." | The cursor clicking **3. We Got A Venue**, and the announcement dialog: the written message, the two audience radios, the named list under them. |
-| 9 | 1:00.6 | "This is a simple way to get in front of a new venue and confidently say that if they give you a chance, you will bring in a certain amount of people." | Settling. |
-| — | 1:10.8 | *(silence)* | **Close card** — logo, gigsfill.com, the artist CTA line. |
+| 2 | 0:08.7 | "Make a showcase: the date you want, and what you're offering." | Creating one. |
+| 3 | 0:13.9 | "Send an email to your mailing list, collect their responses of who will attend." | The email list; replies coming in. |
+| 4 | 0:20.6 | "After you collect your fans' availability, press Email A Venue and add the venues you want to ask to book you." | The cursor clicking **2. Email A Venue**, and the dialog it opens. |
+| 5 | 0:29.1 | "We send it for you, as a real pitch, in your name, so the venue knows what they can expect if they book you." | The pitch going out. |
+| 6 | 0:37.2 | "They answer yes or no straight from the email. No account needed." | **Who Replied**. |
+| 7 | 0:43.3 | "A yes becomes a real gig on your calendar, with the pay agreed." | The gig appearing. |
+| 8 | 0:49.4 | "Then press We Got A Venue, and we email your fans the final details — the room, the address, the set times. You choose whether that goes to the people who said yes, or to your whole list." | The cursor clicking **3. We Got A Venue**, and the announcement dialog: the written message, the two audience radios, the named list under them. |
+| 9 | 1:04.3 | "This is a simple way to get in front of a new venue and confidently say that if they give you a chance, you will bring in a certain amount of people." | Settling. |
+| — | 1:14.5 | *(silence)* | **Close card** — logo, gigsfill.com, the artist CTA line. |

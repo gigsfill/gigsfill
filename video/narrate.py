@@ -123,6 +123,43 @@ def _pace():
     _last_call[0] = time.monotonic()
 
 
+# ── how a word is SAID, which is not how it is written ───────────────────
+#
+# 2026-12-28, the owner on the Getting Paid video: *":07 and :09,
+# voiceover sounds like its saying "Gigs Fuel", needs to be "GigsFill"."*
+# A camel-cased coinage has no pronunciation the model can look up, so it
+# guesses, and it guessed differently in different clips -- the same line
+# was fine in four other videos.
+#
+# Re-rolling is the wrong tool: it is a dice roll, and there is no way to
+# CHECK the result here short of asking the owner to listen again. A
+# substitution is deterministic.
+#
+# Declared PER SCRIPT, in the .md, not globally -- because the key of a
+# cached clip includes the substitution, so turning one on re-speaks every
+# line that contains the word. Five of the six videos are on the styled
+# model, which allows about ten requests a day, and a global switch would
+# have made all of them unbuildable at once while fixing one.
+#
+#     **Say:** GigsFill -> Gigs Fill
+#
+# in the script, one per line, before the cue table.
+_SAY_RE = re.compile(r"^\*\*Say:\*\*\s*(.+?)\s*->\s*(.+?)\s*$", re.M)
+
+
+def pronunciations(slug):
+    """The script's own `**Say:** x -> y` lines, in order."""
+    src = (SCRIPTS / f"{slug}.md").read_text()
+    return _SAY_RE.findall(src)
+
+
+def say_as(text, rules):
+    """`text` as it should be SPOKEN. The script keeps the real spelling."""
+    for a, b in rules:
+        text = text.replace(a, b)
+    return text
+
+
 def speak(key, text, voice, dest: pathlib.Path, tries=4, model=MODEL):
     body = {
         "contents": [{"parts": [{"text": style_for(model) + text}]}],
@@ -428,14 +465,23 @@ def main():
         sys.exit(f"--reroll names line(s) {sorted(bad)}, but this script "
                  f"has {len(lines)}")
 
+    rules = pronunciations(args.slug)
+    if rules:
+        print("  saying: " + ", ".join(f"{a} -> {b}" for a, b in rules))
+
     clips = []
     for n, (start, text) in enumerate(lines, 1):
         # The style is part of the key, but only when there IS one: an
         # empty field appended unconditionally would change every hash
         # and re-speak ten already-cached lines at ten requests a day.
         style = style_for(args.model)
+        spoken = say_as(text, rules)
+        # The substitution is part of the key ONLY where it fires, so a
+        # new rule re-speaks the lines it changes and leaves every other
+        # cached clip exactly where it is.
         h = hashlib.sha1(
             f"{args.voice}|{args.model}{'|' + style if style else ''}|{text}"
+            f"{'|say:' + spoken if spoken != text else ''}"
             .encode()).hexdigest()[:12]
         dest = CACHE / args.slug / f"{h}.wav"
         # A re-roll has to DELETE first. The key is a hash of the text, so
@@ -445,7 +491,7 @@ def main():
         if n in reroll:
             dest.unlink(missing_ok=True)
         if not dest.exists():
-            speak(key, text, args.voice, dest, model=args.model)
+            speak(key, spoken, args.voice, dest, model=args.model)
         clips.append((start, dest))
         print(f"  {start:5.1f}s  {duration(dest):4.1f}s  {text[:58]}")
 
@@ -491,10 +537,26 @@ def main():
     total = args.length or measured or (
         clips[-1][0] + duration(clips[-1][1]) + 1)
 
+    # NEVER trim speech away. `total` exists to match the track to the
+    # video, and a track that is too LONG costs nothing -- record.py cuts
+    # it to the picture -- while a track that is too short silently loses
+    # the end of the script.
+    #
+    # 2026-12-28, the owner on the Showcases video: *"1:01 a blip of
+    # voiceover, remove this ... End has a lot of blank space with no
+    # voiceover"*. Both were one fault: the track had been mixed when a
+    # DIFFERENT, shorter cut was on disk, so `atrim` cut it at 61.17s --
+    # half a second into a closing line that runs to 70.5. The warning
+    # below fired at the time and was not acted on, which is the whole
+    # argument for not leaving this to a warning: the .wav is a build
+    # artifact of the CUE SHEET, and re-laying cues without re-mixing
+    # leaves a stale one that record.py will happily mux.
     last_end = clips[-1][0] + duration(clips[-1][1])
     if last_end > total + 0.05:
         print(f"  ! the last line ends at {last_end:.1f}s but the video is "
-              f"{total:.1f}s -- it would be cut off", file=sys.stderr)
+              f"{total:.1f}s -- keeping the track long so nothing is lost; "
+              f"the BODY needs to grow", file=sys.stderr)
+        total = last_end + 0.3
     track = SCRIPTS / f"{args.slug}.wav"
     # Say what the balancing did. A level correction that happens silently
     # is one nobody checks: the 6 dB spread that prompted it had been in

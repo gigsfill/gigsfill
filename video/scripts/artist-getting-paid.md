@@ -25,15 +25,25 @@ and the script says so.
 
 A line starts a beat *before* the thing it describes.
 
+**Say:** GigsFill -> Gigs Fill
+
+(2026-12-28, the owner: *":07 and :09, voiceover sounds like its saying
+"Gigs Fuel", needs to be "GigsFill"."* The camel case has no pronunciation
+to look up, so the model guessed -- and guessed differently here than in
+the other five videos. Splitting it for the SPEAKER only; the written word
+is untouched. Every line below that contains it is re-spoken, which is why
+the rule is per script and not global.)
+
 | # | t | Narration | On screen |
 |---|------|-----------|-----------|
 | — | 0:00 | *(silence)* | **Open card** — GIGSFILL / ARTISTS / Getting Paid. |
 | 1 | 0:03.4 | "Venues can choose to either pay you directly, or automatically through GigsFill. If they choose to pay you through GigsFill, you get paid the day after you play." | The **Payments** tab opening. |
-| 2 | 0:12.1 | "Connect your payout account once. It goes straight to your bank." | **Payout Account** → Active. |
-| 3 | 0:16.0 | "The venue is charged, and the money moves to you." | **Pending Payout**. |
-| 4 | 0:19.9 | "GigsFill takes nothing out of artist pay. The venue covers our fee." | **Payout Summary**. |
-| 5 | 0:24.6 | "Every gig you've played is listed here: what it paid, and when it landed." | **Earnings History**. |
-| 6 | 0:29.4 | "By month, or by venue." | Earnings by Month / By Venue. |
-| 7 | 0:32.4 | "Need to track who in the band gets paid what? Press Band Splits and it works out the shares for you. It doesn’t touch the payment — it’s just a simple way to keep your own record of who gets what." | The **Band Splits** column in Earnings History, the cursor clicking the button, the panel opening with the amount to divide. |
-| 8 | 0:45.0 | "And your tax form comes from Stripe at the end of the year." | **Form 1099-K**. |
-| — | 0:51.0 | *(silence)* | **Close card** — logo, gigsfill.com, the artist CTA line. |
+| 2 | 0:12.3 | "Connect your payout account once. It goes straight to your bank." | **Payout Account** → Active. |
+| 3 | 0:15.9 | "The venue is charged, and the money moves to you." | **Pending Payout**. |
+| 4 | 0:19.7 | "GigsFill takes nothing out of artist pay. The venue covers our fee." | **Payout Summary**. |
+| 5 | 0:24.4 | "Every gig you’ve played is listed here: what it paid, and when it landed." | **Earnings History**. |
+| 6 | 0:29.4 | "Need to track who in the band gets paid what? Press Band Splits and it works out the shares for you. It doesn’t touch the payment — it’s just a simple way to keep your own record of who gets what." | The cursor clicking **Band Splits**, and the panel opening on the amount to divide with every member listed. |
+| 7 | 0:38.9 | "And your tax form comes from Stripe at the end of the year." | Switching to **Legal/Taxes**. |
+| 8 | 0:42.7 | "Click the Tax Information tab to fill out your W-9 information, or click Open Stripe Tax Center to log in to your Stripe page and look at your 1099 form." | The cursor clicking **Tax Information**; W-9 on file, then **1099-K & Tax Documents** and the **Open Stripe Tax Center** button. |
+| 9 | 0:52.2 | "GigsFill simplifies the entire payment process if venues choose to use it." | Settling. |
+| — | 0:57.7 | *(silence)* | **Close card** — logo, gigsfill.com, the artist CTA line. |
